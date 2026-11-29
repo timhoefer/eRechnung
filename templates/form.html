@@ -6,6 +6,7 @@
   <title>{{ t.app_title }}</title>
   {% include "_theme_script.html" %}
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ asset_version('style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='invoice_designer.css') }}?v={{ asset_version('invoice_designer.css') }}">
 </head>
 <body>
 <div id="a11y-live" class="sr-only" aria-live="polite" role="status"></div>
@@ -539,6 +540,7 @@
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
     </button>
   </div>
+  {% if not issuer_deleted %}<button type="button" id="design-open" class="btn-secondary design-open">{{ t.design_open }} <span aria-hidden="true">↗</span></button>{% endif %}
   <div class="preview-frame-wrap">
     <div class="preview-frame-inner">
       <iframe id="preview-frame" title="{{ t.live_preview }}" scrolling="no"></iframe>
@@ -569,6 +571,8 @@
     </div>
   </div>
 </div>
+
+{% if not issuer_deleted %}{% include "_invoice_designer.html" %}{% endif %}
 
 <script>
   window.ISSUER_ID = {{ issuer_id|tojson }};
@@ -625,5 +629,6 @@
 <script src="{{ url_for('static', filename='archive_selection.js') }}?v={{ asset_version('archive_selection.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}?v={{ asset_version('app.js') }}"></script>
 {% include "_whats_new.html" %}
+<script src="{{ url_for('static', filename='invoice_designer.js') }}?v={{ asset_version('invoice_designer.js') }}"></script>
 </body>
 </html>

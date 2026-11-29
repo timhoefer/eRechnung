@@ -13,6 +13,47 @@ Eine fertige, **signierte und notarisierte** macOS-App für Apple Silicon gibt e
 
 Wer lieber aus dem Quellcode startet oder selbst baut: siehe unten.
 
+## Rechnungsdesign und Layoutvorlagen
+
+**Design anpassen** unter der Live-Vorschau öffnet den Rechnungsdesigner für den
+aktuellen Aussteller. Für Kopfzeile, Rechnungsdetails, Positionstabelle und
+Fußbereich stehen jeweils drei Anordnungen bereit. Dazu kommen Akzentfarbe,
+Abstände und die mitgelieferten Open-Source-Schriften IBM Plex Sans, Serif und
+Mono. Alle Schriften funktionieren offline und werden im PDF eingebettet.
+
+Die Vorschau aktualisiert sich beim Ausprobieren. Ein Klick auf einen Bereich der
+Rechnung öffnet dessen Optionen; **Bereich fokussieren** vergrößert ihn. Als Inhalt
+lassen sich der aktuelle Entwurf oder Beispiele mit drei bzw. 32 Positionen
+verwenden. **Seitenumbrüche prüfen** zeigt ein PDF mit der tatsächlichen Paginierung.
+Diese Vorschauen legen keine Rechnungen an und ändern keinen Nummernlauf.
+
+Erst **Speichern und verwenden** übernimmt die Änderungen. Eine benannte Vorlage
+kann von mehreren Ausstellern verwendet werden. Bei Änderungen an einer gemeinsam
+genutzten Vorlage werden die betroffenen Aussteller angezeigt und eine Bestätigung
+verlangt. **Als neue Vorlage speichern** erstellt eine unabhängige Kopie. Über
+**Standard** lässt sich der Aussteller wieder dem bisherigen Layout zuordnen.
+Schließen oder Escape bietet bei ungespeicherten Änderungen das Verwerfen an.
+
+Das zugeordnete Design gilt für künftig erzeugte Rechnungen. Bereits archivierte
+PDFs bleiben unverändert; neue Belege speichern ihre Designwerte zusätzlich in den
+Buchungsdaten. Layoutvorlagen liegen in `invoice_designs.json` im Datenordner und
+ziehen mit diesem um. Gleichzeitige Änderungen aus einem veralteten Designer werden
+abgewiesen, statt neuere Werte zu überschreiben. Die Gestaltung verändert keine
+Rechnungsbeträge oder XML-Inhalte.
+
+Für einen isolierten lokalen Test mit zwei fiktiven Ausstellern:
+
+```sh
+.venv/bin/python scripts/preview_designer.py
+# Alternativ als lokaler Server für einen Browser:
+.venv/bin/python scripts/preview_designer.py --browser
+```
+
+Der Start aktiviert immer den Testmodus und verwendet einen frischen temporären
+Datenordner. Ein eigenes Logo wird weiterhin in den Stammdaten des Ausstellers
+hinterlegt. Frei verschiebbare Elemente, eigene CSS-Regeln und Schrift-Uploads
+sind nicht Teil des Designers.
+
 ## Änderungen bestätigen
 
 Die App zeigt vor Änderungen bestehender Stammdaten, Kunden und gespeicherter

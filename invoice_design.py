@@ -1,0 +1,124 @@
+"""Versioned invoice styles and shared templates; no executable CSS or HTML input."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+from pathlib import Path
+
+FILE_NAME = "invoice_designs.json"
+CHOICES = {
+    "font": ("sans", "serif", "mono"),
+    "density": ("standard", "compact", "airy"),
+    "header": ("right", "center", "line"),
+    "details": ("left", "right", "row"),
+    "table": ("classic", "band", "zebra"),
+    "footer": ("stacked", "columns", "compact"),
+}
+DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333333"}
+FONT_FAMILIES = {"sans": "IBM Plex Sans", "serif": "IBM Plex Serif", "mono": "IBM Plex Mono"}
+
+
+class DesignError(ValueError):
+    def __init__(self, code="design_invalid", status=400):
+        self.code = code
+        self.status = status
+        super().__init__(code)
+
+
+def validate_settings(value) -> dict:
+    if not isinstance(value, dict) or set(value) - set(DEFAULT):
+        raise DesignError()
+    result = DEFAULT | value
+    for key, choices in CHOICES.items():
+        if result[key] not in choices:
+            raise DesignError()
+    if not isinstance(result["accent"], str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", result["accent"]):
+        raise DesignError()
+    result["accent"] = result["accent"].lower()
+    return result
+
+
+def render_style(value=None) -> dict:
+    settings = validate_settings(value if value is not None else {})
+    rgb = [int(settings["accent"][i:i + 2], 16) for i in (1, 3, 5)]
+    linear = [(c / 255 / 12.92 if c / 255 <= .04045 else ((c / 255 + .055) / 1.055) ** 2.4) for c in rgb]
+    luminance = sum(a * b for a, b in zip(linear, (.2126, .7152, .0722), strict=True))
+    return settings | {
+        "family": FONT_FAMILIES[settings["font"]],
+        "on_accent": "#ffffff" if luminance < .179 else "#1a1a1a",
+        "tint": "#" + "".join(f"{round(c * .10 + 255 * .90):02x}" for c in rgb),
+        "enabled": settings != DEFAULT,
+    }
+
+
+def revision(state: dict) -> str:
+    return hashlib.sha256(json.dumps(state, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def read(directory: Path) -> dict:
+    path = directory / FILE_NAME
+    if path.is_symlink():
+        raise DesignError("design_unreadable", 409)
+    if not path.exists():
+        return {"version": 1, "templates": {}, "assignments": {}}
+    try:
+        if path.stat().st_size > 1_000_000:
+            raise ValueError("oversized")
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if (not isinstance(state, dict) or state.get("version") != 1
+                or not isinstance(state.get("templates"), dict)
+                or not isinstance(state.get("assignments"), dict)
+                or len(state["templates"]) > 128):
+            raise ValueError("schema")
+        for identity, template in state["templates"].items():
+            if (not re.fullmatch(r"[a-f0-9]{32}", identity) or not isinstance(template, dict)
+                    or not isinstance(template.get("name"), str) or not 1 <= len(template["name"].strip()) <= 80):
+                raise ValueError("template")
+            validate_settings(template.get("settings"))
+        for issuer, template in state["assignments"].items():
+            if (issuer != "default" and not re.fullmatch(r"[a-f0-9]{32}", issuer)) or template not in state["templates"]:
+                raise ValueError("assignment")
+    except (OSError, ValueError, TypeError) as exc:
+        raise DesignError("design_unreadable", 409) from exc
+    return state
+
+
+def assigned_settings(state: dict, issuer: str) -> dict:
+    identity = state["assignments"].get(issuer)
+    return validate_settings(state["templates"][identity]["settings"]) if identity else dict(DEFAULT)
+
+
+def changed_state(state: dict, payload: dict, issuer: str) -> dict:
+    """Validate the complete mutation before any write. Caller holds the data lock."""
+    if payload.get("revision") != revision(state):
+        raise DesignError("design_conflict", 409)
+    result = json.loads(json.dumps(state))
+    action = payload.get("action")
+    identity = payload.get("id")
+    if action == "assign":
+        if identity == "standard":
+            result["assignments"].pop(issuer, None)
+            return result
+        if not isinstance(identity, str) or identity not in result["templates"]:
+            raise DesignError()
+    elif action in ("create", "update"):
+        name = payload.get("name")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+            raise DesignError("design_name_required")
+        settings = validate_settings(payload.get("settings"))
+        if action == "create":
+            if len(result["templates"]) >= 128:
+                raise DesignError("design_limit")
+            identity = secrets.token_hex(16)
+        elif not isinstance(identity, str) or identity not in result["templates"]:
+            raise DesignError()
+        if action == "update" and any(owner != issuer and selected == identity for owner, selected in result["assignments"].items()):
+            if payload.get("confirm_shared") is not True:
+                raise DesignError("design_shared_confirm")
+        result["templates"][identity] = {"name": name.strip(), "settings": settings}
+    else:
+        raise DesignError()
+    result["assignments"][issuer] = identity
+    return result

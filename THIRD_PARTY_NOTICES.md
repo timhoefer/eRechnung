@@ -35,7 +35,7 @@ Notes:
 | `schematron/EN16931-CII-validation.xslt` | **EUPL-1.2** | ConnectingEurope/eInvoicing-EN16931 — © European Union |
 | `schematron/XRechnung-CII-validation.xsl` | Apache-2.0 | itplr-kosit/validator-configuration-xrechnung — © KoSIT |
 | Factur-X EN16931 XSD (loaded from the `drafthorse` package) | per FNFE-MPE Factur-X specification | © FNFE-MPE |
-| `static/fonts/IBMPlexSans-*.woff2`, `static/fonts/IBMPlexMono-*.woff2` | **SIL Open Font License 1.1** | © IBM Corp., Reserved Font Name "IBM Plex" |
+| `static/fonts/IBMPlexSans-*.woff2`, `static/fonts/IBMPlexMono-*.woff2`, `static/fonts/IBMPlexSerif-*.ttf` | **SIL Open Font License 1.1** | © IBM Corp., Reserved Font Name "IBM Plex" |
 
 Notes:
 - **EN16931 XSLT (EUPL-1.2):** the EUPL copyleft applies to this file and its
@@ -46,3 +46,7 @@ Notes:
   commercially) but may not be sold on their own; the Reserved Font Name
   "IBM Plex" may not be used for modified versions. The full OFL text must
   accompany the font files.
+
+IBM Plex Serif regular and semibold are bundled unmodified from
+https://github.com/google/fonts/tree/main/ofl/ibmplexserif.
+Their OFL license is included in `static/fonts/OFL-Serif.txt`.
