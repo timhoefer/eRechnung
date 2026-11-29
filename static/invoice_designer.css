@@ -46,6 +46,11 @@
 .design-variant[data-property="recipient_align"] .design-mini i:nth-child(n+3) { display: none; }
 .design-mini-recipient_align-middle i:first-child { align-self: center; }
 .design-mini-recipient_align-bottom i:first-child { align-self: flex-end; }
+.design-variant[data-property="logo_size"] .design-mini { align-items: flex-end; }
+.design-variant[data-property="logo_size"] .design-mini i:not(:first-child) { display: none; }
+.design-mini-logo_size-small i:first-child { width: 25%; height: 25%; }
+.design-mini-logo_size-standard i:first-child { width: 45%; height: 45%; }
+.design-mini-logo_size-large i:first-child { width: 70%; height: 70%; }
 .design-mini-details-right i { margin-left: auto; }
 .design-mini-details-row { flex-direction: row; align-items: center; }
 .design-mini-details-row i { width: 25%; height: 14px; }
@@ -54,6 +59,11 @@
 .design-mini-table-band i:first-child { height: 9px; }
 .design-mini-table-zebra i { width: 100%; height: 5px; }
 .design-mini-table-zebra i:nth-child(even) { opacity: .1; }
+.design-variant[data-property="total"] .design-mini i { margin-left: auto; width: 60%; }
+.design-variant[data-property="total"] .design-mini i:last-child { margin-top: auto; width: 100%; height: 10px; }
+.design-mini-total-classic i:last-child { background: var(--accent); opacity: .25; }
+.design-mini-total-line i:last-child { background: transparent; border-top: 2px solid var(--accent); opacity: 1; }
+.design-mini-total-accent i:last-child { background: var(--accent); opacity: 1; }
 .design-mini-footer-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .design-mini-footer-columns i { width: 100%; }
 .design-mini-footer-compact { flex-direction: row; align-items: flex-end; }
@@ -71,6 +81,7 @@
 .design-preview-toolbar button, .design-preview-toolbar select { font-size: 12px; padding: 8px 10px; margin: 0; width: auto; }
 .design-preview-toolbar select { margin-right: auto; max-width: 225px; }
 .design-preview-hint { font-size: 12px; line-height: 1.4; color: var(--muted); margin: 4px 20px 12px; text-align: center; }
+.design-logo-notice { font-size: 12px; line-height: 1.4; color: var(--ink); margin: 0 20px 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
 .design-canvas { flex: 1; min-height: 0; overflow: auto; padding: 22px; scroll-behavior: smooth; }
 #design-paper { margin: 0 auto; box-shadow: 0 3px 20px #0002; background: white; position: relative; }
 #design-frame { width: 794px; border: 0; display: block; transform-origin: top left; background: white; }

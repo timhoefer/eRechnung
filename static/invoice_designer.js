@@ -88,7 +88,7 @@
     state = null; baseline = null; clearDiscard(); dialog.close(); $('open').focus();
   }
   $('open').addEventListener('click', () => {
-    dialog.showModal(); selectSection('global'); focused = false; showHtml(); $('sample').value = 'short'; clearDiscard(); load();
+    dialog.showModal(); selectSection('global'); focused = false; showHtml(); $('sample').value = 'short'; $('logo-preview').value = 'issuer'; $('logo-notice').hidden = true; clearDiscard(); load();
     $('canvas').scrollTo({ top: 0, left: 0 }); dialog.querySelector('.design-controls').scrollTop = 0;
   });
   $('close').addEventListener('click', () => { if (!busy || loading) askDiscard(close); });
@@ -171,6 +171,7 @@
   function data(pdf = false) {
     const form = new FormData(document.getElementById('invoice-form'));
     form.set('design', JSON.stringify(draft)); form.set('design_scope', state.scope); form.set('design_sample', $('sample').value);
+    form.set('design_logo', $('logo-preview').value);
     if (pdf) form.set('design_pdf', '1');
     return form;
   }
@@ -203,6 +204,9 @@
     } catch (e) { if (e.name !== 'AbortError' && serial === generation) $('preview-status').textContent = text('preview_failed'); }
   }
   $('sample').addEventListener('change', () => { showHtml(); preview(); });
+  $('logo-preview').addEventListener('change', () => {
+    $('logo-notice').hidden = $('logo-preview').value === 'issuer'; showHtml(); preview();
+  });
   $('pdf').addEventListener('click', () => {
     if (!state) return;
     if (pdfVisible) showHtml(); else { clearTimeout(previewTimer); render(true); }

@@ -1,4 +1,5 @@
 """Design editing, issuer isolation, conflict handling and actual PDF/XML exports."""
+import base64
 import io
 import json
 from itertools import product
@@ -6,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from helpers import export_invoice
+from PIL import Image
 from pypdf import PdfReader
 from weasyprint import HTML
 
@@ -110,6 +112,93 @@ def test_older_templates_get_top_alignment_without_rewriting_storage(client):
     assert response["revision"] == design.revision(state)
     assert path.read_bytes() == before
     assert save(client, action="update", id=OTHER, settings=template["settings"] | {"recipient_align": "bottom"}).status_code == 200
+
+
+def logo_data(width, height, kind="svg"):
+    if kind == "svg":
+        # A viewBox without explicit pixel dimensions is common in vector logos.
+        raw = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}"><path d="M0 0H{width}V{height}H0Z" fill="#315c85"/></svg>'.encode()
+        mime = "svg+xml"
+    else:
+        stream = io.BytesIO()
+        Image.new("RGB", (width, height), "#315c85").save(stream, format=kind.upper())
+        raw, mime = stream.getvalue(), kind
+    return f"data:image/{mime};base64," + base64.b64encode(raw).decode("ascii")
+
+
+@pytest.mark.parametrize("kind,shape,size", list(product(("svg", "png", "jpeg"), design.LOGO_PREVIEWS, ("small", "standard", "large"))))
+def test_logo_shapes_keep_proportions_and_fit_pdf(kind, shape, size):
+    width, height = design.LOGO_PREVIEWS[shape]
+    inv = {"number": "LOGO-1", "issue_date": "2026-11-29", "language": "de", "tax_treatment": "de_19", "design": design.DEFAULT | {"logo_size": size}}
+    html, _ = render_invoice_preview(SELLER | {"logo": logo_data(width, height, kind)}, BUYER, inv, [])
+    document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
+    images = [box for box in document.pages[0]._page_box.descendants() if box.element_tag == "img"]
+    assert len(images) == 1
+    image = images[0]
+    max_width, max_height = {"small": (50, 14), "standard": (75, 22), "large": (90, 32)}[size]
+    assert 0 < image.width <= max_width * 96 / 25.4 + .1
+    assert 0 < image.height <= max_height * 96 / 25.4 + .1
+    assert image.width / image.height == pytest.approx(width / height, rel=.001)
+    head = next(box for box in document.pages[0]._page_box.descendants() if box.element is not None and box.element.get("class") == "head")
+    assert head.position_y >= image.position_y + image.height
+    pdf = PdfReader(io.BytesIO(document.write_pdf()))
+    assert len(pdf.pages) == 1
+    # SVGs stay vector graphics; raster uploads remain actual PDF image objects.
+    assert bool(pdf.pages[0].images) == (kind != "svg")
+    if kind == "svg":
+        assert b"0.192157 0.360784 0.521569 rg" in pdf.pages[0].get_contents().get_data()
+
+
+@pytest.mark.parametrize("choice", ["square", "wide", "tall", "none"])
+def test_logo_substitutions_are_preview_only(client, choice):
+    logo = logo_data(320, 100)
+    m._write_json(m.SELLER_FILE, SELLER | {"logo": logo})
+    seller_before = m.SELLER_FILE.read_bytes()
+    state = save(client, settings=design.DEFAULT | {"logo_size": "large"}).json
+    designs_before = (m.SELLER_FILE.parent / design.FILE_NAME).read_bytes()
+    form = FORM | {"design_scope": state["scope"], "design": json.dumps(design.DEFAULT), "design_sample": "short", "design_logo": choice}
+    preview = client.post("/designs/preview", data=form)
+    assert preview.status_code == 200
+    assert logo not in preview.get_data(as_text=True)
+    if choice != "none":
+        assert design.preview_logo(choice) in preview.get_data(as_text=True)
+    pdf = client.post("/designs/preview", data=form | {"design_pdf": "1"})
+    assert pdf.status_code == 200 and pdf.data.startswith(b"%PDF")
+    assert m.SELLER_FILE.read_bytes() == seller_before
+    assert (m.SELLER_FILE.parent / design.FILE_NAME).read_bytes() == designs_before
+    # Even submitting preview controls to a normal export cannot substitute a logo.
+    assert logo in client.post("/preview-html", data=form).get_data(as_text=True)
+    exported = export_invoice(client, data=form)
+    assert exported.status_code == 200
+    archived = json.loads((m.OUTPUT_DIR / "Rechnung_DESIGN-1.json").read_text())
+    assert archived["seller"]["logo"] == logo
+    assert archived["invoice"]["design"]["logo_size"] == "large"
+    assert "design_logo" not in archived["invoice"]["design"]
+
+
+def test_logo_preview_rejects_arbitrary_sources(client):
+    state = client.get("/designs").json
+    form = FORM | {"design_scope": state["scope"], "design": "{}", "design_logo": "https://example.com/logo.svg"}
+    assert client.post("/designs/preview", data=form).status_code == 400
+    assert not (m.SELLER_FILE.parent / design.FILE_NAME).exists()
+
+
+@pytest.mark.parametrize("style,prepaid", list(product(("classic", "line", "accent"), ("0", "50"))))
+def test_total_styles_preserve_amounts_and_prepayments(style, prepaid):
+    inv = {"number": "TOTAL-1", "issue_date": "2026-11-29", "language": "de", "currency": "EUR", "tax_treatment": "de_19", "prepaid": prepaid, "design": design.DEFAULT | {"total": style, "accent": "#315c85"}}
+    items = [{"description": "Designarbeit", "quantity": "2", "unit": "HUR", "unit_price": "100"}]
+    html, _ = render_invoice_preview(SELLER, BUYER, inv, items)
+    document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
+    row = next(box for box in document.pages[0]._page_box.descendants() if box.element is not None and box.element.get("class") == "grand")
+    background = row.style["background_color"]
+    assert background.alpha == (0 if style == "line" else 1)
+    if style == "accent":
+        assert background.coordinates == pytest.approx((49 / 255, 92 / 255, 133 / 255))
+    pdf = PdfReader(io.BytesIO(document.write_pdf()))
+    text = pdf.pages[0].extract_text()
+    assert len(pdf.pages) == 1
+    assert ("188,00" if prepaid == "50" else "238,00") in text
+    assert ("Zahlbetrag" if prepaid == "50" else "Rechnungsbetrag") in text
 
 
 @pytest.mark.parametrize("header,alignment", [("right", value) for value in ("top", "middle", "bottom")] + [(header, "bottom") for header in ("center", "line")])

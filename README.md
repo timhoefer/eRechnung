@@ -16,13 +16,25 @@ Wer lieber aus dem Quellcode startet oder selbst baut: siehe unten.
 ## Rechnungsdesign und Layoutvorlagen
 
 **Design anpassen** unter der Live-Vorschau öffnet den Rechnungsdesigner für den
-aktuellen Aussteller. Für Kopfzeile, Rechnungsdetails, Positionstabelle und
+aktuellen Aussteller. Für Kopfzeile, Rechnungsdetails, Positionstabelle, Rechnungsbetrag und
 Fußbereich stehen jeweils drei Anordnungen bereit. Dazu kommen Akzentfarbe,
 Abstände und die mitgelieferten Open-Source-Schriften IBM Plex Sans, Serif und
 Mono. Alle Schriften funktionieren offline und werden im PDF eingebettet.
 Bei der Kopfzeile **Block rechts** lässt sich die Kundenadresse neben dem Absender
 vertikal **oben**, **mittig** oder **unten** ausrichten. In den gestapelten
 Kopfzeilen bleibt die Adresse im Dokumentfluss.
+
+Unter **Kopfzeile → Logo-Größe** stehen Klein, Standard und Groß zur Wahl.
+Logos behalten ihr Seitenverhältnis; sie werden weder gestreckt noch zugeschnitten.
+**Logo in der Vorschau** bietet quadratische, breite und hohe Platzhalter zum
+Ausprobieren (1:1, 4:1 und 1:2). Diese gelten nur für die Designer-Vorschau samt
+PDF-Seitenprüfung und werden weder als Ausstellerlogo noch in der Vorlage gespeichert.
+Eigene Logos werden unter **Stammdaten** hochgeladen: PNG, JPG oder SVG, maximal
+512 KB. SVGs werden im PDF als Vektoren gerendert.
+
+Der **Rechnungsbetrag** kann mit dezenter Fläche, nur einer Linie oder einer
+Akzentfläche hervorgehoben werden. Die Schriftfarbe auf der Akzentfläche passt sich
+für guten Kontrast automatisch an. Bei Anzahlungen gilt der Stil für den Restbetrag.
 
 Die Vorschau aktualisiert sich beim Ausprobieren. Ein Klick auf einen Bereich der
 Rechnung öffnet dessen Optionen; **Bereich fokussieren** vergrößert ihn. Als Inhalt

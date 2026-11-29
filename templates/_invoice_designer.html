@@ -29,7 +29,7 @@
           <label id="design-shared-row" class="design-checkbox design-shared" hidden><input type="checkbox" id="design-shared">{{ t.design_shared }}</label>
         </div>
         <nav class="design-modules" aria-label="{{ t.design_layout }}">
-          {% for key, label in [('global', t.design_global), ('header', t.design_header), ('details', t.design_details), ('table', t.design_table), ('footer', t.design_footer)] %}
+          {% for key, label in [('global', t.design_global), ('header', t.design_header), ('details', t.design_details), ('table', t.design_table), ('total', t.design_total), ('footer', t.design_footer)] %}
           <button type="button" data-module="{{ key }}" aria-pressed="{{ 'true' if key == 'global' else 'false' }}"><span class="design-module-dot" aria-hidden="true"></span>{{ label }}</button>
           {% endfor %}
         </nav>
@@ -48,9 +48,22 @@
           <h3>{{ t.design_recipient_align }}</h3>
           {{ variants('recipient_align', [('top', 'top'), ('middle', 'middle'), ('bottom', 'bottom')]) }}
           <p id="design-alignment-hint" class="design-hint" hidden>{{ t.design_recipient_align_hint }}</p>
+          <h3>{{ t.design_logo_size }}</h3>
+          {{ variants('logo_size', [('small', 'small'), ('standard', 'standard_size'), ('large', 'large')]) }}
+          <p class="design-hint">{{ t.design_logo_size_hint }}</p>
+          <label for="design-logo-preview">{{ t.design_logo_preview }}</label>
+          <select id="design-logo-preview" aria-describedby="design-logo-hint">
+            <option value="issuer">{{ t.design_logo_issuer if seller.logo else t.design_logo_no_issuer }}</option>
+            <option value="square">{{ t.design_logo_square }}</option>
+            <option value="wide">{{ t.design_logo_wide }}</option>
+            <option value="tall">{{ t.design_logo_tall }}</option>
+            {% if seller.logo %}<option value="none">{{ t.design_logo_none }}</option>{% endif %}
+          </select>
+          <p id="design-logo-hint" class="design-hint">{{ t.design_logo_hint }}</p>
         </div>
         <div class="design-options" data-options="details" hidden><h3>{{ t.design_details }}</h3><p class="design-hint">{{ t.design_details_hint }}</p>{{ variants('details', [('left', 'left'), ('right', 'right'), ('row', 'row')]) }}</div>
         <div class="design-options" data-options="table" hidden><h3>{{ t.design_table }}</h3><p class="design-hint">{{ t.design_table_hint }}</p>{{ variants('table', [('classic', 'classic'), ('band', 'band'), ('zebra', 'zebra')]) }}</div>
+        <div class="design-options" data-options="total" hidden><h3>{{ t.design_total }}</h3><p class="design-hint">{{ t.design_total_hint }}</p>{{ variants('total', [('classic', 'highlight'), ('line', 'rule'), ('accent', 'accent_fill')]) }}</div>
         <div class="design-options" data-options="footer" hidden><h3>{{ t.design_footer }}</h3><p class="design-hint">{{ t.design_footer_hint }}</p>{{ variants('footer', [('stacked', 'stacked'), ('columns', 'columns'), ('compact', 'compact')]) }}</div>
       </aside>
       <section class="design-stage" aria-label="{{ t.design_preview }}">
@@ -61,6 +74,7 @@
           <button type="button" id="design-pdf" class="btn-secondary">{{ t.design_pdf }}</button>
         </div>
         <p class="design-preview-hint">{{ t.design_preview_hint }}</p>
+        <p id="design-logo-notice" class="design-logo-notice" role="status" hidden>{{ t.design_logo_notice }}</p>
         <div id="design-canvas" class="design-canvas"><div id="design-paper"><iframe id="design-frame" title="{{ t.design_preview }}" scrolling="no"></iframe></div><iframe id="design-pdf-frame" title="{{ t.pdf_preview }}" hidden></iframe></div>
         <div id="design-preview-status" class="design-preview-status" role="status" aria-live="polite"></div>
       </section>

@@ -1207,9 +1207,11 @@ def invoice_seller() -> dict:
     return seller
 
 
-def _assemble(form, *, design_override=None):
+def _assemble(form, *, design_override=None, logo_override=None):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
     seller = invoice_seller()
+    if logo_override is not None:
+        seller = {**seller, "logo": logo_override}
     items = parse_items(form)
     inv_lang = form.get("language", "") or get_ui_lang(request)
     _pay_days = payment_days(form)
@@ -1530,7 +1532,10 @@ def design_preview():
         for key, value in {"quantity": "2", "unit": "HUR", "unit_price": "95", "item_start": "", "item_end": "", "item_discount": "0"}.items():
             form.setlist(key, [value] * count)
     form["_full"] = "designer"
-    _, html, _ = _assemble(form, design_override=settings)
+    _, html, _ = _assemble(
+        form, design_override=settings,
+        logo_override=invoice_design.preview_logo(request.form.get("design_logo", "issuer")),
+    )
     if request.form.get("design_pdf") == "1":
         return Response(render_html_pdf(html), mimetype="application/pdf")
     return html

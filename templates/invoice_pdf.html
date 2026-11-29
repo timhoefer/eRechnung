@@ -101,7 +101,7 @@
   {% include "_invoice_design_css.html" %}
 </style>
 </head>
-<body class="{{ body_class }}" data-design-font="{{ design.font }}" data-design-header="{{ design.header }}" data-design-recipient-align="{{ design.recipient_align }}" data-design-details="{{ design.details }}" data-design-table="{{ design.table }}" data-design-footer="{{ design.footer }}" data-design-density="{{ design.density }}">
+<body class="{{ body_class }}" data-design-font="{{ design.font }}" data-design-header="{{ design.header }}" data-design-recipient-align="{{ design.recipient_align }}" data-design-logo-size="{{ design.logo_size }}" data-design-details="{{ design.details }}" data-design-table="{{ design.table }}" data-design-total="{{ design.total }}" data-design-footer="{{ design.footer }}" data-design-density="{{ design.density }}">
   <section data-design-module="header">
   {% if seller.logo %}<div class="brand-mark"><img src="{{ seller.logo }}" alt=""></div>{% endif %}
   <div class="head">
@@ -168,7 +168,7 @@
     </tbody>
   </table>
 
-  <div class="totals">
+  <div class="totals" data-design-module="total">
     {% if discount and discount > 0 %}
     <div><span>{{ ti.pdf_subtotal }}</span><span class="amt">{{ inv.currency }} {{ line_total|money(inv.language) }}</span></div>
     <div><span>{{ ti.pdf_discount }}{% if inv.discount_reason %} ({{ inv.discount_reason }}){% endif %}</span><span class="amt">− {{ inv.currency }} {{ discount|money(inv.language) }}</span></div>

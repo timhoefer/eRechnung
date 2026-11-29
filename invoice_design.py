@@ -1,6 +1,7 @@
 """Versioned invoice styles and shared templates; no executable CSS or HTML input."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -13,12 +14,15 @@ CHOICES = {
     "density": ("standard", "compact", "airy"),
     "header": ("right", "center", "line"),
     "recipient_align": ("top", "middle", "bottom"),
+    "logo_size": ("standard", "small", "large"),
     "details": ("left", "right", "row"),
     "table": ("classic", "band", "zebra"),
+    "total": ("classic", "line", "accent"),
     "footer": ("stacked", "columns", "compact"),
 }
 DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333333"}
 FONT_FAMILIES = {"sans": "IBM Plex Sans", "serif": "IBM Plex Serif", "mono": "IBM Plex Mono"}
+LOGO_PREVIEWS = {"square": (160, 160), "wide": (480, 120), "tall": (120, 240)}
 
 
 class DesignError(ValueError):
@@ -26,6 +30,22 @@ class DesignError(ValueError):
         self.code = code
         self.status = status
         super().__init__(code)
+
+
+def preview_logo(choice="issuer") -> str | None:
+    """A preview-only substitute, never a template setting or saved issuer logo."""
+    if choice == "issuer":
+        return None
+    if choice == "none":
+        return ""
+    if not isinstance(choice, str) or choice not in LOGO_PREVIEWS:
+        raise DesignError()
+    width, height = LOGO_PREVIEWS[choice]
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}">
+      <rect x="2" y="2" width="{width - 4}" height="{height - 4}" rx="8" fill="#eef2f8" stroke="#8293ad" stroke-width="3" stroke-dasharray="8 5"/>
+      <text x="{width / 2}" y="{height / 2 + 8}" text-anchor="middle" font-family="sans-serif" font-size="24" font-weight="bold" fill="#315c85">LOGO</text>
+    </svg>'''
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode("ascii")
 
 
 def validate_settings(value) -> dict:

@@ -9,11 +9,15 @@
 body { font-family: "{{ design.family }}"; }
 @page { @bottom-center { font-family: "{{ design.family }}"; } }
 .brand-mark { border-bottom: 2px solid {{ design.accent }}; padding-bottom: 3mm; }
+[data-design-logo-size="small"] .brand-mark img { max-width: 50mm; max-height: 14mm; }
+[data-design-logo-size="large"] .brand-mark img { max-width: 90mm; max-height: 32mm; }
 .sender .contact .v { white-space: normal; overflow-wrap: anywhere; }
 .sender { max-width: 83mm; }
 .recipient { overflow-wrap: anywhere; }
 .invoice-line { border-top: 1px solid {{ design.accent }}; padding-top: 3mm; }
 .totals .grand { background: {{ design.tint }}; border-color: {{ design.accent }}; }
+[data-design-total="line"] .totals .grand { background: transparent; border-top: 1.5px solid {{ design.accent }}; }
+[data-design-total="accent"] .totals .grand { background: {{ design.accent }}; color: {{ design.on_accent }}; }
 table.items { table-layout: fixed; }
 table.items th:first-child { width: 46%; }
 table.items th:nth-child(2) { width: 22%; }
