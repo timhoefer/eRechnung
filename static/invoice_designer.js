@@ -33,6 +33,12 @@
   function sync() {
     if (!state) return;
     dialog.querySelectorAll('[data-property]').forEach(button => button.setAttribute('aria-pressed', String(draft[button.dataset.property] === button.dataset.value)));
+    dialog.querySelectorAll('[data-property="recipient_align"]').forEach(button => {
+      button.disabled = draft.header !== 'right';
+      if (button.disabled) button.setAttribute('aria-describedby', 'design-alignment-hint');
+      else button.removeAttribute('aria-describedby');
+    });
+    $('alignment-hint').hidden = draft.header === 'right';
     $('color').value = draft.accent; $('color-text').value = draft.accent;
     const others = current().used_by.filter(p => p.id !== config.issuer);
     $('used-by').textContent = current().used_by.length ? text('used_by') + ': ' + current().used_by.map(p => p.label).join(', ') : '';
@@ -40,6 +46,7 @@
     $('save').textContent = text(action() === 'assign' ? 'assign' : 'apply');
     $('status').textContent = text(dirty() ? 'pending' : 'clean');
     $('name').disabled = selected === 'standard' && action() === 'assign';
+    $('reset').disabled = selected === 'standard' && action() === 'assign';
   }
   function choose(identity) {
     selected = identity; const template = current();
@@ -47,7 +54,7 @@
     $('name').value = identity === 'standard' ? text('new_name') : template.name;
     $('copy').checked = false; $('shared').checked = false;
     $('color-text').removeAttribute('aria-invalid'); $('name').removeAttribute('aria-invalid');
-    error(''); sync(); preview();
+    error(''); sync(); showHtml(); preview();
   }
   async function readResponse(response) {
     let result;
@@ -89,10 +96,13 @@
   $('keep').addEventListener('click', clearDiscard);
   $('discard-confirm').addEventListener('click', () => { const callback = pendingDiscard; clearDiscard(); if (callback) callback(); });
   $('reload').addEventListener('click', () => askDiscard(load));
+  function switchTemplate(identity) {
+    const altered = action() !== 'assign';
+    if (altered) askDiscard(() => choose(identity)); else choose(identity);
+  }
   $('template').addEventListener('change', e => {
     const identity = e.target.value; e.target.value = selected;
-    const altered = !equal(draft, current().settings) || (selected !== 'standard' && $('name').value !== current().name);
-    if (altered) askDiscard(() => choose(identity)); else choose(identity);
+    switchTemplate(identity);
   });
   $('name').addEventListener('input', () => { $('name').removeAttribute('aria-invalid'); sync(); });
   $('copy').addEventListener('change', () => {
@@ -110,7 +120,7 @@
     if (/^#[0-9a-f]{6}$/i.test(e.target.value)) edit('accent', e.target.value.toLowerCase());
     else e.target.setAttribute('aria-invalid', 'true');
   });
-  $('reset').addEventListener('click', () => { draft = clone(state.templates[0].settings); $('shared').checked = false; sync(); showHtml(); preview(); });
+  $('reset').addEventListener('click', () => switchTemplate('standard'));
   function selectSection(value) {
     section = value;
     dialog.querySelectorAll('[data-module]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.module === value)));

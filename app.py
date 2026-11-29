@@ -1470,7 +1470,7 @@ def _design_response(state):
     templates = [{"id": "standard", "name": translate(get_ui_lang(request))["design_standard"],
                   "settings": invoice_design.DEFAULT, "used_by": []}]
     for identity, template in state["templates"].items():
-        templates.append({**template, "id": identity, "used_by": [
+        templates.append({**template, "settings": invoice_design.validate_settings(template["settings"]), "id": identity, "used_by": [
             {"id": profile["id"], "label": profile["label"]} for profile in profiles
             if state["assignments"].get(profile["id"]) == identity
         ]})

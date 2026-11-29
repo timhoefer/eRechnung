@@ -12,6 +12,7 @@ CHOICES = {
     "font": ("sans", "serif", "mono"),
     "density": ("standard", "compact", "airy"),
     "header": ("right", "center", "line"),
+    "recipient_align": ("top", "middle", "bottom"),
     "details": ("left", "right", "row"),
     "table": ("classic", "band", "zebra"),
     "footer": ("stacked", "columns", "compact"),

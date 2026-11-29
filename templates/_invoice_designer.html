@@ -19,6 +19,10 @@
       <aside class="design-controls" aria-label="{{ t.design_title }}">
         <div class="design-template-controls">
           <label for="design-template">{{ t.design_template }}</label><select id="design-template"></select>
+          <div class="design-original">
+            <p class="design-hint">{{ t.design_original_hint }}</p>
+            <button type="button" id="design-reset" class="btn-secondary"><span aria-hidden="true">↶</span> {{ t.design_reset }}</button>
+          </div>
           <label for="design-name">{{ t.design_name }}</label><input id="design-name" maxlength="80" autocomplete="off">
           <label class="design-checkbox"><input type="checkbox" id="design-copy">{{ t.design_copy }}</label>
           <p id="design-used-by" class="design-hint"></p>
@@ -39,11 +43,15 @@
           </div>
           <h3>{{ t.design_density }}</h3>{{ variants('density', [('standard', 'standard_spacing'), ('compact', 'compact'), ('airy', 'airy')]) }}
         </div>
-        <div class="design-options" data-options="header" hidden><h3>{{ t.design_header }}</h3><p class="design-hint">{{ t.design_header_hint }}</p>{{ variants('header', [('right', 'right'), ('center', 'center'), ('line', 'line')]) }}</div>
+        <div class="design-options" data-options="header" hidden>
+          <h3>{{ t.design_header }}</h3><p class="design-hint">{{ t.design_header_hint }}</p>{{ variants('header', [('right', 'right'), ('center', 'center'), ('line', 'line')]) }}
+          <h3>{{ t.design_recipient_align }}</h3>
+          {{ variants('recipient_align', [('top', 'top'), ('middle', 'middle'), ('bottom', 'bottom')]) }}
+          <p id="design-alignment-hint" class="design-hint" hidden>{{ t.design_recipient_align_hint }}</p>
+        </div>
         <div class="design-options" data-options="details" hidden><h3>{{ t.design_details }}</h3><p class="design-hint">{{ t.design_details_hint }}</p>{{ variants('details', [('left', 'left'), ('right', 'right'), ('row', 'row')]) }}</div>
         <div class="design-options" data-options="table" hidden><h3>{{ t.design_table }}</h3><p class="design-hint">{{ t.design_table_hint }}</p>{{ variants('table', [('classic', 'classic'), ('band', 'band'), ('zebra', 'zebra')]) }}</div>
         <div class="design-options" data-options="footer" hidden><h3>{{ t.design_footer }}</h3><p class="design-hint">{{ t.design_footer_hint }}</p>{{ variants('footer', [('stacked', 'stacked'), ('columns', 'columns'), ('compact', 'compact')]) }}</div>
-        <button type="button" id="design-reset" class="btn-secondary">{{ t.design_reset }}</button>
       </aside>
       <section class="design-stage" aria-label="{{ t.design_preview }}">
         <div class="design-preview-toolbar">

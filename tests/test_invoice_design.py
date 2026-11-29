@@ -2,10 +2,12 @@
 import io
 import json
 from itertools import product
+from pathlib import Path
 
 import pytest
 from helpers import export_invoice
 from pypdf import PdfReader
+from weasyprint import HTML
 
 import app as m
 import invoice_design as design
@@ -73,6 +75,67 @@ def test_stale_editor_and_moved_data_folder_cannot_overwrite(client):
     assert save(client, revision=stale["revision"]).status_code == 409
     assert save(client, scope="wrong-data-folder").status_code == 409
     assert (m.SELLER_FILE.parent / design.FILE_NAME).read_bytes() == before
+
+
+def test_original_cannot_be_overwritten_and_restores_initial_rendering(client):
+    original_html = client.post("/preview-html", data=FORM).data
+    created = save(client, settings=design.DEFAULT | {"recipient_align": "bottom", "table": "band"}).json
+    identity = created["assigned"]
+    assert save(client, issuer=OTHER, action="assign", id=identity).status_code == 200
+    path = m.SELLER_FILE.parent / design.FILE_NAME
+    saved_bytes = path.read_bytes()
+    assert save(client, action="update", id="standard").status_code == 400
+    assert path.read_bytes() == saved_bytes
+    assert client.post("/preview-html", data=FORM).data != original_html
+    restored = save(client, action="assign", id="standard").json
+    assert restored["assigned"] == "standard"
+    assert restored["templates"][0]["settings"] == design.DEFAULT
+    assert client.post("/preview-html", data=FORM).data == original_html
+    # Switching back only removes this issuer's assignment, never a saved template.
+    before, after = json.loads(saved_bytes), json.loads(path.read_bytes())
+    assert before["templates"] == after["templates"]
+    assert after["assignments"] == {OTHER: identity}
+    assert save(client, action="assign", id=identity).status_code == 200
+    assert client.post("/preview-html", data=FORM).data != original_html
+
+
+def test_older_templates_get_top_alignment_without_rewriting_storage(client):
+    state = {"version": 1, "templates": {OTHER: {"name": "Older design", "settings": {"font": "serif"}}}, "assignments": {"default": OTHER}}
+    path = m.SELLER_FILE.parent / design.FILE_NAME
+    path.write_text(json.dumps(state))
+    before = path.read_bytes()
+    response = client.get("/designs").json
+    template = next(t for t in response["templates"] if t["id"] == OTHER)
+    assert template["settings"] == design.DEFAULT | {"font": "serif"}
+    assert response["revision"] == design.revision(state)
+    assert path.read_bytes() == before
+    assert save(client, action="update", id=OTHER, settings=template["settings"] | {"recipient_align": "bottom"}).status_code == 200
+
+
+@pytest.mark.parametrize("header,alignment", [("right", value) for value in ("top", "middle", "bottom")] + [(header, "bottom") for header in ("center", "line")])
+def test_address_alignment_in_pdf_layout(header, alignment):
+    inv = {"number": "ALIGN-1", "issue_date": "2026-11-29", "currency": "EUR", "language": "de", "tax_treatment": "de_19", "design": design.DEFAULT | {"header": header, "recipient_align": alignment}}
+    items = [{"description": "Designarbeit", "quantity": "1", "unit": "HUR", "unit_price": "100"}]
+    html, _ = render_invoice_preview(SELLER, BUYER, inv, items)
+    document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
+    # Inspect the actual print layout, including font metrics and flex alignment.
+    boxes = {}
+    for box in document.pages[0]._page_box.descendants():
+        if box.element is not None:
+            boxes.setdefault(box.element.get("class"), box)
+    recipient, sender, details = (boxes[key] for key in ("recipient", "sender", "invoice-line"))
+    if header == "right":
+        fraction = {"top": 0, "middle": .5, "bottom": 1}[alignment]
+        assert sender.height > recipient.height + 10
+        assert recipient.position_y + recipient.height * fraction == pytest.approx(sender.position_y + sender.height * fraction, abs=.1)
+        assert recipient.position_x + recipient.width < sender.position_x
+    else:
+        assert recipient.position_y >= sender.position_y + sender.height
+    assert details.border_box_y() > max(recipient.position_y + recipient.height, sender.position_y + sender.height)
+    pdf = PdfReader(io.BytesIO(document.write_pdf()))
+    assert len(pdf.pages) == 1
+    text = pdf.pages[0].extract_text()
+    assert BUYER["name"] in text and SELLER["name"] in text and "Designarbeit" in text
 
 
 def test_unreadable_store_is_not_silently_replaced(client):

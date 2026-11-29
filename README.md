@@ -20,6 +20,9 @@ aktuellen Aussteller. Für Kopfzeile, Rechnungsdetails, Positionstabelle und
 Fußbereich stehen jeweils drei Anordnungen bereit. Dazu kommen Akzentfarbe,
 Abstände und die mitgelieferten Open-Source-Schriften IBM Plex Sans, Serif und
 Mono. Alle Schriften funktionieren offline und werden im PDF eingebettet.
+Bei der Kopfzeile **Block rechts** lässt sich die Kundenadresse neben dem Absender
+vertikal **oben**, **mittig** oder **unten** ausrichten. In den gestapelten
+Kopfzeilen bleibt die Adresse im Dokumentfluss.
 
 Die Vorschau aktualisiert sich beim Ausprobieren. Ein Klick auf einen Bereich der
 Rechnung öffnet dessen Optionen; **Bereich fokussieren** vergrößert ihn. Als Inhalt
@@ -31,7 +34,10 @@ Erst **Speichern und verwenden** übernimmt die Änderungen. Eine benannte Vorla
 kann von mehreren Ausstellern verwendet werden. Bei Änderungen an einer gemeinsam
 genutzten Vorlage werden die betroffenen Aussteller angezeigt und eine Bestätigung
 verlangt. **Als neue Vorlage speichern** erstellt eine unabhängige Kopie. Über
-**Standard** lässt sich der Aussteller wieder dem bisherigen Layout zuordnen.
+**Zum Original-Layout** lässt sich jederzeit das unveränderliche ursprüngliche
+Layout auswählen und mit **Für diesen Aussteller verwenden** wieder zuordnen.
+Eigene gespeicherte Vorlagen bleiben dabei erhalten. Änderungen am Original
+werden immer als eigene Vorlage gespeichert; das Original ist nicht überschreibbar.
 Schließen oder Escape bietet bei ungespeicherten Änderungen das Verwerfen an.
 
 Das zugeordnete Design gilt für künftig erzeugte Rechnungen. Bereits archivierte
