@@ -5,13 +5,21 @@ Oberfläche in einem nativen Fenster (pywebview) – kein Browser, kein Terminal
 Wird als Einstiegspunkt für den gebündelten macOS- und Windows-App-Build (PyInstaller)
 verwendet. Der klassische Start über run.sh / start.command bleibt unberührt.
 """
+import os
 import socket
 import sys
 import threading
 
 from werkzeug.serving import make_server
 
-from app import app
+# Windowed Windows executables have no console. Keep diagnostics from packaged
+# self-tests (including import failures) in the CI log directory.
+if (sys.platform == "win32" and getattr(sys, "frozen", False)
+        and any(flag in sys.argv for flag in ("--selftest", "--gui-selftest"))
+        and os.environ.get("ERECHNUNG_SELFTEST_LOG")):
+    sys.stdout = sys.stderr = open(os.environ["ERECHNUNG_SELFTEST_LOG"], "w", encoding="utf-8", buffering=1)
+
+from app import app  # noqa: E402 -- diagnostic stream must be ready before app imports
 
 
 def _selftest() -> int:

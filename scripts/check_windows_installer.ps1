@@ -19,6 +19,7 @@ function Invoke-Checked([string]$File, [string[]]$Arguments, [int]$Seconds = 180
 
 $OldPath = $env:PATH
 $OldLocal = $env:LOCALAPPDATA
+$OldTestLog = $env:ERECHNUNG_SELFTEST_LOG
 try {
     # A clean test profile keeps installer/runtime checks away from existing data.
     # SELFTEST itself always uses a fresh temporary data directory in the app.
@@ -30,10 +31,13 @@ try {
     Invoke-Checked $Installer $InstallerArguments 600
     $Exe = Join-Path $InstallDir 'eRechnung.exe'
     if (-not (Test-Path $Exe)) { throw 'Installed executable is missing' }
+    $env:ERECHNUNG_SELFTEST_LOG = Join-Path $TestRoot 'selftest.log'
     Invoke-Checked $Exe @('--selftest')
+    $env:ERECHNUNG_SELFTEST_LOG = Join-Path $TestRoot 'gui-selftest.log'
     Invoke-Checked $Exe @('--gui-selftest')
     # Reinstall/upgrade over the same installation, then validate again.
     Invoke-Checked $Installer $InstallerArguments 600
+    $env:ERECHNUNG_SELFTEST_LOG = Join-Path $TestRoot 'upgrade-selftest.log'
     Invoke-Checked $Exe @('--selftest')
     $Data = Join-Path $env:LOCALAPPDATA 'eRechnung Beta'
     New-Item -ItemType Directory -Force $Data | Out-Null
@@ -45,6 +49,7 @@ try {
 } finally {
     $env:PATH = $OldPath
     $env:LOCALAPPDATA = $OldLocal
+    $env:ERECHNUNG_SELFTEST_LOG = $OldTestLog
     Get-ChildItem -LiteralPath $TestRoot -Filter *.log | ForEach-Object {
         Write-Output "Log: $($_.Name)"
         Get-Content -LiteralPath $_.FullName -Tail 80
