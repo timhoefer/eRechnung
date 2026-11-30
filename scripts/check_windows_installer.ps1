@@ -3,7 +3,8 @@ param([Parameter(Mandatory=$true)][string]$Installer)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $Installer = (Resolve-Path $Installer).Path
-$TestRoot = Join-Path $env:TEMP ('eRechnung Installer Test ' + [guid]::NewGuid())
+$TempBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
+$TestRoot = Join-Path $TempBase ('eRechnung Installer Test ' + [guid]::NewGuid())
 $InstallDir = Join-Path $TestRoot 'Programme mit Umlaut ä'
 New-Item -ItemType Directory -Force $TestRoot | Out-Null
 
@@ -25,14 +26,14 @@ try {
     New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
     Remove-Item Env:PYTHONPATH, Env:PYTHONHOME, Env:WEASYPRINT_DLL_DIRECTORIES -ErrorAction SilentlyContinue
-    $Args = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$InstallDir`"", "/LOG=`"$TestRoot\install.log`"")
-    Invoke-Checked $Installer $Args 600
+    $InstallerArguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$InstallDir`"", "/LOG=`"$TestRoot\install.log`"")
+    Invoke-Checked $Installer $InstallerArguments 600
     $Exe = Join-Path $InstallDir 'eRechnung.exe'
     if (-not (Test-Path $Exe)) { throw 'Installed executable is missing' }
     Invoke-Checked $Exe @('--selftest')
     Invoke-Checked $Exe @('--gui-selftest')
     # Reinstall/upgrade over the same installation, then validate again.
-    Invoke-Checked $Installer $Args 600
+    Invoke-Checked $Installer $InstallerArguments 600
     Invoke-Checked $Exe @('--selftest')
     $Data = Join-Path $env:LOCALAPPDATA 'eRechnung Beta'
     New-Item -ItemType Directory -Force $Data | Out-Null
@@ -44,5 +45,9 @@ try {
 } finally {
     $env:PATH = $OldPath
     $env:LOCALAPPDATA = $OldLocal
+    Get-ChildItem -LiteralPath $TestRoot -Filter *.log | ForEach-Object {
+        Write-Output "Log: $($_.Name)"
+        Get-Content -LiteralPath $_.FullName -Tail 80
+    }
     Write-Output "Installer test logs: $TestRoot"
 }

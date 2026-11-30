@@ -60,7 +60,7 @@ nicht bitweise reproduzierbar.
 ## Automatische Prüfung
 
 Der Workflow führt die Python-Tests inklusive PDF-/XML-Roundtrips auf Windows aus.
-Ein zweiter, frischer Runner ohne die MSYS2-Build-Installation prüft den fertigen Installer:
+Frische Runner auf Windows Server 2022 und 2025 ohne die MSYS2-Build-Installation prüfen den fertigen Installer:
 Installation in einen Pfad mit Leerzeichen/Umlaut, PDF-Text und XSD/Schematron für Deutsch
 und Englisch, Start der echten WebView2-Oberfläche, erneute Installation und Deinstallation
 mit Erhalt einer Testdatei im Datenordner. `--selftest` und `--gui-selftest` verwenden immer

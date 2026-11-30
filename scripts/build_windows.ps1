@@ -26,6 +26,7 @@ try {
     }
 
     $env:ERECHNUNG_NATIVE_DIR = $NativeRoot
+    $env:WEASYPRINT_DLL_DIRECTORIES = Join-Path $NativeRoot "bin"
     & python -m PyInstaller --clean --noconfirm eRechnung-windows.spec
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
     Copy-Item packaging/windows-beta-info.txt dist/eRechnung-Beta/README-Beta.txt

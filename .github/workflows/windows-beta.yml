@@ -56,7 +56,11 @@ jobs:
 
   installed-app:
     needs: build
-    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -73,6 +77,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: Windows-installer-test-logs
+          name: Windows-installer-test-logs-${{ matrix.os }}
           path: ${{ runner.temp }}/eRechnung Installer Test */*.log
           if-no-files-found: ignore
