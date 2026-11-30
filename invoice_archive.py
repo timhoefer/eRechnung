@@ -47,8 +47,8 @@ def data_lock(directory: Path, *, blocking: bool = True):
         with lock_path.open("a+b") as lock:
             if sys.platform == "win32":
                 import msvcrt
-                lock.write(b"\0")
-                lock.flush()
+                # Windows supports locks beyond EOF. Keep the lock file empty,
+                # just like flock: acquiring it must not append bytes to the archive.
                 lock.seek(0)
                 msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
             else:

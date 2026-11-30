@@ -1367,7 +1367,8 @@ def index(submitted_form=None, master_conflict=False):
         ref_invoices=archived_invoices(),
         first_run=first_run,
         show_whats_new=not first_run,
-        suggested_data_dir=str(Path.home() / "Documents" / "eRechnung"),
+        suggested_data_dir=str(Path.home() / "Documents" /
+                               ("eRechnung Beta" if sys.platform == "win32" and app.config.get("DESKTOP") else "eRechnung")),
         can_browse=can_browse_folder(app.config),
     )
 
@@ -1646,8 +1647,7 @@ def download_zip(filename):
 
 
 def reveal_in_finder(path) -> bool:
-    """Datei im Finder zeigen (macOS) – gemeinsamer Helfer für reveal() und den
-    Desktop-CSV-Export."""
+    """Datei im Finder oder Windows-Explorer markieren (auch für CSV-Exporte)."""
     if sys.platform not in ("darwin", "win32"):
         return False
     import subprocess
@@ -2196,7 +2196,7 @@ def data_dir_set():
 
 @app.route("/data-dir/browse", methods=["POST"])
 def data_dir_browse():
-    """Nativen Ordner-Dialog öffnen (lokal, macOS) und gewählten Pfad zurückgeben."""
+    """Nativen Ordner-Dialog öffnen und den gewählten Pfad zurückgeben."""
     import subprocess
 
     browse = app.config.get("BROWSE_FOLDER")

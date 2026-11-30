@@ -1,5 +1,7 @@
 # Windows x64 onedir bundle. Build with scripts/build_windows.ps1.
 import os
+import sys
+from importlib.metadata import distributions
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files, copy_metadata
@@ -11,6 +13,15 @@ if not (native / "bin/libpango-1.0-0.dll").is_file():
 datas = [(name, name) for name in ("templates", "static", "schematron")]
 datas += [("LICENSE", "."), ("THIRD_PARTY_NOTICES.md", ".")]
 datas += [(str(native / "share/licenses"), "licenses/native")]
+datas += [(str(Path(sys.base_prefix) / "LICENSE.txt"), "licenses/python")]
+# Preserve license/notice files from installed Python distribution metadata.
+for distribution in distributions():
+    for file in distribution.files or []:
+        if ".dist-info/" in str(file) and any(
+            word in file.name.lower() for word in ("license", "copying", "notice")
+        ):
+            datas.append((str(distribution.locate_file(file)),
+                          f"licenses/python-packages/{distribution.metadata['Name']}/{file.parent.name}"))
 binaries = [(str(path), "native") for path in (native / "bin").glob("*.dll")]
 hiddenimports = ["cffi"]
 for package in ("weasyprint", "saxonche", "webview"):

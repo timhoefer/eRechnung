@@ -5,6 +5,7 @@ Der volle /generate-Roundtrip ruft build_pdf (WeasyPrint/Pango) auf und wird
 übersprungen, wenn WeasyPrint nicht verfügbar ist (z. B. in der CI)."""
 import json
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from helpers import confirmed_post, export_invoice, write_invoice_pdf
@@ -260,7 +261,7 @@ def test_reveal_existing_file_opens_finder(client, monkeypatch):
     pdf = _make_archive_entry(appmod.OUTPUT_DIR)
     calls = []
     monkeypatch.setattr("subprocess.run", lambda *a, **k: calls.append(a[0]))
-    monkeypatch.setattr(appmod.sys, "platform", "darwin")
+    monkeypatch.setattr(appmod, "sys", SimpleNamespace(platform="darwin"))
     r = confirmed_post(client, "/reveal/" + pdf)
     assert r.status_code == 200 and r.get_json()["ok"]
     assert calls and calls[0][:2] == ["open", "-R"]
@@ -277,7 +278,7 @@ def test_settings_panel_desktop_uses_reveal(client, monkeypatch):
 def test_export_csv_desktop_writes_file(client, monkeypatch):
     pdf = _make_archive_entry(appmod.OUTPUT_DIR)
     monkeypatch.setattr("subprocess.run", lambda *a, **k: None)  # kein Finder
-    monkeypatch.setattr(appmod.sys, "platform", "darwin")
+    monkeypatch.setattr(appmod, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setitem(appmod.app.config, "DESKTOP", True)
     r = client.get("/export/csv?file=" + pdf)
     assert r.is_json and r.get_json()["ok"]

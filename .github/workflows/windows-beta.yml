@@ -3,8 +3,12 @@ name: Windows Beta
 on:
   pull_request:
   push:
-    branches: [main, feat/windows-installer-beta]
+    branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: windows-beta-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -35,6 +39,9 @@ jobs:
           ERECHNUNG_REQUIRE_INTEGRATION: '1'
           WEASYPRINT_DLL_DIRECTORIES: ${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin
         run: python -m pytest -q
+      - name: Record native package versions
+        shell: msys2 {0}
+        run: pacman -Q > native-packages.txt
       - name: Build beta installer
         shell: pwsh
         env:

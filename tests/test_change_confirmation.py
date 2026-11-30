@@ -2,6 +2,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 from confirmation_helpers import BUYER, add_other, invoice_fields, snapshot
@@ -259,9 +260,10 @@ def test_orphaned_companions_are_preserved_on_export(client, suffix):
     assert not list(m.OUTPUT_DIR.glob('*.pdf'))
 
 
-def test_desktop_csv_exports_never_overwrite_existing_files(client, monkeypatch):
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_desktop_csv_exports_never_overwrite_existing_files(client, monkeypatch, platform):
     monkeypatch.setitem(m.app.config, 'DESKTOP', True)
-    monkeypatch.setattr(m.sys, 'platform', 'darwin')
+    monkeypatch.setattr(m, "sys", SimpleNamespace(platform=platform))
     monkeypatch.setattr(m, 'reveal_in_finder', lambda path: None)
     first = client.get('/export/csv').json
     assert first and first['ok']

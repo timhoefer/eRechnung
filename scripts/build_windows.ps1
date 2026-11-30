@@ -29,6 +29,7 @@ try {
     & python -m PyInstaller --clean --noconfirm eRechnung-windows.spec
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
     Copy-Item packaging/windows-beta-info.txt dist/eRechnung-Beta/README-Beta.txt
+    if (Test-Path native-packages.txt) { Copy-Item native-packages.txt dist/eRechnung-Beta/native-packages.txt }
     # Retain dependency versions and the exact source commit with the artifact.
     & python -m pip freeze | Set-Content -Encoding utf8 dist/eRechnung-Beta/build-dependencies.txt
     if ($LASTEXITCODE -ne 0) { throw 'Dependency inventory failed' }
