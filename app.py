@@ -34,6 +34,7 @@ import issuer_store
 import validation_status
 from change_confirmation import Confirmations
 from countries import COUNTRIES
+from desktop_platform import can_browse_folder
 from i18n import LANGUAGES, get_ui_lang, localize_rule
 from i18n import t as translate
 from invoice_archive import (
@@ -85,14 +86,15 @@ logger = logging.getLogger("erechnung")
 FROZEN = getattr(sys, "frozen", False)
 if FROZEN:
     RESOURCE_BASE = Path(sys._MEIPASS)  # type: ignore[attr-defined]  # nur im Bundle
-    BASE = Path.home() / "Library" / "Application Support" / "eRechnung"
+    from desktop_platform import frozen_data_dir
+    BASE = frozen_data_dir(sys.platform, Path.home(), os.environ)
 else:
     RESOURCE_BASE = Path(__file__).parent
     BASE = Path(__file__).parent
 
 
 TEST_MODE = os.environ.get("ERECHNUNG_TEST_MODE") == "1"
-if TEST_MODE or "--selftest" in sys.argv:
+if TEST_MODE or "--selftest" in sys.argv or "--gui-selftest" in sys.argv:
     _SELFTEST_DIR = tempfile.TemporaryDirectory(prefix="erechnung-selftest-")
     BASE = Path(_SELFTEST_DIR.name)
 BASE.mkdir(parents=True, exist_ok=True)
@@ -148,8 +150,11 @@ def _patch_cffi_dlopen() -> None:
     cffi.FFI.dlopen = _dlopen
 
 
-if FROZEN:
+if FROZEN and sys.platform == "darwin":
     _patch_cffi_dlopen()
+elif FROZEN and sys.platform == "win32":
+    from desktop_platform import configure_windows_runtime
+    configure_windows_runtime(RESOURCE_BASE, BASE)
 
 CONFIG_FILE = BASE / "config.json"  # Datenordner und lokal gelesene Feature-Hinweise
 
@@ -854,7 +859,8 @@ def inject_i18n():
     lang = get_ui_lang(request)
     countries = sorted(COUNTRIES, key=lambda c: _country_sortkey(loc(c[1], lang)))
     return {
-        "t": translate(lang),
+        "t": {**translate(lang), **({"reveal_finder": "Im Explorer zeigen" if lang == "de" else "Show in Explorer"}
+                                   if sys.platform == "win32" else {})},
         "lang": lang,
         "languages": LANGUAGES,
         "loc": loc,
@@ -1362,7 +1368,7 @@ def index(submitted_form=None, master_conflict=False):
         first_run=first_run,
         show_whats_new=not first_run,
         suggested_data_dir=str(Path.home() / "Documents" / "eRechnung"),
-        can_browse=(sys.platform == "darwin"),
+        can_browse=can_browse_folder(app.config),
     )
 
 
@@ -1642,12 +1648,17 @@ def download_zip(filename):
 def reveal_in_finder(path) -> bool:
     """Datei im Finder zeigen (macOS) – gemeinsamer Helfer für reveal() und den
     Desktop-CSV-Export."""
-    if sys.platform != "darwin":
+    if sys.platform not in ("darwin", "win32"):
         return False
     import subprocess
 
     try:
-        subprocess.run(["open", "-R", str(path)], timeout=10)
+        if sys.platform == "win32":
+            # Explorer may reuse an existing process (exit codes are not reliable).
+            subprocess.Popen([str(Path(os.environ.get("WINDIR", "C:/Windows")) / "explorer.exe"),
+                              "/select,", str(Path(path).resolve())])
+        else:
+            subprocess.run(["open", "-R", str(path)], timeout=10, check=True)
     except Exception:
         logger.warning("reveal_in_finder failed for %s", path, exc_info=True)
         return False
@@ -1926,7 +1937,7 @@ def _settings_context() -> dict:
         "default_issuer_id": default_issuer(),
         "data_dir": str(DATA_DIR),
         "data_dir_custom": DATA_DIR.resolve() != BASE.resolve(),
-        "can_browse": (sys.platform == "darwin"),
+        "can_browse": can_browse_folder(app.config),
         "conflicts": data_conflicts(),
         "app_version": APP_VERSION,
     }
@@ -2134,7 +2145,7 @@ def export_csv():
         elif iso(to):
             rng = f"{bis}{to}"
         name = f"{base}{'_auswahl' if selection and de else '_selection' if selection else ''}{rng}.csv"
-    if app.config.get("DESKTOP") and sys.platform == "darwin":
+    if app.config.get("DESKTOP") and sys.platform in ("darwin", "win32"):
         # Desktop-App: WKWebView lädt nichts herunter -> CSV in den Datenordner
         # schreiben und im Finder zeigen.
         directory = DATA_DIR / "exports" if all_issuers else output_dir()
@@ -2188,6 +2199,13 @@ def data_dir_browse():
     """Nativen Ordner-Dialog öffnen (lokal, macOS) und gewählten Pfad zurückgeben."""
     import subprocess
 
+    browse = app.config.get("BROWSE_FOLDER")
+    if callable(browse):
+        try:
+            return {"ok": True, "path": browse()}
+        except Exception:
+            logger.warning("data_dir_browse: native dialog failed", exc_info=True)
+            return {"ok": False, "error": "failed"}
     if sys.platform != "darwin":
         return {"ok": False, "error": "unsupported"}
     # Den Dialog über System Events aktiviert öffnen, sonst erscheint er u. U. HINTER

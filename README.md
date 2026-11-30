@@ -140,6 +140,12 @@ Die Sperre koordiniert Prozesse dieser App-Version auf demselben Rechner. Sie
 koordiniert keine unterschiedlichen Macs über Dropbox oder andere Cloud-Synchronisation
 und macht das Arbeitsarchiv nicht revisionssicher.
 
+## Windows-Beta
+
+Ein separater Windows-Installer (x64) wird im Workflow **Windows Beta** gebaut.
+Die Beta ist noch unsigniert und wird zunächst als CI-Artefakt angeboten.
+[Download, Installation und Build-Anleitung](docs/windows-beta.md).
+
 ## Voraussetzungen
 
 - **Python 3.12+**
