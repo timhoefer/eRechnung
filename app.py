@@ -95,7 +95,10 @@ else:
 
 TEST_MODE = os.environ.get("ERECHNUNG_TEST_MODE") == "1"
 if TEST_MODE or "--selftest" in sys.argv or "--gui-selftest" in sys.argv:
-    _SELFTEST_DIR = tempfile.TemporaryDirectory(prefix="erechnung-selftest-")
+    # Fontconfig may still memory-map a cache file during Windows interpreter
+    # shutdown. Remove what is possible without an atexit traceback.
+    _SELFTEST_DIR = tempfile.TemporaryDirectory(
+        prefix="erechnung-selftest-", ignore_cleanup_errors=(sys.platform == "win32"))
     BASE = Path(_SELFTEST_DIR.name)
 BASE.mkdir(parents=True, exist_ok=True)
 
