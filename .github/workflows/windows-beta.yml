@@ -59,7 +59,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
+        include:
+          - os: windows-2022
+            product: Server
+            architecture: X64
+          - os: windows-2025
+            product: Server
+            architecture: X64
+          # A real client OS; the x64 application runs through Windows emulation.
+          - os: windows-11-arm
+            product: Windows11
+            architecture: Arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -68,11 +78,11 @@ jobs:
         with:
           name: eRechnung-Windows-x64-Beta
           path: installer
-      - name: Test installer on a fresh runner without MSYS2
+      - name: Test installer without build dependencies on PATH
         shell: pwsh
         run: |
           $Installer = (Get-ChildItem installer/*-setup.exe).FullName
-          ./scripts/check_windows_installer.ps1 -Installer $Installer
+          ./scripts/check_windows_installer.ps1 -Installer $Installer -ExpectedProduct '${{ matrix.product }}' -ExpectedArchitecture '${{ matrix.architecture }}'
       - name: Preserve installation logs
         if: always()
         uses: actions/upload-artifact@v7
