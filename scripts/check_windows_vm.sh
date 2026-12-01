@@ -26,6 +26,27 @@ mkdir "$root/oem" "$root/storage" "$root/logs" "$root/oem/current" "$root/oem/ba
 container="erechnung-client-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 image='dockurr/windows@sha256:59f8bed19cfd49cf1701debe34f9df6311e61a4e2ae68aa9f41206e2184e31cc'
 cleanup() {
+  # Capture the actual guest screen even if first logon or the test task fails.
+  # QMP is a private Unix socket inside this disposable container, never a port.
+  docker exec -i "$container" python3 - > "$root/logs/monitor.log" 2>&1 <<'PY' || true
+import json
+import socket
+with socket.socket(socket.AF_UNIX) as connection:
+    connection.settimeout(8)
+    connection.connect('/tmp/erechnung-qmp.sock')
+    stream = connection.makefile('rwb', buffering=0)
+    print(stream.readline().decode().strip())
+    for command in [
+        {'execute': 'qmp_capabilities'},
+        {'execute': 'screendump', 'arguments': {'filename': '/shared/vm-desktop.png', 'format': 'png'}},
+    ]:
+        stream.write(json.dumps(command).encode() + b'\n')
+        while True:
+            response = json.loads(stream.readline())
+            if 'return' in response or 'error' in response:
+                print(response)
+                break
+PY
   docker logs "$container" > "$root/logs/vm.log" 2>&1 || true
   docker rm -f "$container" >/dev/null 2>&1 || true
 }
@@ -51,6 +72,7 @@ PY
 docker run --detach --name "$container" \
   --device /dev/kvm --device /dev/net/tun --cap-add NET_ADMIN \
   --env RAM_SIZE=6G --env CPU_CORES=4 --env DISK_SIZE=64G \
+  --env 'ARGUMENTS=-qmp unix:/tmp/erechnung-qmp.sock,server=on,wait=off' \
   --mount "type=bind,source=$root/windows.iso,target=/custom.iso,readonly" \
   --mount "type=bind,source=$root/oem,target=/oem,readonly" \
   --mount "type=bind,source=$root/storage,target=/storage" \
