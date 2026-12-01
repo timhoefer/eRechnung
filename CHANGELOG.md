@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.3.1
+
+- Das DMG wird mit dmgbuild 2.0 erstellt. Der macOS-Build prüft vor Kompilierung und Apple-Zugriff, ob der Build-Rechner mindestens macOS 14 verwendet, und bricht auf älteren oder nicht erkennbaren Systemen mit einem verständlichen Hinweis ab.
+- Die README ist jetzt auf Deutsch und Englisch verfügbar. Download, Installation, lokaler Start und Selbstbau sind in einem gemeinsamen Abschnitt gebündelt; Bedienungs- und Entwicklungshinweise sind ebenfalls zweisprachig verfügbar.
+- Die Funktionsübersicht und neue FAQs erläutern unter anderem fortlaufende Rechnungsnummern, Vorlagen, Offline-Nutzung und Datensicherung. Beide READMEs verlinken die Landingpage und nennen die Mindestversion für den DMG-Build.
+
+Dieses Wartungsrelease ändert die Rechnungserstellung und gespeicherte Daten nicht. Die neue macOS-Build-Voraussetzung betrifft den Rechner, der das DMG erstellt.
+
 ## 1.3.0
 
 - Das Archiv lässt sich nach Jahr und Aussteller filtern oder für alle Aussteller gemeinsam anzeigen. Die Liste bleibt kompakt; gleiche Rechnungsnummern verschiedener Aussteller bleiben eindeutig zugeordnet. Das Erstellungsdatum steht im Vordergrund, die Uhrzeit bleibt als Zusatzinformation erreichbar.
