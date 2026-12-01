@@ -60,16 +60,25 @@ def reveal_windows_file(path: Path) -> None:
         wintypes.ULONG, ctypes.POINTER(wintypes.ULONG),
     ]
     shell32.SHOpenFolderAndSelectItems.argtypes = [
-        ctypes.c_void_p, wintypes.UINT, ctypes.c_void_p, wintypes.DWORD,
+        ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p), wintypes.DWORD,
     ]
+    shell32.ILFindLastID.argtypes = [ctypes.c_void_p]
+    shell32.ILFindLastID.restype = ctypes.c_void_p
     # Flask invokes this in a worker thread which has no COM apartment yet.
     ole32.CoInitialize(None)
     item = ctypes.c_void_p()
+    folder = ctypes.c_void_p()
     try:
-        shell32.SHParseDisplayName(str(path.resolve()), None, ctypes.byref(item), 0, None)
-        # With cidl=0, the absolute PIDL identifies the single file to select.
-        shell32.SHOpenFolderAndSelectItems(item, 0, None, 0)
+        path = path.resolve()
+        shell32.SHParseDisplayName(str(path), None, ctypes.byref(item), 0, None)
+        shell32.SHParseDisplayName(str(path.parent), None, ctypes.byref(folder), 0, None)
+        # Supply the parent and its relative child explicitly. The single-PIDL
+        # shorthand can open a folder without selection on newer Explorer builds.
+        children = (ctypes.c_void_p * 1)(shell32.ILFindLastID(item))
+        shell32.SHOpenFolderAndSelectItems(folder, 1, children, 0)
     finally:
+        if folder.value:
+            ole32.CoTaskMemFree(folder)
         if item.value:
             ole32.CoTaskMemFree(item)
         ole32.CoUninitialize()

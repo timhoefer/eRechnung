@@ -296,15 +296,25 @@ def generate(page, root, profile, language, expected_number=None, reveal=True):
         assert revealed.value.ok
         import win32com.client
         shell = win32com.client.Dispatch("Shell.Application")
+        observations = set()
 
         def selected_file():
             for window in shell.Windows():
                 try:
                     selected = window.Document.SelectedItems()
-                    if any(Path(selected.Item(i).Path) == target for i in range(selected.Count)):
+                    paths = [selected.Item(i).Path for i in range(selected.Count)]
+                    observation = f"Explorer {window.LocationURL}: selected={paths}"
+                    if observation not in observations:
+                        observations.add(observation)
+                        print(observation, flush=True)
+                    if any(Path(path) == target for path in paths):
                         window.Quit()
                         return True
-                except Exception:
+                except Exception as exc:
+                    message = f"Explorer inspection: {exc}"
+                    if message not in observations:
+                        observations.add(message)
+                        print(message, flush=True)
                     continue
             return False
         wait_for(selected_file)
