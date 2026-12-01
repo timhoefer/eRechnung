@@ -87,9 +87,11 @@ Die Tests prüfen:
 
 - Installation in einen Pfad mit Leerzeichen/Umlaut; PDF-Text und XSD/Schematron
   für Deutsch und Englisch und beide Rechnungsprofile.
-- In den Client-VMs: ein echtes Standardkonto ohne Administratorgruppenmitgliedschaft,
-  absichtlich fehlendes WebView2, fehlgeschlagene Installation bei gesperrtem HTTP(S)
-  mit Handlungshinweis sowie erneute Installation nach Wiederherstellung des Netzes.
+- In beiden Client-VMs: ein echtes Standardkonto ohne Administratorgruppenmitgliedschaft.
+  Windows 11 prüft die Installation mit seiner eingebauten WebView2 Runtime.
+  Windows 10 prüft zusätzlich absichtlich fehlendes WebView2, fehlgeschlagene Installation
+  bei gesperrtem HTTP(S) mit Handlungshinweis sowie erneute Installation nach
+  Wiederherstellung des Netzes.
 - Die reale WebView2-Oberfläche über Playwright/CDP und native Windows-Dialoge über
   Win32-Steuerelemente: Ordnerwahl abbrechen/auswählen, Stammdaten und fiktiven Kunden speichern,
   ZUGFeRD und XRechnung erzeugen und die ausgewählte Datei im Explorer überprüfen.
@@ -111,8 +113,8 @@ Debugging-Umgebungsvariable. Die Standardkonten in den Client-VMs benötigen die
 Policy nicht; im ausgelieferten Installer wird sie nicht gesetzt.
 
 **Die VM-Vorbereitung ist ausschließlich für die wegwerfbaren CI-VMs bestimmt:**
-Sie isoliert eine vorhandene WebView2-Installation, legt ein Standardkonto an und
-sperrt kurzzeitig ausgehendes HTTP(S). Nicht auf einem Arbeitsrechner ausführen.
+Sie legt ein Standardkonto an; unter Windows 10 isoliert sie außerdem eine vorhandene
+WebView2-Installation und sperrt kurzzeitig ausgehendes HTTP(S). Nicht auf einem Arbeitsrechner ausführen.
 Python/MSYS2 werden auf den Zielsystemen nicht separat installiert.
 
 Die Logs enthalten den tatsächlichen Windows-Produktnamen, Build, Prozessorarchitektur

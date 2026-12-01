@@ -40,7 +40,7 @@ $Evidence | ConvertTo-Json | Tee-Object -FilePath (Join-Path $TestRoot 'platform
 if ($ExpectedProduct -ne 'Any' -and $Product -ne $ExpectedProduct) { throw "Expected $ExpectedProduct, got $Product" }
 if ($ExpectedArchitecture -ne 'Any' -and $Architecture -ne $ExpectedArchitecture) { throw "Expected $ExpectedArchitecture, got $Architecture" }
 if ($Evidence.installerSha256 -eq $Evidence.previousInstallerSha256) { throw 'Upgrade requires two different installers' }
-if ($MissingRuntime -and $Evidence.administratorGroup) { throw 'Missing-runtime tests must run as a standard user, not an administrator' }
+if (($MissingRuntime -or (($ExpectedProduct -in 'Windows10', 'Windows11') -and $env:GITHUB_ACTIONS -ne 'true')) -and $Evidence.administratorGroup) { throw 'Client VM tests must run as a standard user, not an administrator' }
 
 function Invoke-Checked([string]$File, [string[]]$Arguments, [int]$Seconds = 180) {
     $LogBase = Join-Path $TestRoot ((Split-Path $File -Leaf) + '-' + [guid]::NewGuid().ToString('N'))
@@ -109,6 +109,12 @@ try {
         Invoke-Checked "$InstallDir\eRechnung.exe" @('--gui-selftest')
         Invoke-Checked "$InstallDir\unins000.exe" @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
         Write-Output 'PASS: standard user, absent WebView2, offline failure, online recovery and real WebView2 startup'
+    }
+    if (-not $MissingRuntime) {
+        Invoke-Checked $Installer $InstallerArguments 600
+        Invoke-Checked "$InstallDir\eRechnung.exe" @('--gui-selftest')
+        Invoke-Checked "$InstallDir\unins000.exe" @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+        Write-Output 'PASS: fresh current-version installation and real WebView2 startup'
     }
     # Install actual previous beta source (1.3.0), create data with its UI, then
     # upgrade using the current source (1.3.1+). Never relabel the same bundle.

@@ -68,7 +68,12 @@ while (( SECONDS < deadline )); do
       echo "::error::$1 installer checks failed; see VM logs."
       exit 1
     fi
-    printf '### %s x64\n\nStandard user, missing WebView2 offline/online, native UI, PDF/XML, version upgrade, restart and uninstall: PASS.\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+    printf '### %s x64\n\nStandard user, fresh install, native UI, PDF/XML, version upgrade, restart and uninstall: PASS.\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+    if [[ $1 == Windows10 ]]; then
+      printf 'Missing WebView2, offline failure and online recovery: PASS.\n' >> "$GITHUB_STEP_SUMMARY"
+    else
+      printf 'Installation with the Windows 11 built-in WebView2 runtime: PASS.\n' >> "$GITHUB_STEP_SUMMARY"
+    fi
     exit 0
   fi
   if [[ $(docker inspect --format '{{.State.Running}}' "$container") != true ]]; then
