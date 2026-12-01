@@ -19,7 +19,20 @@ try {
     $Index = 0
     foreach ($Runtime in @("${env:ProgramFiles(x86)}\Microsoft\EdgeWebView", "$env:ProgramFiles\Microsoft\EdgeWebView", "$env:LOCALAPPDATA\Microsoft\EdgeWebView")) {
         if (Test-Path $Runtime) {
-            Move-Item -LiteralPath $Runtime -Destination "C:\Test\quarantined-runtime-$Index"
+            # Move-Item can recurse through loaded runtime files. Rename the
+            # directory atomically on the same volume, after stopping consumers.
+            # Windows 11 widgets may briefly respawn a WebView2 process.
+            $Quarantine = "C:\Test\quarantined-runtime-$Index"
+            for ($Attempt = 0; $Attempt -lt 20; $Attempt++) {
+                Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+                try {
+                    [System.IO.Directory]::Move($Runtime, $Quarantine)
+                    break
+                } catch {
+                    if ($Attempt -eq 19) { throw }
+                    Start-Sleep -Milliseconds 500
+                }
+            }
             $Index++
         }
         if (Test-Path $Runtime) { throw "Runtime remains installed: $Runtime" }
