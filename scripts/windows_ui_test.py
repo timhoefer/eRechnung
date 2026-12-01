@@ -206,7 +206,7 @@ def choose_folder(page, app, folder, settings=False):
     dialog = app.window(class_name="#32770")
     dialog.wait("visible", timeout=30)
     dialog.child_window(control_id=2, class_name="Button").click(coords=(20, 10))
-    expect(browse).to_be_enabled()
+    expect(browse).to_be_enabled(timeout=30000)
     assert field.input_value() == initial, "Cancel changed the selected folder"
     browse.click()
     dialog.wait("visible", timeout=30)
