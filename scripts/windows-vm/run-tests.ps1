@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$Share = '\\host.lan\Data'
-for ($Attempt = 0; $Attempt -lt 60 -and -not (Test-Path $Share); $Attempt++) { Start-Sleep 2 }
-if (-not (Test-Path $Share)) { throw 'VM result share is not available' }
-Start-Transcript -Path "$Share\run.log"
+if (-not (Test-Path C:\OEM\product.txt)) { throw 'Disposable VM fixture required' }
+# Keep the interactive standard-user test independent of guest SMB access.
+# The SYSTEM coordinator publishes these local logs and the final result.
+Start-Transcript -Path C:\Test\run.log
 $Result = 'FAIL'
 try {
     $env:RUNNER_TEMP = 'C:\Test'
@@ -18,12 +18,6 @@ try {
 } catch {
     Write-Output ($_ | Out-String)
 } finally {
-    Get-ChildItem C:\Test -Directory -Filter 'eRechnung Installer Test *' | ForEach-Object {
-        Get-ChildItem -LiteralPath $_.FullName -File |
-            Where-Object Extension -in '.log', '.png', '.html' |
-            Copy-Item -Destination $Share
-    }
     Stop-Transcript
-    # Write last: the host must not read partially copied logs as a finished test.
-    Set-Content -Path "$Share\result.txt" -Value $Result -Encoding ASCII
+    Set-Content -Path C:\Test\result.txt -Value $Result -Encoding ASCII
 }

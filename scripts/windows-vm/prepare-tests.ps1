@@ -51,6 +51,11 @@ try {
         New-NetFirewallRule -DisplayName 'eRechnung offline test' -Direction Outbound -Action Block -Protocol TCP -RemotePort 80,443 | Out-Null
     }
     # Actual standard account with interactive logon, so native UI is testable.
+    # A disposable test desktop must not stop at the new-user privacy wizard.
+    # This fixture policy is never part of the application or its installer.
+    $Oobe = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+    New-Item -Path $Oobe -Force | Out-Null
+    New-ItemProperty -Path $Oobe -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
     $User = 'eRechnungTest'
     $Password = [guid]::NewGuid().ToString('N') + 'aA!7'
     New-LocalUser -Name $User -Password (ConvertTo-SecureString $Password -AsPlainText -Force) -PasswordNeverExpires | Out-Null

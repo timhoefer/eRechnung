@@ -113,7 +113,8 @@ Debugging-Umgebungsvariable. Die Standardkonten in den Client-VMs benötigen die
 Policy nicht; im ausgelieferten Installer wird sie nicht gesetzt.
 
 **Die VM-Vorbereitung ist ausschließlich für die wegwerfbaren CI-VMs bestimmt:**
-Sie legt ein Standardkonto an; unter Windows 10 isoliert sie außerdem eine vorhandene
+Sie legt ein Standardkonto an und unterdrückt dessen erstmaligen Windows-Datenschutzdialog;
+unter Windows 10 isoliert sie außerdem eine vorhandene
 WebView2-Installation und sperrt kurzzeitig ausgehendes HTTP(S). Nicht auf einem Arbeitsrechner ausführen.
 Python/MSYS2 werden auf den Zielsystemen nicht separat installiert.
 
