@@ -2,6 +2,7 @@
 # Baut die macOS-App als dist/eRechnung.dmg und dist/eRechnung.app.zip.
 #
 # Voraussetzungen:
+#   - macOS 14 oder neuer für dmgbuild 2.x
 #   - .venv mit Runtime-Deps (requirements.txt) + Build-Deps (requirements-build.txt)
 #   - Homebrew-Pango installiert (liefert die nativen Libs, die ins Bundle wandern):
 #       brew install pango
@@ -17,6 +18,26 @@
 # Der klassische Start (run.sh / start.command) bleibt davon unberührt.
 set -euo pipefail
 cd "$(dirname "$0")"
+
+# dmgbuild 2.x benötigt diskutil-Funktionen ab macOS 14. Vor Kompilierung,
+# temporären Build-Dateien und einem möglichen Apple-Zugriff abbrechen.
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "Für den App-/DMG-Build wird macOS 14 oder neuer benötigt (dmgbuild 2.x)." >&2
+  exit 1
+fi
+if ! MACOS_VERSION=$(sw_vers -productVersion); then
+  echo "macOS-Version konnte nicht ermittelt werden; benötigt wird macOS 14 oder neuer." >&2
+  exit 1
+fi
+MACOS_MAJOR=${MACOS_VERSION%%.*}
+if ! [[ "$MACOS_MAJOR" =~ ^[0-9]+$ ]]; then
+  echo "Unbekannte macOS-Version: '$MACOS_VERSION'; benötigt wird macOS 14 oder neuer." >&2
+  exit 1
+fi
+if (( 10#$MACOS_MAJOR < 14 )); then
+  echo "Für den App-/DMG-Build wird macOS 14 oder neuer benötigt (dmgbuild 2.x); erkannt: $MACOS_VERSION." >&2
+  exit 1
+fi
 
 if [ ! -x .venv/bin/pyinstaller ] || [ ! -x .venv/bin/dmgbuild ]; then
   echo "Build-Abhängigkeiten fehlen. Einmalig installieren mit:"
