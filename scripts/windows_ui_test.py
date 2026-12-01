@@ -197,13 +197,15 @@ def installed_app(exe, root, phase):
 
 
 def click_native_button(button):
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        # Hosted desktops can be covered by Windows first-login screens. Send
-        # normal button mouse messages; the app must still close its real dialog.
-        button.click(coords=(20, 10))
-    else:
-        # The clean client VMs have an interactive standard-user desktop.
-        button.click_input()
+    from pywinauto import Desktop
+
+    # Invoke the actual native button through its accessibility provider. Mouse
+    # coordinates are unreliable when the first-login Start menu covers a VM or
+    # the hosted desktop is not foreground. No application callback is bypassed.
+    control = Desktop(backend="uia").window(handle=button.handle)
+    control.wait("enabled visible", timeout=30)
+    print(f"Invoking native button: {button.window_text()}", flush=True)
+    control.invoke()
 
 
 def choose_folder(page, app, folder, settings=False):

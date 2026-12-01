@@ -93,7 +93,7 @@ Die Tests prüfen:
   bei gesperrtem HTTP(S) mit Handlungshinweis sowie erneute Installation nach
   Wiederherstellung des Netzes.
 - Die reale WebView2-Oberfläche über Playwright/CDP und native Windows-Dialoge über
-  Win32-Steuerelemente: Ordnerwahl abbrechen/auswählen, Stammdaten und fiktiven Kunden speichern,
+  Windows UI Automation: Ordnerwahl abbrechen/auswählen, Stammdaten und fiktiven Kunden speichern,
   ZUGFeRD und XRechnung erzeugen und die ausgewählte Datei im Explorer überprüfen.
 - Upgrade vom vorherigen zum aktuellen Installer mit verschiedenen Versionsnummern.
   Bereits vorhandene Konfiguration, Kunden, Rechnungen und Nummernstände werden vor

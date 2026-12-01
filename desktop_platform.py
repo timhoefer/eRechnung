@@ -41,57 +41,47 @@ def can_browse_folder(config) -> bool:
 
 
 def reveal_windows_file(path: Path) -> None:
-    """Select a Unicode file through the Shell API, without command-line parsing."""
-    import ctypes
-    from ctypes import wintypes
+    """Open Explorer and select the file after its folder view is ready."""
+    import time
 
-    win_dll = getattr(ctypes, "WinDLL", None)
-    if win_dll is None:
+    import pythoncom
+    import pywintypes
+    import win32com.client
+
+    path = path.resolve(strict=True)
+    start_file = getattr(os, "startfile", None)
+    if start_file is None:
         raise OSError("Windows Shell integration is unavailable")
-    ole32 = win_dll("ole32")
-    shell32 = win_dll("shell32")
 
-    def check_hresult(result, function, arguments):
-        if result < 0:
-            raise OSError(f"{function.__name__} failed: HRESULT 0x{result & 0xFFFFFFFF:08X}")
-        return result
+    def select_in_explorer():
+        shell = win32com.client.Dispatch("Shell.Application")
+        start_file(str(path.parent))
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            for window in shell.Windows():
+                try:
+                    view = window.Document
+                    if Path(view.Folder.Self.Path) != path.parent:
+                        continue
+                    item = view.Folder.ParseName(path.name)
+                    if item is None:
+                        continue
+                    # Select, deselect other items, scroll into view, and focus.
+                    view.SelectItem(item, 1 | 4 | 8 | 16)
+                    selected = view.SelectedItems()
+                    if any(Path(selected.Item(i).Path) == path for i in range(selected.Count)):
+                        return
+                except (pywintypes.com_error, AttributeError):
+                    # Explorer windows can be navigating or closing mid-query.
+                    continue
+            pythoncom.PumpWaitingMessages()
+            time.sleep(0.1)
+        raise OSError("Explorer did not select the invoice within 15 seconds")
 
-    # OleDLL treats every result as a 32-bit HRESULT, including pointers and
-    # void functions. Use WinDLL with explicit types and check only HRESULTs.
-    for function in (ole32.CoInitializeEx, shell32.SHParseDisplayName,
-                     shell32.SHOpenFolderAndSelectItems):
-        function.restype = ctypes.c_long
-        function.errcheck = check_hresult
-    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
-    ole32.CoUninitialize.argtypes = []
-    ole32.CoUninitialize.restype = None
-    ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
-    ole32.CoTaskMemFree.restype = None
-    shell32.SHParseDisplayName.argtypes = [
-        wintypes.LPCWSTR, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
-        wintypes.ULONG, ctypes.POINTER(wintypes.ULONG),
-    ]
-    shell32.SHOpenFolderAndSelectItems.argtypes = [
-        ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p), wintypes.DWORD,
-    ]
-    shell32.ILFindLastID.argtypes = [ctypes.c_void_p]
-    shell32.ILFindLastID.restype = ctypes.c_void_p
-    # Flask workers have no UI message loop, so use the multithreaded apartment.
-    # A single-threaded apartment promises a message pump to COM/Shell callers.
-    ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED
-    item = ctypes.c_void_p()
-    folder = ctypes.c_void_p()
+    # Pump this worker's COM messages while Explorer loads, and release all
+    # automation objects before uninitializing its apartment.
+    pythoncom.CoInitialize()
     try:
-        path = path.resolve()
-        shell32.SHParseDisplayName(str(path), None, ctypes.byref(item), 0, None)
-        shell32.SHParseDisplayName(str(path.parent), None, ctypes.byref(folder), 0, None)
-        # Supply the parent and its relative child explicitly. The single-PIDL
-        # shorthand can open a folder without selection on newer Explorer builds.
-        children = (ctypes.c_void_p * 1)(shell32.ILFindLastID(item))
-        shell32.SHOpenFolderAndSelectItems(folder, 1, children, 0)
+        select_in_explorer()
     finally:
-        if folder.value:
-            ole32.CoTaskMemFree(folder)
-        if item.value:
-            ole32.CoTaskMemFree(item)
-        ole32.CoUninitialize()
+        pythoncom.CoUninitialize()

@@ -3,3 +3,4 @@ pyinstaller==6.20.0
 pywebview==6.2.1
 pypdf==6.12.2
 pillow==12.2.0
+pywin32==312  # Native Explorer automation; Windows bundle only.
