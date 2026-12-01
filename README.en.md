@@ -62,8 +62,10 @@ you can use the local web app on those systems.
 <details>
 <summary><strong>Build the macOS app (Apple Silicon)</strong></summary>
 
-**Prerequisites:** a Mac with Apple Silicon, Git, Python 3.12 and
-[Homebrew](https://brew.sh/). The build runs on macOS.
+**Prerequisites:** a Mac with Apple Silicon running macOS 14 or newer, Git,
+Python 3.12 and [Homebrew](https://brew.sh/).
+The minimum macOS version applies to the build machine: `dmgbuild` 2.x requires
+macOS 14 or newer to create the DMG.
 These commands install Pango and the Python runtime and build dependencies:
 
 ```bash
