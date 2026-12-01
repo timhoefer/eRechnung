@@ -9,7 +9,7 @@ Du brauchst weder ein Konto noch ein Cloud-Abo.
 
 **Website:** [Deutsch](https://timhoefer.github.io/eRechnung/) · [English](https://timhoefer.github.io/eRechnung/en/)
 
-[Download und Installation](#download-und-installation) · [Funktionen](#funktionen) · [Dokumentation](#dokumentation) · [Lizenz](#lizenz-und-projektstatus)
+[Download und Installation](#download-und-installation) · [Funktionen](#funktionen) · [FAQ](#häufige-fragen) · [Dokumentation](#dokumentation) · [Lizenz](#lizenz-und-projektstatus)
 
 ## Download und Installation
 
@@ -183,12 +183,97 @@ Oberfläche und Rechnungssprache sind unabhängig auf Deutsch oder Englisch eins
 
 ## Funktionen
 
-- **ZUGFeRD / Factur-X und XRechnung 3.0** mit direkter PDF-Vorschau erstellen.
-- **Deutsche und englische Rechnungen** ausstellen.
-- **Kunden, Stammdaten und Rechnungspositionen** speichern und wiederverwenden.
-- **Mehrere Aussteller** mit eigenen Logos, Rechnungsnummern und Archiven verwalten.
+- **ZUGFeRD / Factur-X und XRechnung 3.0** auf Deutsch oder Englisch erstellen, mit direkter PDF-Vorschau.
+- **Fortlaufende Rechnungsnummern** automatisch vorschlagen – getrennt je Aussteller und Kalenderjahr, bei Bedarf manuell anpassbar.
+- **Kunden, Stammdaten und Rechnungspositionen** speichern und bestehende Rechnungen als Vorlage wiederverwenden.
+- **Mehrere Aussteller** mit eigenen Logos, Bankverbindungen, Nummernfolgen und Archiven verwalten.
+- **Stornos, Korrektur- und Voraus-/Anzahlungsrechnungen** erstellen.
+- **Positions- und Gesamtrabatte** berücksichtigen und bereits geleistete Anzahlungen abziehen.
+- **Steuerliche Einstellungen** für Inlandsrechnungen, Kleinunternehmer und Reverse Charge auswählen.
 - **XML technisch prüfen**: XSD und Schematron vor der Ablage, erneute Prüfung im Archiv.
 - **Rechnungen im Archiv filtern und sortieren**, ausgewählte Buchungsdaten als CSV exportieren.
+
+## Häufige Fragen
+
+<details>
+<summary><strong>Wie funktionieren die fortlaufenden Rechnungsnummern?</strong></summary>
+
+Die App schlägt die nächste Nummer im Format `JJJJ-NNN` vor, zum Beispiel
+`2026-001`, `2026-002`. Sie berücksichtigt den gespeicherten Zähler und die höchste
+archivierte Nummer des laufenden Kalenderjahres. Jeder Aussteller hat eine eigene
+Nummernfolge; im neuen Jahr beginnt sie bei `001`, sofern noch keine Nummer vorliegt.
+Der Zähler wird erst nach erfolgreicher Erstellung und Ablage fortgeschrieben.
+
+Wenn du bereits Rechnungen außerhalb der App ausgestellt hast, trage die passende
+nächste Nummer selbst ein. Eigene Nummernformate sind manuell möglich; automatisch
+fortgeführt wird das Format `JJJJ-NNN`.
+
+</details>
+
+<details>
+<summary><strong>Kann ich eine bestehende Rechnung als Vorlage verwenden?</strong></summary>
+
+Ja. Im Archiv öffnest du das Menü **⋯ → als Vorlage**. Die App übernimmt die
+gespeicherten Angaben in ein neues Rechnungsformular und schlägt eine neue Nummer
+und das aktuelle Datum vor. Das Original bleibt unverändert. Dafür müssen die
+Formulardaten zur Rechnung gespeichert sein; eine beliebige PDF-Datei allein reicht
+nicht. [Mehr zu Ausstellern, Stornos und Korrekturen](docs/user-guide.de.md#mehrere-rechnungsaussteller).
+
+</details>
+
+<details>
+<summary><strong>Was ist der Unterschied zwischen ZUGFeRD und XRechnung?</strong></summary>
+
+**ZUGFeRD / Factur-X** verbindet ein lesbares PDF mit darin eingebetteten XML-Daten.
+**XRechnung** ist eine eigenständige XML-Datei; das zusätzlich erzeugte PDF dient
+nur als Sichtexemplar. Welches Format du versendest, hängt auch von den Vorgaben
+deines Empfängers ab. [Details zu den Formaten](docs/user-guide.de.md#was-erzeugt-wird).
+
+</details>
+
+<details>
+<summary><strong>Brauche ich ein Konto, ein Abo oder eine Internetverbindung?</strong></summary>
+
+Nein. Zum Erstellen und technischen Prüfen von Rechnungen arbeitet die installierte
+App lokal und offline, ohne Konto oder Abo. Internet wird für Downloads, die
+Installation fehlender Abhängigkeiten und die Suche nach Updates benötigt.
+
+</details>
+
+<details>
+<summary><strong>Wo liegen meine Daten und wie sichere ich sie?</strong></summary>
+
+Du wählst beim ersten Start einen Datenordner und kannst ihn später in den
+Einstellungen ändern. Sichere regelmäßig den **gesamten Datenordner**, am besten bei
+geschlossener App: Er enthält neben PDF und XML auch Kunden, Ausstellerprofile,
+Nummernstände und gespeicherte Formulardaten. Eine Sicherung nur der PDFs reicht
+nicht, um den vollständigen Arbeitsstand wiederherzustellen.
+
+Ein synchronisierter Ordner macht die App nicht mehrbenutzerfähig. Gleichzeitiges
+Schreiben auf mehreren Rechnern wird derzeit nicht unterstützt.
+
+</details>
+
+<details>
+<summary><strong>Kann ich mehrere Umsatzsteuersätze auf einer Rechnung verwenden?</strong></summary>
+
+Derzeit gilt **ein Steuersatz beziehungsweise eine steuerliche Behandlung pro
+Rechnung**. Gemischte Steuersätze innerhalb einer Rechnung werden nicht unterstützt.
+Die angebotenen Einstellungen stehen in der
+[Bedienungsanleitung](docs/user-guide.de.md#steuerliche-behandlungen).
+
+</details>
+
+<details>
+<summary><strong>Ersetzt eRechnung eine Buchhaltungssoftware oder ein revisionssicheres Archiv?</strong></summary>
+
+Nein. Die App erstellt Rechnungen und bietet ein lokales Arbeitsarchiv sowie
+CSV-Exporte. Die XML-Prüfung kontrolliert Struktur und Geschäftsregeln, nicht die
+sachliche oder steuerliche Richtigkeit deiner Angaben. Für Buchhaltung und die
+ordnungsgemäße Aufbewahrung deiner Belege brauchst du weiterhin eine passende
+Lösung. [Hinweise zur Aufbewahrung](docs/user-guide.de.md#hinweise).
+
+</details>
 
 ## Dokumentation
 

@@ -9,7 +9,7 @@ No account or cloud subscription required.
 
 **Website:** [English](https://timhoefer.github.io/eRechnung/en/) · [Deutsch](https://timhoefer.github.io/eRechnung/)
 
-[Download and installation](#download-and-installation) · [Features](#features) · [Documentation](#documentation) · [License](#license-and-project-status)
+[Download and installation](#download-and-installation) · [Features](#features) · [FAQ](#frequently-asked-questions) · [Documentation](#documentation) · [License](#license-and-project-status)
 
 ## Download and installation
 
@@ -176,12 +176,96 @@ The interface language and invoice language can each be set to German or English
 
 ## Features
 
-- Create **ZUGFeRD / Factur-X and XRechnung 3.0** with an immediate PDF preview.
-- Issue **German and English invoices**.
-- Save and reuse **customers, sender details and invoice line items**.
-- Manage **multiple issuers**, each with their own logos, invoice numbers and archives.
+- Create **ZUGFeRD / Factur-X and XRechnung 3.0** in German or English, with an immediate PDF preview.
+- Get automatic suggestions for **sequential invoice numbers**, separately for each issuer and calendar year, with manual adjustments when needed.
+- Save **customers, sender details and invoice line items**, and reuse existing invoices as templates.
+- Manage **multiple issuers**, each with their own logos, bank accounts, numbering sequences and archives.
+- Create **cancellations, corrected invoices and advance/prepayment invoices**.
+- Apply **line item and overall discounts** and deduct prepayments already received.
+- Choose **tax settings** for domestic invoices, the German small-business VAT exemption and reverse charge.
 - **Validate XML technically**: XSD and Schematron before archiving, with revalidation available in the archive.
 - **Filter and sort archived invoices** and export selected accounting data as CSV.
+
+## Frequently asked questions
+
+<details>
+<summary><strong>How does sequential invoice numbering work?</strong></summary>
+
+The app suggests the next number in `YYYY-NNN` format, for example
+`2026-001`, `2026-002`. It considers the saved counter and the highest archived
+number for the current calendar year. Each issuer has a separate sequence; a new
+year starts at `001` if no number exists yet. The counter advances only after the
+invoice has been successfully generated and archived.
+
+If you have already issued invoices outside the app, enter the appropriate next
+number yourself. Custom numbering formats can be entered manually; automatic
+numbering follows the `YYYY-NNN` format.
+
+</details>
+
+<details>
+<summary><strong>Can I use an existing invoice as a template?</strong></summary>
+
+Yes. Open **⋯ → as template** in the archive. The app copies the saved details into
+a new invoice form and suggests a new number and the current date. The original
+remains unchanged. This requires saved form data for the invoice; an arbitrary PDF
+file alone is not enough.
+[More about issuers, cancellations and corrections](docs/user-guide.en.md#multiple-invoice-issuers).
+
+</details>
+
+<details>
+<summary><strong>What is the difference between ZUGFeRD and XRechnung?</strong></summary>
+
+**ZUGFeRD / Factur-X** combines a readable PDF with embedded XML data.
+**XRechnung** is a standalone XML file; the additional PDF is only a visual copy.
+Which format you send also depends on your recipient's requirements.
+[Details about the formats](docs/user-guide.en.md#generated-files).
+
+</details>
+
+<details>
+<summary><strong>Do I need an account, a subscription or an internet connection?</strong></summary>
+
+No. The installed app creates and technically validates invoices locally and offline,
+without an account or subscription. Internet access is needed for downloads,
+installing missing dependencies and checking for updates.
+
+</details>
+
+<details>
+<summary><strong>Where is my data stored, and how do I back it up?</strong></summary>
+
+You choose a data folder on first launch and can change it later in settings.
+Regularly back up the **entire data folder**, preferably with the app closed.
+Besides PDF and XML files, it contains customers, issuer profiles, invoice number
+counters and saved form data. Backing up only the PDFs is not enough to restore
+your complete working data.
+
+A synchronized folder does not make the app a multi-user system. Writing from
+multiple computers at the same time is not currently supported.
+
+</details>
+
+<details>
+<summary><strong>Can I use multiple VAT rates on one invoice?</strong></summary>
+
+Currently, each invoice uses **one VAT rate or tax treatment**. Mixed rates within
+a single invoice are not supported. The available settings are listed in the
+[user guide](docs/user-guide.en.md#tax-settings).
+
+</details>
+
+<details>
+<summary><strong>Does eRechnung replace accounting software or an audit-proof archive?</strong></summary>
+
+No. The app creates invoices and provides a local working archive and CSV exports.
+XML validation checks structure and business rules, not the factual accuracy or
+tax treatment of your entries. You still need an appropriate solution for your
+bookkeeping and compliant invoice retention.
+[Retention notes](docs/user-guide.en.md#usage-and-retention-notes).
+
+</details>
 
 ## Documentation
 
