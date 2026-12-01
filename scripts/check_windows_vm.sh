@@ -51,6 +51,8 @@ PY
   docker rm -f "$container" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 printf '%s\n' "product=$1" "image=$image" "iso=$iso_url" "iso_sha256=$iso_sha" > "$root/logs/source.log"
 curl --fail --location --retry 3 --max-time 900 --output "$root/windows.iso" "$iso_url"
@@ -80,6 +82,7 @@ docker run --detach --name "$container" \
   "$image"
 # No RDP/VNC/SMB ports are published; only this ephemeral VM sees the test files.
 deadline=$((SECONDS + 2700))
+prepared_at=0
 while (( SECONDS < deadline )); do
   if [[ -f "$root/logs/result.txt" ]]; then
     for log in "$root/logs/prepare.log" "$root/logs/run.log"; do
@@ -102,6 +105,13 @@ while (( SECONDS < deadline )); do
     docker logs --tail 60 "$container"
     echo '::error::Windows VM stopped before producing a test result.'
     exit 1
+  fi
+  if [[ $1 == Windows11 && -f "$root/logs/prepare.log" && ! -f "$root/logs/run.log" ]]; then
+    (( prepared_at != 0 )) || prepared_at=$SECONDS
+    if (( SECONDS - prepared_at > 720 )); then
+      echo '::error::Windows 11 did not start or publish its standard-user test within twelve minutes of preparation.'
+      exit 1
+    fi
   fi
   docker logs --tail 3 "$container"
   for log in "$root/logs/prepare.log" "$root/logs/run.log"; do
