@@ -13,6 +13,14 @@ try {
         Remove-NetFirewallRule -DisplayName 'eRechnung offline test'
         Set-Content C:\Test\network.ready 'HTTP(S) restored'
     }
+} catch {
+    # Report fixture failures even if the interactive test never starts.
+    $Share = '\\host.lan\Data'
+    ($_ | Out-String) | Set-Content "$Share\fixture-failure.log"
+    Get-ScheduledTaskInfo 'eRechnung standard user test' | Format-List * |
+        Out-String | Add-Content "$Share\fixture-failure.log"
+    Set-Content "$Share\result.txt" 'FAIL'
+    throw
 } finally {
     Remove-NetFirewallRule -DisplayName 'eRechnung offline test' -ErrorAction SilentlyContinue
     $Logon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
