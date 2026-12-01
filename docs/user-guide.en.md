@@ -1,0 +1,232 @@
+# eRechnung – User guide
+
+[Deutsch](user-guide.de.md) · **English** · [Back to README](../README.en.md)
+
+Downloads, prerequisites, installation and app builds are covered together in the
+[installation guide](../README.en.md#download-and-installation).
+
+## Contents
+
+- [Languages](#languages-german--english)
+- [Invoice formats](#generated-files)
+- [Multiple invoice issuers](#multiple-invoice-issuers)
+- [Confirming changes](#confirming-changes)
+- [Archive and CSV selection](#archive-and-csv-selection)
+- [Invoice storage and validation status](#invoice-storage-and-validation-status)
+- [Tax settings](#tax-settings)
+- [Usage and retention notes](#usage-and-retention-notes)
+
+## Languages (German / English)
+
+- **Interface:** use the **DE/EN** switch in the top right. Your choice is remembered in a cookie.
+- **Invoice language:** choose it separately for each invoice. You can use the German interface and still issue an English invoice. Labels, required notices and tax explanations use the selected language in both PDF and XML.
+
+## Generated files
+
+Choose the format at the top of the invoice form:
+
+- **ZUGFeRD / Factur-X** (default): a **PDF/A-3** with a readable invoice layout and embedded **`factur-x.xml`** (EN 16931 / “COMFORT” profile). This hybrid document contains both the visual invoice and its structured data.
+- **XRechnung 3.0**: a standalone **`.xml`** validated against XSD and BR-DE rules, plus a **PDF for viewing**. The XML is the actual invoice; the PDF is a visual copy.
+
+Both formats are validated against the official XSD. You can also check the output
+with tools such as the [KoSIT validator](https://github.com/itplr-kosit/validator) or Mustang.
+
+## Multiple invoice issuers
+
+Use **Add another issuer** at the bottom left of the sender details to create
+additional profiles, for example for freelance work and a separate company. Each
+profile has its own sender and tax details, logo, bank accounts, invoice numbers
+and archive. The profile name only identifies it in the app; the invoice uses the
+name saved in the sender details. Customers and their saved line items are shared.
+
+With only one profile, the interface stays unchanged. Once you add a second, the
+sender section header shows a selector for the active issuer. It remains usable
+when the section is collapsed. Switching issuers keeps an expanded sender section open.
+
+Existing sender details and invoices automatically become the first profile;
+no existing files are moved or rewritten. Additional profiles are stored under
+`issuers/<profile-id>/seller.json` and `issuers/<profile-id>/output/` in the shared
+data folder. Moving the data folder moves all profiles; conflicting copies of the
+same profile at the destination stop the move. Always back up the entire data folder.
+
+The automatic `YYYY-NNN` numbering sequence is independent for each issuer. The
+suggested number follows the highest number for the current year in that profile's
+saved counter and archive. A new profile starts with `YYYY-001`. If invoices exist
+outside this archive, enter the appropriate next number when creating the first
+invoice. You can still enter other numbering formats manually. The archive, CSV
+export, templates and correction references belong to the selected profile.
+Changing sender details later does not change saved original invoices.
+
+For a **new address or a changed name**, edit the existing sender details.
+The profile's identity and numbering sequence stay the same; new invoices use
+the updated details.
+
+Switching profiles opens a new invoice form. If a customer or line items are
+already entered, the app asks before discarding them. Each window keeps its own
+issuer. With multiple active profiles, use **Set as default** beneath the profile
+name to choose the issuer for the next app launch. Switching manually does not
+change the default. The choice is stored in `issuer_preferences.json` in the data
+folder and moves with it. With no preference, or if the default is deleted, the
+first remaining active profile is selected. You can rename profiles through their
+profile name.
+
+**Delete** appears only with at least two active profiles, at the bottom right
+next to the button for saving sender details. After confirmation, the profile is
+removed from the normal selector, for example when a company closes. Its sender
+details and numbering sequence remain available for later cancellations and
+corrections, but cannot be edited. Old windows cannot restore the profile by autosaving.
+
+**Reactivate issuer** makes the same profile selectable again, with its previous
+details, invoices and numbering sequence. The action is available in the archive
+and the **Add another issuer** dialog, including for removed profiles without
+invoices. The existing default issuer stays unchanged. Windows opened before
+deletion must reload sender details before saving changes. A deliberately new
+profile remains independent: matching names or addresses do not trigger automatic merging.
+
+**The archive is retained.** In settings, the archive has its own issuer filter.
+Removed profiles are labeled **Archive only**. You can view, download and validate
+their invoices and export their accounting data as CSV. Invoices with complete
+saved form data offer **Create cancellation** and **Create correction** in their
+menu. The issuer and reference to the original are fixed; ordinary and advance
+invoices remain blocked for removed profiles. Line item discounts and the original
+service periods are copied; the invoice number and issue date are new. Profiles
+removed by earlier app versions can recover sender details from the selected
+original invoice. The original PDF, XML and saved invoice data, including the
+original sender details, remain unchanged. Changing the archive filter does not
+affect the current invoice draft or its issuer.
+
+**Protection against outdated sender details:** an open form remembers the version
+it loaded. If another window or a completed synchronization has changed the details,
+saving is rejected. The app offers **Load current issuer details**, preserving the
+invoice draft. This check does not reserve invoice numbers. Export waits for the
+sender details to be saved and checked for conflicts.
+
+Concurrent writing on multiple Macs with separate synchronized copies is still
+not protected. Local simulations and the outstanding test on two physical Macs
+are documented in [Multi-device validation (German)](multi-device-validation.md).
+
+## Confirming changes
+
+Before changing existing sender details, customers or saved line items, or deleting
+data, the app shows the affected records and consequences. Typing no longer silently
+overwrites existing records: changes remain in the form until explicitly saved.
+New records and unchanged values do not require additional confirmation. Customer
+changes made during invoice generation are also confirmed first.
+
+When switching customers, the app warns about unsaved changes. Canceling keeps
+your input. A confirmation is valid once, for five minutes, and is bound to the
+current session, request and reviewed data version. Changed or repeated requests
+require a new confirmation. Without JavaScript, a confirmation page is shown.
+
+Confirmation is not proof of a human operator or an access control against programs
+with direct file or UI access. Checking and writing use the shared local process
+lock. Confirmations are bound to the running app; multiple Macs remain uncoordinated.
+
+## Archive and CSV selection
+
+The archive initially shows the current year. Use the year selector to show an
+earlier year or all years. With multiple issuers, **All issuers** includes invoices
+from inactive profiles; each invoice identifies its issuer. File actions remain
+bound to that issuer.
+
+**Select** shows checkboxes for individual invoices, entire quarters and all
+visible invoices. In selection mode, clicking an invoice row, or pressing Enter
+or Space on a focused row, selects it. Action buttons remain independent.
+**Export CSV** exports exactly the selection, up to 10,000 invoices per export.
+Sorting preserves selection mode and selected invoices. Changing the year or
+issuer clears the selection. Files without accounting data remain visible but
+cannot be selected for CSV export. The existing per-invoice CSV links and date-range
+export endpoints remain technically available.
+
+Before every CSV export, saved accounting data is compared with the actual invoice
+XML: embedded XML for ZUGFeRD, standalone XML for XRechnung. Differences in amounts,
+customer, number, date, currency or document type, as well as missing or unreadable
+data, abort the entire export. Changes only to PDF metadata do not block export if
+the XML values still match. Successfully revalidating XML does not repair a mismatch
+between invoice and accounting data. The CSV comparison is not a new XSD or
+Schematron validation and does not change the stored validation status.
+For date-range exports, comparison happens before filtering. A mismatch even in an
+apparently out-of-range invoice aborts the export, so an outdated saved date cannot
+silently exclude an invoice.
+
+No CSV is produced if source files change during export. After changing the data
+folder, reload an older archive view before exporting. Changing language keeps
+settings open with their archive filters and selected invoices, even while the
+archive is loading; in that case, the still-visible view is restored.
+
+The archive remains a continuous list, sorted globally by creation time, number or
+customer. Quarter selection appears only in selection mode. Quarters use the
+invoice date, falling back to the displayed creation time for older files without
+one. An export from **All issuers** includes an extra issuer column. In the macOS
+app, these exports are saved in the data folder's `exports` subfolder and revealed
+in Finder. Moving the data folder includes these CSV files. Conflicting files with
+the same name at the destination abort the move without overwriting anything.
+Originals are removed only after copying succeeds and the new location is saved.
+
+## Invoice storage and validation status
+
+PDF rendering, issuer management and archive storage use separate internal modules.
+Preview and generation use the same rendering code. No external agent interface
+is enabled.
+
+An invoice is archived only after successful XSD and Schematron validation. If
+validation is missing or fails, the app shows the errors and leaves invoice files,
+customer data and the invoice number counter unchanged.
+
+A green **✓ XML** badge in the archive means the current file passed technical XML
+validation with the current rules. Its tooltip identifies XSD and business-rule
+validation, the validation time and the checked file: the XML for XRechnung, or
+the PDF containing embedded XML for ZUGFeRD. Changed files or rules get a neutral
+revalidation notice; failed checks appear red. Use **⋯ → Check / Check again** to
+validate manually at any time. Older invoices without a saved result receive a
+status after validation. An ordinary app update without changed rules does not
+reset their status. Results are stored separately; invoice files remain unchanged.
+
+Revalidation respects the file format: a PDF must contain embedded XML, while an
+XML file is checked directly. It also checks the saved invoice profile. Replacing
+an XRechnung with an ordinary EN 16931 file cannot produce a new green badge.
+Profile mismatches are reported, and the saved status is bound to the validated
+archive profile. Invalid validation timestamps are ignored without blocking the
+archive. When moving to a data folder containing identical invoices, the active
+folder's validation records are carried over. Different validation timestamps are
+not invoice-data conflicts; differing invoice files still block the move.
+
+If a validation result cannot be saved, the app displays a notice. The current
+result stays visible throughout the running session, including after a page reload;
+an unsaved success does not receive a green badge. The app removes the older status
+if possible. If permissions prevent that too, the new result is displayed only
+until the app restarts. Revalidate after fixing the storage problem.
+
+An invoice number remains associated with an issuer. An identical repeated request
+reuses the original files. Different content with the same number is rejected;
+existing older invoices are retained. The archive is not renamed or cleaned up
+retroactively.
+
+Files are fully prepared before being made available, with the PDF becoming visible
+last. Interrupted writes remain recorded for recovery and are completed on the
+next write operation. Conflicts with files changed in the meantime are reported,
+not overwritten. The lock coordinates processes of this app version on the same
+computer. It does not coordinate different Macs through Dropbox or other cloud
+synchronization, or make the working archive audit-proof.
+
+## Tax settings
+
+| Selection | EN 16931 code | Use in the app |
+| --- | --- | --- |
+| Domestic 19% / 7% | `S` | Standard domestic invoice |
+| Reverse charge – EU B2B | `AE` | Services to an EU business; customer VAT ID required |
+| Reverse charge – non-EU | `AE` | Services to a non-EU business under Section 3a(2) UStG; 0% with explanation |
+| Outside scope – non-EU, without VAT ID | `G` | Non-EU customer without a VAT ID; 0% with explanation |
+| Small business, Section 19 UStG | `E` | No VAT under Section 19 UStG |
+
+For the 0% options, the corresponding **tax explanation** is automatically included
+in PDF and XML.
+
+**One invoice, one tax rate.** Mixed tax rates on a single invoice are not currently
+supported. Consult your tax adviser about how to handle such services when needed.
+
+## Usage and retention notes
+
+- Germany's e-invoicing mandate generally concerns **domestic B2B transactions**. The [Federal Ministry of Finance (German)](https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html) explains transition periods and exemptions. The app can also create invoices for customers abroad.
+- This is a tool, not tax advice. You and your tax adviser are responsible for choosing the correct tax treatment for each case.
+- **Retention / GoBD:** this is an **invoice generator, not an audit-proof archive**. The `output/` folder is a working copy: files can be changed or deleted and there is no audit trail. Keep invoices in an appropriate record-keeping system used for your accounts, such as a GoBD-compliant system or a system managed by your tax adviser. Observe the applicable retention periods under [Section 14b UStG](https://www.gesetze-im-internet.de/ustg_1980/__14b.html) and [Section 147 AO](https://www.gesetze-im-internet.de/ao_1977/__147.html).
