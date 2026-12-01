@@ -86,7 +86,7 @@ Diese Testartefakte sind nicht Teil des Installers. Die Tests prüfen:
   absichtlich fehlendes WebView2, fehlgeschlagene Installation bei gesperrtem HTTP(S)
   mit Handlungshinweis sowie erneute Installation nach Wiederherstellung des Netzes.
 - Die reale WebView2-Oberfläche über Playwright/CDP und native Windows-Dialoge über
-  UI Automation: Ordnerwahl abbrechen/auswählen, Stammdaten und fiktiven Kunden speichern,
+  Win32-Steuerelemente: Ordnerwahl abbrechen/auswählen, Stammdaten und fiktiven Kunden speichern,
   ZUGFeRD und XRechnung erzeugen und die ausgewählte Datei im Explorer überprüfen.
 - Upgrade vom vorherigen zum aktuellen Installer mit verschiedenen Versionsnummern.
   Bereits vorhandene Konfiguration, Kunden, Rechnungen und Nummernstände werden vor
@@ -99,6 +99,11 @@ Die UI-Prüfung startet die installierte App mit einem frischen, temporären
 Onboarding und die Persistenz über mehrere Starts prüfen. Die Werkzeuge verweigern
 Profile ohne Testmarkierung. Manuelle Tests verwenden weiterhin `ERECHNUNG_TEST_MODE=1`.
 `--selftest` und `--gui-selftest` verwenden immer frische temporäre Daten.
+Auf den erhöht gestarteten GitHub-Runnern setzt das Testwerkzeug vorübergehend die
+WebView2-Debugging-Policy ausschließlich für `eRechnung.exe` und stellt den vorherigen
+Wert anschließend wieder her. WebView2 ignoriert dort seit Runtime 150 die
+Debugging-Umgebungsvariable. Die Standardkonten in den Client-VMs benötigen diese
+Policy nicht; im ausgelieferten Installer wird sie nicht gesetzt.
 
 **Die VM-Vorbereitung ist ausschließlich für die wegwerfbaren CI-VMs bestimmt:**
 Sie isoliert eine vorhandene WebView2-Installation, legt ein Standardkonto an und

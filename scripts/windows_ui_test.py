@@ -95,6 +95,33 @@ def native_diagnostics(root, phase, port):
 
 
 @contextmanager
+def elevated_debug_policy(exe, arguments):
+    # WebView2 150+ intentionally ignores env/HKCU overrides for elevated hosts.
+    # GitHub's hosted runners are elevated; the client VMs use standard accounts.
+    # Use Microsoft's supported per-executable policy only on disposable CI hosts.
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        yield
+        return
+    assert os.environ.get("GITHUB_ACTIONS") == "true", "Refusing machine policy outside hosted CI"
+    import winreg
+    path = r"SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, path, 0,
+                            winreg.KEY_READ | winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+        try:
+            previous = winreg.QueryValueEx(key, exe.name)
+        except FileNotFoundError:
+            previous = None
+        winreg.SetValueEx(key, exe.name, 0, winreg.REG_SZ, arguments)
+        try:
+            yield
+        finally:
+            if previous is None:
+                winreg.DeleteValue(key, exe.name)
+            else:
+                winreg.SetValueEx(key, exe.name, 0, previous[1], previous[0])
+
+
+@contextmanager
 def installed_app(exe, root, phase):
     from playwright.sync_api import sync_playwright
     from pywinauto import Application
@@ -107,48 +134,49 @@ def installed_app(exe, root, phase):
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
     env["WEBVIEW2_USER_DATA_FOLDER"] = str(root / "WebView2")
-    # The independent application must not inherit the frozen test tool's DLLs.
-    ctypes.windll.kernel32.SetDllDirectoryW(None)
-    try:
-        process = subprocess.Popen([str(exe)], env=env)
-    finally:
-        if getattr(sys, "frozen", False):
-            ctypes.windll.kernel32.SetDllDirectoryW(sys._MEIPASS)
-    print(f"Started installed app pid={process.pid}, CDP port={port}", flush=True)
-    # Local CDP must never pass through a runner's HTTP proxy configuration.
-    opener = build_opener(ProxyHandler({}))
-    try:
-        def ready():
-            assert process.poll() is None, "Installed app exited before opening WebView2"
-            with opener.open(f"http://127.0.0.1:{port}/json/version", timeout=2) as response:
-                return response.status == 200
-        wait_for(ready, 90)
-        with sync_playwright() as pw:
-            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
-            page = wait_for(lambda: next((p for c in browser.contexts for p in c.pages
-                                         if p.url.startswith("http://127.0.0.1:")), None))
-            page.set_default_timeout(30000)
-            page.on("console", lambda message: print(f"WebView2 console: {message.type}: {message.text}", flush=True))
-            page.on("pageerror", lambda error: print(f"WebView2 error: {error}", flush=True))
-            page.on("response", lambda response: print(f"Folder dialog response: {response.text()}", flush=True)
-                    if "/data-dir/browse" in response.url else None)
-            app = Application(backend="win32").connect(process=process.pid, timeout=30)
-            try:
-                page.locator("#invoice-form").wait_for()
-                dismiss_news(page)
-                yield page, app
-                app.window(title="eRechnung Beta").close()
-                process.wait(timeout=30)
-            except Exception:
-                page.screenshot(path=str(root / f"{phase}-failure.png"), full_page=True)
-                (root / f"{phase}-failure.html").write_text(page.content(), encoding="utf-8")
-                raise
-    except Exception:
-        native_diagnostics(root, phase, port)
-        raise
-    finally:
-        if process.poll() is None:
-            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], check=False)
+    with elevated_debug_policy(exe, env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"]):
+        # The independent application must not inherit the frozen test tool's DLLs.
+        ctypes.windll.kernel32.SetDllDirectoryW(None)
+        try:
+            process = subprocess.Popen([str(exe)], env=env)
+        finally:
+            if getattr(sys, "frozen", False):
+                ctypes.windll.kernel32.SetDllDirectoryW(sys._MEIPASS)
+        print(f"Started installed app pid={process.pid}, CDP port={port}", flush=True)
+        # Local CDP must never pass through a runner's HTTP proxy configuration.
+        opener = build_opener(ProxyHandler({}))
+        try:
+            def ready():
+                assert process.poll() is None, "Installed app exited before opening WebView2"
+                with opener.open(f"http://127.0.0.1:{port}/json/version", timeout=2) as response:
+                    return response.status == 200
+            wait_for(ready, 90)
+            with sync_playwright() as pw:
+                browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+                page = wait_for(lambda: next((p for c in browser.contexts for p in c.pages
+                                             if p.url.startswith("http://127.0.0.1:")), None))
+                page.set_default_timeout(30000)
+                page.on("console", lambda message: print(f"WebView2 console: {message.type}: {message.text}", flush=True))
+                page.on("pageerror", lambda error: print(f"WebView2 error: {error}", flush=True))
+                page.on("response", lambda response: print(f"Folder dialog response: {response.text()}", flush=True)
+                        if "/data-dir/browse" in response.url else None)
+                app = Application(backend="win32").connect(process=process.pid, timeout=30)
+                try:
+                    page.locator("#invoice-form").wait_for()
+                    dismiss_news(page)
+                    yield page, app
+                    app.window(title="eRechnung Beta").close()
+                    process.wait(timeout=30)
+                except Exception:
+                    page.screenshot(path=str(root / f"{phase}-failure.png"), full_page=True)
+                    (root / f"{phase}-failure.html").write_text(page.content(), encoding="utf-8")
+                    raise
+        except Exception:
+            native_diagnostics(root, phase, port)
+            raise
+        finally:
+            if process.poll() is None:
+                subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], check=False)
 
 
 def choose_folder(page, app, folder):
