@@ -1,4 +1,4 @@
 pyinstaller
 pywebview
 cairosvg  # Icon und DMG-Hintergrund; benötigt native libcairo
-dmgbuild==1.6.7  # Finder-Layout ohne AppleScript oder GUI-Automation
+dmgbuild==2.0.0  # Finder-Layout ohne AppleScript oder GUI-Automation
