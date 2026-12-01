@@ -205,7 +205,7 @@ def choose_folder(page, app, folder, settings=False):
     browse.click()
     dialog = app.window(class_name="#32770")
     dialog.wait("visible", timeout=30)
-    dialog.child_window(control_id=2, class_name="Button").click(coords=(20, 10))
+    dialog.child_window(control_id=2, class_name="Button").click_input()
     expect(browse).to_be_enabled(timeout=30000)
     assert field.input_value() == initial, "Cancel changed the selected folder"
     browse.click()
@@ -219,7 +219,7 @@ def choose_folder(page, app, folder, settings=False):
     folder_input = max(edits, key=lambda control: control.rectangle().top)
     folder_input.set_edit_text(str(folder))
     assert folder_input.window_text() == str(folder)
-    dialog.child_window(control_id=1, class_name="Button").click(coords=(20, 10))
+    dialog.child_window(control_id=1, class_name="Button").click_input()
     dialog.wait_not("visible", timeout=30)
     expect(browse).to_be_enabled(timeout=30000)
     expect(field).to_have_value(str(folder), timeout=30000)
