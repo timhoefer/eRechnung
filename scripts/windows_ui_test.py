@@ -220,6 +220,8 @@ def choose_folder(page, app, folder, settings=False):
     folder_input.set_edit_text(str(folder))
     assert folder_input.window_text() == str(folder)
     dialog.child_window(control_id=1, class_name="Button").click(coords=(20, 10))
+    dialog.wait_not("visible", timeout=30)
+    expect(browse).to_be_enabled(timeout=30000)
     expect(field).to_have_value(str(folder), timeout=30000)
     if not settings:
         page.locator('#onboard-modal button[type="submit"]').click()
@@ -306,6 +308,7 @@ def generate(page, root, profile, language, expected_number=None, reveal=True):
                     continue
             return False
         wait_for(selected_file)
+    page.screenshot(path=str(root / f"invoice-{number}-{profile}-{language}.png"), full_page=True)
     print(f"PASS: UI export {number} {profile}/{language}, valid XML, PDF text; Explorer checked={reveal}", flush=True)
     page.locator(".actions a.link").click()
     page.locator("#invoice-form").wait_for()
