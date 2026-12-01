@@ -1,6 +1,6 @@
 """Black-box tests of the installed Windows app, using only fictional data.
 
-Packaged separately from eRechnung. CDP drives the real WebView2; Windows UIA
+Packaged separately from eRechnung. CDP drives the real WebView2; Win32 automation
 drives the native folder picker and checks the real Explorer selection.
 The caller supplies a fresh temporary profile, not ERECHNUNG_TEST_MODE: these
 automated lifecycle checks deliberately exercise persistence across processes.
@@ -70,10 +70,20 @@ def verify_snapshot(root, manifest):
         assert digest(path) == expected, f"Changed user file: {relative}"
 
 
-def native_diagnostics(root, phase):
+def native_diagnostics(root, phase, port):
     from PIL import ImageGrab
     from pywinauto import Desktop
 
+    network = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, timeout=15)
+    listeners = "\n".join(line for line in network.stdout.splitlines() if f":{port} " in line)
+    (root / f"{phase}-network.log").write_text(listeners, encoding="utf-8")
+    print(f"CDP connections: {listeners}", flush=True)
+    processes = subprocess.run([
+        "powershell.exe", "-NoProfile", "-Command",
+        "Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'eRechnung.exe','msedgewebview2.exe' } | "
+        "Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Depth 3"
+    ], capture_output=True, text=True, timeout=20)
+    (root / f"{phase}-processes.log").write_text(processes.stdout, encoding="utf-8")
     try:
         ImageGrab.grab(all_screens=True).save(root / f"{phase}-desktop.png")
         windows = Desktop(backend="win32").windows()
@@ -95,7 +105,7 @@ def installed_app(exe, root, phase):
     env = dict(os.environ)
     env.pop("ERECHNUNG_TEST_MODE", None)
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-    env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={port}"
+    env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"
     env["WEBVIEW2_USER_DATA_FOLDER"] = str(root / "WebView2")
     # The independent application must not inherit the frozen test tool's DLLs.
     ctypes.windll.kernel32.SetDllDirectoryW(None)
@@ -122,7 +132,7 @@ def installed_app(exe, root, phase):
             page.on("pageerror", lambda error: print(f"WebView2 error: {error}", flush=True))
             page.on("response", lambda response: print(f"Folder dialog response: {response.text()}", flush=True)
                     if "/data-dir/browse" in response.url else None)
-            app = Application(backend="uia").connect(process=process.pid, timeout=30)
+            app = Application(backend="win32").connect(process=process.pid, timeout=30)
             try:
                 page.locator("#invoice-form").wait_for()
                 dismiss_news(page)
@@ -134,7 +144,7 @@ def installed_app(exe, root, phase):
                 (root / f"{phase}-failure.html").write_text(page.content(), encoding="utf-8")
                 raise
     except Exception:
-        native_diagnostics(root, phase)
+        native_diagnostics(root, phase, port)
         raise
     finally:
         if process.poll() is None:
@@ -149,7 +159,7 @@ def choose_folder(page, app, folder):
     page.locator("#onboard-browse").click()
     dialog = app.window(class_name="#32770")
     dialog.wait("visible", timeout=30)
-    dialog.child_window(title="Cancel", control_type="Button").click()
+    dialog.child_window(control_id=2, class_name="Button").click()
     expect(page.locator("#onboard-browse")).to_be_enabled()
     assert field.input_value() == initial, "Cancel changed the selected folder"
     page.locator("#onboard-browse").click()
@@ -160,7 +170,7 @@ def choose_folder(page, app, folder):
     from pywinauto.keyboard import send_keys
     send_keys(str(folder), with_spaces=True, vk_packet=True)
     send_keys("{ENTER}")
-    dialog.child_window(title="Select Folder", control_type="Button").click()
+    dialog.child_window(control_id=1, class_name="Button").click()
     expect(field).to_have_value(str(folder))
     page.locator('#onboard-modal button[type="submit"]').click()
     expect(page.locator("#onboard-modal")).to_have_count(0)
@@ -258,9 +268,14 @@ def verify_saved_ui(page, root, next_number, numbers):
     expect(page.locator("#onboard-modal")).to_have_count(0)
     expect(page.locator('#settings-form [name="name"]')).to_have_value(SELLER["name"])
     expect(page.locator("#invoice-number")).to_have_value(next_number)
-    page.locator('[name="buyer_name"]').fill("Windows Test")
+    customer = page.locator('[name="buyer_name"]')
+    customer.scroll_into_view_if_needed()
+    customer.click()
+    customer.fill("Windows Test")
     expect(page.locator("body > .combo-menu:visible")).to_contain_text(BUYER["buyer_name"])
-    page.locator("body > .combo-menu:visible .combo-opt").filter(has_text=BUYER["buyer_name"]).click()
+    customer.press("ArrowDown")
+    customer.press("Enter")
+    expect(customer).to_have_value(BUYER["buyer_name"])
     page.locator("#settings-toggle").click()
     page.locator(".archive-card").wait_for()
     for number in numbers:
