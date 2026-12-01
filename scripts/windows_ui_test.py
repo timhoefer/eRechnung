@@ -196,6 +196,16 @@ def installed_app(exe, root, phase):
                 subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], check=False)
 
 
+def click_native_button(button):
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # Hosted desktops can be covered by Windows first-login screens. Send
+        # normal button mouse messages; the app must still close its real dialog.
+        button.click(coords=(20, 10))
+    else:
+        # The clean client VMs have an interactive standard-user desktop.
+        button.click_input()
+
+
 def choose_folder(page, app, folder, settings=False):
     from playwright.sync_api import expect
 
@@ -205,7 +215,7 @@ def choose_folder(page, app, folder, settings=False):
     browse.click()
     dialog = app.window(class_name="#32770")
     dialog.wait("visible", timeout=30)
-    dialog.child_window(control_id=2, class_name="Button").click_input()
+    click_native_button(dialog.child_window(control_id=2, class_name="Button"))
     expect(browse).to_be_enabled(timeout=30000)
     assert field.input_value() == initial, "Cancel changed the selected folder"
     browse.click()
@@ -219,7 +229,7 @@ def choose_folder(page, app, folder, settings=False):
     folder_input = max(edits, key=lambda control: control.rectangle().top)
     folder_input.set_edit_text(str(folder))
     assert folder_input.window_text() == str(folder)
-    dialog.child_window(control_id=1, class_name="Button").click_input()
+    click_native_button(dialog.child_window(control_id=1, class_name="Button"))
     dialog.wait_not("visible", timeout=30)
     expect(browse).to_be_enabled(timeout=30000)
     expect(field).to_have_value(str(folder), timeout=30000)
@@ -294,6 +304,7 @@ def generate(page, root, profile, language, expected_number=None, reveal=True):
         with page.expect_response(lambda r: "/reveal/" in r.url) as revealed:
             page.locator(".reveal-btn").click()
         assert revealed.value.ok
+        assert revealed.value.json().get("ok") is True, revealed.value.text()
         import win32com.client
         shell = win32com.client.Dispatch("Shell.Application")
         observations = set()

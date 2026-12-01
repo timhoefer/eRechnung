@@ -45,11 +45,23 @@ def reveal_windows_file(path: Path) -> None:
     import ctypes
     from ctypes import wintypes
 
-    ole_dll = getattr(ctypes, "OleDLL", None)
-    if ole_dll is None:
+    win_dll = getattr(ctypes, "WinDLL", None)
+    if win_dll is None:
         raise OSError("Windows Shell integration is unavailable")
-    ole32 = ole_dll("ole32")
-    shell32 = ole_dll("shell32")
+    ole32 = win_dll("ole32")
+    shell32 = win_dll("shell32")
+
+    def check_hresult(result, function, arguments):
+        if result < 0:
+            raise OSError(f"{function.__name__} failed: HRESULT 0x{result & 0xFFFFFFFF:08X}")
+        return result
+
+    # OleDLL treats every result as a 32-bit HRESULT, including pointers and
+    # void functions. Use WinDLL with explicit types and check only HRESULTs.
+    for function in (ole32.CoInitialize, shell32.SHParseDisplayName,
+                     shell32.SHOpenFolderAndSelectItems):
+        function.restype = ctypes.c_long
+        function.errcheck = check_hresult
     ole32.CoInitialize.argtypes = [ctypes.c_void_p]
     ole32.CoUninitialize.argtypes = []
     ole32.CoUninitialize.restype = None
