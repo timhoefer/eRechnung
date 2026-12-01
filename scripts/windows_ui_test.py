@@ -10,6 +10,7 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -79,14 +80,15 @@ def native_diagnostics(root, phase, port):
     (root / f"{phase}-network.log").write_text(listeners, encoding="utf-8")
     print(f"CDP connections: {listeners}", flush=True)
     processes = subprocess.run([
-        "powershell.exe", "-NoProfile", "-Command",
+        str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"),
+        "-NoProfile", "-Command",
         "Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'eRechnung.exe','msedgewebview2.exe' } | "
         "Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Depth 3"
     ], capture_output=True, text=True, timeout=20)
     (root / f"{phase}-processes.log").write_text(processes.stdout, encoding="utf-8")
     try:
         ImageGrab.grab(all_screens=True).save(root / f"{phase}-desktop.png")
-        windows = Desktop(backend="win32").windows()
+        windows = Desktop(backend="win32").windows(visible_only=True)
         lines = [f"pid={w.process_id()} class={w.class_name()} title={w.window_text()}" for w in windows]
         (root / f"{phase}-windows.log").write_text("\n".join(lines), encoding="utf-8")
         print("\n".join(lines), flush=True)
@@ -153,8 +155,10 @@ def installed_app(exe, root, phase):
             wait_for(ready, 90)
             with sync_playwright() as pw:
                 browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
-                page = wait_for(lambda: next((p for c in browser.contexts for p in c.pages
-                                             if p.url.startswith("http://127.0.0.1:")), None))
+                context = browser.contexts[0]
+                # Playwright's sync event loop must run while a new target opens.
+                page = context.pages[0] if context.pages else context.wait_for_event("page", timeout=60000)
+                page.wait_for_url(re.compile(r"^http://127\.0\.0\.1:\d+/"), timeout=60000)
                 page.set_default_timeout(30000)
                 page.on("console", lambda message: print(f"WebView2 console: {message.type}: {message.text}", flush=True))
                 page.on("pageerror", lambda error: print(f"WebView2 error: {error}", flush=True))
@@ -166,43 +170,56 @@ def installed_app(exe, root, phase):
                     dismiss_news(page)
                     yield page, app
                     app.window(title="eRechnung Beta").close()
-                    process.wait(timeout=30)
+                    code = process.wait(timeout=30)
+                    assert code == 0, f"Installed app exited abnormally: {code}"
                 except Exception:
-                    page.screenshot(path=str(root / f"{phase}-failure.png"), full_page=True)
-                    (root / f"{phase}-failure.html").write_text(page.content(), encoding="utf-8")
+                    try:
+                        if not page.is_closed():
+                            page.screenshot(path=str(root / f"{phase}-failure.png"), full_page=True)
+                            (root / f"{phase}-failure.html").write_text(page.content(), encoding="utf-8")
+                    except Exception as diagnostic_error:
+                        print(f"Page diagnostics failed: {diagnostic_error}", flush=True)
                     raise
         except Exception:
-            native_diagnostics(root, phase, port)
+            try:
+                native_diagnostics(root, phase, port)
+            except Exception as diagnostic_error:
+                print(f"Native diagnostics failed: {diagnostic_error}", flush=True)
             raise
         finally:
             if process.poll() is None:
                 subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], check=False)
 
 
-def choose_folder(page, app, folder):
+def choose_folder(page, app, folder, settings=False):
     from playwright.sync_api import expect
 
-    field = page.locator("#onboard-dir-input")
+    field = page.locator("#data-dir-input" if settings else "#onboard-dir-input")
+    browse = page.locator("#dd-browse" if settings else "#onboard-browse")
     initial = field.input_value()
-    page.locator("#onboard-browse").click()
+    browse.click()
     dialog = app.window(class_name="#32770")
     dialog.wait("visible", timeout=30)
     dialog.child_window(control_id=2, class_name="Button").click()
-    expect(page.locator("#onboard-browse")).to_be_enabled()
+    expect(browse).to_be_enabled()
     assert field.input_value() == initial, "Cancel changed the selected folder"
-    page.locator("#onboard-browse").click()
+    browse.click()
     dialog.wait("visible", timeout=30)
-    # The standard IFileDialog address bar accepts an absolute Unicode path.
-    dialog.set_focus()
-    dialog.type_keys("%d")
-    from pywinauto.keyboard import send_keys
-    send_keys(str(folder), with_spaces=True, vk_packet=True)
-    send_keys("{ENTER}")
+    # Set the native Folder field directly. Hosted runner desktops can reject
+    # SetForegroundWindow, so address-bar keyboard input is not reliable there.
+    # The folder field is the bottom editable control; the search box is above it.
+    edits = [control for control in dialog.descendants(class_name="Edit")
+             if control.is_visible() and control.is_enabled()]
+    assert edits, "Native folder input is missing"
+    folder_input = max(edits, key=lambda control: control.rectangle().top)
+    folder_input.set_edit_text(str(folder))
+    assert folder_input.window_text() == str(folder)
     dialog.child_window(control_id=1, class_name="Button").click()
     expect(field).to_have_value(str(folder))
-    page.locator('#onboard-modal button[type="submit"]').click()
-    expect(page.locator("#onboard-modal")).to_have_count(0)
-    dismiss_news(page)
+    if not settings:
+        page.locator('#onboard-modal button[type="submit"]').click()
+        expect(page.locator("#onboard-modal")).to_have_count(0)
+        dismiss_news(page)
     print("PASS: native folder picker cancellation and Unicode folder selection", flush=True)
 
 
@@ -321,6 +338,7 @@ def main():
     root = args.root.resolve()
     assert root.name.startswith("eRechnung Installer Test ") and (root / "fixture.marker").is_file()
     assert Path(os.environ["LOCALAPPDATA"]).resolve() == root / "Profile", "Refusing non-test profile"
+    assert args.exe.resolve() == root / "Programme mit Umlaut ä/eRechnung.exe", "Refusing non-test installation"
     manifest_path = root / "data-manifest.json"
     if args.phase == "seed":
         folder = root / "Rechnungen ä"
@@ -340,6 +358,9 @@ def main():
         if args.phase == "upgrade":
             with installed_app(args.exe, root, "upgrade") as (page, app):
                 verify_saved_ui(page, root, manifest["next"], manifest["numbers"])
+                page.locator("#settings-toggle").click()
+                choose_folder(page, app, root / "Rechnungen ä", settings=True)
+                page.locator("#settings-toggle").click()
                 third = generate(page, root, "en16931", "de", manifest["next"])
             # Issuer/customer metadata and number counter may legitimately update;
             # the previously archived invoice files must remain byte-identical.
