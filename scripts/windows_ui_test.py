@@ -6,15 +6,17 @@ The caller supplies a fresh temporary profile, not ERECHNUNG_TEST_MODE: these
 automated lifecycle checks deliberately exercise persistence across processes.
 """
 import argparse
+import ctypes
 import hashlib
 import json
 import os
 import socket
 import subprocess
+import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import ProxyHandler, build_opener
 
 SELLER = {
     "name": "Windows Test Studio", "address_line": "Teststr. 1",
@@ -68,6 +70,20 @@ def verify_snapshot(root, manifest):
         assert digest(path) == expected, f"Changed user file: {relative}"
 
 
+def native_diagnostics(root, phase):
+    from PIL import ImageGrab
+    from pywinauto import Desktop
+
+    try:
+        ImageGrab.grab(all_screens=True).save(root / f"{phase}-desktop.png")
+        windows = Desktop(backend="win32").windows()
+        lines = [f"pid={w.process_id()} class={w.class_name()} title={w.window_text()}" for w in windows]
+        (root / f"{phase}-windows.log").write_text("\n".join(lines), encoding="utf-8")
+        print("\n".join(lines), flush=True)
+    except Exception as exc:
+        print(f"Desktop diagnostics failed: {exc}", flush=True)
+
+
 @contextmanager
 def installed_app(exe, root, phase):
     from playwright.sync_api import sync_playwright
@@ -78,15 +94,23 @@ def installed_app(exe, root, phase):
         port = sock.getsockname()[1]
     env = dict(os.environ)
     env.pop("ERECHNUNG_TEST_MODE", None)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={port}"
-    # Keep browser caches separate from real profiles and from invoice data.
     env["WEBVIEW2_USER_DATA_FOLDER"] = str(root / "WebView2")
-    process = subprocess.Popen([str(exe)], env=env)
-    page = None
+    # The independent application must not inherit the frozen test tool's DLLs.
+    ctypes.windll.kernel32.SetDllDirectoryW(None)
+    try:
+        process = subprocess.Popen([str(exe)], env=env)
+    finally:
+        if getattr(sys, "frozen", False):
+            ctypes.windll.kernel32.SetDllDirectoryW(sys._MEIPASS)
+    print(f"Started installed app pid={process.pid}, CDP port={port}", flush=True)
+    # Local CDP must never pass through a runner's HTTP proxy configuration.
+    opener = build_opener(ProxyHandler({}))
     try:
         def ready():
             assert process.poll() is None, "Installed app exited before opening WebView2"
-            with urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2) as response:
+            with opener.open(f"http://127.0.0.1:{port}/json/version", timeout=2) as response:
                 return response.status == 200
         wait_for(ready, 90)
         with sync_playwright() as pw:
@@ -94,18 +118,24 @@ def installed_app(exe, root, phase):
             page = wait_for(lambda: next((p for c in browser.contexts for p in c.pages
                                          if p.url.startswith("http://127.0.0.1:")), None))
             page.set_default_timeout(30000)
-            page.locator("#invoice-form").wait_for()
-            dismiss_news(page)
+            page.on("console", lambda message: print(f"WebView2 console: {message.type}: {message.text}", flush=True))
+            page.on("pageerror", lambda error: print(f"WebView2 error: {error}", flush=True))
+            page.on("response", lambda response: print(f"Folder dialog response: {response.text()}", flush=True)
+                    if "/data-dir/browse" in response.url else None)
             app = Application(backend="uia").connect(process=process.pid, timeout=30)
             try:
+                page.locator("#invoice-form").wait_for()
+                dismiss_news(page)
                 yield page, app
+                app.window(title="eRechnung Beta").close()
+                process.wait(timeout=30)
             except Exception:
                 page.screenshot(path=str(root / f"{phase}-failure.png"), full_page=True)
                 (root / f"{phase}-failure.html").write_text(page.content(), encoding="utf-8")
                 raise
-            finally:
-                app.window(title="eRechnung Beta").close()
-                process.wait(timeout=30)
+    except Exception:
+        native_diagnostics(root, phase)
+        raise
     finally:
         if process.poll() is None:
             subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], check=False)
@@ -134,6 +164,7 @@ def choose_folder(page, app, folder):
     expect(field).to_have_value(str(folder))
     page.locator('#onboard-modal button[type="submit"]').click()
     expect(page.locator("#onboard-modal")).to_have_count(0)
+    dismiss_news(page)
     print("PASS: native folder picker cancellation and Unicode folder selection", flush=True)
 
 
@@ -146,8 +177,24 @@ def save_seller(page, root):
     fill_fields(page.locator("#settings-form"), SELLER)
     page.locator('#settings-form button[type="submit"]').click()
     target = root / "Rechnungen ä/seller.json"
-    wait_for(lambda: target.exists() and all(json.loads(target.read_text("utf-8")).get(k) == v
-                                           for k, v in SELLER.items()))
+    def saved():
+        confirm_fixture_change(page)
+        return target.exists() and all(json.loads(target.read_text("utf-8")).get(k) == v
+                                       for k, v in SELLER.items())
+    wait_for(saved)
+
+
+def confirm_fixture_change(page):
+    # Slow machines may autosave a partial new record while fields are filled.
+    # Accept only the explicit save/export of this test's known fictional data.
+    dialog = page.locator("#change-confirmation[open]")
+    if dialog.count():
+        assert "Windows Test" in dialog.inner_text(), "Unexpected confirmation"
+        page.locator("#change-confirm-button").click()
+    form = page.locator("#change-submit-form")
+    if form.count():
+        assert "Windows Test" in page.locator(".change-page").inner_text(), "Unexpected confirmation"
+        form.locator("button.danger").click()
 
 
 def generate(page, root, profile, language, expected_number=None):
@@ -162,7 +209,10 @@ def generate(page, root, profile, language, expected_number=None):
     form.locator('[name="language"]').select_option(language)
     fill_fields(form, {**BUYER, "description": "Windows UI Testleistung", "unit_price": "100"})
     page.locator("#generate-btn").click()
-    page.locator(".status.ok").wait_for(timeout=90000)
+    def generated():
+        confirm_fixture_change(page)
+        return page.locator(".status.ok").count()
+    wait_for(generated, 90)
     expect(page.locator(".status.err")).to_have_count(0)
     out = root / "Rechnungen ä/output"
     pdf = out / f"Rechnung_{number}.pdf"

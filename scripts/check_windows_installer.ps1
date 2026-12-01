@@ -45,10 +45,13 @@ if ($MissingRuntime -and $Evidence.administratorGroup) { throw 'Missing-runtime 
 function Invoke-Checked([string]$File, [string[]]$Arguments, [int]$Seconds = 180) {
     $LogBase = Join-Path $TestRoot ((Split-Path $File -Leaf) + '-' + [guid]::NewGuid().ToString('N'))
     $Process = Start-Process -FilePath $File -ArgumentList $Arguments -WorkingDirectory $TestRoot -PassThru -RedirectStandardOutput "$LogBase-out.log" -RedirectStandardError "$LogBase-err.log"
+    # PowerShell 5.1 can lose ExitCode unless the process handle is retained.
+    $null = $Process.Handle
     if (-not $Process.WaitForExit($Seconds * 1000)) {
         & taskkill /PID $Process.Id /T /F | Out-Null
         throw "Timed out: $File"
     }
+    $Process.WaitForExit()
     Get-Content "$LogBase-out.log", "$LogBase-err.log" | Write-Output
     if ($Process.ExitCode -ne 0) { throw "Exit $($Process.ExitCode): $File" }
 }
@@ -82,10 +85,13 @@ try {
         # A SYSTEM task in the disposable VM blocks HTTP(S), then restores it only
         # after this negative test has completed. No registry mocks in the installer.
         $Offline = Start-Process $Installer -ArgumentList ($InstallerArguments + '/LANG=english') -PassThru
+        $null = $Offline.Handle
         if (-not $Offline.WaitForExit(600000)) {
             & taskkill /PID $Offline.Id /T /F | Out-Null
             throw 'Offline installer did not return a useful failure within ten minutes'
         }
+        $Offline.WaitForExit()
+        if ($null -eq $Offline.ExitCode) { throw 'Offline installer exit status unavailable' }
         if ($Offline.ExitCode -eq 0 -or (Test-Path "$InstallDir\eRechnung.exe") -or (Has-WebView2)) { throw 'Offline setup must fail before installing the app' }
         $Log = Get-Content "$TestRoot\install.log" -Raw
         if ($Log -notmatch 'WebView2 missing; starting Microsoft bootstrapper' -or $Log -notmatch 'Check your internet connection') { throw 'Missing actionable offline error in setup log' }
@@ -117,7 +123,7 @@ try {
     Invoke-Checked $Exe @('--gui-selftest')
     Invoke-Checked $Installer $InstallerArguments 600
     $CurrentVersion = Installed-Version
-    if ([version]($CurrentVersion -split '-')[0] -le [version]($PreviousVersion -split '-')[0]) { throw "Not a version upgrade: $PreviousVersion -> $CurrentVersion" }
+    if ([version](($CurrentVersion -split '-')[0]) -le [version](($PreviousVersion -split '-')[0])) { throw "Not a version upgrade: $PreviousVersion -> $CurrentVersion" }
     Write-Output "Upgrade: $PreviousVersion -> $CurrentVersion"
     Invoke-Checked $UiTest @('upgrade', "`"$Exe`"", "`"$TestRoot`"") 600
     $env:ERECHNUNG_SELFTEST_LOG = Join-Path $TestRoot 'upgrade-selftest.log'

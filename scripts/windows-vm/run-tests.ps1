@@ -16,8 +16,11 @@ try {
 } catch {
     Write-Output ($_ | Out-String)
 } finally {
-    Get-ChildItem 'C:\Test\eRechnung Installer Test *\*' -Include *.log,*.png,*.html -ErrorAction SilentlyContinue |
-        Copy-Item -Destination $Share
+    Get-ChildItem C:\Test -Directory -Filter 'eRechnung Installer Test *' | ForEach-Object {
+        Get-ChildItem -LiteralPath $_.FullName -File |
+            Where-Object Extension -in '.log', '.png', '.html' |
+            Copy-Item -Destination $Share
+    }
     Stop-Transcript
     # Write last: the host must not read partially copied logs as a finished test.
     Set-Content -Path "$Share\result.txt" -Value $Result -Encoding ASCII

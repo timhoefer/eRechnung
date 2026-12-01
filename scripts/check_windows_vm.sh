@@ -60,7 +60,9 @@ docker run --detach --name "$container" \
 deadline=$((SECONDS + 2700))
 while (( SECONDS < deadline )); do
   if [[ -f "$root/logs/result.txt" ]]; then
-    cat "$root/logs/run.log"
+    for log in "$root/logs/prepare.log" "$root/logs/run.log"; do
+      [[ ! -f "$log" ]] || cat "$log"
+    done
     result=$(tr -d '\r\n ' < "$root/logs/result.txt")
     if [[ "$result" != PASS ]]; then
       echo "::error::$1 installer checks failed; see VM logs."
@@ -75,6 +77,9 @@ while (( SECONDS < deadline )); do
     exit 1
   fi
   docker logs --tail 3 "$container"
+  for log in "$root/logs/prepare.log" "$root/logs/run.log"; do
+    [[ ! -f "$log" ]] || tail -n 4 "$log"
+  done
   sleep 20
 done
 echo '::error::Windows VM timed out before producing a test result.'
