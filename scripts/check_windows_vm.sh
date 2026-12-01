@@ -22,7 +22,7 @@ test -n "${RUNNER_TEMP:-}"
 root="$RUNNER_TEMP/erechnung-client-vm"
 # Refuse reused storage: every test must start with a clean Windows installation.
 mkdir "$root"
-mkdir "$root/oem" "$root/storage" "$root/logs"
+mkdir "$root/oem" "$root/storage" "$root/logs" "$root/oem/current" "$root/oem/baseline"
 container="erechnung-client-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 image='dockurr/windows@sha256:59f8bed19cfd49cf1701debe34f9df6311e61a4e2ae68aa9f41206e2184e31cc'
 cleanup() {
@@ -34,7 +34,9 @@ trap cleanup EXIT
 printf '%s\n' "product=$1" "image=$image" "iso=$iso_url" "iso_sha256=$iso_sha" > "$root/logs/source.log"
 curl --fail --location --retry 3 --max-time 900 --output "$root/windows.iso" "$iso_url"
 printf '%s  %s\n' "$iso_sha" "$root/windows.iso" | sha256sum --check
-cp installer/*-setup.exe "$root/oem/"
+cp installer/*-setup.exe "$root/oem/current/"
+cp baseline/*-setup.exe "$root/oem/baseline/"
+cp -R ui-test "$root/oem/ui-test"
 cp scripts/windows-vm/install.bat "$root/oem/"
 printf '%s' "$1" > "$root/oem/product.txt"
 # Windows PowerShell 5.1 needs a BOM to read the Unicode installation test path.
@@ -42,7 +44,7 @@ python3 - "$root/oem" <<'PY'
 import sys
 from pathlib import Path
 destination = Path(sys.argv[1])
-for source in (Path('scripts/check_windows_installer.ps1'), Path('scripts/windows-vm/run-tests.ps1')):
+for source in [Path('scripts/check_windows_installer.ps1'), *Path('scripts/windows-vm').glob('*.ps1')]:
     (destination / source.name).write_text(source.read_text(), encoding='utf-8-sig')
 PY
 
@@ -55,7 +57,7 @@ docker run --detach --name "$container" \
   --mount "type=bind,source=$root/logs,target=/shared" \
   "$image"
 # No RDP/VNC/SMB ports are published; only this ephemeral VM sees the test files.
-deadline=$((SECONDS + 2100))
+deadline=$((SECONDS + 2700))
 while (( SECONDS < deadline )); do
   if [[ -f "$root/logs/result.txt" ]]; then
     cat "$root/logs/run.log"
@@ -64,7 +66,7 @@ while (( SECONDS < deadline )); do
       echo "::error::$1 installer checks failed; see VM logs."
       exit 1
     fi
-    printf '### %s x64\n\nInstaller, PDF/XML, WebView2, reinstall and uninstall: PASS.\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+    printf '### %s x64\n\nStandard user, missing WebView2 offline/online, native UI, PDF/XML, version upgrade, restart and uninstall: PASS.\n' "$1" >> "$GITHUB_STEP_SUMMARY"
     exit 0
   fi
   if [[ $(docker inspect --format '{{.State.Running}}' "$container") != true ]]; then

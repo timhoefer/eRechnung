@@ -1,0 +1,265 @@
+"""Black-box tests of the installed Windows app, using only fictional data.
+
+Packaged separately from eRechnung. CDP drives the real WebView2; Windows UIA
+drives the native folder picker and checks the real Explorer selection.
+The caller supplies a fresh temporary profile, not ERECHNUNG_TEST_MODE: these
+automated lifecycle checks deliberately exercise persistence across processes.
+"""
+import argparse
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.request import urlopen
+
+SELLER = {
+    "name": "Windows Test Studio", "address_line": "Teststr. 1",
+    "postcode": "10115", "city": "Berlin", "vat_id": "DE123456789",
+    "email": "seller@example.com", "phone": "+4930123456",
+    "iban": "DE02120300000000202051", "bic": "BYLADEM1001",
+    "bank_name": "Testbank", "account_name": "Windows Test Studio",
+}
+BUYER = {
+    "buyer_name": "Windows Test Customer", "buyer_address_line": "Teststr. 2",
+    "buyer_postcode": "10115", "buyer_city": "Berlin",
+    "buyer_email": "buyer@example.com", "buyer_reference": "04011000-12345-67",
+}
+
+
+def wait_for(check, seconds=60):
+    deadline = time.monotonic() + seconds
+    last = None
+    while time.monotonic() < deadline:
+        try:
+            value = check()
+            if value:
+                return value
+        except Exception as exc:
+            last = exc
+        time.sleep(0.25)
+    raise AssertionError(f"Timed out waiting for {check}: {last}")
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def dismiss_news(page):
+    if page.locator("#whats-new-dialog[open]").count():
+        page.locator('#whats-new-dialog button[type="submit"]').click()
+
+
+def snapshot(root):
+    # Exclude only runtime caches/locks; all saved business files are checked.
+    files = [root / "Profile/eRechnung Beta/config.json"]
+    files += [p for p in (root / "Rechnungen ä").rglob("*") if p.is_file()
+              and p.suffix != ".lock"]
+    return {str(p.relative_to(root)): digest(p) for p in files}
+
+
+def verify_snapshot(root, manifest):
+    for relative, expected in manifest.items():
+        path = root / relative
+        assert path.is_file(), f"Lost user file: {relative}"
+        assert digest(path) == expected, f"Changed user file: {relative}"
+
+
+@contextmanager
+def installed_app(exe, root, phase):
+    from playwright.sync_api import sync_playwright
+    from pywinauto import Application
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    env = dict(os.environ)
+    env.pop("ERECHNUNG_TEST_MODE", None)
+    env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={port}"
+    # Keep browser caches separate from real profiles and from invoice data.
+    env["WEBVIEW2_USER_DATA_FOLDER"] = str(root / "WebView2")
+    process = subprocess.Popen([str(exe)], env=env)
+    page = None
+    try:
+        def ready():
+            assert process.poll() is None, "Installed app exited before opening WebView2"
+            with urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2) as response:
+                return response.status == 200
+        wait_for(ready, 90)
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            page = wait_for(lambda: next((p for c in browser.contexts for p in c.pages
+                                         if p.url.startswith("http://127.0.0.1:")), None))
+            page.set_default_timeout(30000)
+            page.locator("#invoice-form").wait_for()
+            dismiss_news(page)
+            app = Application(backend="uia").connect(process=process.pid, timeout=30)
+            try:
+                yield page, app
+            except Exception:
+                page.screenshot(path=str(root / f"{phase}-failure.png"), full_page=True)
+                (root / f"{phase}-failure.html").write_text(page.content(), encoding="utf-8")
+                raise
+            finally:
+                app.window(title="eRechnung Beta").close()
+                process.wait(timeout=30)
+    finally:
+        if process.poll() is None:
+            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], check=False)
+
+
+def choose_folder(page, app, folder):
+    from playwright.sync_api import expect
+
+    field = page.locator("#onboard-dir-input")
+    initial = field.input_value()
+    page.locator("#onboard-browse").click()
+    dialog = app.window(class_name="#32770")
+    dialog.wait("visible", timeout=30)
+    dialog.child_window(title="Cancel", control_type="Button").click()
+    expect(page.locator("#onboard-browse")).to_be_enabled()
+    assert field.input_value() == initial, "Cancel changed the selected folder"
+    page.locator("#onboard-browse").click()
+    dialog.wait("visible", timeout=30)
+    # The standard IFileDialog address bar accepts an absolute Unicode path.
+    dialog.set_focus()
+    dialog.type_keys("%d")
+    from pywinauto.keyboard import send_keys
+    send_keys(str(folder), with_spaces=True, vk_packet=True)
+    send_keys("{ENTER}")
+    dialog.child_window(title="Select Folder", control_type="Button").click()
+    expect(field).to_have_value(str(folder))
+    page.locator('#onboard-modal button[type="submit"]').click()
+    expect(page.locator("#onboard-modal")).to_have_count(0)
+    print("PASS: native folder picker cancellation and Unicode folder selection", flush=True)
+
+
+def fill_fields(form, values):
+    for name, value in values.items():
+        form.locator(f'[name="{name}"]').fill(value)
+
+
+def save_seller(page, root):
+    fill_fields(page.locator("#settings-form"), SELLER)
+    page.locator('#settings-form button[type="submit"]').click()
+    target = root / "Rechnungen ä/seller.json"
+    wait_for(lambda: target.exists() and all(json.loads(target.read_text("utf-8")).get(k) == v
+                                           for k, v in SELLER.items()))
+
+
+def generate(page, root, profile, language, expected_number=None):
+    from playwright.sync_api import expect
+
+    form = page.locator("#invoice-form")
+    number = form.locator('[name="number"]').input_value()
+    if expected_number:
+        assert number == expected_number, (number, expected_number)
+    page.locator("#format-trigger").click()
+    page.locator(f'#format-menu [data-profile="{profile}"]').click()
+    form.locator('[name="language"]').select_option(language)
+    fill_fields(form, {**BUYER, "description": "Windows UI Testleistung", "unit_price": "100"})
+    page.locator("#generate-btn").click()
+    page.locator(".status.ok").wait_for(timeout=90000)
+    expect(page.locator(".status.err")).to_have_count(0)
+    out = root / "Rechnungen ä/output"
+    pdf = out / f"Rechnung_{number}.pdf"
+    from pypdf import PdfReader
+    reader = PdfReader(pdf)
+    text = "\n".join(p.extract_text() for p in reader.pages)
+    assert number in text and "Windows UI Testleistung" in text
+    assert ("119,00" if language == "de" else "119.00") in text
+    if profile == "xrechnung":
+        target = pdf.with_suffix(".xml")
+        assert b"xrechnung_3.0" in target.read_bytes()
+    else:
+        target = pdf
+        assert any(b">119.00<" in xml for values in reader.attachments.values() for xml in values)
+    # Verify both the backend response and a real Explorer window/selection.
+    with page.expect_response(lambda r: "/reveal/" in r.url) as revealed:
+        page.locator(".reveal-btn").click()
+    assert revealed.value.ok
+    import win32com.client
+    shell = win32com.client.Dispatch("Shell.Application")
+
+    def selected_file():
+        for window in shell.Windows():
+            try:
+                selected = window.Document.SelectedItems()
+                if any(Path(selected.Item(i).Path) == target for i in range(selected.Count)):
+                    window.Quit()
+                    return True
+            except Exception:
+                continue
+        return False
+    wait_for(selected_file)
+    print(f"PASS: UI export {number} {profile}/{language}, valid XML, PDF text, Explorer selection", flush=True)
+    page.locator(".actions a.link").click()
+    page.locator("#invoice-form").wait_for()
+    dismiss_news(page)
+    return number
+
+
+def verify_saved_ui(page, root, next_number, numbers):
+    from playwright.sync_api import expect
+
+    expect(page.locator("#onboard-modal")).to_have_count(0)
+    expect(page.locator('#settings-form [name="name"]')).to_have_value(SELLER["name"])
+    expect(page.locator("#invoice-number")).to_have_value(next_number)
+    page.locator('[name="buyer_name"]').fill("Windows Test")
+    expect(page.locator("body > .combo-menu:visible")).to_contain_text(BUYER["buyer_name"])
+    page.locator("body > .combo-menu:visible .combo-opt").filter(has_text=BUYER["buyer_name"]).click()
+    page.locator("#settings-toggle").click()
+    page.locator(".archive-card").wait_for()
+    for number in numbers:
+        expect(page.locator(".archive-card")).to_contain_text(number)
+    expect(page.locator("#data-dir-input")).to_have_value(str(root / "Rechnungen ä"))
+    page.locator("#settings-toggle").click()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("phase", choices=["seed", "upgrade", "preserved"])
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("root", type=Path)
+    args = parser.parse_args()
+    root = args.root.resolve()
+    assert root.name.startswith("eRechnung Installer Test ") and (root / "fixture.marker").is_file()
+    assert Path(os.environ["LOCALAPPDATA"]).resolve() == root / "Profile", "Refusing non-test profile"
+    manifest_path = root / "data-manifest.json"
+    if args.phase == "seed":
+        folder = root / "Rechnungen ä"
+        folder.mkdir()
+        with installed_app(args.exe, root, "seed") as (page, app):
+            choose_folder(page, app, folder)
+            save_seller(page, root)
+            first = generate(page, root, "en16931", "de")
+            second = generate(page, root, "xrechnung", "en")
+            year, counter = second.rsplit("-", 1)
+            expected = f"{year}-{int(counter) + 1:03d}"
+        manifest_path.write_text(json.dumps({"files": snapshot(root), "numbers": [first, second],
+                                             "next": expected}), encoding="utf-8")
+    else:
+        manifest = json.loads(manifest_path.read_text("utf-8"))
+        verify_snapshot(root, manifest["files"])
+        if args.phase == "upgrade":
+            with installed_app(args.exe, root, "upgrade") as (page, app):
+                verify_saved_ui(page, root, manifest["next"], manifest["numbers"])
+                third = generate(page, root, "en16931", "de", manifest["next"])
+            # Issuer/customer metadata and number counter may legitimately update;
+            # the previously archived invoice files must remain byte-identical.
+            verify_snapshot(root, {k: v for k, v in manifest["files"].items() if "/output/" in k.replace("\\", "/")})
+            year, counter = third.rsplit("-", 1)
+            with installed_app(args.exe, root, "restart") as (page, app):
+                verify_saved_ui(page, root, f"{year}-{int(counter) + 1:03d}", [*manifest["numbers"], third])
+            manifest["files"] = snapshot(root)
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            print("PASS: real upgrade, persisted settings/customer/archive/numbering, restart", flush=True)
+        else:
+            print("PASS: uninstall preserved all user data byte-for-byte", flush=True)
+
+
+if __name__ == "__main__":
+    main()

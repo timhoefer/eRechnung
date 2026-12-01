@@ -62,7 +62,12 @@ var
   ExitCode: Integer;
 begin
   Result := '';
-  if HasWebView2 then exit;
+  if HasWebView2 then
+  begin
+    Log('WebView2 already installed; skipping bootstrapper.');
+    exit;
+  end;
+  Log('WebView2 missing; starting Microsoft bootstrapper.');
   ExtractTemporaryFile('MicrosoftEdgeWebview2Setup.exe');
   if not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe'),
               '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or
@@ -72,5 +77,7 @@ begin
       Result := 'Microsoft WebView2 konnte nicht installiert werden. Bitte die Internetverbindung prüfen oder die WebView2 Evergreen Runtime von Microsoft installieren und Setup erneut starten.'
     else
       Result := 'Microsoft WebView2 could not be installed. Check your internet connection or install the WebView2 Evergreen Runtime from Microsoft, then run Setup again.';
+    Log(Result);
   end;
+  if Result = '' then Log('WebView2 installation verified.');
 end;

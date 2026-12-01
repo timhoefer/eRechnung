@@ -9,13 +9,14 @@ try {
     $env:RUNNER_TEMP = 'C:\Test'
     New-Item -ItemType Directory -Force $env:RUNNER_TEMP | Out-Null
     $Product = (Get-Content 'C:\OEM\product.txt' -Raw).Trim()
-    $Installer = (Get-ChildItem 'C:\OEM\*-setup.exe').FullName
-    & 'C:\OEM\check_windows_installer.ps1' -Installer $Installer -ExpectedProduct $Product -ExpectedArchitecture X64
+    $Installer = (Get-ChildItem 'C:\OEM\current\*-setup.exe').FullName
+    $Previous = (Get-ChildItem 'C:\OEM\baseline\*-setup.exe').FullName
+    & 'C:\OEM\check_windows_installer.ps1' -Installer $Installer -PreviousInstaller $Previous -UiTest C:\OEM\ui-test\WindowsUiTest.exe -MissingRuntime -ExpectedProduct $Product -ExpectedArchitecture X64
     $Result = 'PASS'
 } catch {
     Write-Output ($_ | Out-String)
 } finally {
-    Get-ChildItem 'C:\Test\eRechnung Installer Test *\*.log' -ErrorAction SilentlyContinue |
+    Get-ChildItem 'C:\Test\eRechnung Installer Test *\*' -Include *.log,*.png,*.html -ErrorAction SilentlyContinue |
         Copy-Item -Destination $Share
     Stop-Transcript
     # Write last: the host must not read partially copied logs as a finished test.

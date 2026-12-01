@@ -49,7 +49,6 @@ pacman -S --needed mingw-w64-ucrt-x86_64-pango
 # PowerShell im Repository, mit aktivierter virtueller Python-Umgebung
 python -m pip install -r requirements.txt -r requirements-build-windows.txt
 ./scripts/build_windows.ps1 -NativeRoot C:\msys64\ucrt64
-./scripts/check_windows_installer.ps1 -Installer (Get-ChildItem dist/windows/*-setup.exe).FullName
 ```
 
 Ergebnis: `dist/windows/`. `requirements.lock` beschreibt bisher die macOS-Umgebung
@@ -77,11 +76,34 @@ und keine Windows-Abbilder als Artefakt veröffentlicht. Jede VM wird nach dem T
 Die ISO-Versionen stehen in `scripts/check_windows_vm.sh`; diese Tests decken nicht
 automatisch alle Windows-Editionen und Update-Stände ab.
 
-Geprüft werden Installation in einen Pfad mit Leerzeichen/Umlaut, PDF-Text und
-XSD/Schematron für Deutsch und Englisch, Start der echten WebView2-Oberfläche in
-einer Desktop-Sitzung, erneute Installation und Deinstallation mit Erhalt einer
-Testdatei im Datenordner. Python/MSYS2 aus der Build-Umgebung sind dafür nicht erforderlich.
-`--selftest` und `--gui-selftest` verwenden immer frische temporäre Daten statt vorhandener Rechnungen.
+Der Workflow baut zusätzlich die vorherige Beta **1.3.0-beta.1** aus dem festen
+Commit `a2b6a69612960564f3b270eead88501dca706a9a` und separate UI-Testwerkzeuge.
+Diese Testartefakte sind nicht Teil des Installers. Die Tests prüfen:
+
+- Installation in einen Pfad mit Leerzeichen/Umlaut; PDF-Text und XSD/Schematron
+  für Deutsch und Englisch und beide Rechnungsprofile.
+- In den Client-VMs: ein echtes Standardkonto ohne Administratorgruppenmitgliedschaft,
+  absichtlich fehlendes WebView2, fehlgeschlagene Installation bei gesperrtem HTTP(S)
+  mit Handlungshinweis sowie erneute Installation nach Wiederherstellung des Netzes.
+- Die reale WebView2-Oberfläche über Playwright/CDP und native Windows-Dialoge über
+  UI Automation: Ordnerwahl abbrechen/auswählen, Stammdaten und fiktiven Kunden speichern,
+  ZUGFeRD und XRechnung erzeugen und die ausgewählte Datei im Explorer überprüfen.
+- Upgrade vom vorherigen zum aktuellen Installer mit verschiedenen Versionsnummern.
+  Bereits vorhandene Konfiguration, Kunden, Rechnungen und Nummernstände werden vor
+  dem Start byteweise verglichen. Anschließend prüft die UI den gespeicherten Stand,
+  erzeugt die nächste Rechnung und kontrolliert die Nummernfolge nach einem Neustart.
+- Deinstallation mit bytegenauem Erhalt sämtlicher gespeicherter Testdaten.
+
+Die UI-Prüfung startet die installierte App mit einem frischen, temporären
+`LOCALAPPDATA`-Profil und eigenen fiktiven Daten. Dadurch kann sie das normale
+Onboarding und die Persistenz über mehrere Starts prüfen. Die Werkzeuge verweigern
+Profile ohne Testmarkierung. Manuelle Tests verwenden weiterhin `ERECHNUNG_TEST_MODE=1`.
+`--selftest` und `--gui-selftest` verwenden immer frische temporäre Daten.
+
+**Die VM-Vorbereitung ist ausschließlich für die wegwerfbaren CI-VMs bestimmt:**
+Sie isoliert eine vorhandene WebView2-Installation, legt ein Standardkonto an und
+sperrt kurzzeitig ausgehendes HTTP(S). Nicht auf einem Arbeitsrechner ausführen.
+Python/MSYS2 werden auf den Zielsystemen nicht separat installiert.
 
 Die Logs enthalten den tatsächlichen Windows-Produktnamen, Build, Prozessorarchitektur
 und die SHA-256-Prüfsumme des getesteten Installers. Ein Server-System darf den
@@ -90,5 +112,5 @@ im jeweiligen [Workflow-Lauf](https://github.com/timhoefer/eRechnung/actions/wor
 erkennbar; die Logs werden 30 Tage als Artefakte aufbewahrt.
 
 Die automatischen Tests ersetzen keine vollständige Prüfung der Bedienung, etwa
-Dateidialoge, Drucker oder unterschiedliche Bildschirm-Skalierungen. Vor einer
+Drucker oder unterschiedliche Bildschirm-Skalierungen. Vor einer
 stabilen Windows-Version bleibt außerdem die Signierung des Installers erforderlich.

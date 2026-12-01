@@ -16,7 +16,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -42,6 +42,20 @@ jobs:
       - name: Record native package versions
         shell: msys2 {0}
         run: pacman -Q > native-packages.txt
+      - name: Check out the actual previous beta for upgrade tests
+        uses: actions/checkout@v7
+        with:
+          ref: a2b6a69612960564f3b270eead88501dca706a9a
+          path: upgrade-baseline
+      - name: Build previous beta from pinned source
+        shell: pwsh
+        run: ./upgrade-baseline/scripts/build_windows.ps1 -NativeRoot '${{ steps.msys2.outputs.msys2-location }}\ucrt64'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Windows-upgrade-baseline-test-only
+          path: upgrade-baseline/dist/windows/
+          if-no-files-found: error
+          retention-days: 7
       - name: Build beta installer
         shell: pwsh
         env:
@@ -53,6 +67,18 @@ jobs:
           path: dist/windows/
           if-no-files-found: error
           retention-days: 30
+      - name: Build isolated Windows UI test tools
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements-test-windows.txt
+          python -m PyInstaller --clean --noconfirm --onedir --name WindowsUiTest --collect-all playwright --collect-all pywinauto --collect-all comtypes --hidden-import win32com.client --hidden-import comtypes.stream scripts/windows_ui_test.py
+          if ($LASTEXITCODE -ne 0) { throw 'UI test tool build failed' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Windows-UI-test-tools-only
+          path: dist/WindowsUiTest/
+          if-no-files-found: error
+          retention-days: 7
 
   installed-app:
     needs: build
@@ -71,31 +97,42 @@ jobs:
             product: Windows11
             architecture: Arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: eRechnung-Windows-x64-Beta
           path: installer
+      - uses: actions/download-artifact@v8
+        with:
+          name: Windows-upgrade-baseline-test-only
+          path: baseline
+      - uses: actions/download-artifact@v8
+        with:
+          name: Windows-UI-test-tools-only
+          path: ui-test
       - name: Test installer without build dependencies on PATH
         shell: pwsh
         run: |
           $Installer = (Get-ChildItem installer/*-setup.exe).FullName
-          ./scripts/check_windows_installer.ps1 -Installer $Installer -ExpectedProduct '${{ matrix.product }}' -ExpectedArchitecture '${{ matrix.architecture }}'
+          ./scripts/check_windows_installer.ps1 -Installer $Installer -PreviousInstaller (Get-ChildItem baseline/*-setup.exe).FullName -UiTest ui-test/WindowsUiTest.exe -ExpectedProduct '${{ matrix.product }}' -ExpectedArchitecture '${{ matrix.architecture }}'
       - name: Preserve installation logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: Windows-installer-test-logs-${{ matrix.os }}
-          path: ${{ runner.temp }}/eRechnung Installer Test */*.log
+          path: |
+            ${{ runner.temp }}/eRechnung Installer Test */*.log
+            ${{ runner.temp }}/eRechnung Installer Test */*.png
+            ${{ runner.temp }}/eRechnung Installer Test */*.html
           if-no-files-found: ignore
 
   client-vm:
     name: Installed app on ${{ matrix.product }} x64
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -106,6 +143,14 @@ jobs:
         with:
           name: eRechnung-Windows-x64-Beta
           path: installer
+      - uses: actions/download-artifact@v8
+        with:
+          name: Windows-upgrade-baseline-test-only
+          path: baseline
+      - uses: actions/download-artifact@v8
+        with:
+          name: Windows-UI-test-tools-only
+          path: ui-test
       - name: Make space on the disposable hosted runner
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
