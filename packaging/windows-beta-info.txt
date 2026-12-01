@@ -1,7 +1,7 @@
 eRechnung — Windows Beta
 
 DEUTSCH
-Diese Beta ist für Windows 10/11 (x64) vorgesehen. ARM64 ist noch nicht getestet.
+Diese Beta enthält eine x64-App für Windows 10/11, keinen nativen ARM64-Build.
 Der Installer ist noch nicht signiert. Windows kann deshalb eine Sicherheitswarnung anzeigen.
 Bitte zunächst mit Beispieldaten testen und vor der Nutzung vorhandener Rechnungsdaten eine Sicherung erstellen.
 
@@ -12,7 +12,7 @@ Die Beta verwendet einen eigenen Datenordner unter %LOCALAPPDATA%\eRechnung Beta
 Ein anderer Datenordner kann in der App gewählt werden. Die Deinstallation entfernt keine Rechnungsdaten und keine gemeinsam verwendete WebView2 Runtime.
 
 ENGLISH
-This beta targets Windows 10/11 (x64). ARM64 has not been tested yet.
+This beta contains an x64 app for Windows 10/11, not a native ARM64 build.
 The installer is not signed yet. Windows may display a security warning.
 Start with sample data and back up existing invoice data before using it with this beta.
 

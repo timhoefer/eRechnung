@@ -3,7 +3,8 @@
 Die Windows-Beta ist ein separater Desktop-Build für Windows 10/11 (x64).
 Sie enthält Python, Pango/WeasyPrint und die XML-Prüfung mit SaxonC.
 Auf dem Zielrechner werden weder Python noch MSYS2 benötigt.
-ARM64 und 32-Bit-Windows gehören noch nicht zum getesteten Umfang.
+Es ist eine x64-App, kein nativer ARM64-Build. Windows 11 auf ARM wird zusätzlich
+über dessen x64-Emulation geprüft. 32-Bit-Windows wird nicht unterstützt.
 
 ## Download und Installation
 
@@ -59,13 +60,35 @@ nicht bitweise reproduzierbar.
 
 ## Automatische Prüfung
 
-Der Workflow führt die Python-Tests inklusive PDF-/XML-Roundtrips auf Windows aus.
-Frische Runner auf Windows Server 2022 und 2025 ohne die MSYS2-Build-Installation prüfen den fertigen Installer:
-Installation in einen Pfad mit Leerzeichen/Umlaut, PDF-Text und XSD/Schematron für Deutsch
-und Englisch, Start der echten WebView2-Oberfläche, erneute Installation und Deinstallation
-mit Erhalt einer Testdatei im Datenordner. `--selftest` und `--gui-selftest` verwenden immer
-frische temporäre Daten statt vorhandener Rechnungen.
+Der Workflow führt die Python-Tests inklusive PDF-/XML-Roundtrips auf Windows aus
+und prüft denselben fertigen Installer in folgenden Umgebungen:
 
-Vor einer stabilen Windows-Version bleiben manuelle Tests auf echten Windows-10/11-Rechnern
-und die Signierung des Installers erforderlich. Die Runtime-Nachinstallation bei fehlendem
-WebView2 sollte dabei auch auf einem entsprechend vorbereiteten Rechner geprüft werden.
+| System | Umgebung |
+| --- | --- |
+| Windows 10 Enterprise 22H2, x64 | Frisch installierte VM auf einem GitHub-Linux-Runner mit KVM |
+| Windows 11 Enterprise 25H2, x64 | Frisch installierte VM auf einem GitHub-Linux-Runner mit KVM |
+| Windows 11, ARM64 | GitHub-Runner `windows-11-arm`, App in x64-Emulation |
+| Windows Server 2022 und 2025, x64 | Zusätzliche GitHub-Runner |
+
+Die Client-VMs verwenden offizielle Microsoft-Evaluierungsabbilder mit festen
+SHA-256-Prüfsummen und eine per Digest fixierte [Dockur/QEMU-Umgebung](https://github.com/dockur/windows).
+Es werden keine VM-Ports öffentlich freigegeben, keine Aktivierungsschlüssel verwendet
+und keine Windows-Abbilder als Artefakt veröffentlicht. Jede VM wird nach dem Test verworfen.
+Die ISO-Versionen stehen in `scripts/check_windows_vm.sh`; diese Tests decken nicht
+automatisch alle Windows-Editionen und Update-Stände ab.
+
+Geprüft werden Installation in einen Pfad mit Leerzeichen/Umlaut, PDF-Text und
+XSD/Schematron für Deutsch und Englisch, Start der echten WebView2-Oberfläche in
+einer Desktop-Sitzung, erneute Installation und Deinstallation mit Erhalt einer
+Testdatei im Datenordner. Python/MSYS2 aus der Build-Umgebung sind dafür nicht erforderlich.
+`--selftest` und `--gui-selftest` verwenden immer frische temporäre Daten statt vorhandener Rechnungen.
+
+Die Logs enthalten den tatsächlichen Windows-Produktnamen, Build, Prozessorarchitektur
+und die SHA-256-Prüfsumme des getesteten Installers. Ein Server-System darf den
+Windows-10/11-Client-Test nicht bestehen. Erfolgreiche Tests sind an den grünen Jobs
+im jeweiligen [Workflow-Lauf](https://github.com/timhoefer/eRechnung/actions/workflows/windows-beta.yml)
+erkennbar; die Logs werden 30 Tage als Artefakte aufbewahrt.
+
+Die automatischen Tests ersetzen keine vollständige Prüfung der Bedienung, etwa
+Dateidialoge, Drucker oder unterschiedliche Bildschirm-Skalierungen. Vor einer
+stabilen Windows-Version bleibt außerdem die Signierung des Installers erforderlich.
