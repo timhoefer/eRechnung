@@ -1657,9 +1657,8 @@ def reveal_in_finder(path) -> bool:
 
     try:
         if sys.platform == "win32":
-            # Explorer may reuse an existing process (exit codes are not reliable).
-            subprocess.Popen([str(Path(os.environ.get("WINDIR", "C:/Windows")) / "explorer.exe"),
-                              "/select,", str(Path(path).resolve())])
+            from desktop_platform import reveal_windows_file
+            reveal_windows_file(Path(path))
         else:
             subprocess.run(["open", "-R", str(path)], timeout=10, check=True)
     except Exception:

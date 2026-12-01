@@ -1,6 +1,8 @@
 """ZUGFeRD-Erzeugung: EN-16931-XML bauen und als Factur-X/ZUGFeRD ins PDF einbetten."""
 from __future__ import annotations
 
+import atexit
+import threading
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, cast
@@ -612,7 +614,21 @@ def validate_xml_bytes(xml: bytes):
 
 # --- Schematron: Geschäftsregeln (BR-*), die das XSD nicht prüft ------------
 _SCH_STATE: dict = {}  # Cache: "proc" + je XSLT-Pfad das kompilierte Stylesheet
-_SCH_LOCK = None
+_SCH_LOCK = threading.Lock()
+
+
+def _close_schematron() -> None:
+    # The processor can first be created by a Flask request thread. SaxonC's
+    # native destructors must run on an attached thread, including at shutdown.
+    with _SCH_LOCK:
+        proc = _SCH_STATE.get("proc")
+        if proc is not None:
+            _ = proc.attach_current_thread  # SaxonC exposes this operation as a property.
+            # Keep the processor alive until all cached executables are freed.
+            _SCH_STATE.clear()
+
+
+atexit.register(_close_schematron)
 _SCH_EN16931 = "EN16931-CII-validation.xslt"  # EN-16931-Kernregeln
 _SCH_XRECHNUNG = "XRechnung-CII-validation.xsl"  # zusätzliche BR-DE-Regeln
 
@@ -668,15 +684,10 @@ def validation_ruleset() -> str | None:
 def _run_schematron(xslt_path: str, xml: bytes):
     """Ein Stylesheet ausführen -> (errors:list[str], warnings:list[str])."""
     import hashlib
-    import threading
     from pathlib import Path
 
     from lxml import etree
     from saxonche import PySaxonProcessor
-
-    global _SCH_LOCK
-    if _SCH_LOCK is None:
-        _SCH_LOCK = threading.Lock()
 
     with _SCH_LOCK:
         if "proc" not in _SCH_STATE:

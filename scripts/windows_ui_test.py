@@ -171,7 +171,12 @@ def installed_app(exe, root, phase):
                     yield page, app
                     app.window(title="eRechnung Beta").close()
                     code = process.wait(timeout=30)
-                    assert code == 0, f"Installed app exited abnormally: {code}"
+                    if phase == "seed" and code == 99:
+                        # The immutable old beta has the SaxonC shutdown bug.
+                        # Current-version upgrade/restart must exit cleanly.
+                        print("BASELINE: known SaxonC shutdown exit 99; checking saved files before upgrade", flush=True)
+                    else:
+                        assert code == 0, f"Installed app exited abnormally: {code}"
                 except Exception:
                     try:
                         if not page.is_closed():
@@ -200,7 +205,7 @@ def choose_folder(page, app, folder, settings=False):
     browse.click()
     dialog = app.window(class_name="#32770")
     dialog.wait("visible", timeout=30)
-    dialog.child_window(control_id=2, class_name="Button").click()
+    dialog.child_window(control_id=2, class_name="Button").click(coords=(20, 10))
     expect(browse).to_be_enabled()
     assert field.input_value() == initial, "Cancel changed the selected folder"
     browse.click()
@@ -214,8 +219,8 @@ def choose_folder(page, app, folder, settings=False):
     folder_input = max(edits, key=lambda control: control.rectangle().top)
     folder_input.set_edit_text(str(folder))
     assert folder_input.window_text() == str(folder)
-    dialog.child_window(control_id=1, class_name="Button").click()
-    expect(field).to_have_value(str(folder))
+    dialog.child_window(control_id=1, class_name="Button").click(coords=(20, 10))
+    expect(field).to_have_value(str(folder), timeout=30000)
     if not settings:
         page.locator('#onboard-modal button[type="submit"]').click()
         expect(page.locator("#onboard-modal")).to_have_count(0)
@@ -252,7 +257,7 @@ def confirm_fixture_change(page):
         form.locator("button.danger").click()
 
 
-def generate(page, root, profile, language, expected_number=None):
+def generate(page, root, profile, language, expected_number=None, reveal=True):
     from playwright.sync_api import expect
 
     form = page.locator("#invoice-form")
@@ -282,25 +287,26 @@ def generate(page, root, profile, language, expected_number=None):
     else:
         target = pdf
         assert any(b">119.00<" in xml for values in reader.attachments.values() for xml in values)
-    # Verify both the backend response and a real Explorer window/selection.
-    with page.expect_response(lambda r: "/reveal/" in r.url) as revealed:
-        page.locator(".reveal-btn").click()
-    assert revealed.value.ok
-    import win32com.client
-    shell = win32com.client.Dispatch("Shell.Application")
+    if reveal:
+        # Verify both the backend response and a real Explorer window/selection.
+        with page.expect_response(lambda r: "/reveal/" in r.url) as revealed:
+            page.locator(".reveal-btn").click()
+        assert revealed.value.ok
+        import win32com.client
+        shell = win32com.client.Dispatch("Shell.Application")
 
-    def selected_file():
-        for window in shell.Windows():
-            try:
-                selected = window.Document.SelectedItems()
-                if any(Path(selected.Item(i).Path) == target for i in range(selected.Count)):
-                    window.Quit()
-                    return True
-            except Exception:
-                continue
-        return False
-    wait_for(selected_file)
-    print(f"PASS: UI export {number} {profile}/{language}, valid XML, PDF text, Explorer selection", flush=True)
+        def selected_file():
+            for window in shell.Windows():
+                try:
+                    selected = window.Document.SelectedItems()
+                    if any(Path(selected.Item(i).Path) == target for i in range(selected.Count)):
+                        window.Quit()
+                        return True
+                except Exception:
+                    continue
+            return False
+        wait_for(selected_file)
+    print(f"PASS: UI export {number} {profile}/{language}, valid XML, PDF text; Explorer checked={reveal}", flush=True)
     page.locator(".actions a.link").click()
     page.locator("#invoice-form").wait_for()
     dismiss_news(page)
@@ -344,10 +350,15 @@ def main():
         folder = root / "Rechnungen ä"
         folder.mkdir()
         with installed_app(args.exe, root, "seed") as (page, app):
-            choose_folder(page, app, folder)
+            # Seed authentic persisted data using the old UI. Native integration
+            # regressions are asserted against the current app after upgrade.
+            page.locator("#onboard-dir-input").fill(str(folder))
+            page.locator('#onboard-modal button[type="submit"]').click()
+            page.locator("#onboard-modal").wait_for(state="detached")
+            dismiss_news(page)
             save_seller(page, root)
-            first = generate(page, root, "en16931", "de")
-            second = generate(page, root, "xrechnung", "en")
+            first = generate(page, root, "en16931", "de", reveal=False)
+            second = generate(page, root, "xrechnung", "en", reveal=False)
             year, counter = second.rsplit("-", 1)
             expected = f"{year}-{int(counter) + 1:03d}"
         manifest_path.write_text(json.dumps({"files": snapshot(root), "numbers": [first, second],
@@ -362,12 +373,13 @@ def main():
                 choose_folder(page, app, root / "Rechnungen ä", settings=True)
                 page.locator("#settings-toggle").click()
                 third = generate(page, root, "en16931", "de", manifest["next"])
+                fourth = generate(page, root, "xrechnung", "en")
             # Issuer/customer metadata and number counter may legitimately update;
             # the previously archived invoice files must remain byte-identical.
             verify_snapshot(root, {k: v for k, v in manifest["files"].items() if "/output/" in k.replace("\\", "/")})
-            year, counter = third.rsplit("-", 1)
+            year, counter = fourth.rsplit("-", 1)
             with installed_app(args.exe, root, "restart") as (page, app):
-                verify_saved_ui(page, root, f"{year}-{int(counter) + 1:03d}", [*manifest["numbers"], third])
+                verify_saved_ui(page, root, f"{year}-{int(counter) + 1:03d}", [*manifest["numbers"], third, fourth])
             manifest["files"] = snapshot(root)
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             print("PASS: real upgrade, persisted settings/customer/archive/numbering, restart", flush=True)

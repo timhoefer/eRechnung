@@ -1,6 +1,5 @@
 """Desktop paths and native integration must work without touching real user data."""
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -51,16 +50,21 @@ def test_folder_dialog_failure_is_reported(monkeypatch):
 
 
 def test_windows_reveal_passes_a_literal_path_to_explorer(tmp_path, monkeypatch):
-    import subprocess
-
     calls = []
     # Override only app's reference, not global sys.platform (which changes pathlib).
     monkeypatch.setattr(appmod, 'sys', SimpleNamespace(platform='win32'))
-    monkeypatch.setattr(subprocess, 'Popen', lambda args: calls.append(args))
+    monkeypatch.setattr(desktop_platform, 'reveal_windows_file', calls.append)
     path = tmp_path / 'Rechnung ä & 1.pdf'
     assert appmod.reveal_in_finder(path)
-    assert calls[0][1:] == ['/select,', str(path.resolve())]
-    assert Path(calls[0][0]).name == 'explorer.exe'
+    assert calls == [path]
+
+
+def test_windows_reveal_reports_shell_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(appmod, 'sys', SimpleNamespace(platform='win32'))
+    def fail(path):
+        raise OSError('Shell selection failed')
+    monkeypatch.setattr(desktop_platform, 'reveal_windows_file', fail)
+    assert appmod.reveal_in_finder(tmp_path / 'invoice.pdf') is False
 
 
 def test_windows_desktop_labels_are_localized(monkeypatch):

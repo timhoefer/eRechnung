@@ -38,3 +38,38 @@ def configure_windows_runtime(resources: Path, data: Path) -> None:
 
 def can_browse_folder(config) -> bool:
     return sys.platform == "darwin" or callable(config.get("BROWSE_FOLDER"))
+
+
+def reveal_windows_file(path: Path) -> None:
+    """Select a Unicode file through the Shell API, without command-line parsing."""
+    import ctypes
+    from ctypes import wintypes
+
+    ole_dll = getattr(ctypes, "OleDLL", None)
+    if ole_dll is None:
+        raise OSError("Windows Shell integration is unavailable")
+    ole32 = ole_dll("ole32")
+    shell32 = ole_dll("shell32")
+    ole32.CoInitialize.argtypes = [ctypes.c_void_p]
+    ole32.CoUninitialize.argtypes = []
+    ole32.CoUninitialize.restype = None
+    ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+    ole32.CoTaskMemFree.restype = None
+    shell32.SHParseDisplayName.argtypes = [
+        wintypes.LPCWSTR, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
+        wintypes.ULONG, ctypes.POINTER(wintypes.ULONG),
+    ]
+    shell32.SHOpenFolderAndSelectItems.argtypes = [
+        ctypes.c_void_p, wintypes.UINT, ctypes.c_void_p, wintypes.DWORD,
+    ]
+    # Flask invokes this in a worker thread which has no COM apartment yet.
+    ole32.CoInitialize(None)
+    item = ctypes.c_void_p()
+    try:
+        shell32.SHParseDisplayName(str(path.resolve()), None, ctypes.byref(item), 0, None)
+        # With cidl=0, the absolute PIDL identifies the single file to select.
+        shell32.SHOpenFolderAndSelectItems(item, 0, None, 0)
+    finally:
+        if item.value:
+            ole32.CoTaskMemFree(item)
+        ole32.CoUninitialize()

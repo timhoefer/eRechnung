@@ -78,7 +78,12 @@ automatisch alle Windows-Editionen und Update-Stände ab.
 
 Der Workflow baut zusätzlich die vorherige Beta **1.3.0-beta.1** aus dem festen
 Commit `a2b6a69612960564f3b270eead88501dca706a9a` und separate UI-Testwerkzeuge.
-Diese Testartefakte sind nicht Teil des Installers. Die Tests prüfen:
+Diese Testartefakte sind nicht Teil des Installers. Die alte Beta dient nur zum
+Anlegen echter Upgrade-Daten. Ihr bekannter SaxonC-Absturz beim Beenden (Exit 99)
+wird protokolliert; beim aktuellen Build sind ein sauberer Exit sowie die native
+Ordnerwahl und Dateiauswahl im Explorer Pflicht. Ein separater Regressionstest
+prüft die Validator-Bereinigung nach Verwendung in einem Request-Thread.
+Die Tests prüfen:
 
 - Installation in einen Pfad mit Leerzeichen/Umlaut; PDF-Text und XSD/Schematron
   für Deutsch und Englisch und beide Rechnungsprofile.
