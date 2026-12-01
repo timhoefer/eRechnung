@@ -29,6 +29,8 @@ http://127.0.0.1:51712/ (German) or http://127.0.0.1:51712/en/ (English).
 
 ## Updating a release
 
-Update the versioned DMG and ZIP links in both HTML pages together. The release
-notes link automatically opens the latest release. Do not commit production
+DMG and ZIP links in both HTML pages use GitHub's `releases/latest/download/`
+URLs, so they automatically follow the latest published release. Keep the asset
+names `eRechnung.dmg` and `eRechnung.app.zip` unchanged when publishing releases.
+The release notes link also opens the latest release. Do not commit production
 invoice data, credentials or local app settings to this branch.
