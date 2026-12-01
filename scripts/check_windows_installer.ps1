@@ -69,6 +69,26 @@ function Installed-Version {
     return (Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{92F74B3F-F581-4457-8F4D-19824E37BB2F}_is1' -Name DisplayVersion)
 }
 
+function Uninstall-App {
+    # Inno Setup may choose unins001.exe after a rapid reinstall. Follow the
+    # actual registered uninstaller instead of assuming a fixed filename.
+    $Key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{92F74B3F-F581-4457-8F4D-19824E37BB2F}_is1'
+    $Command = Get-ItemPropertyValue $Key -Name UninstallString
+    $Match = [regex]::Match($Command, '^"([^"\r\n]+)"$')
+    if (-not $Match.Success) { throw "Unexpected uninstall command: $Command" }
+    $Uninstaller = $Match.Groups[1].Value
+    if ((Split-Path $Uninstaller -Parent) -ne $InstallDir -or (Split-Path $Uninstaller -Leaf) -notmatch '^unins[0-9]+\.exe$') {
+        throw 'Refusing uninstaller outside the test installation'
+    }
+    Write-Output "Registered uninstaller: $Uninstaller"
+    Invoke-Checked $Uninstaller @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+    $Deadline = (Get-Date).AddSeconds(30)
+    while ((Test-Path "$InstallDir\eRechnung.exe") -or (Test-Path $Key)) {
+        if ((Get-Date) -gt $Deadline) { throw 'Uninstall did not remove the app and its registration' }
+        Start-Sleep -Milliseconds 250
+    }
+}
+
 $OldPath = $env:PATH
 $OldLocal = $env:LOCALAPPDATA
 $OldTestLog = $env:ERECHNUNG_SELFTEST_LOG
@@ -107,13 +127,13 @@ try {
         if ($Log -notmatch 'WebView2 missing; starting Microsoft bootstrapper' -or $Log -notmatch 'WebView2 installation verified') { throw 'Online retry did not exercise and verify WebView2 installation' }
         if (-not (Has-WebView2)) { throw 'Runtime missing after online installation' }
         Invoke-Checked "$InstallDir\eRechnung.exe" @('--gui-selftest')
-        Invoke-Checked "$InstallDir\unins000.exe" @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+        Uninstall-App
         Write-Output 'PASS: standard user, absent WebView2, offline failure, online recovery and real WebView2 startup'
     }
     if (-not $MissingRuntime) {
         Invoke-Checked $Installer $InstallerArguments 600
         Invoke-Checked "$InstallDir\eRechnung.exe" @('--gui-selftest')
-        Invoke-Checked "$InstallDir\unins000.exe" @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+        Uninstall-App
         Write-Output 'PASS: fresh current-version installation and real WebView2 startup'
     }
     # Install actual previous beta source (1.3.0), create data with its UI, then
@@ -134,7 +154,7 @@ try {
     Invoke-Checked $UiTest @('upgrade', "`"$Exe`"", "`"$TestRoot`"") 600
     $env:ERECHNUNG_SELFTEST_LOG = Join-Path $TestRoot 'upgrade-selftest.log'
     Invoke-Checked $Exe @('--selftest')
-    Invoke-Checked "$InstallDir\unins000.exe" @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+    Uninstall-App
     if (Test-Path $Exe) { throw 'Uninstall left the executable behind' }
     Invoke-Checked $UiTest @('preserved', "`"$Exe`"", "`"$TestRoot`"")
     Write-Output 'PASS: installation, PDF/XML DE/EN, native UI workflow, version upgrade, restart and uninstall data preservation'

@@ -58,11 +58,11 @@ def reveal_windows_file(path: Path) -> None:
 
     # OleDLL treats every result as a 32-bit HRESULT, including pointers and
     # void functions. Use WinDLL with explicit types and check only HRESULTs.
-    for function in (ole32.CoInitialize, shell32.SHParseDisplayName,
+    for function in (ole32.CoInitializeEx, shell32.SHParseDisplayName,
                      shell32.SHOpenFolderAndSelectItems):
         function.restype = ctypes.c_long
         function.errcheck = check_hresult
-    ole32.CoInitialize.argtypes = [ctypes.c_void_p]
+    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
     ole32.CoUninitialize.argtypes = []
     ole32.CoUninitialize.restype = None
     ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
@@ -76,8 +76,9 @@ def reveal_windows_file(path: Path) -> None:
     ]
     shell32.ILFindLastID.argtypes = [ctypes.c_void_p]
     shell32.ILFindLastID.restype = ctypes.c_void_p
-    # Flask invokes this in a worker thread which has no COM apartment yet.
-    ole32.CoInitialize(None)
+    # Flask workers have no UI message loop, so use the multithreaded apartment.
+    # A single-threaded apartment promises a message pump to COM/Shell callers.
+    ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED
     item = ctypes.c_void_p()
     folder = ctypes.c_void_p()
     try:
