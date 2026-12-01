@@ -90,3 +90,33 @@ jobs:
           name: Windows-installer-test-logs-${{ matrix.os }}
           path: ${{ runner.temp }}/eRechnung Installer Test */*.log
           if-no-files-found: ignore
+
+  client-vm:
+    name: Installed app on ${{ matrix.product }} x64
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [Windows10, Windows11]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: eRechnung-Windows-x64-Beta
+          path: installer
+      - name: Make space on the disposable hosted runner
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          df -h /
+      - name: Test in a fresh Windows client VM
+        run: bash scripts/check_windows_vm.sh '${{ matrix.product }}'
+      - name: Preserve VM and installer logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Windows-installer-test-logs-${{ matrix.product }}-x64
+          path: ${{ runner.temp }}/erechnung-client-vm/logs/
+          if-no-files-found: warn
+          retention-days: 30
