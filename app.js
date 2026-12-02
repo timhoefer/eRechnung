@@ -9,7 +9,10 @@
   let hideMessage;
   document.querySelectorAll('[data-download]').forEach(link => {
     link.addEventListener('click', () => {
+      const feedback = message?.dataset[link.dataset.download === 'windows' ? 'messageWindows' : 'messageMac'];
+      if (!feedback) return;
       clearTimeout(hideMessage);
+      message.textContent = feedback;
       message.hidden = false;
       hideMessage = setTimeout(() => { message.hidden = true; }, 10000);
     });

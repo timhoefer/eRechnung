@@ -32,5 +32,12 @@ http://127.0.0.1:51712/ (German) or http://127.0.0.1:51712/en/ (English).
 DMG and ZIP links in both HTML pages use GitHub's `releases/latest/download/`
 URLs, so they automatically follow the latest published release. Keep the asset
 names `eRechnung.dmg` and `eRechnung.app.zip` unchanged when publishing releases.
-The release notes link also opens the latest release. Do not commit production
-invoice data, credentials or local app settings to this branch.
+The Mac release notes link also opens the latest stable release.
+
+Windows buttons link directly to the separately published Windows beta installer.
+For a new Windows beta, update the two installer links in each language page to
+the verified release asset; do not use `releases/latest` for prereleases. Keep
+the beta label and unsigned-installer instructions aligned with that release.
+Manual installation links point to the matching language's README.
+
+Do not commit production invoice data, credentials or local app settings to this branch.
