@@ -344,13 +344,30 @@ function settingsView() {
   const pane = {innerHTML: "Current archive", hidden: true, focus() {}};
   const content = {hidden: false};
   const button = {dataset: {open: "Open", close: "Close"}, classList: {add() {}, remove() {}}, setAttribute() {}, focus() {}};
-  const elements = {"settings-pane": pane, "form-content": content, "settings-toggle": button};
+  const elements = {"settings-pane": pane, "form-content": content, "settings-toggle": button,
+    "settings-loading": {innerHTML: "Loading settings"}};
   app.document.getElementById = (id) => elements[id] || null;
   app.window.SETTINGS_PANEL_URL = "/settings/panel?issuer=current";
   app.window.scrollTo = () => {};
   app.checkMiniPages = app.restoreLivePreview = app.flashError = () => {};
   return {app, pane, content, button};
 }
+
+test("settings appear immediately while the archive is still loading", async () => {
+  const {app, pane, content, button} = settingsView();
+  let finish;
+  app.fetch = () => new Promise((resolve) => { finish = resolve; });
+  const opening = app.openSettings();
+  assert.equal(pane.hidden, false);
+  assert.equal(content.hidden, true);
+  assert.equal(pane.ariaBusy, "true");
+  assert.equal(pane.innerHTML, "Loading settings");
+  assert.equal(button.textContent, "Close");
+  finish({ok: true, text: async () => "Loaded archive"});
+  await opening;
+  assert.equal(pane.innerHTML, "Loaded archive");
+  assert.equal(pane.ariaBusy, "false");
+});
 
 test("closing settings during loading keeps the invoice visible", async () => {
   const {app, pane, content} = settingsView();
@@ -363,7 +380,8 @@ test("closing settings during loading keeps the invoice visible", async () => {
   await new Promise(setImmediate);
   assert.equal(content.hidden, false);
   assert.equal(pane.hidden, true);
-  assert.equal(pane.innerHTML, "Current archive");
+  assert.equal(pane.innerHTML, "Loading settings");
+  assert.equal(pane.ariaBusy, "false");
 });
 
 test("a failed settings load restores the invoice and open button", async () => {
@@ -373,6 +391,7 @@ test("a failed settings load restores the invoice and open button", async () => 
   assert.equal(content.hidden, false);
   assert.equal(pane.hidden, true);
   assert.equal(button.textContent, "Open");
+  assert.equal(pane.ariaBusy, "false");
 });
 
 test("an old load failure cannot close settings after reopening", async () => {
@@ -384,6 +403,8 @@ test("an old load failure cannot close settings after reopening", async () => {
   const second = app.openSettings();
   requests[0]({ok: false});
   await first;
+  assert.equal(pane.hidden, false);
+  assert.equal(pane.ariaBusy, "true");
   requests[1]({ok: true, text: async () => "Latest archive"});
   await second;
   assert.equal(content.hidden, true);

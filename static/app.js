@@ -2462,6 +2462,8 @@ async function loadSettingsPanel(url = settingsPanelUrl || window.SETTINGS_PANEL
   } catch (error) {
     if (loadId === settingsPanelLoadId) flashError();
     return false;
+  } finally {
+    if (loadId === settingsPanelLoadId) pane.ariaBusy = "false";
   }
 }
 
@@ -2512,20 +2514,24 @@ function openSettings(initialSelection = null) {
   settingsOpen = true;
   if (_previewAbort) _previewAbort.abort();
   checkMiniPages();
-  const loading = loadSettingsPanel(undefined, undefined, false, initialSelection);
-  const loadId = settingsPanelLoadId;
+  // Switch immediately, even when a large or synced archive is slow to read.
+  // Never expose the previous panel's actions while fresh data is loading.
+  pane.innerHTML = document.getElementById("settings-loading").innerHTML;
+  pane.ariaBusy = "true";
+  pane.hidden = false;
+  content.hidden = true;
   if (btn) {
     btn.textContent = btn.dataset.close;
     btn.classList.add("active");
     btn.setAttribute("aria-expanded", "true");
   }
+  pane.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+  const loading = loadSettingsPanel(undefined, undefined, false, initialSelection);
+  const loadId = settingsPanelLoadId;
   return loading.then((loaded) => {
     if (!settingsOpen || loadId !== settingsPanelLoadId) return;
     if (!loaded) { closeSettings(); return; }
-    pane.hidden = false;
-    content.hidden = true;
-    pane.focus({ preventScroll: true }); // Fokus ins Panel, aber nicht hinscrollen
-    window.scrollTo(0, 0); // oben starten – Scrollposition des Formulars nicht übernehmen
     announce(window.MSG_SETTINGS_OPENED);
   });
 }
@@ -2537,7 +2543,10 @@ function closeSettings() {
   settingsOpen = false;
   ++settingsPanelLoadId; // Ignore responses from requests made before closing.
   lastPreviewUrl = null;
-  if (pane) pane.hidden = true;
+  if (pane) {
+    pane.hidden = true;
+    pane.ariaBusy = "false";
+  }
   if (content) content.hidden = false;
   if (btn) {
     btn.textContent = btn.dataset.open;
