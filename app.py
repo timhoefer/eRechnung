@@ -1035,8 +1035,13 @@ def confirm_customer_changes(customers: list[dict]) -> None:
                 details.append(detail)
         if details:
             ui = translate(get_ui_lang(request))
-            confirm_change(ui["customer"], ui["change_customer_delete" if removed else "change_customer_warning"],
-                           before, customers, details)
+            title = ui["customer"]
+            message = ui["change_customer_delete" if removed else "change_customer_warning"]
+            if request.endpoint == "customers_delete":
+                title = ui["confirm_cust_delete_title"]
+                name = request.form.get("buyer_name", "").strip()
+                message = ui["confirm_cust_delete_text"].replace("{name}", name)
+            confirm_change(title, message, before, customers, details)
 
 
 def save_customers(customers: list[dict]) -> None:

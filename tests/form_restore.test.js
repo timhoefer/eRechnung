@@ -1025,7 +1025,7 @@ test('customer autosave leaves an overwrite pending without showing a dialog', a
   app.window.CUSTOMER_AUTOSAVE_URL = '/customers/autosave';
   app.window.CUSTOMERS = [{name: 'Existing customer'}];
   vm.runInContext('lastSavedCustomerName = "Existing customer"', app);
-  const name = {name: 'buyer_name', value: 'Existing customer'};
+  const name = {name: 'buyer_name', value: 'Renamed customer'};
   const notice = {hidden: true};
   app.document.getElementById = id => id === 'invoice-form' ? {
     querySelector: () => name, querySelectorAll: () => [name],
@@ -1066,8 +1066,13 @@ function customerSwitchForm() {
       close();
     },
   };
-  app.document.getElementById = id => ({'invoice-form': form, 'customer-change-pending': notice,
-    'customer-switch-dialog': dialog}[id] || null);
+  const buttons = Object.fromEntries(['cust-save-btn', 'cust-new-btn', 'cust-delete-btn', 'cust-delete-confirm']
+    .map(id => [id, {id, disabled: false, closest: () => null,
+      dataset: {url: '/customers/delete'}, getAttribute: () => '/customers/save'}]));
+  const deleteModal = {hidden: true};
+  const deleteMessage = {dataset: {template: 'Delete {name} and saved items?'}, textContent: ''};
+  app.document.getElementById = id => buttons[id] || ({'invoice-form': form, 'customer-change-pending': notice,
+    'customer-switch-dialog': dialog, 'cust-delete-modal': deleteModal, 'cust-del-message': deleteMessage}[id] || null);
   app.document.querySelector = selector => form.querySelector(selector);
   app.FormData = class extends Map {
     constructor(form) {
@@ -1086,13 +1091,13 @@ function customerSwitchForm() {
     'refreshSavedItems', 'recalc', 'schedulePreview']) app[fn] = () => {};
   app.fillCustomer(0);
   app.changeFetch = async () => ({status: 428, json: async () => ({ok: false})});
-  const saveButton = {id: 'cust-save-btn', disabled: false, closest: () => null,
-    getAttribute: () => '/customers/save'};
   app.flashOk = () => {};
-  return {app, fields, notice, prompts, answers,
-    save: () => Promise.all(app.document.listeners.click.map(handler => handler({
-      target: saveButton, preventDefault() {},
-    })))};
+  const click = id => Promise.all(app.document.listeners.click.map(handler => handler({
+    target: buttons[id] || {id, closest: () => null}, preventDefault() {},
+  })));
+  for (const [id, button] of Object.entries(buttons)) button.click = () => click(id);
+  return {app, fields, notice, prompts, answers, buttons, click, deleteModal, deleteMessage,
+    save: () => { app.updateCustomerActions(); return click('cust-save-btn'); }};
 }
 
 for (const autosaved of [false, true]) {
@@ -1272,6 +1277,7 @@ test('editing a new name during its first save keeps the submitted customer iden
   let finish;
   app.changeFetch = () => new Promise(resolve => { finish = resolve; });
   const saving = save();
+  await Promise.resolve();
   fields.buyer_name.value = 'Renamed customer';
   finish({json: async () => ({ok: true, customers: [...app.window.CUSTOMERS, {name: 'New customer'}]})});
   await saving;
@@ -1331,10 +1337,91 @@ test('new customer suppresses queued saves of discarded changes', async () => {
 });
 
 test('new customer cannot interrupt an explicit customer save', async () => {
-  const {app, fields, prompts} = customerSwitchForm();
-  const getElement = app.document.getElementById;
-  app.document.getElementById = id => id === 'cust-save-btn' ? {disabled: true} : getElement(id);
+  const {app, fields, prompts, buttons, save} = customerSwitchForm();
+  fields.buyer_city.value = 'Hamburg';
+  let finish;
+  app.changeFetch = () => new Promise(resolve => { finish = resolve; });
+  const saving = save();
+  await Promise.resolve();
+  assert.equal(buttons['cust-new-btn'].disabled, true);
   await app.chooseCust(null);
   assert.equal(fields.buyer_name.value, 'A');
   assert.equal(prompts.length, 0);
+  finish({json: async () => ({ok: true, customers: [{name: 'A', city: 'Hamburg'}]})});
+  await saving;
+  assert.equal(buttons['cust-new-btn'].disabled, false);
+});
+
+test('customer save is disabled until fields change and disabled again when changes are reverted', () => {
+  const {app, fields, buttons} = customerSwitchForm();
+  assert.equal(buttons['cust-save-btn'].disabled, true);
+  assert.equal(buttons['cust-delete-btn'].disabled, false);
+  assert.equal(buttons['cust-new-btn'].disabled, false);
+  fields.buyer_city.value = 'Hamburg';
+  app.updateCustomerActions();
+  assert.equal(buttons['cust-save-btn'].disabled, false);
+  fields.buyer_city.value = 'Berlin';
+  app.updateCustomerActions();
+  assert.equal(buttons['cust-save-btn'].disabled, true);
+  fields.buyer_name.value = 'Renamed';
+  app.updateCustomerActions();
+  assert.equal(buttons['cust-save-btn'].disabled, false);
+  fields.buyer_name.value = ' ';
+  app.updateCustomerActions();
+  assert.equal(buttons['cust-save-btn'].disabled, true);
+});
+
+test('new customer cannot be deleted and needs a name before saving', async () => {
+  const {app, fields, buttons, click} = customerSwitchForm();
+  await app.chooseCust(null);
+  assert.equal(buttons['cust-save-btn'].disabled, true);
+  assert.equal(buttons['cust-delete-btn'].disabled, true);
+  fields.buyer_city.value = 'Hamburg';
+  app.updateCustomerActions();
+  assert.equal(buttons['cust-save-btn'].disabled, true);
+  fields.buyer_name.value = 'B'; // A matching typed name is not a selected saved record.
+  app.updateCustomerActions();
+  assert.equal(buttons['cust-save-btn'].disabled, false);
+  assert.equal(buttons['cust-delete-btn'].disabled, true);
+  app.changeFetch = () => { throw new Error('an unsaved customer must not be deleted'); };
+  await click('cust-delete-btn');
+});
+
+test('deleting targets the selected record, and cancelling leaves customers and fields intact', async () => {
+  const {app, fields, buttons, click} = customerSwitchForm();
+  fields.buyer_name.value = 'B';
+  fields.buyer_city.value = 'Unsaved city';
+  const before = JSON.stringify(app.window.CUSTOMERS);
+  let requests = 0;
+  app.changeFetch = async (url, {body}) => {
+    requests++;
+    assert.equal(url, '/customers/delete');
+    assert.equal(body.get('buyer_name'), 'A');
+    assert.equal(buttons['cust-save-btn'].disabled, true);
+    assert.equal(buttons['cust-new-btn'].disabled, true);
+    throw Object.assign(new Error('Cancelled'), {name: 'AbortError'});
+  };
+  await click('cust-delete-btn');
+  assert.equal(requests, 1);
+  assert.equal(JSON.stringify(app.window.CUSTOMERS), before);
+  assert.equal(fields.buyer_name.value, 'B');
+  assert.equal(fields.buyer_city.value, 'Unsaved city');
+  assert.equal(buttons['cust-save-btn'].disabled, false);
+  assert.equal(buttons['cust-delete-btn'].disabled, false);
+});
+
+test('without the confirmation feature, customer deletion still opens a named confirmation first', async () => {
+  const {app, fields, click, deleteModal, deleteMessage} = customerSwitchForm();
+  delete app.window.ChangeConfirmation;
+  fields.buyer_name.value = 'B';
+  let requests = 0;
+  app.changeFetch = async () => { requests++; return {json: async () => ({ok: false})}; };
+  await click('cust-delete-btn');
+  assert.equal(requests, 0);
+  assert.equal(deleteModal.hidden, false);
+  assert.equal(deleteMessage.textContent, 'Delete A and saved items?');
+  await click('cust-delete-cancel');
+  assert.equal(deleteModal.hidden, true);
+  await click('cust-delete-confirm');
+  assert.equal(requests, 0);
 });

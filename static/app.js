@@ -543,6 +543,7 @@ function fillCustomer(idx) {
   const days = own >= 0 ? own : 14;
   if (termEl) termEl.value = days;
   setDueDateFromTerm(days);
+  updateCustomerActions();
 }
 
 // "Fällig am" aus Rechnungsdatum + Zahlungsziel (Tage) berechnen.
@@ -844,11 +845,28 @@ function openCustMenu(input) {
   menu.hidden = false;
   input.setAttribute("aria-expanded", "true");
 }
+function selectedSavedCustomer() {
+  return (window.CUSTOMERS || []).find(c =>
+    c.name.toLowerCase() === lastSavedCustomerName.toLowerCase()) || null;
+}
+function updateCustomerActions() {
+  const form = document.getElementById("invoice-form");
+  if (!form) return;
+  const name = form.querySelector('[name="buyer_name"]')?.value.trim();
+  const changed = customerHasUnsavedChanges(true);
+  const busy = customerSavePending || customerSwitchPending || customerDeletionPending;
+  const save = document.getElementById("cust-save-btn");
+  const remove = document.getElementById("cust-delete-btn");
+  const create = document.getElementById("cust-new-btn");
+  if (save) save.disabled = busy || !name || !changed;
+  if (remove) remove.disabled = busy || !selectedSavedCustomer();
+  if (create) create.disabled = busy;
+  if (!changed) showPendingChange("customer", false);
+}
 function customerHasUnsavedChanges(includeName = false) {
   const form = document.getElementById("invoice-form");
   if (!form) return false;
-  const saved = (window.CUSTOMERS || []).find(c =>
-    c.name.toLowerCase() === lastSavedCustomerName.toLowerCase()) || {};
+  const saved = selectedSavedCustomer() || {};
   return [...form.querySelectorAll('[name^="buyer_"]')].some(el => {
     // The name input also filters the customer picker. Choosing a result is
     // intentional replacement of that search text, not a customer rename.
@@ -872,13 +890,13 @@ function confirmCustomerSwitch() {
   });
 }
 async function chooseCust(idx) {
-  if (customerSwitchPending || customerDeletionPending
-      || document.getElementById("cust-save-btn")?.disabled) return;
+  if (customerSwitchPending || customerDeletionPending || customerSavePending) return;
   const isNew = idx === null;
   const target = isNew ? null : (window.CUSTOMERS || [])[idx];
   if (!isNew && !target) return;
   closeCustMenu();
   customerSwitchPending = true;
+  updateCustomerActions();
   let switched = false;
   try {
     clearTimeout(customerSaveTimer);
@@ -913,6 +931,7 @@ async function chooseCust(idx) {
     switched = true;
   } finally {
     customerSwitchPending = false;
+    updateCustomerActions();
     if (!switched) scheduleCustomerSave();
   }
 }
@@ -1381,16 +1400,17 @@ async function flushSellerSaves() {
 }
 
 let customerSaveTimer;
+let customerSavePending = false;
 let customerDeletionPending = false;
+let customerToDelete = "";
 let customerSwitchPending = false;
 let pendingCustomerSave = Promise.resolve();
 function autosaveCustomer() {
-  if (customerDeletionPending || customerSwitchPending) return pendingCustomerSave;
+  if (customerDeletionPending || customerSwitchPending || customerSavePending) return pendingCustomerSave;
   // Keep a new customer as a draft until the user explicitly saves it. Otherwise
   // the first typing pause creates a partial record and later input looks like
   // an overwrite of an existing customer, requiring change confirmation.
-  if (!(window.CUSTOMERS || []).some(c =>
-    c.name.toLowerCase() === lastSavedCustomerName.toLowerCase())) return;
+  if (!selectedSavedCustomer()) return;
   const form = document.getElementById("invoice-form");
   if (!form || !window.CUSTOMER_AUTOSAVE_URL) return;
   const nameEl = form.querySelector('[name="buyer_name"]');
@@ -1399,7 +1419,7 @@ function autosaveCustomer() {
   form.querySelectorAll('[name^="buyer_"]').forEach((el) => fd.append(el.name, el.value));
   fd.append("prev_name", lastSavedCustomerName);
   pendingCustomerSave = pendingCustomerSave.then(() => {
-    if (customerDeletionPending || customerSwitchPending) return null;
+    if (customerDeletionPending || customerSwitchPending || customerSavePending) return null;
     return changeFetch(window.CUSTOMER_AUTOSAVE_URL, { method: "POST", body: fd }, false)
     .then((r) => { showPendingChange("customer", r.status === 428); return r.json(); })
     .then((d) => {
@@ -1415,12 +1435,14 @@ function autosaveCustomer() {
         }
       }
     })
-    .catch(() => {});
+    .catch(() => {})
+    .finally(updateCustomerActions);
   });
   return pendingCustomerSave;
 }
 function scheduleCustomerSave() {
-  if (customerDeletionPending || customerSwitchPending) return;
+  updateCustomerActions();
+  if (customerDeletionPending || customerSwitchPending || customerSavePending) return;
   clearTimeout(customerSaveTimer);
   customerSaveTimer = setTimeout(autosaveCustomer, 700);
 }
@@ -1625,6 +1647,7 @@ document.addEventListener("change", (e) => {
     updateStateField();
     autoSelectTreatment();
   }
+  if (e.target.name?.startsWith("buyer_")) updateCustomerActions();
   if (e.target.matches('#items [name="description"]')) {
     applySavedItemToRow(e.target.closest(".item"));
   }
@@ -1655,19 +1678,18 @@ document.addEventListener("click", (e) => {
   // Toast; die Combobox-Datenbasis (window.CUSTOMERS) wird aus der Antwort erneuert.
   if (e.target.id === "cust-save-btn") {
     e.preventDefault();
-    if (customerSwitchPending) return;
+    if (customerSwitchPending || customerSavePending || customerDeletionPending || e.target.disabled) return;
     clearTimeout(customerSaveTimer);
     const form = document.getElementById("invoice-form");
     const btn = e.target;
-    btn.disabled = true;
-    const newButton = document.getElementById("cust-new-btn");
-    if (newButton) newButton.disabled = true;
+    customerSavePending = true;
+    updateCustomerActions();
     const body = new FormData(form);
-    body.append("prev_name", lastSavedCustomerName);
-    return changeFetch(btn.getAttribute("formaction"), {
-      method: "POST",
-      body,
-      headers: { "X-Requested-With": "fetch" },
+    return pendingCustomerSave.then(() => {
+      body.append("prev_name", lastSavedCustomerName);
+      return changeFetch(btn.getAttribute("formaction"), {
+        method: "POST", body, headers: { "X-Requested-With": "fetch" },
+      });
     })
       .then((r) => r.json())
       .then((d) => {
@@ -1682,40 +1704,41 @@ document.addEventListener("click", (e) => {
       })
       .catch(changeError)
       .finally(() => {
-        btn.disabled = false;
-        if (newButton) newButton.disabled = false;
+        customerSavePending = false;
+        updateCustomerActions();
       });
   }
   if (e.target.id === "cust-delete-btn") {
-    if (customerSwitchPending) return;
-    const nameEl = document.querySelector("[name='buyer_name']");
-    const name = nameEl ? nameEl.value.trim() : "";
-    if (!name) return;
+    if (customerSwitchPending || customerSavePending || customerDeletionPending) return;
+    const saved = selectedSavedCustomer();
+    if (!saved) return;
+    customerToDelete = saved.name;
     if (window.ChangeConfirmation) {
-      document.getElementById("cust-delete-confirm").click();
-      return;
+      return document.getElementById("cust-delete-confirm").click();
     }
     const m = document.getElementById("cust-delete-modal");
-    const n = document.getElementById("cust-del-name");
-    if (n) n.textContent = name;
+    const message = document.getElementById("cust-del-message");
+    if (message) message.textContent = message.dataset.template.replace("{name}", customerToDelete);
     if (m) m.hidden = false;
     return;
   }
   if (e.target.id === "cust-delete-cancel" || e.target.id === "cust-delete-modal") {
     const m = document.getElementById("cust-delete-modal");
     if (m) m.hidden = true;
+    customerToDelete = "";
     return;
   }
   // Kunde löschen ohne Reload: fetch -> Toast, Felder leeren, Liste aktualisieren.
   if (e.target.id === "cust-delete-confirm") {
-    if (customerDeletionPending) return;
+    if (customerDeletionPending || customerSavePending || customerSwitchPending || !customerToDelete) return;
     customerDeletionPending = true;
+    updateCustomerActions();
     clearTimeout(customerSaveTimer);
     const form = document.getElementById("invoice-form");
     const fd = new FormData();
-    fd.append("buyer_name", (form.querySelector('[name="buyer_name"]') || {}).value || "");
+    fd.append("buyer_name", customerToDelete);
     e.target.disabled = true;
-    pendingCustomerSave.then(() => changeFetch(e.target.dataset.url, {
+    return pendingCustomerSave.then(() => changeFetch(e.target.dataset.url, {
       method: "POST", body: fd, headers: { "X-Requested-With": "fetch" },
     }))
       .then((r) => r.json())
@@ -1726,14 +1749,24 @@ document.addEventListener("click", (e) => {
           if (d.customers) window.CUSTOMERS = d.customers;
           form.querySelectorAll('[name^="buyer_"]').forEach((el) => { el.value = ""; });
           const cc = form.querySelector('[name="buyer_country"]'); if (cc) cc.value = "DE";
+          const term = form.querySelector('[name="buyer_payment_term_days"]'); if (term) term.value = "14";
           lastSavedCustomerName = "";
+          showPendingChange("customer", false);
+          updateStateField();
+          setDueDateFromTerm(14);
+          autoSelectTreatment();
+          refreshSavedItems();
           flashOk(d.message);
           schedulePreview();
         } else { flashError(d.message); }
       })
       .catch(changeError)
-      .finally(() => { customerDeletionPending = false; e.target.disabled = false; });
-    return;
+      .finally(() => {
+        customerDeletionPending = false;
+        customerToDelete = "";
+        e.target.disabled = false;
+        updateCustomerActions();
+      });
   }
   // Logo entfernen.
   if (e.target.id === "logo-remove") {
@@ -2121,6 +2154,7 @@ let restoredFromLang = false;
 })();
 
 if (!restoredFromLang) applyDraft();
+updateCustomerActions();
 // Nach restoreForm (Sprachwechsel) kann der Bank-Select-Wert gesetzt worden sein,
 // ohne dass das sichtbare Trigger-Label folgte -> einmal nachziehen.
 syncUnitDisplay(document.getElementById("bank-account-select"));
