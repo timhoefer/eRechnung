@@ -136,6 +136,19 @@ def test_unchanged_and_new_customer_do_not_need_confirmation(client):
     assert post(client, '/customers/save', {**original, 'buyer_name': 'New client'}).json['ok']
 
 
+@pytest.mark.parametrize('lang,title', [('de', 'Kunde löschen?'), ('en', 'Delete customer?')])
+def test_customer_delete_confirmation_names_customer_and_preserves_data_before_confirmation(client, lang, title):
+    before = snapshot()
+    client.set_cookie('lang', lang)
+    response = post(client, '/customers/delete', {'buyer_name': BUYER['name']})
+    assert response.status_code == 428
+    confirmation = response.json['confirmation']
+    assert confirmation['title'] == title
+    assert BUYER['name'] in confirmation['message']
+    assert ('archivierte Rechnungen' if lang == 'de' else 'archived invoices') in confirmation['message']
+    assert snapshot() == before
+
+
 def test_normal_form_confirmation_preserves_repeated_fields_and_escapes_text(client):
     path, fields = change_case('customers/items/save')
     fields = MultiDict(fields)
