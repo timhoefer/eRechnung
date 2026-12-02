@@ -328,7 +328,10 @@
   <div class="card">
     <div class="customer-heading">
       <h2>{{ t.customer }}</h2>
-      <button type="button" class="secondary small" id="cust-new-btn">{{ t.new_customer }}</button>
+      <button type="button" class="secondary small button-with-icon" id="cust-new-btn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>
+        {{ t.new_customer }}
+      </button>
     </div>
     <div class="grid grid-3">
       <label class="span-2">{{ t.name }}
@@ -469,7 +472,10 @@
       </div>
     </div>
     <div class="customer-bar">
-      <button type="button" id="add-row" class="secondary">{{ t.add_item }}</button>
+      <button type="button" id="add-row" class="secondary button-with-icon">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>
+        {{ t.add_item }}
+      </button>
       <span class="spacer"></span>
       <button type="button" id="save-items" class="secondary">{{ t.save_items }}</button>
     </div>

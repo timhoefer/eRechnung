@@ -1793,7 +1793,7 @@ document.addEventListener("click", (e) => {
     }
     return;
   }
-  if (e.target.id === "add-row") {
+  if (e.target.closest("#add-row")) {
     addRow();
     schedulePreview();
   }
