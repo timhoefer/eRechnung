@@ -85,6 +85,9 @@ Ordnerwahl und Dateiauswahl im Explorer Pflicht. Ein separater Regressionstest
 prüft die Validator-Bereinigung nach Verwendung in einem Request-Thread.
 Die Tests prüfen:
 
+- Kunden neu anlegen ohne vorzeitiges Speichern, Speichern nur bei Änderungen,
+  benannte Löschbestätigung und Abbruch, Auswahl nach DE/EN-Wechsel sowie die
+  Plus-Icons für neue Kunden und Positionen in der installierten WebView2-Oberfläche.
 - Installation in einen Pfad mit Leerzeichen/Umlaut; PDF-Text und XSD/Schematron
   für Deutsch und Englisch und beide Rechnungsprofile.
 - In beiden Client-VMs: ein echtes Standardkonto ohne Administratorgruppenmitgliedschaft.

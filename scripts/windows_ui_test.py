@@ -361,6 +361,92 @@ def verify_saved_ui(page, root, next_number, numbers):
     page.locator("#settings-toggle").click()
 
 
+def verify_customer_actions(page, root):
+    from playwright.sync_api import expect
+
+    path = root / "Rechnungen ä/customers.json"
+    before = json.loads(path.read_text("utf-8"))
+    form = page.locator("#invoice-form")
+    name = form.locator('[name="buyer_name"]')
+    city = form.locator('[name="buyer_city"]')
+    save = page.locator("#cust-save-btn")
+    delete = page.locator("#cust-delete-btn")
+    dialog = page.locator("#change-confirmation[open]")
+    expect(save).to_be_disabled()
+    expect(delete).to_be_enabled()
+    page.locator("#cust-new-btn svg").click()
+    expect(name).to_have_value("")
+    expect(name).to_be_focused()
+    expect(save).to_be_disabled()
+    expect(delete).to_be_disabled()
+    expect(form.locator('[name="buyer_country"]')).to_have_value("DE")
+    expect(form.locator('[name="buyer_payment_term_days"]')).to_have_value("14")
+    new_name = "Windows Test New Customer"
+    fill_fields(form, {"buyer_name": new_name, "buyer_city": "Hamburg"})
+    # Allow the real debounce to fire; typing must not persist a partial record.
+    page.wait_for_timeout(1200)
+    assert json.loads(path.read_text("utf-8")) == before
+    expect(dialog).to_have_count(0)
+    with page.expect_response(lambda r: "/customers/save" in r.url) as saved:
+        save.click()
+    assert saved.value.status == 200 and saved.value.json()["ok"]
+    expect(dialog).to_have_count(0)
+    expect(save).to_be_disabled()
+    expect(delete).to_be_enabled()
+    after_create = json.loads(path.read_text("utf-8"))
+    assert [c for c in after_create if c["name"] != new_name] == before
+
+    city.fill("Berlin")
+    expect(save).to_be_enabled()
+    save.click()
+    expect(dialog).to_be_visible()
+    expect(dialog).to_contain_text(new_name)
+    dialog.locator('button[value="cancel"]').click()
+    expect(dialog).to_have_count(0)
+    expect(save).to_be_enabled()
+    assert json.loads(path.read_text("utf-8")) == after_create
+    city.fill("Hamburg")
+    expect(save).to_be_disabled()
+
+    # An unconfirmed rename must not change deletion's target, even after DE/EN.
+    name.fill(BUYER["buyer_name"])
+    page.locator('.langswitch a').filter(has_text="EN").click()
+    page.locator("#invoice-form").wait_for()
+    expect(delete).to_have_text("Delete customer")
+    delete.click()
+    expect(dialog).to_be_visible()
+    expect(page.locator("#change-title")).to_have_text("Delete customer?")
+    expect(page.locator("#change-message")).to_contain_text(new_name)
+    expect(page.locator("#change-message")).to_contain_text("archived invoices")
+    dialog.locator('button[value="cancel"]').click()
+    expect(dialog).to_have_count(0)
+    expect(delete).to_be_enabled()
+    expect(name).to_have_value(BUYER["buyer_name"])
+    assert json.loads(path.read_text("utf-8")) == after_create
+    page.locator('.langswitch a').filter(has_text="DE").click()
+    page.locator("#invoice-form").wait_for()
+    expect(delete).to_have_text("Kunde löschen")
+    delete.click()
+    expect(dialog).to_be_visible()
+    expect(page.locator("#change-title")).to_have_text("Kunde löschen?")
+    expect(page.locator("#change-message")).to_contain_text(new_name)
+    with page.expect_response(lambda r: "/customers/delete" in r.url and r.status == 200) as deleted:
+        page.locator("#change-confirm-button").click()
+    assert deleted.value.json()["ok"]
+    expect(name).to_have_value("")
+    expect(save).to_be_disabled()
+    expect(delete).to_be_disabled()
+    assert json.loads(path.read_text("utf-8")) == before
+
+    rows = page.locator("#items .position-row")
+    count = rows.count()
+    page.locator("#add-row svg").click()
+    expect(rows).to_have_count(count + 1)
+    rows.last.locator("button.del").click()
+    expect(rows).to_have_count(count)
+    print("PASS: new customer draft/save, dirty states, named delete/cancel, DE/EN identity and SVG add actions", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("phase", choices=["seed", "upgrade", "preserved"])
@@ -395,6 +481,7 @@ def main():
         if args.phase == "upgrade":
             with installed_app(args.exe, root, "upgrade") as (page, app):
                 verify_saved_ui(page, root, manifest["next"], manifest["numbers"])
+                verify_customer_actions(page, root)
                 page.locator("#settings-toggle").click()
                 choose_folder(page, app, root / "Rechnungen ä", settings=True)
                 page.locator("#settings-toggle").click()
