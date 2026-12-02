@@ -8,13 +8,14 @@ Es ist eine x64-App, kein nativer ARM64-Build. Windows 11 auf ARM wird zusätzli
 
 ## Download und Installation
 
-Im [Workflow „Windows Beta“](https://github.com/timhoefer/eRechnung/actions/workflows/windows-beta.yml)
-einen erfolgreichen Lauf öffnen und das Artefakt **eRechnung-Windows-x64-Beta** herunterladen
-(GitHub-Anmeldung erforderlich). Es enthält den Setup-Installer, eine SHA-256-Prüfsumme
-und die Beta-Hinweise. Die Artefakte bleiben 30 Tage verfügbar.
-Es wird noch kein stabiler Release veröffentlicht.
+**[Windows-Beta 1.3.2 herunterladen (EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.3.2-windows-beta.1/eRechnung-1.3.2-windows-x64-beta.1-setup.exe)**
 
-1. Artefakt entpacken und `eRechnung-…-windows-x64-beta.1-setup.exe` öffnen.
+Der [Pre-Release 1.3.2 Windows Beta 1](https://github.com/timhoefer/eRechnung/releases/tag/v1.3.2-windows-beta.1)
+enthält den Setup-Installer, seine SHA-256-Prüfsumme und die Beta-Hinweise.
+Für den Download ist keine GitHub-Anmeldung erforderlich. Der Funktionsstand entspricht
+der App-Version 1.3.2; der Windows-Installer ist weiterhin eine Beta.
+
+1. `eRechnung-1.3.2-windows-x64-beta.1-setup.exe` herunterladen und öffnen.
 2. Setup installiert für das aktuelle Benutzerkonto; Administratorrechte sind nicht erforderlich.
 3. „eRechnung Beta“ über das Startmenü starten und einen Datenordner wählen.
 
@@ -25,6 +26,11 @@ wird beim Build auf eine gültige Microsoft-Signatur geprüft.
 
 **Der eRechnung-Installer ist noch nicht signiert.** Windows kann deshalb eine Sicherheitswarnung anzeigen.
 Die Beta bitte zuerst mit Beispieldaten ausprobieren; vorhandene Daten vor der Nutzung sichern.
+
+Zusätzliche Entwicklungsbuilds gibt es im
+[Workflow „Windows Beta“](https://github.com/timhoefer/eRechnung/actions/workflows/windows-beta.yml).
+In einem erfolgreichen Lauf das Artefakt **eRechnung-Windows-x64-Beta** herunterladen
+und entpacken (GitHub-Anmeldung erforderlich). Diese CI-Artefakte bleiben 30 Tage verfügbar.
 
 ## Daten und Deinstallation
 

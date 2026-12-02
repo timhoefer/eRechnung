@@ -16,9 +16,9 @@ Du brauchst weder ein Konto noch ein Cloud-Abo.
 | Dein Weg | Verfügbarkeit |
 | --- | --- |
 | [Fertige macOS-App installieren](#macos-download) | Signiertes und notarisiertes DMG für Apple Silicon |
-| [Windows-Installer](#windows-download) | Noch kein Release; Beta in PR #29 |
+| [Windows-Installer](#windows-download) | Beta 1.3.2 für Windows 10/11 x64 (unsigniert) |
 | [macOS-App selbst bauen](#macos-selbst-bauen) | Auf einem Mac mit Apple Silicon |
-| [Windows-App selbst bauen](#windows-selbst-bauen) | Experimentell, aus dem separaten Beta-Branch |
+| [Windows-App selbst bauen](#windows-selbst-bauen) | Experimentelle Beta aus dem Quellcode |
 | [Lokale Web-App starten](#lokale-web-app) | macOS, einschließlich Intel-Macs, und Linux |
 
 <a id="download-macos"></a>
@@ -43,13 +43,26 @@ Bis einschließlich **v1.2.1** gibt es nur das ZIP; seit **v1.3.0** zusätzlich 
 
 <a id="windows-download"></a>
 
-### 1b. Windows: Installer noch nicht veröffentlicht
+### 1b. Windows: Beta herunterladen und installieren
 
-Ein Windows-Installer für Windows 10 und 11 (x64) wird in
-[PR #29](https://github.com/timhoefer/eRechnung/pull/29) als Beta entwickelt.
-**Es gibt noch keinen veröffentlichten Windows-Download unter Releases.**
-Der Beta-Installer ist noch nicht signiert. Informationen zu vorläufigen Test-Builds
-stehen in der [Beta-Anleitung](https://github.com/timhoefer/eRechnung/blob/feat/windows-installer-beta/docs/windows-beta.md).
+**[eRechnung für Windows herunterladen (Beta 1.3.2, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.3.2-windows-beta.1/eRechnung-1.3.2-windows-x64-beta.1-setup.exe)**
+
+Für **Windows 10 und 11 (x64)**. Windows 11 auf ARM wird über die x64-Emulation
+unterstützt; es gibt noch keinen nativen ARM64-Build. Python, PDF-Erzeugung und
+XML-Prüfung sind enthalten.
+
+1. Die Setup-Datei herunterladen und öffnen. **Der Installer ist unsigniert**;
+   Windows kann deshalb eine Sicherheitswarnung anzeigen.
+2. Für dein Benutzerkonto installieren und **eRechnung Beta** aus dem Startmenü starten.
+3. Einen Datenordner auswählen und die Beta zunächst mit Beispieldaten ausprobieren.
+   Vorhandene Rechnungsdaten vor der Nutzung sichern.
+
+Fehlt Microsoft WebView2, lädt Setup die Microsoft-Runtime nach; dafür ist eine
+Internetverbindung erforderlich. Die Beta verwendet einen eigenen Standarddatenordner.
+Ein Update ersetzt die vorhandene Beta-Installation; die Deinstallation erhält deine Daten.
+
+[Release-Details und Prüfsumme](https://github.com/timhoefer/eRechnung/releases/tag/v1.3.2-windows-beta.1)
+· [Beta-Anleitung und getestete Systeme](docs/windows-beta.md).
 
 <a id="voraussetzungen"></a>
 <a id="start"></a>
@@ -58,7 +71,7 @@ stehen in der [Beta-Anleitung](https://github.com/timhoefer/eRechnung/blob/feat/
 ### 2. Selbst aus dem Quellcode bauen oder starten
 
 Die folgenden Anleitungen enthalten jeweils Voraussetzungen, Einrichtung und Start.
-Für die fertige macOS-App oben sind diese Schritte **nicht nötig**.
+Für die fertige macOS-App und den Windows-Installer oben sind diese Schritte **nicht nötig**.
 Ein fertiger Linux-Installer und ein nativer Intel-Mac-Build werden derzeit nicht angeboten;
 auf diesen Systemen kannst du die lokale Web-App verwenden.
 
@@ -99,8 +112,7 @@ und `NOTARY_PROFILE`; dafür ist das Apple Developer Program erforderlich.
 <details>
 <summary><strong>Windows-App selbst bauen (experimentelle Beta)</strong></summary>
 
-Die Windows-Build-Dateien liegen noch **nicht auf `main`**, sondern im Branch von
-[PR #29](https://github.com/timhoefer/eRechnung/pull/29).
+Die folgende Anleitung verwendet den Quellstand der veröffentlichten Windows-Beta.
 
 **Voraussetzungen:** Windows 10/11 x64, Git, Python 3.12 x64,
 [MSYS2](https://www.msys2.org/) und [Inno Setup 6](https://jrsoftware.org/isinfo.php).
@@ -116,7 +128,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-pango
 Danach in **PowerShell** einen eigenen Checkout und die Build-Umgebung anlegen:
 
 ```powershell
-git clone --branch feat/windows-installer-beta https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
+git clone --branch v1.3.2-windows-beta.1 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
 cd eRechnung-windows-beta
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-build-windows.txt
@@ -130,7 +142,7 @@ Der Installer ist noch **unsigniert**. Fehlt WebView2, lädt Setup die Microsoft
 nach; dafür ist eine Internetverbindung erforderlich. Auf dem Zielrechner werden
 weder Python noch MSYS2 benötigt.
 
-[Beta-Details und automatisierte Windows-Tests](https://github.com/timhoefer/eRechnung/blob/feat/windows-installer-beta/docs/windows-beta.md).
+[Beta-Details und automatisierte Windows-Tests](docs/windows-beta.md).
 
 </details>
 
