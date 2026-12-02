@@ -466,7 +466,7 @@ button.secondary { background: var(--surface-2); color: var(--ink); }
 button.secondary:hover { background: var(--surface-2-h); }
 .button-with-icon { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding-inline-start: 12px; }
 .button-with-icon.small { padding-inline-start: 7px; }
-.button-with-icon svg { flex: none; transform: translateY(var(--button-label-offset)); }
+.button-with-icon svg { flex: none; stroke-width: 2.4; transform: translateY(var(--button-label-offset)); }
 .hint { color: var(--muted); font-size: var(--text-sm); margin: 8px 0 0; }
 .hint.settings-description { margin-bottom: 16px; }
 .hint code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
