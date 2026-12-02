@@ -361,6 +361,47 @@ def verify_saved_ui(page, root, next_number, numbers):
     page.locator("#settings-toggle").click()
 
 
+def verify_settings_loading(page):
+    from playwright.sync_api import expect
+
+    pending = []
+    panel_url = re.compile(r"/settings/panel(?:\?|$)")
+    def hold(route):
+        pending.append(route)
+
+    page.route(panel_url, hold)
+    pane = page.locator("#settings-pane")
+    toggle = page.locator("#settings-toggle")
+    try:
+        with page.expect_request(panel_url):
+            toggle.click()
+        expect(pane).to_be_visible()
+        expect(pane).to_have_attribute("aria-busy", "true")
+        expect(pane).to_contain_text("Einstellungen werden geladen")
+        expect(page.locator("#form-content")).to_be_hidden()
+        assert len(pending) == 1, "Settings must appear before the response"
+        toggle.click()
+        with page.expect_response(panel_url):
+            pending.pop().continue_()
+        expect(pane).to_be_hidden()
+        expect(page.locator("#form-content")).to_be_visible()
+
+        with page.expect_request(panel_url):
+            toggle.click()
+        expect(pane).to_have_attribute("aria-busy", "true")
+        expect(pane).to_contain_text("Einstellungen werden geladen")
+        assert len(pending) == 1
+        pending.pop().continue_()
+        expect(pane.locator(".archive-card")).to_be_visible()
+        expect(pane).to_have_attribute("aria-busy", "false")
+        toggle.click()
+    finally:
+        page.unroute(panel_url, hold)
+        for route in pending:
+            route.abort()
+    print("PASS: immediate settings feedback, close while loading and reopen", flush=True)
+
+
 def verify_customer_actions(page, root):
     from playwright.sync_api import expect
 
@@ -481,6 +522,7 @@ def main():
         if args.phase == "upgrade":
             with installed_app(args.exe, root, "upgrade") as (page, app):
                 verify_saved_ui(page, root, manifest["next"], manifest["numbers"])
+                verify_settings_loading(page)
                 verify_customer_actions(page, root)
                 page.locator("#settings-toggle").click()
                 choose_folder(page, app, root / "Rechnungen ä", settings=True)

@@ -88,6 +88,8 @@ Die Tests prüfen:
 - Kunden neu anlegen ohne vorzeitiges Speichern, Speichern nur bei Änderungen,
   benannte Löschbestätigung und Abbruch, Auswahl nach DE/EN-Wechsel sowie die
   Plus-Icons für neue Kunden und Positionen in der installierten WebView2-Oberfläche.
+- Sofortiges Öffnen der Einstellungen bei noch ausstehender Antwort sowie
+  Schließen während des Ladens und erneutes Öffnen.
 - Installation in einen Pfad mit Leerzeichen/Umlaut; PDF-Text und XSD/Schematron
   für Deutsch und Englisch und beide Rechnungsprofile.
 - In beiden Client-VMs: ein echtes Standardkonto ohne Administratorgruppenmitgliedschaft.
