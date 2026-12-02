@@ -1,6 +1,7 @@
 """Kuratierte Neuerungen. ID nur bei neuen Hinweisen ändern, nicht pro Build.
 
-ID, Version und Texte gemeinsam aktualisieren. Nur für ausgewählte größere
+Die angezeigte Version stammt aus version.py; die ID bleibt bei Patch-Releases
+gleich, damit bereits gelesene Hinweise nicht erneut erscheinen. Nur für größere
 Feature-Releases auto_open ausdrücklich auf True setzen; sonst bleiben Hinweise
 manuell erreichbar. ANNOUNCEMENT = None deaktiviert auch den Menüeintrag.
 """
@@ -8,7 +9,6 @@ from typing import Any
 
 ANNOUNCEMENT: dict[str, Any] | None = {
     "id": "archive-and-csv-1.3.0",
-    "version": "1.3.0",
     "auto_open": True,
     "items": [
         {

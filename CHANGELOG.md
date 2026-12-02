@@ -2,6 +2,7 @@
 
 ## 1.3.2
 
+- Die Einstellungen öffnen sofort mit einem Ladehinweis, während das Archiv geladen wird. „Neu in eRechnung“ zeigt automatisch die aktuelle App-Version; bereits gelesene Feature-Hinweise erscheinen bei einem Patch-Update nicht erneut.
 - „Neuer Kunde“ leert die Kundeneingaben für einen neuen Datensatz, ohne den zuvor gewählten Kunden oder die Rechnungspositionen zu löschen. Neue Kunden bleiben bis zum ausdrücklichen Speichern ein Entwurf; bei ungespeicherten Eingaben wird vor dem Verwerfen nachgefragt.
 - „Kunde speichern“ ist nur bei einem ausgefüllten Namen und tatsächlichen Änderungen aktiv. „Kunde löschen“ benennt die Aktion eindeutig und verlangt eine Bestätigung mit dem Kundennamen; archivierte Rechnungen bleiben erhalten.
 - Laufende Speichervorgänge und Kundenwechsel werden aufeinander abgestimmt. Auch nach einem Sprachwechsel bleibt die Identität des ausgewählten Kunden erhalten, unabhängig von einem noch nicht gespeicherten Namen.

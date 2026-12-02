@@ -879,7 +879,7 @@ def whats_new_context(lang: str) -> dict | None:
     seen = _load_app_config().get("seen_announcements", [])
     return {
         "id": ANNOUNCEMENT["id"],
-        "version": ANNOUNCEMENT["version"],
+        "version": APP_VERSION,
         "auto_open": ANNOUNCEMENT.get("auto_open") is True,
         "seen": isinstance(seen, list) and ANNOUNCEMENT["id"] in seen,
         "items": [{"icon": item["icon"], "title": loc(item["title"], lang),

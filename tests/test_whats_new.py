@@ -41,6 +41,7 @@ def test_unseen_announcement_is_localized_but_not_acknowledged_on_load(client, l
     modal = dialog(client.get("/"))
     assert modal.get("data-auto-open") == "true"
     assert title in modal.text_content() and feature in modal.text_content()
+    assert modal.xpath('.//p[@class="whats-new-version"]')[0].text_content().strip() == f"Version {appmod.APP_VERSION}"
     assert len(modal.xpath('.//ul/li')) == 3
     assert not appmod.CONFIG_FILE.exists()
     assert dialog(client.get("/")).get("data-auto-open") == "true"
@@ -65,9 +66,11 @@ def test_acknowledgement_survives_new_client_port_and_preserves_config(client):
 def test_only_new_major_feature_ids_trigger_another_announcement(client, monkeypatch):
     old_id = appmod.ANNOUNCEMENT["id"]
     assert acknowledge(client).status_code == 200
-    monkeypatch.setattr(appmod, "APP_VERSION", "1.1.5")
-    assert dialog(client.get("/")).get("data-auto-open") == "false"
-    monkeypatch.setattr(appmod, "ANNOUNCEMENT", dict(appmod.ANNOUNCEMENT, id="new-feature", version="1.2.0"))
+    monkeypatch.setattr(appmod, "APP_VERSION", "1.3.3")
+    modal = dialog(client.get("/"))
+    assert modal.get("data-auto-open") == "false"
+    assert modal.xpath('.//p[@class="whats-new-version"]')[0].text_content().strip() == "Version 1.3.3"
+    monkeypatch.setattr(appmod, "ANNOUNCEMENT", dict(appmod.ANNOUNCEMENT, id="new-feature"))
     assert dialog(client.get("/")).get("data-auto-open") == "true"
     assert acknowledge(client).status_code == 200
     assert json.loads(appmod.CONFIG_FILE.read_text())["seen_announcements"] == [old_id, "new-feature"]
@@ -75,7 +78,7 @@ def test_only_new_major_feature_ids_trigger_another_announcement(client, monkeyp
 
 @pytest.mark.parametrize("auto_open", [False, None])
 def test_news_stays_manual_unless_explicitly_selected_for_auto_open(client, monkeypatch, auto_open):
-    announcement = dict(appmod.ANNOUNCEMENT, id="new-small-feature", version="2.0.0")
+    announcement = dict(appmod.ANNOUNCEMENT, id="new-small-feature")
     announcement.pop("auto_open")
     if auto_open is not None:
         announcement["auto_open"] = auto_open
