@@ -354,19 +354,24 @@
       <label title="{{ t.buyer_term_days_hint }}">{{ t.buyer_term_days }}<input name="buyer_payment_term_days" type="number" min="0" step="1" value="14"></label>
     </div>
     <p class="hint" id="customer-change-pending" role="status" hidden>{{ t.change_pending }}</p>
-    <div class="customer-bar">
-      <span class="spacer"></span>
-      <button type="button" class="secondary danger" id="cust-delete-btn">{{ t.delete }}</button>
-      <button type="submit" class="secondary" id="cust-save-btn" formaction="{{ url_for('customers_save') }}" formnovalidate>{{ t.save_customer }}</button>
+    <div class="customer-bar customer-actions">
+      <button type="button" class="secondary button-with-icon" id="cust-new-btn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>
+        {{ t.new_customer }}
+      </button>
+      <div class="customer-actions-end">
+        <button type="button" class="secondary danger" id="cust-delete-btn">{{ t.delete_customer }}</button>
+        <button type="submit" class="secondary" id="cust-save-btn" formaction="{{ url_for('customers_save') }}" formnovalidate>{{ t.save_customer }}</button>
+      </div>
     </div>
 
     <div class="modal-backdrop" id="cust-delete-modal" hidden>
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="cust-del-title">
         <h3 id="cust-del-title">{{ t.confirm_cust_delete_title }}</h3>
-        <p><strong id="cust-del-name"></strong> {{ t.confirm_cust_delete_text }}</p>
+        <p id="cust-del-message" data-template="{{ t.confirm_cust_delete_text }}"></p>
         <div class="modal-actions">
           <button type="button" class="secondary" id="cust-delete-cancel">{{ t.cancel }}</button>
-          <button type="button" class="danger" id="cust-delete-confirm" data-url="{{ url_for('customers_delete') }}">{{ t.delete }}</button>
+          <button type="button" class="danger" id="cust-delete-confirm" data-url="{{ url_for('customers_delete') }}">{{ t.delete_customer }}</button>
         </div>
       </div>
     </div>
@@ -466,7 +471,10 @@
       </div>
     </div>
     <div class="customer-bar">
-      <button type="button" id="add-row" class="secondary">{{ t.add_item }}</button>
+      <button type="button" id="add-row" class="secondary button-with-icon">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>
+        {{ t.add_item }}
+      </button>
       <span class="spacer"></span>
       <button type="button" id="save-items" class="secondary">{{ t.save_items }}</button>
     </div>
@@ -528,6 +536,12 @@
 </div><!-- /form-content -->
 
 <div id="settings-pane" hidden tabindex="-1"></div>
+<template id="settings-loading">
+  <div class="card">
+    <h2>{{ t.settings }}</h2>
+    <p class="hint" role="status">{{ t.settings_loading }}</p>
+  </div>
+</template>
 
 </div><!-- /form-pane -->
 

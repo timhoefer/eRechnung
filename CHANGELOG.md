@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.3.2
+
+- Die Einstellungen öffnen sofort mit einem Ladehinweis, während das Archiv geladen wird. „Neu in eRechnung“ zeigt automatisch die aktuelle App-Version; bereits gelesene Feature-Hinweise erscheinen bei einem Patch-Update nicht erneut.
+- „Neuer Kunde“ leert die Kundeneingaben für einen neuen Datensatz, ohne den zuvor gewählten Kunden oder die Rechnungspositionen zu löschen. Neue Kunden bleiben bis zum ausdrücklichen Speichern ein Entwurf; bei ungespeicherten Eingaben wird vor dem Verwerfen nachgefragt.
+- „Kunde speichern“ ist nur bei einem ausgefüllten Namen und tatsächlichen Änderungen aktiv. „Kunde löschen“ benennt die Aktion eindeutig und verlangt eine Bestätigung mit dem Kundennamen; archivierte Rechnungen bleiben erhalten.
+- Laufende Speichervorgänge und Kundenwechsel werden aufeinander abgestimmt. Auch nach einem Sprachwechsel bleibt die Identität des ausgewählten Kunden erhalten, unabhängig von einem noch nicht gespeicherten Namen.
+- „Neuer Kunde“ und „Neue Position“ verwenden einheitliche Plus-Icons, Größen und Abstände. Button-Beschriftungen sind optisch zentriert; neue Positionen erscheinen weiterhin direkt oberhalb des Hinzufügen-Buttons.
+
 ## 1.3.1
 
 - Das DMG wird mit dmgbuild 2.0 erstellt. Der macOS-Build prüft vor Kompilierung und Apple-Zugriff, ob der Build-Rechner mindestens macOS 14 verwendet, und bricht auf älteren oder nicht erkennbaren Systemen mit einem verständlichen Hinweis ab.
