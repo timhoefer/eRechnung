@@ -16,9 +16,9 @@ No account or cloud subscription required.
 | Your option | Availability |
 | --- | --- |
 | [Install the ready-made macOS app](#macos-download) | Signed and notarized DMG for Apple Silicon |
-| [Windows installer](#windows-download) | Not released yet; beta in PR #29 |
+| [Windows installer](#windows-download) | Beta 1.3.2 for Windows 10/11 x64 (unsigned) |
 | [Build the macOS app](#build-macos) | On a Mac with Apple Silicon |
-| [Build the Windows app](#build-windows) | Experimental, from the separate beta branch |
+| [Build the Windows app](#build-windows) | Experimental beta from source |
 | [Run the local web app](#local-web-app) | macOS, including Intel Macs, and Linux |
 
 <a id="macos-download"></a>
@@ -42,18 +42,30 @@ Releases up to and including **v1.2.1** provide only the ZIP; **v1.3.0** adds th
 
 <a id="windows-download"></a>
 
-### 1b. Windows: installer not released yet
+### 1b. Windows: download and install the beta
 
-A beta installer for Windows 10 and 11 (x64) is being developed in
-[PR #29](https://github.com/timhoefer/eRechnung/pull/29).
-**There is no published Windows download under Releases yet.**
-The beta installer is not signed yet. Information about preliminary test builds
-is available in the [beta guide (German)](https://github.com/timhoefer/eRechnung/blob/feat/windows-installer-beta/docs/windows-beta.md).
+**[Download eRechnung for Windows (Beta 1.3.2, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.3.2-windows-beta.1/eRechnung-1.3.2-windows-x64-beta.1-setup.exe)**
+
+For **Windows 10 and 11 (x64)**. Windows 11 on ARM is supported through x64 emulation;
+there is no native ARM64 build yet. Python, PDF generation and XML validation are included.
+
+1. Download and open the setup file. **The installer is unsigned**;
+   Windows may display a security warning.
+2. Install for your user account and launch **eRechnung Beta** from the Start menu.
+3. Select a data folder and try the beta with sample data first.
+   Back up existing invoice data before using it with this beta.
+
+If Microsoft WebView2 is missing, Setup downloads Microsoft's runtime, which requires
+an internet connection. The beta uses its own default data folder.
+An update replaces the existing beta installation; uninstalling preserves your data.
+
+[Release details and checksum](https://github.com/timhoefer/eRechnung/releases/tag/v1.3.2-windows-beta.1)
+· [Beta guide and tested systems (German)](docs/windows-beta.md).
 
 ### 2. Build or run from source
 
 Each guide below includes prerequisites, setup and launch instructions.
-These steps are **not needed** for the ready-made macOS app above.
+These steps are **not needed** for the ready-made macOS app or Windows installer above.
 A Linux installer and a native Intel Mac build are not currently provided;
 you can use the local web app on those systems.
 
@@ -93,8 +105,7 @@ and `NOTARY_PROFILE`; this requires membership in the Apple Developer Program.
 <details>
 <summary><strong>Build the Windows app (experimental beta)</strong></summary>
 
-The Windows build files are **not on `main` yet**; they are on the branch for
-[PR #29](https://github.com/timhoefer/eRechnung/pull/29).
+The following instructions use the source revision of the published Windows beta.
 
 **Prerequisites:** Windows 10/11 x64, Git, Python 3.12 x64,
 [MSYS2](https://www.msys2.org/) and [Inno Setup 6](https://jrsoftware.org/isinfo.php).
@@ -110,7 +121,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-pango
 Then create a separate checkout and build environment in **PowerShell**:
 
 ```powershell
-git clone --branch feat/windows-installer-beta https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
+git clone --branch v1.3.2-windows-beta.1 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
 cd eRechnung-windows-beta
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-build-windows.txt
@@ -124,7 +135,7 @@ The installer is still **unsigned**. If WebView2 is missing, Setup downloads
 Microsoft's runtime, which requires an internet connection. Python and MSYS2
 are not needed on the computer where you install the finished app.
 
-[Beta details and automated Windows tests (German)](https://github.com/timhoefer/eRechnung/blob/feat/windows-installer-beta/docs/windows-beta.md).
+[Beta details and automated Windows tests (German)](docs/windows-beta.md).
 
 </details>
 

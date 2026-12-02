@@ -1,0 +1,118 @@
+name: Publish Windows 1.3.2 beta
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the verified Windows pre-release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-windows-1.3.2-beta.1
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tested artifact and optionally publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, zipfile
+          from pathlib import Path
+
+          # Promote the exact tested bytes, without rebuilding native dependencies.
+          repo = 'timhoefer/eRechnung'
+          tag = 'v1.3.2-windows-beta.1'
+          target = '72bc6be4e61e97c37078e148f5c3f000d8894580'
+          build_commit = '4be70e159fdfd6f9742ba26e3d6fd4ff3579f2ae'
+          tree = '9d466c8785bd236a8907817e9406efba16e988dc'
+          run_id = 46884519649
+          artifact_id = 15603749263
+          artifact_digest = 'sha256:48f66e03660a650b1fab51b6ae3d15256ccdbac459374235bbfcf86675d6c7cb'
+          installer = 'eRechnung-1.3.2-windows-x64-beta.1-setup.exe'
+          names = {installer, installer + '.sha256', 'README-Beta.txt'}
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          def api(path):
+              return json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/{path}']))
+
+          def digest(path):
+              with path.open('rb') as handle:
+                  return 'sha256:' + hashlib.file_digest(handle, 'sha256').hexdigest()
+
+          require(os.environ['GH_REPO'] == repo, 'Unexpected repository')
+          actual_target = subprocess.check_output(['git', 'rev-parse', tag + '^{commit}'], text=True).strip()
+          require(actual_target == target, 'Release tag points to a different commit')
+          require(api(f'git/commits/{target}')['tree']['sha'] == tree, 'Release source tree changed')
+          require(api(f'git/commits/{build_commit}')['tree']['sha'] == tree, 'Tested build source differs')
+          run = api(f'actions/runs/{run_id}')
+          require(run['conclusion'] == 'success' and run['name'] == 'Windows Beta', 'Windows test run is not successful')
+          require(run['head_sha'] == 'eac5e259f901c7a1fa48bdd40ea384975a0ce627', 'Unexpected tested revision')
+          required_jobs = {
+              'build', 'Installed app on Windows10 x64', 'Installed app on Windows11 x64',
+              'installed-app (windows-11-arm, Windows11, Arm64)',
+              'installed-app (windows-2022, Server, X64)',
+              'installed-app (windows-2025, Server, X64)',
+          }
+          jobs = api(f'actions/runs/{run_id}/jobs?per_page=100')['jobs']
+          passed = {job['name'] for job in jobs if job['conclusion'] == 'success'}
+          require(required_jobs <= passed, 'A required Windows test did not pass')
+          artifact = api(f'actions/artifacts/{artifact_id}')
+          require(not artifact['expired'] and artifact['workflow_run']['id'] == run_id, 'Wrong or expired artifact')
+          require(artifact['name'] == 'eRechnung-Windows-x64-Beta' and artifact['digest'] == artifact_digest, 'Artifact identity changed')
+
+          archive = Path('tested-windows-beta.zip')
+          with archive.open('wb') as output:
+              subprocess.run(['gh', 'api', f'repos/{repo}/actions/artifacts/{artifact_id}/zip'], stdout=output, check=True)
+          require(digest(archive) == artifact_digest, 'Downloaded artifact digest differs')
+          output_dir = Path('release-assets')
+          output_dir.mkdir()
+          with zipfile.ZipFile(archive) as zipped:
+              require(len(zipped.namelist()) == len(names) and set(zipped.namelist()) == names, 'Unexpected artifact files')
+              for name in sorted(names):
+                  (output_dir / name).write_bytes(zipped.read(name))
+          checksum = (output_dir / (installer + '.sha256')).read_text().strip().split()
+          require(len(checksum) == 2 and re.fullmatch(r'[0-9a-f]{64}', checksum[0]) and checksum[1] == installer, 'Invalid checksum file')
+          require(digest(output_dir / installer) == 'sha256:' + checksum[0], 'Installer checksum differs')
+          expected = {name: digest(output_dir / name) for name in sorted(names)}
+          print('Verified artifact, installer, source tree and all six Windows jobs.')
+          print(json.dumps(expected, indent=2))
+          require(api('releases/latest')['tag_name'] == 'v1.3.2', 'Unexpected current stable release')
+          if os.environ['PUBLISH'] != 'true':
+              raise SystemExit(0)
+
+          notes = Path('release-notes/v1.3.2-windows-beta.1.md')
+          require(notes.is_file(), 'Release notes missing')
+          result = subprocess.run(['gh', 'release', 'view', tag, '--json', 'isDraft,isPrerelease,assets'], capture_output=True, text=True)
+          if result.returncode:
+              subprocess.run(['gh', 'release', 'create', tag, '--verify-tag', '--target', target,
+                              '--draft', '--prerelease', '--latest=false', '--title', 'eRechnung 1.3.2 — Windows Beta 1',
+                              '--notes-file', str(notes), *[str(output_dir / name) for name in sorted(names)]], check=True)
+          release = json.loads(subprocess.check_output(['gh', 'release', 'view', tag, '--json', 'isDraft,isPrerelease,assets']))
+          require(release['isPrerelease'], 'Windows release must remain a pre-release')
+          require({a['name']: a['digest'] for a in release['assets']} == expected, 'Uploaded assets differ from tested files')
+          if release['isDraft']:
+              subprocess.run(['gh', 'release', 'edit', tag, '--draft=false', '--prerelease', '--latest=false'], check=True)
+          require(api('releases/latest')['tag_name'] == 'v1.3.2', 'Stable release unexpectedly changed')
+          print(f'Published {tag}; v1.3.2 remains the latest stable release.')
+          PY
