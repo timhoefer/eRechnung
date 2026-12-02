@@ -844,7 +844,7 @@ function openCustMenu(input) {
   menu.hidden = false;
   input.setAttribute("aria-expanded", "true");
 }
-function customerHasUnsavedChanges() {
+function customerHasUnsavedChanges(includeName = false) {
   const form = document.getElementById("invoice-form");
   if (!form) return false;
   const saved = (window.CUSTOMERS || []).find(c =>
@@ -852,7 +852,7 @@ function customerHasUnsavedChanges() {
   return [...form.querySelectorAll('[name^="buyer_"]')].some(el => {
     // The name input also filters the customer picker. Choosing a result is
     // intentional replacement of that search text, not a customer rename.
-    if (el.name === "buyer_name") return false;
+    if (el.name === "buyer_name" && !includeName) return false;
     const key = el.name.slice(6);
     let value = saved[key] || "";
     if (key === "country") value ||= "DE";
@@ -872,22 +872,39 @@ function confirmCustomerSwitch() {
   });
 }
 async function chooseCust(idx) {
-  if (customerSwitchPending || customerDeletionPending) return;
-  const target = (window.CUSTOMERS || [])[idx];
-  if (!target) return;
+  if (customerSwitchPending || customerDeletionPending
+      || document.getElementById("cust-save-btn")?.disabled) return;
+  const isNew = idx === null;
+  const target = isNew ? null : (window.CUSTOMERS || [])[idx];
+  if (!isNew && !target) return;
   closeCustMenu();
   customerSwitchPending = true;
   let switched = false;
   try {
-    if (window.ChangeConfirmation) {
-      clearTimeout(customerSaveTimer);
-      // Finish in-flight saves and suppress queued ones before comparing fields.
-      await pendingCustomerSave;
-      if (customerHasUnsavedChanges() && !(await confirmCustomerSwitch())) return;
+    clearTimeout(customerSaveTimer);
+    // Finish in-flight saves and suppress queued ones before comparing fields.
+    await pendingCustomerSave;
+    if (window.ChangeConfirmation || isNew) {
+      if (customerHasUnsavedChanges(isNew) && !(await confirmCustomerSwitch())) return;
     }
-    const index = window.CUSTOMERS.findIndex(c => c.name === target.name);
-    if (index < 0) return;
-    fillCustomer(index);
+    if (isNew) {
+      const form = document.getElementById("invoice-form");
+      form.querySelectorAll('[name^="buyer_"]').forEach(el => {
+        el.value = "";
+        el.setCustomValidity("");
+      });
+      form.querySelector('[name="buyer_country"]').value = "DE";
+      form.querySelector('[name="buyer_payment_term_days"]').value = "14";
+      lastSavedCustomerName = "";
+      updateStateField();
+      setDueDateFromTerm(14);
+      form.querySelector('[name="buyer_name"]').focus();
+      closeCustMenu();
+    } else {
+      const index = window.CUSTOMERS.findIndex(c => c.name === target.name);
+      if (index < 0) return;
+      fillCustomer(index);
+    }
     showPendingChange("customer", false);
     autoSelectTreatment();
     refreshSavedItems();
@@ -1625,6 +1642,10 @@ document.addEventListener("click", (e) => {
     chooseFormat(fmtOpt.dataset.profile);
     return;
   }
+  if (e.target.closest("#cust-new-btn")) {
+    chooseCust(null);
+    return;
+  }
   // "Kunde speichern" ohne Seiten-Reload: Scrollposition bleibt, Bestätigung als
   // Toast; die Combobox-Datenbasis (window.CUSTOMERS) wird aus der Antwort erneuert.
   if (e.target.id === "cust-save-btn") {
@@ -1633,6 +1654,8 @@ document.addEventListener("click", (e) => {
     const form = document.getElementById("invoice-form");
     const btn = e.target;
     btn.disabled = true;
+    const newButton = document.getElementById("cust-new-btn");
+    if (newButton) newButton.disabled = true;
     const body = new FormData(form);
     body.append("prev_name", lastSavedCustomerName);
     changeFetch(btn.getAttribute("formaction"), {
@@ -1653,7 +1676,10 @@ document.addEventListener("click", (e) => {
         }
       })
       .catch(changeError)
-      .finally(() => { btn.disabled = false; });
+      .finally(() => {
+        btn.disabled = false;
+        if (newButton) newButton.disabled = false;
+      });
     return;
   }
   if (e.target.id === "cust-delete-btn") {

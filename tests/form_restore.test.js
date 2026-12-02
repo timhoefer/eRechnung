@@ -1038,9 +1038,13 @@ test('customer autosave leaves an overwrite pending without showing a dialog', a
 function customerSwitchForm() {
   const app = loadApp();
   const fields = Object.fromEntries(Object.entries({buyer_name: '', buyer_city: '',
-    buyer_country: 'DE', buyer_payment_term_days: '14'}).map(([name, initial]) => {
+    buyer_country: 'DE', buyer_payment_term_days: '14', buyer_vat_id: '',
+    buyer_address_line: '', buyer_postcode: '', buyer_contact: '', buyer_email: '',
+    buyer_reference: '', buyer_state: ''}).map(([name, initial]) => {
       let value = initial;
-      return [name, {name, get value() { return value; }, set value(v) { value = String(v); }}];
+      return [name, {name, get value() { return value; }, set value(v) { value = String(v); },
+        setCustomValidity(message) { this.validationMessage = message; },
+        focus() { this.focused = true; }}];
     }));
   const notice = {hidden: true};
   const form = {
@@ -1154,5 +1158,118 @@ test('customer switch keeps existing behavior when the experimental flag is off'
   fields.buyer_city.value = 'Hamburg';
   await app.chooseCust(1);
   assert.equal(fields.buyer_name.value, 'B');
+  assert.equal(prompts.length, 0);
+});
+
+test('new customer clears recipient details and restores defaults without changing saved customers', async () => {
+  const {app, fields, notice, prompts} = customerSwitchForm();
+  Object.assign(app.window.CUSTOMERS[0], {country: 'US', state: 'CA', payment_term_days: '30',
+    vat_id: 'TEST123', address_line: 'Example Street 1', postcode: '90210', contact: 'Example Person',
+    email: 'test@example.com', reference: 'OLD-ORDER'});
+  app.fillCustomer(0);
+  const before = JSON.stringify(app.window.CUSTOMERS);
+  let term, stateUpdated = false, previewUpdated = false;
+  app.setDueDateFromTerm = days => { term = days; };
+  app.updateStateField = () => { stateUpdated = true; };
+  app.schedulePreview = () => { previewUpdated = true; };
+  notice.hidden = false;
+  fields.buyer_vat_id.validationMessage = 'Old validation error';
+  app.scheduleCustomerSave();
+  app.changeFetch = () => { throw new Error('starting a customer must not save or delete anything'); };
+  await app.chooseCust(null);
+  for (const [name, field] of Object.entries(fields)) {
+    assert.equal(field.value, name === 'buyer_country' ? 'DE' : name === 'buyer_payment_term_days' ? '14' : '');
+    assert.equal(field.validationMessage, '');
+  }
+  assert.equal(fields.buyer_name.focused, true);
+  assert.equal(notice.hidden, true);
+  assert.equal(app.debounce, null);
+  assert.equal(term, 14);
+  assert.equal(stateUpdated, true);
+  assert.equal(previewUpdated, true);
+  assert.equal(prompts.length, 0);
+  assert.equal(JSON.stringify(app.window.CUSTOMERS), before);
+  await app.chooseCust(0);
+  assert.equal(fields.buyer_name.value, 'A');
+  assert.equal(fields.buyer_reference.value, 'OLD-ORDER');
+});
+
+test('saving after new customer creates another record instead of renaming the previous one', async () => {
+  const {app, fields} = customerSwitchForm();
+  const before = JSON.stringify(app.window.CUSTOMERS);
+  await app.chooseCust(null);
+  fields.buyer_name.value = 'New customer';
+  fields.buyer_city.value = 'Hamburg';
+  app.changeFetch = async (url, {body}) => {
+    assert.equal(url, '/customers/autosave');
+    assert.equal(body.get('prev_name'), '');
+    assert.equal(body.get('buyer_name'), 'New customer');
+    return {status: 200, json: async () => ({name: 'New customer',
+      customer: {name: 'New customer', city: 'Hamburg', country: 'DE', payment_term_days: '14'}})};
+  };
+  await app.autosaveCustomer();
+  assert.equal(app.window.CUSTOMERS.length, 3);
+  assert.equal(JSON.stringify(app.window.CUSTOMERS.slice(0, 2)), before);
+  await app.chooseCust(0);
+  assert.equal(fields.buyer_name.value, 'A');
+  assert.equal(fields.buyer_city.value, 'Berlin');
+});
+
+for (const confirmations of [false, true]) {
+  test(`new customer protects unsaved names, confirmations=${confirmations}`, async () => {
+    const {app, fields, prompts, answers} = customerSwitchForm();
+    if (!confirmations) delete app.window.ChangeConfirmation;
+    fields.buyer_name.value = 'Unsaved name';
+    await app.chooseCust(null);
+    assert.equal(fields.buyer_name.value, 'Unsaved name');
+    assert.equal(fields.buyer_city.value, 'Berlin');
+    assert.equal(prompts.length, 1);
+    answers.push('discard');
+    await app.chooseCust(null);
+    assert.equal(fields.buyer_name.value, '');
+    assert.equal(fields.buyer_city.value, '');
+    assert.equal(app.window.CUSTOMERS[0].name, 'A');
+  });
+}
+
+test('new customer waits for an in-flight save and cannot inherit its identity', async () => {
+  const {app, fields} = customerSwitchForm();
+  delete app.window.ChangeConfirmation;
+  let finish;
+  app.changeFetch = () => new Promise(resolve => { finish = resolve; });
+  const saving = app.autosaveCustomer();
+  await Promise.resolve();
+  const resetting = app.chooseCust(null);
+  assert.equal(fields.buyer_name.value, 'A');
+  finish({status: 200, json: async () => ({name: 'A', customer: app.window.CUSTOMERS[0]})});
+  await saving;
+  await resetting;
+  assert.equal(fields.buyer_name.value, '');
+  assert.equal(vm.runInContext('lastSavedCustomerName', app), '');
+});
+
+test('new customer suppresses queued saves of discarded changes', async () => {
+  const {app, fields, answers} = customerSwitchForm();
+  fields.buyer_city.value = 'Hamburg';
+  let finish;
+  app.previous = new Promise(resolve => { finish = resolve; });
+  vm.runInContext('pendingCustomerSave = previous', app);
+  app.changeFetch = () => { throw new Error('must not save discarded fields'); };
+  const queued = app.autosaveCustomer();
+  answers.push('discard');
+  const resetting = app.chooseCust(null);
+  finish();
+  await queued;
+  await resetting;
+  assert.equal(fields.buyer_name.value, '');
+  assert.equal(app.window.CUSTOMERS[0].city, 'Berlin');
+});
+
+test('new customer cannot interrupt an explicit customer save', async () => {
+  const {app, fields, prompts} = customerSwitchForm();
+  const getElement = app.document.getElementById;
+  app.document.getElementById = id => id === 'cust-save-btn' ? {disabled: true} : getElement(id);
+  await app.chooseCust(null);
+  assert.equal(fields.buyer_name.value, 'A');
   assert.equal(prompts.length, 0);
 });

@@ -326,7 +326,10 @@
   </div>
 
   <div class="card">
-    <h2>{{ t.customer }}</h2>
+    <div class="customer-heading">
+      <h2>{{ t.customer }}</h2>
+      <button type="button" class="secondary small" id="cust-new-btn">{{ t.new_customer }}</button>
+    </div>
     <div class="grid grid-3">
       <label class="span-2">{{ t.name }}
         <div class="combo">
