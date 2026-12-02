@@ -1002,6 +1002,8 @@ test("restoring line discounts preserves percent/amount and row alignment", () =
 test('a queued customer autosave cannot recreate a customer during deletion', async () => {
   const app = loadApp();
   app.window.CUSTOMER_AUTOSAVE_URL = '/customers/autosave';
+  app.window.CUSTOMERS = [{name: 'Existing customer'}];
+  vm.runInContext('lastSavedCustomerName = "Existing customer"', app);
   const name = {name: 'buyer_name', value: 'Existing customer'};
   app.document.getElementById = id => id === 'invoice-form' ? {
     querySelector: () => name, querySelectorAll: () => [name],
@@ -1021,6 +1023,8 @@ test('a queued customer autosave cannot recreate a customer during deletion', as
 test('customer autosave leaves an overwrite pending without showing a dialog', async () => {
   const app = loadApp();
   app.window.CUSTOMER_AUTOSAVE_URL = '/customers/autosave';
+  app.window.CUSTOMERS = [{name: 'Existing customer'}];
+  vm.runInContext('lastSavedCustomerName = "Existing customer"', app);
   const name = {name: 'buyer_name', value: 'Existing customer'};
   const notice = {hidden: true};
   app.document.getElementById = id => id === 'invoice-form' ? {
@@ -1065,7 +1069,13 @@ function customerSwitchForm() {
   app.document.getElementById = id => ({'invoice-form': form, 'customer-change-pending': notice,
     'customer-switch-dialog': dialog}[id] || null);
   app.document.querySelector = selector => form.querySelector(selector);
-  app.FormData = class extends Map { append(key, value) { this.set(key, value); } };
+  app.FormData = class extends Map {
+    constructor(form) {
+      super();
+      form?.querySelectorAll('[name^="buyer_"]').forEach(el => this.append(el.name, el.value));
+    }
+    append(key, value) { this.set(key, value); }
+  };
   app.setTimeout = fn => { app.debounce = fn; return 1; };
   app.clearTimeout = () => { app.debounce = null; };
   app.window.CUSTOMERS = [{name: 'A', city: 'Berlin', country: 'DE', items: [{description: 'Saved item'}]},
@@ -1076,7 +1086,13 @@ function customerSwitchForm() {
     'refreshSavedItems', 'recalc', 'schedulePreview']) app[fn] = () => {};
   app.fillCustomer(0);
   app.changeFetch = async () => ({status: 428, json: async () => ({ok: false})});
-  return {app, fields, notice, prompts, answers};
+  const saveButton = {id: 'cust-save-btn', disabled: false, closest: () => null,
+    getAttribute: () => '/customers/save'};
+  app.flashOk = () => {};
+  return {app, fields, notice, prompts, answers,
+    save: () => Promise.all(app.document.listeners.click.map(handler => handler({
+      target: saveButton, preventDefault() {},
+    })))};
 }
 
 for (const autosaved of [false, true]) {
@@ -1195,24 +1211,73 @@ test('new customer clears recipient details and restores defaults without changi
 });
 
 test('saving after new customer creates another record instead of renaming the previous one', async () => {
-  const {app, fields} = customerSwitchForm();
+  const {app, fields, save} = customerSwitchForm();
   const before = JSON.stringify(app.window.CUSTOMERS);
   await app.chooseCust(null);
+  let requests = 0;
+  app.changeFetch = () => { requests++; throw new Error('typing must not create a partial customer'); };
+  for (const [field, value] of [['buyer_name', 'New'], ['buyer_name', 'New customer'], ['buyer_city', 'Hamburg']]) {
+    fields[field].value = value;
+    app.scheduleCustomerSave();
+    await app.debounce();
+  }
+  assert.equal(requests, 0);
+  assert.equal(JSON.stringify(app.window.CUSTOMERS), before);
   fields.buyer_name.value = 'New customer';
   fields.buyer_city.value = 'Hamburg';
   app.changeFetch = async (url, {body}) => {
-    assert.equal(url, '/customers/autosave');
+    requests++;
+    assert.equal(url, '/customers/save');
     assert.equal(body.get('prev_name'), '');
     assert.equal(body.get('buyer_name'), 'New customer');
-    return {status: 200, json: async () => ({name: 'New customer',
-      customer: {name: 'New customer', city: 'Hamburg', country: 'DE', payment_term_days: '14'}})};
+    return {status: 200, json: async () => ({ok: true, customers: [...app.window.CUSTOMERS,
+      {name: 'New customer', city: 'Hamburg', country: 'DE', payment_term_days: '14'}]})};
   };
-  await app.autosaveCustomer();
+  await save();
+  assert.equal(requests, 1);
   assert.equal(app.window.CUSTOMERS.length, 3);
   assert.equal(JSON.stringify(app.window.CUSTOMERS.slice(0, 2)), before);
   await app.chooseCust(0);
   assert.equal(fields.buyer_name.value, 'A');
   assert.equal(fields.buyer_city.value, 'Berlin');
+});
+
+test('a newly saved customer is protected when edited again', async () => {
+  const {app, fields, notice, save} = customerSwitchForm();
+  await app.chooseCust(null);
+  fields.buyer_name.value = 'New customer';
+  fields.buyer_city.value = 'Hamburg';
+  app.changeFetch = async () => ({status: 200, json: async () => ({ok: true, customers: [
+    ...app.window.CUSTOMERS, {name: 'New customer', city: 'Hamburg'},
+  ]})});
+  await save();
+  fields.buyer_city.value = 'Berlin';
+  let requests = 0;
+  app.changeFetch = async (url, {body}, interactive) => {
+    requests++;
+    assert.equal(body.get('prev_name'), 'New customer');
+    assert.equal(interactive, false);
+    return {status: 428, json: async () => ({ok: false})};
+  };
+  await app.autosaveCustomer();
+  assert.equal(requests, 1);
+  assert.equal(notice.hidden, false);
+  assert.equal(app.window.CUSTOMERS.at(-1).city, 'Hamburg');
+});
+
+test('editing a new name during its first save keeps the submitted customer identity', async () => {
+  const {app, fields, save} = customerSwitchForm();
+  await app.chooseCust(null);
+  fields.buyer_name.value = 'New customer';
+  let finish;
+  app.changeFetch = () => new Promise(resolve => { finish = resolve; });
+  const saving = save();
+  fields.buyer_name.value = 'Renamed customer';
+  finish({json: async () => ({ok: true, customers: [...app.window.CUSTOMERS, {name: 'New customer'}]})});
+  await saving;
+  assert.equal(vm.runInContext('lastSavedCustomerName', app), 'New customer');
+  assert.equal(fields.buyer_name.value, 'Renamed customer');
+  assert.equal(app.customerHasUnsavedChanges(true), true);
 });
 
 for (const confirmations of [false, true]) {

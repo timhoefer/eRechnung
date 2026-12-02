@@ -1386,6 +1386,11 @@ let customerSwitchPending = false;
 let pendingCustomerSave = Promise.resolve();
 function autosaveCustomer() {
   if (customerDeletionPending || customerSwitchPending) return pendingCustomerSave;
+  // Keep a new customer as a draft until the user explicitly saves it. Otherwise
+  // the first typing pause creates a partial record and later input looks like
+  // an overwrite of an existing customer, requiring change confirmation.
+  if (!(window.CUSTOMERS || []).some(c =>
+    c.name.toLowerCase() === lastSavedCustomerName.toLowerCase())) return;
   const form = document.getElementById("invoice-form");
   if (!form || !window.CUSTOMER_AUTOSAVE_URL) return;
   const nameEl = form.querySelector('[name="buyer_name"]');
@@ -1651,6 +1656,7 @@ document.addEventListener("click", (e) => {
   if (e.target.id === "cust-save-btn") {
     e.preventDefault();
     if (customerSwitchPending) return;
+    clearTimeout(customerSaveTimer);
     const form = document.getElementById("invoice-form");
     const btn = e.target;
     btn.disabled = true;
@@ -1658,7 +1664,7 @@ document.addEventListener("click", (e) => {
     if (newButton) newButton.disabled = true;
     const body = new FormData(form);
     body.append("prev_name", lastSavedCustomerName);
-    changeFetch(btn.getAttribute("formaction"), {
+    return changeFetch(btn.getAttribute("formaction"), {
       method: "POST",
       body,
       headers: { "X-Requested-With": "fetch" },
@@ -1668,8 +1674,7 @@ document.addEventListener("click", (e) => {
         if (d.ok) {
           showPendingChange("customer", false);
           if (d.customers) window.CUSTOMERS = d.customers;
-          const nameEl = form.querySelector('[name="buyer_name"]');
-          lastSavedCustomerName = nameEl ? nameEl.value.trim() : "";
+          lastSavedCustomerName = (body.get("buyer_name") || "").trim();
           flashOk(d.message);
         } else {
           flashError(d.message);
@@ -1680,7 +1685,6 @@ document.addEventListener("click", (e) => {
         btn.disabled = false;
         if (newButton) newButton.disabled = false;
       });
-    return;
   }
   if (e.target.id === "cust-delete-btn") {
     if (customerSwitchPending) return;
