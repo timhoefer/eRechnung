@@ -686,6 +686,7 @@ test('language click waits for master confirmation and edits made during approva
   assert.deepEqual(destinations, ['/lang/en']);
   assert.deepEqual(stored, [{key: app.languageDraftKey(), fields: {
     buyer_name: ['Draft customer'], description: ['First line', 'Second line'],
+    _customer_identity: [''],
   }}]);
 });
 
@@ -806,7 +807,7 @@ test("loading current master data preserves the invoice draft before reloading",
   app.window.FORM_URL = "/?issuer=company";
   app.window.location = {assign(url) {
     assert.equal(url, app.window.FORM_URL);
-    assert.deepEqual(saved, {buyer_name: ["Client"], description: ["Work"]});
+    assert.deepEqual(saved, {buyer_name: ["Client"], description: ["Work"], _customer_identity: [""]});
   }};
   app.reloadMasterData();
 });
@@ -1098,6 +1099,49 @@ function customerSwitchForm() {
   for (const [id, button] of Object.entries(buttons)) button.click = () => click(id);
   return {app, fields, notice, prompts, answers, buttons, click, deleteModal, deleteMessage,
     save: () => { app.updateCustomerActions(); return click('cust-save-btn'); }};
+}
+
+for (const isNew of [false, true]) {
+  test(`language switch preserves customer identity independently of edited names, new=${isNew}`, async () => {
+    const {app, fields, buttons, save} = customerSwitchForm();
+    if (isNew) await app.chooseCust(null);
+    fields.buyer_name.value = 'B'; // Already exists, but was not selected.
+    const storage = new Map();
+    app.sessionStorage.setItem = (key, value) => storage.set(key, value);
+    app.window.location = {assign() {}};
+    app.flushSellerSaves = async () => true;
+    await app.switchLanguage('/lang/en');
+    const draft = JSON.parse(storage.get(app.languageDraftKey()));
+    // Simulate a fresh page's selection before restoring the language draft.
+    app.fillCustomer(1);
+    const form = app.document.getElementById('invoice-form');
+    const allFields = form.querySelectorAll;
+    form.querySelectorAll = selector => selector === '[name^="buyer_"]' ? allFields() : [];
+    app.restoreForm(form, draft);
+    app.updateCustomerActions();
+    assert.equal(fields.buyer_name.value, 'B');
+    assert.equal(buttons['cust-delete-btn'].disabled, isNew);
+    assert.equal(app.selectedSavedCustomer()?.name || '', isNew ? '' : 'A');
+    let submitted = false;
+    app.changeFetch = async (url, {body}) => {
+      assert.equal(body.get('prev_name'), isNew ? '' : 'A');
+      submitted = true;
+      return {json: async () => ({ok: false})};
+    };
+    app.flashError = () => {};
+    await save();
+    assert.equal(submitted, true);
+  });
+}
+
+for (const flag of ['customerSavePending', 'customerDeletionPending', 'customerSwitchPending']) {
+  test(`language switch cannot interrupt ${flag}`, async () => {
+    const {app} = customerSwitchForm();
+    app.window.location = {assign() { throw new Error('must not navigate during customer action'); }};
+    app.flushSellerSaves = async () => { throw new Error('must not begin navigation'); };
+    vm.runInContext(`${flag} = true`, app);
+    await app.switchLanguage('/lang/en');
+  });
 }
 
 for (const autosaved of [false, true]) {

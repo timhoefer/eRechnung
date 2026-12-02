@@ -470,6 +470,9 @@ function snapshotForm(form) {
   });
   return data;
 }
+function snapshotCustomerDraft(form) {
+  return {...snapshotForm(form), _customer_identity: [lastSavedCustomerName]};
+}
 function revealInvoiceExtras(form) {
   if (!form) return;
   for (const [field, detail] of [["discount", "discount_reason"], ["prepaid", "prepaid_ref"]]) {
@@ -487,6 +490,7 @@ function revealInvoiceExtras(form) {
 function restoreForm(form, data) {
   if (!form || !data) return;
   if (data.issuer && data.issuer[0] !== window.ISSUER_ID) return;
+  if (data._customer_identity) lastSavedCustomerName = data._customer_identity[0] || "";
   const repeating = Object.keys(ITEM_FORM_DEFAULTS);
   const itemCount = (data.description || []).length;
   let rows = form.querySelectorAll("#items .item").length;
@@ -501,7 +505,7 @@ function restoreForm(form, data) {
     });
   });
   Object.keys(data).forEach((name) => {
-    if (["issuer", "seller_revision", "correction_source"].includes(name) || repeating.includes(name)) return;
+    if (["issuer", "seller_revision", "correction_source", "_customer_identity"].includes(name) || repeating.includes(name)) return;
     if (window.ISSUER_RETIRED && (["ref_number", "ref_date"].includes(name)
       || (name === "doc_type" && !["381", "384"].includes(data[name][0])))) return;
     const el = form.querySelector(`[name="${name}"]`);
@@ -1937,7 +1941,7 @@ document.addEventListener("input", (e) => {
 const settingsFormEl = document.getElementById("settings-form");
 const masterReload = document.getElementById("master-reload");
 function reloadMasterData() {
-  sessionStorage.setItem(languageDraftKey(), JSON.stringify(snapshotForm(document.getElementById("invoice-form"))));
+  sessionStorage.setItem(languageDraftKey(), JSON.stringify(snapshotCustomerDraft(document.getElementById("invoice-form"))));
   window.location.assign(window.FORM_URL);
 }
 if (masterReload) masterReload.addEventListener("click", reloadMasterData);
@@ -2093,14 +2097,15 @@ function languageDraftKey() {
 
 let languageSwitchPending = false;
 async function switchLanguage(url) {
-  if (languageSwitchPending || issuerSwitchPending || issuerDeletionPending) return;
+  if (languageSwitchPending || issuerSwitchPending || issuerDeletionPending
+      || customerSavePending || customerDeletionPending || customerSwitchPending) return;
   languageSwitchPending = true;
   try {
     // Existing master-data edits are only saved after explicit confirmation.
     // Cancelling or a failed save leaves the current form open with all edits.
     if (!(await flushSellerSaves())) return;
     const form = document.getElementById("invoice-form");
-    if (form) sessionStorage.setItem(languageDraftKey(), JSON.stringify(snapshotForm(form)));
+    if (form) sessionStorage.setItem(languageDraftKey(), JSON.stringify(snapshotCustomerDraft(form)));
     if (settingsOpen) {
       const pane = document.getElementById("settings-pane");
       const archiveForm = pane.querySelector("#archive-issuer-form");
@@ -2145,7 +2150,7 @@ let restoredFromLang = false;
   try {
     const parsed = window.SUBMITTED_FORM || JSON.parse(raw);
     restoreForm(document.getElementById("invoice-form"), parsed);
-    lastSavedCustomerName = (parsed.buyer_name || [""])[0];
+    if (!parsed._customer_identity) lastSavedCustomerName = (parsed.buyer_name || [""])[0];
     updateStateField((parsed.buyer_state || [])[0]); // Staat-Auswahl nach Sprachwechsel wiederherstellen
     restoredFromLang = true;
   } catch (e) {
