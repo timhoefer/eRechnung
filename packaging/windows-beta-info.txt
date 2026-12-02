@@ -1,0 +1,23 @@
+eRechnung — Windows Beta
+
+DEUTSCH
+Diese Beta enthält eine x64-App für Windows 10/11, keinen nativen ARM64-Build.
+Der Installer ist noch nicht signiert. Windows kann deshalb eine Sicherheitswarnung anzeigen.
+Bitte zunächst mit Beispieldaten testen und vor der Nutzung vorhandener Rechnungsdaten eine Sicherung erstellen.
+
+Die Installation erfolgt nur für dein Benutzerkonto. Python, Pango und die XML-Prüfung sind enthalten.
+Fehlt Microsoft WebView2, installiert Setup die Evergreen Runtime von Microsoft. Dafür wird eine Internetverbindung benötigt. Die Rechnungserstellung funktioniert anschließend lokal.
+
+Die Beta verwendet einen eigenen Datenordner unter %LOCALAPPDATA%\eRechnung Beta.
+Ein anderer Datenordner kann in der App gewählt werden. Die Deinstallation entfernt keine Rechnungsdaten und keine gemeinsam verwendete WebView2 Runtime.
+
+ENGLISH
+This beta contains an x64 app for Windows 10/11, not a native ARM64 build.
+The installer is not signed yet. Windows may display a security warning.
+Start with sample data and back up existing invoice data before using it with this beta.
+
+Setup installs for your user account only. Python, Pango and XML validation are included.
+If Microsoft WebView2 is missing, Setup installs Microsoft's Evergreen Runtime, which requires an internet connection. Invoicing then runs locally.
+
+The beta uses its own data folder at %LOCALAPPDATA%\eRechnung Beta.
+You can select a different folder in the app. Uninstalling preserves invoice data and the shared WebView2 Runtime.

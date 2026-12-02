@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from helpers import pdf_with_xml
@@ -274,7 +275,7 @@ def test_change_during_export_prevents_desktop_file_creation(invoice, monkeypatc
         return snapshots
     monkeypatch.setattr(m, "verify_csv_source", replace_after_check)
     monkeypatch.setitem(m.app.config, "DESKTOP", True)
-    monkeypatch.setattr(m.sys, "platform", "darwin")
+    monkeypatch.setattr(m, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setattr(m, "reveal_in_finder", lambda path: pytest.fail("No CSV may be revealed"))
     response = export(client, document)
     assert response.status_code == 409 and "während" in response.json["message"]

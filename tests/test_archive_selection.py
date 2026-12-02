@@ -4,6 +4,7 @@ import io
 import json
 import os
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -218,7 +219,7 @@ def test_selected_export_rejects_sidecar_symlink(archive, tmp_path):
 def shared_export(archive, monkeypatch):
     client, _ = archive
     monkeypatch.setitem(m.app.config, "DESKTOP", True)
-    monkeypatch.setattr(m.sys, "platform", "darwin")
+    monkeypatch.setattr(m, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setattr(m, "reveal_in_finder", lambda path: None)
     response = selected(client, [("default", FILE), (COMPANY, FILE)])
     assert response.status_code == 200 and response.json["ok"]

@@ -1,8 +1,11 @@
 """Check build-host compatibility without compiling or accessing Apple services."""
+import os
 import subprocess
 from pathlib import Path
 
 import pytest
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="macOS build preflight requires a POSIX shell")
 
 
 @pytest.fixture

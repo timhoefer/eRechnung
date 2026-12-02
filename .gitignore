@@ -38,3 +38,6 @@ assets/icon_master.png
 .mypy_cache/
 .pytest_cache/
 .erechnung.lock
+
+# Windows build inventory
+/native-packages.txt
