@@ -1775,3 +1775,46 @@ test("export errors reveal hidden fields, retain values, and clear only their ow
   assert.equal(attributes["aria-invalid"], undefined);
   assert.equal(classes.size, 0);
 });
+
+for (const mode of ['customer', 'template', 'correction', 'revision']) {
+  for (const empty of [false, true]) {
+    test(`buyer fields are complete and clear stale values: ${mode}, empty=${empty}`, () => {
+      const app = loadApp();
+      const buyer = empty ? {name: 'New client'} : {
+        name: 'Example Inc', contact: 'Accounts', address_line: '1 Test St', postcode: '10001',
+        city: 'New York', state: 'NY', country: 'US', vat_id: 'TEST-ID', email: 'accounts@example.org',
+        reference: 'ROUTING', payment_term_days: '30',
+      };
+      const names = ['name', 'contact', 'address_line', 'postcode', 'city', 'state', 'country',
+        'vat_id', 'email', 'reference', 'payment_term_days'];
+      const fields = Object.fromEntries(names.map(name => ['buyer_' + name, {value: 'stale'}]));
+      fields.order_reference = {value: 'INVOICE-PO'};
+      const form = {querySelector: selector => fields[selector.match(/name="([^"]+)"/)?.[1]] || null};
+      app.document.querySelector = form.querySelector;
+      app.document.getElementById = id => id === 'invoice-form' ? form : null;
+      app.setOrderReferenceVisible = app.updateCustomerActions = () => {};
+      let state, term;
+      app.updateStateField = value => { state = value; };
+      app.setDueDateFromTerm = value => { term = value; };
+      app.window.CORRECTION_SOURCE = mode === 'correction' ? 'original.pdf' : null;
+      app.window.REVISION_TICKET = mode === 'revision' ? 'ticket' : null;
+      if (mode === 'customer') {
+        app.window.CUSTOMERS = [buyer];
+        app.fillCustomer(0);
+      } else {
+        app.window.DRAFT = {buyer, invoice: {order_reference: 'INVOICE-PO'}};
+        app.applyDraft();
+      }
+      for (const name of names) {
+        let expected = buyer[name] || '';
+        if (name === 'country' && empty) expected = 'DE';
+        if (name === 'payment_term_days' && mode === 'customer') expected = empty ? 14 : 30;
+        assert.equal(fields['buyer_' + name].value, expected, name);
+      }
+      assert.equal(state, buyer.state);
+      assert.equal(fields.order_reference.value, 'INVOICE-PO');
+      assert.equal(vm.runInContext('lastSavedCustomerName', app), buyer.name);
+      assert.equal(term, mode === 'customer' ? (empty ? 14 : 30) : undefined);
+    });
+  }
+}

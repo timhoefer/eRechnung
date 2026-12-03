@@ -512,30 +512,23 @@ function setCustomerIdentity(name) {
   if (field) field.value = lastSavedCustomerName;
 }
 
+// A single buyer-to-form mapping for saved customers and archived drafts.
+const BUYER_FIELDS = ["name", "contact", "address_line", "postcode", "city", "state",
+  "country", "vat_id", "email", "reference", "payment_term_days"];
+function fillBuyerFields(scope, buyer) {
+  for (const name of BUYER_FIELDS) {
+    const el = scope.querySelector(`[name="buyer_${name}"]`);
+    if (el) el.value = buyer[name] || "";
+  }
+  const country = scope.querySelector('[name="buyer_country"]');
+  if (country && !country.value) country.value = "DE";
+  updateStateField(buyer.state);
+  setCustomerIdentity(buyer.name);
+}
 function fillCustomer(idx) {
   const c = (window.CUSTOMERS || [])[idx];
   if (!c) return;
-  setCustomerIdentity(c.name);
-  const map = {
-    buyer_name: c.name,
-    buyer_contact: c.contact,
-    buyer_address_line: c.address_line,
-    buyer_postcode: c.postcode,
-    buyer_city: c.city,
-    buyer_state: c.state,
-    buyer_country: c.country,
-    buyer_vat_id: c.vat_id,
-    buyer_email: c.email,
-    buyer_reference: c.reference,
-    buyer_payment_term_days: c.payment_term_days,
-  };
-  Object.entries(map).forEach(([n, v]) => {
-    const el = document.querySelector(`[name="${n}"]`);
-    if (el) el.value = v || "";
-  });
-  const cc = document.querySelector('[name="buyer_country"]');
-  if (cc && !cc.value) cc.value = "DE";
-  updateStateField(c.state);
+  fillBuyerFields(document, c);
   // Zahlungsziel: eigenes des Kunden, sonst Default 14 Tage – Feld ist immer
   // befüllt, "Fällig am" wird daraus vorbelegt (pro Rechnung manuell änderbar).
   const termEl = document.querySelector('[name="buyer_payment_term_days"]');
@@ -567,21 +560,7 @@ function applyDraft() {
   if (!d) return;
   const form = document.getElementById("invoice-form");
   if (!form) return;
-  const b = d.buyer || {};
-  const buyerMap = {
-    buyer_name: b.name, buyer_contact: b.contact, buyer_address_line: b.address_line,
-    buyer_postcode: b.postcode, buyer_city: b.city, buyer_state: b.state,
-    buyer_country: b.country, buyer_vat_id: b.vat_id, buyer_email: b.email,
-    buyer_reference: b.reference, buyer_payment_term_days: b.payment_term_days,
-  };
-  Object.entries(buyerMap).forEach(([n, v]) => {
-    const el = form.querySelector(`[name="${n}"]`);
-    if (el) el.value = v || "";
-  });
-  const cc = form.querySelector('[name="buyer_country"]');
-  if (cc && !cc.value) cc.value = "DE";
-  updateStateField(b.state);
-  setCustomerIdentity(b.name); // verhindert Kunden-Duplikat beim Autosave
+  fillBuyerFields(form, d.buyer || {});
 
   const inv = d.invoice || {};
   const items = d.items || [];

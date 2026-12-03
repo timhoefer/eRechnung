@@ -385,6 +385,22 @@ def verify_saved_ui(page, root, next_number, numbers):
     page.locator("#settings-toggle").click()
 
 
+def open_invoice_archive(page, number):
+    from playwright.sync_api import expect
+
+    # A click that navigates back only waits for navigation to commit. The new
+    # editor's button can be visible before app.js has attached its listener.
+    page.locator("#invoice-form").wait_for(state="attached")
+    page.wait_for_load_state("load")
+    toggle = page.locator("#settings-toggle")
+    if toggle.get_attribute("aria-expanded") != "true":
+        toggle.click()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    row = page.locator("#settings-pane .arch-row").filter(has_text=number)
+    row.wait_for(state="visible", timeout=30000)
+    return row
+
+
 def verify_revision_history(page, output, number, screenshot):
     from playwright.sync_api import expect
 
@@ -392,8 +408,7 @@ def verify_revision_history(page, output, number, screenshot):
     stem = f"Rechnung_{number}"
     original = {ext: (output / f"{stem}.{ext}").read_bytes() for ext in ("pdf", "xml", "json")}
     seller_before = (output.parent / "seller.json").read_bytes()
-    page.locator("#settings-toggle").click()
-    row = page.locator(".arch-row").filter(has_text=number)
+    row = open_invoice_archive(page, number)
     row.locator(".row-menu summary").click()
     row.locator(".archive-revise-form button").click()
     expect(page.locator("#change-confirmation[open]")).to_be_visible()
@@ -417,7 +432,7 @@ def verify_revision_history(page, output, number, screenshot):
     for extension, content in original.items():
         assert (previous / f"{stem}.{extension}").read_bytes() == content
     page.locator(".actions a.link").click()
-    page.locator("#settings-toggle").click()
+    row = open_invoice_archive(page, number)
     row.locator(".row-menu summary").click()
     row.locator('a[href*="/archive/versions/"]').click()
     expect(page.locator(".reveal-btn")).to_have_count(2)
@@ -439,8 +454,7 @@ def verify_order_reference_forms(page, number, order_reference):
     from playwright.sync_api import expect
 
     editor_url = page.url
-    page.locator("#settings-toggle").click()
-    row = page.locator(".arch-row").filter(has_text=number)
+    row = open_invoice_archive(page, number)
     row.locator(".row-menu summary").click()
     row.locator('a[href*="doc_type=384"]').click()
     expect(page.locator("#doc_type")).to_have_value("384")
