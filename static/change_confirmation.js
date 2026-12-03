@@ -93,6 +93,7 @@ const changeAcknowledged = changeCancelForm && document.getElementById("change-a
 if (changeAcknowledged) {
   const submit = document.getElementById("change-submit-button");
   changeAcknowledged.checked = false;
+  submit.textContent = submit.dataset.default;
   changeAcknowledged.addEventListener("change", () => {
     submit.textContent = changeAcknowledged.checked ? submit.dataset.acknowledged : submit.dataset.default;
   });

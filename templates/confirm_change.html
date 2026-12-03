@@ -28,7 +28,7 @@
       <input type="checkbox" id="change-acknowledged" name="_change_acknowledged" value="1">{{ confirmation.acknowledgement }}
     </label>{% endif %}
     <button type="submit" form="change-cancel-form" class="secondary" autofocus>{{ t.cancel }}</button>
-    <button type="submit" id="change-submit-button" class="{{ '' if confirmation.acknowledgement else 'danger' }}" data-default="{{ confirmation.alternative_label or t.change_confirm }}" data-acknowledged="{{ confirmation.confirm_label }}">{{ confirmation.alternative_label or t.change_confirm }}</button>
+    <button type="submit" id="change-submit-button" class="{{ '' if confirmation.acknowledgement else 'danger' }}" data-default="{{ confirmation.alternative_label or t.change_confirm }}" data-acknowledged="{{ confirmation.confirm_label }}">{{ t.whats_new_continue if confirmation.acknowledgement else t.change_confirm }}</button>
   </form>
 </main>
 <script src="{{ url_for('static', filename='change_confirmation.js') }}?v={{ asset_version('change_confirmation.js') }}"></script>
