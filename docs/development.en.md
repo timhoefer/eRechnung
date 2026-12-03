@@ -70,7 +70,11 @@ priority; announcements remain available through “What's new” in settings.
 Pull requests and pushes to `main` run Python tests, including actual PDF generation
 and XSD and Schematron validation, plus JavaScript tests, Ruff and mypy. Integration
 tests cover ZUGFeRD and XRechnung in both German and English. Missing PDF or SaxonC
-dependencies are errors in CI.
+dependencies are errors in CI. Chromium tests also exercise the real editor and
+archive navigation using only temporary, fictional data. Missing browser
+dependencies fail CI. Locally, `ERECHNUNG_BROWSER_CHANNEL=chrome` uses an installed
+Chrome; without the optional browser installation, browser tests are skipped
+unless `ERECHNUNG_REQUIRE_BROWSER=1` is set.
 
 An additional Apple Silicon job on `macos-15` builds the app. It checks the version
 and runs the self-test in the bundle, after ZIP extraction, and after copying from
@@ -80,8 +84,9 @@ The self-test uses a temporary data folder from the moment the app is loaded.
 For local checks:
 
 ```bash
-.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt pypdf==6.12.2
-ERECHNUNG_REQUIRE_INTEGRATION=1 .venv/bin/python -m pytest -q
+.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt -r requirements-browser.txt pypdf==6.12.2
+.venv/bin/python -m playwright install chromium
+ERECHNUNG_REQUIRE_INTEGRATION=1 ERECHNUNG_REQUIRE_BROWSER=1 .venv/bin/python -m pytest -q
 ./build_macos.sh
 ```
 

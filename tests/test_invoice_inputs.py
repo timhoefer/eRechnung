@@ -31,7 +31,7 @@ def preserved(response, fields):
 
 
 @pytest.mark.parametrize('field', ['quantity', 'unit_price', 'item_discount', 'discount', 'prepaid'])
-@pytest.mark.parametrize('value', ['100 EUR', '100 €', '1 000,00', 'NaN', 'Infinity', '1e999', '1.2.3', '1,200.00', '-10'])
+@pytest.mark.parametrize('value', ['100 EUR', '100 €', '1 000,00', 'NaN', 'Infinity', '1e999', '1.2.3', '1,200.00', '-10', '1e100', '1e13', '1e-1000000000'])
 def test_invalid_numbers_never_publish_or_change_customer_or_counter(client, field, value):
     before = appmod.SELLER_FILE.read_bytes()
     fields = dict(FORM, **{field: value}, order_reference='PO-123', note='Keep this draft')

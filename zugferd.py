@@ -571,9 +571,17 @@ def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
     if len(document.pages) == 1:
         # Erst nach der Paginierung steht fest, ob ein Seitenfuß nötig ist.
         # Nur den Inhalt der Randbox ausblenden, die Druckränder bleiben gleich.
-        # !important: ein User-Stylesheet muss die Vorlage übersteuern können.
-        no_footer = weasyprint.CSS(string="@page { @bottom-center { content: none !important; } }")
-        document = source.render(stylesheets=[no_footer], **kwargs)
+        # WeasyPrint 70 exposes no public margin-box editing API. Isolate this
+        # small adapter and fall back to the supported render API if it changes.
+        # Removing a margin box cannot change pagination or the content area.
+        from weasyprint.formatting_structure.boxes import MarginBox
+        page_box = getattr(document.pages[0], "_page_box", None)
+        if page_box is not None and hasattr(page_box, "children"):
+            page_box.children = tuple(box for box in page_box.children
+                                      if not (isinstance(box, MarginBox) and box.at_keyword == "@bottom-center"))
+        else:
+            no_footer = weasyprint.CSS(string="@page { @bottom-center { content: none !important; } }")
+            document = source.render(stylesheets=[no_footer], **kwargs)
     return document.write_pdf(**kwargs)
 
 

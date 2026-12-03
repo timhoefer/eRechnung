@@ -38,11 +38,17 @@ with tools such as the [KoSIT validator](https://github.com/itplr-kosit/validato
 Prices and other amounts must be numbers without currency symbols or other text,
 for example `1234,56`, `1.234,56` or `1234.56`. A filled line item needs a description.
 Service periods require both a start and an end; for a single day, enter the same
-date in both fields.
+date in both fields. Extremely large or small numbers outside the supported range
+are rejected.
 
 If entries are missing or invalid, your invoice draft is retained and the relevant
 fields are highlighted. This also applies to missing issuer contact details for
-XRechnung. Correct the entries and export again.
+XRechnung. Correct the entries and export again. New rows start without old error
+hints; removing optional details also clears their hints.
+
+A saved item supplies its quantity, unit and price only when you explicitly choose
+it from the suggestion list. Editing the description alone leaves these values
+unchanged, including when correcting an invoice.
 
 PNG/JPEG logos and self-contained SVG logos are embedded locally. External images,
 fonts or stylesheets referenced within an SVG are not loaded during PDF export.
@@ -183,13 +189,13 @@ replacing them. External invoices can still be entered manually.
 The archive initially shows the current year. Use the year selector to show an
 earlier year or all years. With multiple issuers, **All issuers** includes invoices
 from inactive profiles; each invoice identifies its issuer. File actions remain
-bound to that issuer.
+bound to that issuer. Large archives are displayed in pages of up to 100 invoices.
 
 **Select** shows checkboxes for individual invoices, entire quarters and all
-visible invoices. In selection mode, clicking an invoice row, or pressing Enter
+invoices matching the year/issuer filter, including other pages. In selection mode, clicking an invoice row, or pressing Enter
 or Space on a focused row, selects it. Action buttons remain independent.
 **Export CSV** exports exactly the selection, up to 10,000 invoices per export.
-Sorting preserves selection mode and selected invoices. Changing the year or
+Sorting and page navigation preserve selection mode and selected invoices. Changing the year or
 issuer clears the selection. Files without accounting data remain visible but
 cannot be selected for CSV export. The existing per-invoice CSV links and date-range
 export endpoints remain technically available.
@@ -210,8 +216,8 @@ folder, reload an older archive view before exporting. Changing language keeps
 settings open with their archive filters and selected invoices, even while the
 archive is loading; in that case, the still-visible view is restored.
 
-The archive remains a continuous list, sorted globally by creation time, number or
-customer. Quarter selection appears only in selection mode. Quarters use the
+The archive is sorted globally by creation time, number or customer before it is
+split into pages. Quarter selection appears only in selection mode. Quarters use the
 invoice date, falling back to the displayed creation time for older files without
 one. An export from **All issuers** includes an extra issuer column. In the macOS
 app, these exports are saved in the data folder's `exports` subfolder and revealed
@@ -228,6 +234,11 @@ is enabled.
 An invoice is archived only after successful XSD and Schematron validation. If
 validation is missing or fails, the app shows the errors and leaves invoice files,
 customer data and the invoice number counter unchanged.
+
+If the invoice is successfully archived but saving the customer details then fails,
+the success message and download remain available. A separate notice explains that
+only the customer details still need saving; the invoice does not need to be issued
+again.
 
 A green **✓ XML** badge in the archive means the current file passed technical XML
 validation with the current rules. Its tooltip identifies XSD and business-rule

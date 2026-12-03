@@ -4,7 +4,7 @@
     const card = root.querySelector('.archive-card');
     if (!card || card.dataset.selecting !== 'true') return null;
     return {scope: card.dataset.archiveScope,
-      entries: [...card.querySelectorAll('[data-archive-entry]:not(:disabled)')].filter(entry => entry.checked).map(entry => entry.value)};
+      entries: (card._archiveEntries || [...card.querySelectorAll('[data-archive-entry]:not(:disabled)')]).filter(entry => entry.checked).map(entry => entry.value)};
   }
 
   function isSortChange(form) {
@@ -26,6 +26,13 @@
       sessionStorage.setItem(storageKey, JSON.stringify({url: url.href, selection}));
     } catch { /* Sorting still works if browser storage is unavailable. */ }
   }
+  function rememberPage(url) {
+    try {
+      sessionStorage.removeItem(storageKey);
+      const selection = capture();
+      if (selection) sessionStorage.setItem(storageKey, JSON.stringify({url, selection}));
+    } catch { /* Navigation still works without browser storage. */ }
+  }
   function takeSavedSort() {
     try {
       const saved = JSON.parse(sessionStorage.getItem(storageKey));
@@ -41,7 +48,15 @@
       const toggle = card.querySelector('[data-archive-select]');
       const form = card.querySelector('#archive-selection');
       if (!toggle || !form) return;
-      const entries = [...card.querySelectorAll('[data-archive-entry]:not(:disabled)')];
+      const visible = [...card.querySelectorAll('[data-archive-entry]:not(:disabled)')];
+      visible.forEach(entry => { entry.value = JSON.stringify(JSON.parse(entry.value)); });
+      const byValue = new Map(visible.map(entry => [entry.value, entry]));
+      const manifest = card.querySelector('[data-archive-candidates]');
+      const entries = manifest ? JSON.parse(manifest.textContent).map(([issuer, filename, quarter]) => {
+        const value = JSON.stringify([issuer, filename]);
+        return byValue.get(value) || {value, checked: false, dataset: {quarter}};
+      }) : visible;
+      card._archiveEntries = entries;
       const quarters = [...card.querySelectorAll('[data-archive-quarter]')];
       const all = card.querySelector('[data-archive-all]');
       const count = card.querySelector('[data-archive-count]');
@@ -75,6 +90,11 @@
       };
       toggle.addEventListener('click', () => setSelecting(card.dataset.selecting !== 'true'));
       const toggleRow = event => {
+        const page = event.type === 'click' && event.target.closest('[data-archive-page]');
+        if (page) {
+          if (card.dataset.inplace !== 'true') rememberPage(page.href);
+          return;
+        }
         if (card.dataset.selecting !== 'true') return;
         const row = event.target.closest('.arch-row');
         if (!row || event.target.closest('a, button, input, label, select, summary, details')) return;
@@ -97,7 +117,7 @@
         entries.filter(entry => entry.dataset.quarter === q.dataset.archiveQuarter).forEach(entry => { entry.checked = q.checked; });
         update();
       }));
-      entries.forEach(entry => entry.addEventListener('change', update));
+      visible.forEach(entry => entry.addEventListener('change', update));
       form.addEventListener('submit', async event => {
         event.preventDefault();
         event.stopPropagation();
@@ -140,6 +160,6 @@
       } else update();
     });
   }
-  window.ArchiveSelection = {init, capture, isSortChange, rememberSort};
+  window.ArchiveSelection = {init, capture, isSortChange, rememberSort, rememberPage};
   init(document, takeSavedSort());
 })();

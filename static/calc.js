@@ -12,6 +12,7 @@
     if (v == null) return 0;
     var s = String(v).trim();
     if (!s) return 0;
+    if (s.length > 128) return null;
     if (s.indexOf(",") !== -1) {
       if (!/^[+-]?(?:[0-9]*|[0-9]{1,3}(?:\.[0-9]{3})+),[0-9]*(?:[eE][+-]?[0-9]+)?$/.test(s)) return null;
       s = s.replace(/\./g, "").replace(",", ".");
@@ -21,7 +22,11 @@
     }
     if (!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(s)) return null;
     const value = Number(s);
-    return Number.isFinite(value) ? value : null;
+    const magnitude = Math.abs(value);
+    // Same supported range as invoice_validation.input_number, including values
+    // that underflow to zero in JavaScript but are nonzero Decimal values.
+    const nonzero = /[1-9]/.test(s.split(/[eE]/)[0]);
+    return Number.isFinite(value) && (!nonzero || (magnitude >= 1e-12 && magnitude <= 1e12)) ? value : null;
   }
 
   // Keep the live preview usable while typing; export validates the full input.

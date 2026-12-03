@@ -64,10 +64,10 @@
 </div>
 {% endif %}
 
-<div class="card archive-card" data-archive-scope="{{ [archive_scope, 'all' if archive_all else issuer_id, archive_year]|tojson|forceescape }}" data-archive-select-label="{{ t.archive_select }}" data-archive-done-label="{{ t.archive_done }}" data-archive-count-label="{{ t.archive_selected }}" data-export-failed="{{ t.action_failed }}" data-desktop="{{ 'true' if is_desktop else 'false' }}">
+<div class="card archive-card" data-inplace="{{ 'true' if inplace else 'false' }}" data-archive-scope="{{ [archive_scope, 'all' if archive_all else issuer_id, archive_year]|tojson|forceescape }}" data-archive-select-label="{{ t.archive_select }}" data-archive-done-label="{{ t.archive_done }}" data-archive-count-label="{{ t.archive_selected }}" data-export-failed="{{ t.action_failed }}" data-desktop="{{ 'true' if is_desktop else 'false' }}">
   <form method="get" action="{{ url_for('settings_panel' if inplace else 'validate', issuer=None) }}" id="archive-issuer-form" novalidate>
     <div class="archive-header">
-      <h2>{{ t.archive }} ({{ archive|length }})</h2>
+      <h2>{{ t.archive }} ({{ archive_total }})</h2>
       <label class="archive-sort"><span>{{ t.archive_year }}</span>
         <select name="year" id="archive-year-select">
           {% for year in archive_years %}<option value="{{ year }}" {{ 'selected' if archive_year == year|string else '' }}>{{ year }}</option>{% endfor %}
@@ -110,6 +110,7 @@
   {% endif %}
   {% if archive %}
   {% if inplace %}<p class="hint" style="margin:0 0 10px" data-archive-hint data-preview-label="{{ t.archive_preview_hint }}" data-select-label="{{ t.archive_select_hint }}">{{ t.archive_preview_hint }}</p>{% endif %}
+  <script type="application/json" data-archive-candidates>{{ archive_candidates|tojson }}</script>
   <form method="post" action="{{ url_for('export_csv', issuer='all' if archive_all else issuer_id, scope=archive_scope) }}" id="archive-selection" class="archive-selection-bar" hidden>
     <div class="archive-selection-actions">
       <label class="check"><input type="checkbox" data-archive-all>{{ t.archive_select_all }}</label>
@@ -173,7 +174,7 @@
           <details class="row-menu">
             <summary role="button" aria-haspopup="menu" aria-label="{{ t.act_more }}" title="{{ t.act_more }}">⋯</summary>
             <div class="row-menu-list" role="menu">
-              <form method="post" action="{{ url_for('settings_panel' if inplace else 'validate', issuer=a.issuer_id, archive='all' if archive_all else None, year=archive_year, sort=archive_sort) }}" class="check-file-form">
+              <form method="post" action="{{ url_for('settings_panel' if inplace else 'validate', issuer=a.issuer_id, archive='all' if archive_all else None, year=archive_year, sort=archive_sort, page=archive_page) }}" class="check-file-form">
                 <input type="hidden" name="filename" value="{{ a.validation_file }}">
                 <button type="submit" role="menuitem" {% if a.validation_file.endswith('.xml') %}title="{{ t.check_xml_title }}"{% endif %}>{{ t.archive_recheck if a.validation else t.check }}</button>
               </form>
@@ -208,6 +209,13 @@
       {% endfor %}
     </tbody>
   </table>
+  {% if archive_pages > 1 %}
+  <nav class="archive-pagination" aria-label="{{ t.archive_pages }}">
+    {% if archive_page > 1 %}<a class="abtn" data-archive-page href="{{ url_for('settings_panel' if inplace else 'validate', issuer='all' if archive_all else issuer_id, year=archive_year, sort=archive_sort, page=archive_page - 1) }}">{{ t.archive_previous }}</a>{% endif %}
+    <span>{{ t.archive_page_of.format(page=archive_page, pages=archive_pages) }}</span>
+    {% if archive_page < archive_pages %}<a class="abtn" data-archive-page href="{{ url_for('settings_panel' if inplace else 'validate', issuer='all' if archive_all else issuer_id, year=archive_year, sort=archive_sort, page=archive_page + 1) }}">{{ t.archive_next }}</a>{% endif %}
+  </nav>
+  {% endif %}
   {% if archive|selectattr('created_source', 'equalto', 'invoice')|list %}<p class="hint">{{ t.archive_date_legacy_hint }}</p>{% endif %}
   {% else %}
   <p class="hint">{{ t.no_invoices }}</p>
@@ -217,7 +225,7 @@
 <div class="card">
   <h2>{{ t.check_file }}</h2>
   <form method="post" enctype="multipart/form-data" class="check-file-form"
-        action="{{ url_for('settings_panel' if inplace else 'validate', issuer='all' if archive_all else issuer_id, year=archive_year, sort=archive_sort) }}">
+        action="{{ url_for('settings_panel' if inplace else 'validate', issuer='all' if archive_all else issuer_id, year=archive_year, sort=archive_sort, page=archive_page) }}">
     <p class="hint settings-description">{{ t.check_file_hint }}</p>
     <input type="file" name="file" accept=".pdf,.xml" required>
     <div style="margin-top:12px"><button type="submit">{{ t.check }}</button></div>

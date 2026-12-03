@@ -856,3 +856,5 @@ body.drawer-open { overflow: hidden; }
 /* Export validation remains visible while the user corrects the retained draft. */
 .export-field-error input, .export-field-error select { border-color: var(--err); }
 .input-error-message { display: block; color: var(--err); font-size: .85rem; margin-top: 6px; }
+
+.archive-pagination { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 20px; }

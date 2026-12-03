@@ -66,7 +66,12 @@ Vorrang; über „Neuigkeiten“ in den Einstellungen bleiben die Hinweise errei
 Bei Pull Requests und Pushes auf `main` laufen Python-Tests einschließlich echter
 PDF-Erzeugung, XSD- und Schematron-Prüfung, JavaScript-Tests, Ruff und mypy. Die
 Integrationstests prüfen ZUGFeRD und XRechnung jeweils auf Deutsch und Englisch.
-Fehlende PDF-/SaxonC-Abhängigkeiten sind in CI ein Fehler.
+Chromium-Tests bedienen zusätzlich den echten Editor und die Archivnavigation
+mit ausschließlich temporären, fiktiven Daten. Fehlende PDF-/SaxonC- oder
+Browser-Abhängigkeiten sind in CI ein Fehler. Lokal kann ein installiertes Chrome
+mit `ERECHNUNG_BROWSER_CHANNEL=chrome` verwendet werden; ohne die optionale
+Browser-Installation werden diese Tests übersprungen, sofern
+`ERECHNUNG_REQUIRE_BROWSER=1` nicht gesetzt ist.
 
 Ein zusätzlicher Apple-Silicon-Job auf `macos-15` baut die App. Der Build prüft die
 Versionsnummer und führt den Selbsttest sowohl im Bundle als auch nach dem
@@ -77,8 +82,9 @@ bereits beim Laden der App einen temporären Datenordner.
 Für lokale Prüfungen:
 
 ```bash
-.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt pypdf==6.12.2
-ERECHNUNG_REQUIRE_INTEGRATION=1 .venv/bin/python -m pytest -q
+.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt -r requirements-browser.txt pypdf==6.12.2
+.venv/bin/python -m playwright install chromium
+ERECHNUNG_REQUIRE_INTEGRATION=1 ERECHNUNG_REQUIRE_BROWSER=1 .venv/bin/python -m pytest -q
 ./build_macos.sh
 ```
 

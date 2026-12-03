@@ -3,7 +3,7 @@ function fmt(n) {
   return n.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 function num(v) {
-  return parseFloat((v || "0").replace(",", ".")) || 0;
+  return InvoiceCalc.num(v);
 }
 
 // .item-extra einer Position robust finden (liegt außerhalb von .position-head,
@@ -366,24 +366,10 @@ function updateStateField(desired) {
 
 function addRow() {
   const container = document.querySelector("#items");
-  const firstRow = container.querySelector(".position-row");
-  const cloneRow = firstRow.cloneNode(true);
-  // Alle Felder der geklonten Position zurücksetzen.
-  cloneRow.querySelectorAll("input").forEach((i) => {
-    if (i.classList.contains("qty")) i.value = "1";
-    else if (i.classList.contains("price")) i.value = "0";
-    else if (i.classList.contains("disc-input")) i.value = "0";
-    else i.value = "";
-  });
-  const unit = cloneRow.querySelector(".unit");
-  if (unit) {
-    unit.selectedIndex = 0;
-    syncUnitDisplay(unit);
-  }
-  const dType = cloneRow.querySelector(".disc-type");
-  if (dType) dType.value = "pct";
-  cloneRow.querySelector(".line-sum").textContent = fmt(0);
+  const template = document.getElementById("position-template");
+  const cloneRow = template.content.firstElementChild.cloneNode(true);
   container.appendChild(cloneRow);
+  syncAllUnitDisplays(cloneRow);
   const clone = cloneRow.querySelector(".item");
   showExtras(clone, false); // neue Position startet ohne Zusatzfelder
   updateDiscTypeLabels();
@@ -391,6 +377,7 @@ function addRow() {
 
 // Inhalt einer Position leeren (für die letzte/einzige Position statt Entfernen).
 function clearPosition(positionRow) {
+  clearInvoiceInputErrors(positionRow);
   const item = positionRow.querySelector(".item");
   if (!item) return;
   const desc = item.querySelector('[name="description"]');
@@ -420,6 +407,7 @@ function showExtras(el, show) {
   addBtn.hidden = show;
   fields.hidden = !show;
   if (!show) {
+    clearInvoiceInputErrors(fields);
     fields.querySelectorAll('input[type="date"]').forEach((i) => (i.value = ""));
     const inp = fields.querySelector(".disc-input");
     if (inp) inp.value = "0";
@@ -437,7 +425,7 @@ function syncItemExtras() {
     if (!extra) return;
     const hasPeriod = [...extra.querySelectorAll('input[type="date"]')].some((i) => i.value);
     const dInp = extra.querySelector(".disc-input");
-    const hasDisc = dInp && num(dInp.value) > 0;
+    const hasDisc = dInp && dInp.value.trim() && InvoiceCalc.parseNumber(dInp.value) !== 0;
     const reason = extra.querySelector(".disc-reason");
     const hasReason = reason && reason.value.trim();
     showExtras(row, !!(hasPeriod || hasDisc || hasReason));
@@ -483,7 +471,7 @@ function revealInvoiceExtras(form) {
     if (!row || !add) continue;
     const amount = form.querySelector(`[name="${field}"]`);
     const note = form.querySelector(`[name="${detail}"]`);
-    if (num(amount && amount.value) > 0 || (note && note.value.trim())) {
+    if ((amount && amount.value.trim() && InvoiceCalc.parseNumber(amount.value) !== 0) || (note && note.value.trim())) {
       row.hidden = false;
       add.hidden = true;
     }
@@ -492,7 +480,7 @@ function revealInvoiceExtras(form) {
 function restoreForm(form, data) {
   if (!form || !data) return;
   if (data.issuer && data.issuer[0] !== window.ISSUER_ID) return;
-  if (data._customer_identity) lastSavedCustomerName = data._customer_identity[0] || "";
+  if (data._customer_identity) setCustomerIdentity(data._customer_identity[0]);
   const repeating = Object.keys(ITEM_FORM_DEFAULTS);
   const itemCount = (data.description || []).length;
   let rows = form.querySelectorAll("#items .item").length;
@@ -518,11 +506,16 @@ function restoreForm(form, data) {
 }
 
 let lastSavedCustomerName = "";
+function setCustomerIdentity(name) {
+  lastSavedCustomerName = name || "";
+  const field = document.querySelector('#invoice-form [name="_customer_identity"]');
+  if (field) field.value = lastSavedCustomerName;
+}
 
 function fillCustomer(idx) {
   const c = (window.CUSTOMERS || [])[idx];
   if (!c) return;
-  lastSavedCustomerName = c.name || "";
+  setCustomerIdentity(c.name);
   const map = {
     buyer_name: c.name,
     buyer_contact: c.contact,
@@ -588,7 +581,7 @@ function applyDraft() {
   const cc = form.querySelector('[name="buyer_country"]');
   if (cc && !cc.value) cc.value = "DE";
   updateStateField(b.state);
-  lastSavedCustomerName = b.name || ""; // verhindert Kunden-Duplikat beim Autosave
+  setCustomerIdentity(b.name); // verhindert Kunden-Duplikat beim Autosave
 
   const inv = d.invoice || {};
   const items = d.items || [];
@@ -759,6 +752,9 @@ function chooseComboItem(input, it) {
   const row = input.closest(".item");
   if (!row) return;
   input.value = it.description || "";
+  clearInvoiceInputError(input);
+  if (it.quantity) clearInvoiceInputError(row.querySelector(".qty"));
+  if (it.unit_price) clearInvoiceInputError(row.querySelector(".price"));
   if (it.quantity) row.querySelector(".qty").value = it.quantity;
   const u = row.querySelector(".unit");
   if (u && it.unit) u.value = it.unit;
@@ -776,24 +772,6 @@ function highlightCombo(delta) {
   comboIndex = (comboIndex + delta + opts.length) % opts.length;
   opts.forEach((o, i) => o.classList.toggle("active", i === comboIndex));
   opts[comboIndex].scrollIntoView({ block: "nearest" });
-}
-
-// Bei manueller Eingabe: exakte Übereinstimmung übernimmt die Position.
-function applySavedItemToRow(row) {
-  if (!row) return;
-  const descEl = row.querySelector('[name="description"]');
-  const desc = descEl && descEl.value.trim();
-  if (!desc) return;
-  const it = savedItemsPool().find(
-    (x) => (x.description || "").trim().toLowerCase() === desc.toLowerCase()
-  );
-  if (!it) return;
-  if (it.quantity) row.querySelector(".qty").value = it.quantity;
-  const u = row.querySelector(".unit");
-  if (u && it.unit) u.value = it.unit;
-  syncUnitDisplay(u);
-  if (it.unit_price) row.querySelector(".price").value = it.unit_price;
-  recalc();
 }
 
 // ---- Kunden-Combobox: Name/Firma schlägt gespeicherte Kunden vor ----------
@@ -928,7 +906,7 @@ async function chooseCust(idx) {
       });
       form.querySelector('[name="buyer_country"]').value = "DE";
       form.querySelector('[name="buyer_payment_term_days"]').value = "14";
-      lastSavedCustomerName = "";
+      setCustomerIdentity("");
       updateStateField();
       setDueDateFromTerm(14);
       form.querySelector('[name="buyer_name"]').focus();
@@ -1470,7 +1448,7 @@ function autosaveCustomer() {
     .then((r) => { showPendingChange("customer", r.status === 428); return r.json(); })
     .then((d) => {
       if (d && d.name) {
-        lastSavedCustomerName = d.name;
+        setCustomerIdentity(d.name);
         if (d.customer) {
           const list = window.CUSTOMERS || (window.CUSTOMERS = []);
           const oldName = fd.get("prev_name") || d.name;
@@ -1700,9 +1678,6 @@ document.addEventListener("change", (e) => {
     autoSelectTreatment();
   }
   if (e.target.name?.startsWith("buyer_")) updateCustomerActions();
-  if (e.target.matches('#items [name="description"]')) {
-    applySavedItemToRow(e.target.closest(".item"));
-  }
   schedulePreview();
 });
 document.addEventListener("click", (e) => {
@@ -1748,7 +1723,7 @@ document.addEventListener("click", (e) => {
         if (d.ok) {
           showPendingChange("customer", false);
           if (d.customers) window.CUSTOMERS = d.customers;
-          lastSavedCustomerName = (body.get("buyer_name") || "").trim();
+          setCustomerIdentity((body.get("buyer_name") || "").trim());
           flashOk(d.message);
         } else {
           flashError(d.message);
@@ -1802,7 +1777,7 @@ document.addEventListener("click", (e) => {
           form.querySelectorAll('[name^="buyer_"]').forEach((el) => { el.value = ""; });
           const cc = form.querySelector('[name="buyer_country"]'); if (cc) cc.value = "DE";
           const term = form.querySelector('[name="buyer_payment_term_days"]'); if (term) term.value = "14";
-          lastSavedCustomerName = "";
+          setCustomerIdentity("");
           showPendingChange("customer", false);
           updateStateField();
           setDueDateFromTerm(14);
@@ -2218,7 +2193,7 @@ let restoredFromLang = false;
   try {
     const parsed = window.SUBMITTED_FORM || JSON.parse(raw);
     restoreForm(document.getElementById("invoice-form"), parsed);
-    if (!parsed._customer_identity) lastSavedCustomerName = (parsed.buyer_name || [""])[0];
+    if (!parsed._customer_identity) setCustomerIdentity((parsed.buyer_name || [""])[0]);
     updateStateField((parsed.buyer_state || [])[0]); // Staat-Auswahl nach Sprachwechsel wiederherstellen
     restoredFromLang = true;
   } catch (e) {
@@ -2669,6 +2644,18 @@ async function revealArchiveFile(button) {
   });
 
   pane.addEventListener("click", (e) => {
+    const pageLink = e.target.closest("[data-archive-page]");
+    if (pageLink) {
+      e.preventDefault();
+      loadSettingsPanel(pageLink.href, undefined, true).then(loaded => {
+        if (loaded) {
+          lastPreviewUrl = null;
+          showNoPreview(window.MSG_LIVE_PREVIEW);
+          pane.querySelector(".archive-card")?.scrollIntoView({block: "start"});
+        }
+      });
+      return;
+    }
     const dismissResult = e.target.closest("[data-dismiss-result]");
     if (dismissResult) {
       dismissResult.closest(".validation-result").remove();
@@ -2864,6 +2851,7 @@ initOrderReference();
   });
   if (del) {
     del.addEventListener("click", () => {
+      clearInvoiceInputErrors(row);
       row.hidden = true;
       add.hidden = false;
       const inp = document.getElementById("discount");
@@ -2892,6 +2880,7 @@ initOrderReference();
   });
   if (del) {
     del.addEventListener("click", () => {
+      clearInvoiceInputErrors(row);
       row.hidden = true;
       add.hidden = false;
       const inp = document.getElementById("prepaid");
@@ -2907,6 +2896,18 @@ initOrderReference();
 // Export errors are attached after every draft/extra-field restoration has run.
 // Use visible, persistent hints instead of native validity state that can become
 // stale when a related field (e.g. the other end of a period) is edited.
+function clearInvoiceInputError(input) {
+  const ids = (input.getAttribute("aria-describedby") || "").split(/\s+/);
+  const retained = ids.filter(id => id && !id.startsWith("invoice-input-error-"));
+  ids.filter(id => id.startsWith("invoice-input-error-")).forEach(id => document.getElementById(id)?.remove());
+  if (retained.length) input.setAttribute("aria-describedby", retained.join(" "));
+  else input.removeAttribute("aria-describedby");
+  input.removeAttribute("aria-invalid");
+  input.closest("label")?.classList.remove("export-field-error");
+}
+function clearInvoiceInputErrors(scope) {
+  scope.querySelectorAll('[aria-invalid="true"]').forEach(clearInvoiceInputError);
+}
 function showInvoiceInputErrors(errors) {
   let first = null;
   errors.forEach((error, index) => {
@@ -2938,13 +2939,7 @@ function showInvoiceInputErrors(errors) {
     input.setAttribute("aria-invalid", "true");
     const describedBy = input.getAttribute("aria-describedby");
     input.setAttribute("aria-describedby", [describedBy, hint.id].filter(Boolean).join(" "));
-    input.addEventListener("input", () => {
-      hint.remove();
-      label.classList.remove("export-field-error");
-      input.removeAttribute("aria-invalid");
-      if (describedBy) input.setAttribute("aria-describedby", describedBy);
-      else input.removeAttribute("aria-describedby");
-    }, {once: true});
+    input.addEventListener("input", () => clearInvoiceInputError(input), {once: true});
     if (!first) first = input;
   });
   if (first) {

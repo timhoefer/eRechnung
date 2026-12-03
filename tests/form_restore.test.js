@@ -1759,6 +1759,7 @@ test("export errors reveal hidden fields, retain values, and clear only their ow
   };
   app.document.querySelectorAll = () => [{}, input];
   app.document.createElement = () => ({remove() { this.removed = true; }});
+  app.document.getElementById = id => hints.find(hint => hint.id === id);
   app.showInvoiceInputErrors([{field: "item_discount", index: 1, message: "Enter a valid number"}]);
   assert.equal(input.value, "100 EUR");
   assert.equal(extra.hidden, false);

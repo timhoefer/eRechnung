@@ -63,7 +63,7 @@ from invoice_core import (
 from invoice_core import safe_name as safe_name
 from invoice_core import seller_accounts as seller_accounts
 from invoice_journal import JournalConflict, verify_csv_snapshots, verify_csv_source
-from invoice_validation import invoice_input_errors
+from invoice_validation import input_number, invoice_input_errors
 from invoice_validation import normalize_number as _num_str
 from issuer_store import seller_revision as seller_revision
 from version import __version__ as APP_VERSION
@@ -1081,6 +1081,11 @@ def load_customers() -> list[dict]:
     return []
 
 
+def previous_customer_name(form) -> str:
+    """The selected customer's identity survives errors, confirmation and navigation."""
+    return form.get("_customer_identity", form.get("prev_name", "")).strip()
+
+
 def confirm_customer_changes(customers: list[dict]) -> None:
     if has_request_context():
         before = load_customers()
@@ -1090,7 +1095,7 @@ def confirm_customer_changes(customers: list[dict]) -> None:
             # Use the same identity comparison as prepare_customer_update/delete.
             # casefold() would conflate distinct saved names such as Straße/Strasse.
             name = old.get("name", "").lower()
-            if name == request.form.get("prev_name", "").strip().lower():
+            if name == previous_customer_name(request.form).lower():
                 name = request.form.get("buyer_name", "").strip().lower()
             new = next((c for c in customers if c.get("name", "").lower() == name), {})
             removed = removed or not new
@@ -1244,12 +1249,15 @@ def correction_original(source: str, *, issuer: str | None = None) -> dict | Non
         draft = json.loads(sidecar.read_text(encoding="utf-8"))
     except (ValueError, OSError):
         return None
-    if (not isinstance(draft, dict) or draft.get("issuer_id", identity) != identity
-            or not isinstance(draft.get("invoice"), dict) or not draft["invoice"].get("number")
-            or not isinstance(draft.get("seller"), dict) or not draft["seller"].get("name")
-            or not isinstance(draft.get("buyer"), dict) or not isinstance(draft.get("items"), list)):
-        return None
-    return draft
+    return draft if _correction_record(draft, identity) else None
+
+
+def _correction_record(draft, identity: str) -> bool:
+    """Shared eligibility check; actual correction requests always reread their source."""
+    return (isinstance(draft, dict) and draft.get("issuer_id", identity) == identity
+            and isinstance(draft.get("invoice"), dict) and bool(draft["invoice"].get("number"))
+            and isinstance(draft.get("seller"), dict) and bool(draft["seller"].get("name"))
+            and isinstance(draft.get("buyer"), dict) and isinstance(draft.get("items"), list))
 
 
 def invoice_seller() -> dict:
@@ -1265,6 +1273,10 @@ def invoice_seller() -> dict:
 
 def _assemble(form):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
+    if request.endpoint in {"preview", "preview_html", "preview_pdf"}:
+        form = form.copy()
+        for field in ("quantity", "unit_price", "item_discount", "discount", "prepaid"):
+            form.setlist(field, [value if input_number(value) is not None else "0" for value in form.getlist(field)])
     seller = invoice_seller()
     items = parse_items(form)
     inv_lang = form.get("language", "") or get_ui_lang(request)
@@ -1338,50 +1350,65 @@ app.jinja_env.filters.update(price=price_filter, money=money_filter, datefmt=dat
 
 
 # --- Routen ----------------------------------------------------------------
-def used_invoice_numbers() -> list[str]:
-    """Bereits vergebene Rechnungsnummern im Archiv (für den Live-Hinweis im Formular).
-    Quelle ist primär die Sidecar-JSON (exakt), sonst der Dateiname."""
-    nums = set()
-    for p in archive_documents(output_dir()):
-        sidecar = output_dir() / f"{p.stem}.json"
-        num = None
-        if sidecar.exists():
+def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]:
+    """Read UI metadata once per request, never reuse it for export authorization."""
+    directory = issuer_output_dir(issuer) if issuer is not None else output_dir()
+    cache = g.setdefault("archive_records", {})
+    if directory not in cache:
+        rows = []
+        for document in archive_documents(directory):
+            sidecar = document.with_suffix(".json")
+            data = None
             try:
-                num = (json.loads(sidecar.read_text(encoding="utf-8")).get("invoice") or {}).get("number")
+                if sidecar.is_file() and not sidecar.is_symlink():
+                    value = json.loads(sidecar.read_text(encoding="utf-8"))
+                    if isinstance(value, dict):
+                        # Archive UI needs identity/totals, never repeated embedded
+                        # logos or bank/contact data from every historical invoice.
+                        data = {key: value.get(key) for key in ("invoice", "items", "_archive")}
+                        if "issuer_id" in value:
+                            data["issuer_id"] = value["issuer_id"]
+                        for party in ("seller", "buyer"):
+                            record = value.get(party)
+                            data[party] = {"name": record.get("name")} if isinstance(record, dict) else None
             except (ValueError, OSError):
-                num = None
-        if not num and p.stem.startswith("Rechnung_"):
-            num = p.stem[len("Rechnung_"):]
-        if num:
-            nums.add(num.strip())
-    return sorted(nums)
+                logger.warning("Cannot read archive metadata: %s", sidecar.name)
+            rows.append((document, data))
+        cache[directory] = rows
+    return cache[directory]
+
+
+def _record_number(data: dict | None) -> str:
+    invoice = (data or {}).get("invoice")
+    number = invoice.get("number") if isinstance(invoice, dict) else None
+    return number.strip() if isinstance(number, str) else ""
+
+
+def used_invoice_numbers() -> list[str]:
+    """Exact saved numbers, falling back to legacy filenames without usable metadata."""
+    return sorted({number for document, data in archive_records()
+                   if (number := _record_number(data) or
+                       (document.stem[len("Rechnung_"):] if document.stem.startswith("Rechnung_") else ""))})
 
 
 def archived_invoices() -> list[dict]:
     """References and complete adjustment-editor links for the selected issuer."""
     rows = []
-    for p in archive_documents(output_dir()):
-        sidecar = output_dir() / f"{p.stem}.json"
-        if not sidecar.exists():
+    for document, data in archive_records():
+        number = _record_number(data)
+        if not number or data is None:
             continue
-        try:
-            inv = json.loads(sidecar.read_text(encoding="utf-8")).get("invoice") or {}
-        except (ValueError, OSError):
-            continue
-        num = (inv.get("number") or "").strip()
-        if num:
-            row = {"number": num, "date": inv.get("issue_date") or ""}
-            if correction_original(p.name) is not None:
-                row.update({kind: url_for("index", correction_source=p.name, doc_type=kind, revision_ticket=None)
-                            for kind in ("381", "384")})
-            rows.append(row)
-    seen, uniq = set(), []
-    for r in sorted(rows, key=lambda r: (r["date"], r["number"]), reverse=True):
-        if r["number"] in seen:
-            continue
-        seen.add(r["number"])
-        uniq.append(r)
-    return uniq
+        row = {"number": number, "date": data["invoice"].get("issue_date") or ""}
+        if _correction_record(data, current_issuer()):
+            row.update({kind: url_for("index", correction_source=document.name, doc_type=kind, revision_ticket=None)
+                        for kind in ("381", "384")})
+        rows.append(row)
+    seen, unique = set(), []
+    for row in sorted(rows, key=lambda row: (row["date"], row["number"]), reverse=True):
+        if row["number"] not in seen:
+            seen.add(row["number"])
+            unique.append(row)
+    return unique
 
 
 DEFAULT_TERM_DAYS = 14  # Standard-Zahlungsziel für neue Kunden (pro Kunde änderbar)
@@ -1468,7 +1495,7 @@ def customers_autosave():
     buyer = buyer_from_form(request.form)
     if not buyer["name"]:
         return ("", 204)
-    upsert_customer(buyer, request.form.get("prev_name", "").strip())
+    upsert_customer(buyer, previous_customer_name(request.form))
     return {"name": buyer["name"], "customer": buyer}
 
 
@@ -1496,7 +1523,7 @@ def customers_save():
             return {"ok": False, "message": msg}
         flash(msg, "err")
         return redirect(url_for("index"))
-    upsert_customer(buyer, request.form.get("prev_name", "").strip())
+    upsert_customer(buyer, previous_customer_name(request.form))
     msg = ui["customer_saved"].replace("{name}", buyer["name"])
     # Per fetch (JS): kein Redirect/Reload -> Scrollposition bleibt, Toast statt Banner;
     # aktualisierte Kundenliste mitliefern, damit die Combobox frisch bleibt.
@@ -1601,7 +1628,11 @@ def generate():
     errors = invoice_input_errors(request.form)
     if errors:
         return invalid_form(ui["input_check_fields"], [dict(error, message=ui[error["key"]]) for error in errors])
-    data, html, totals = _assemble(request.form)
+    try:
+        data, html, totals = _assemble(request.form)
+    except ArithmeticError:
+        return invalid_form(ui["input_number_range"],
+                            [{"field": "unit_price", "index": 0, "message": ui["input_number_range"]}])
     seller = data["seller"]
     if not data["items"]:
         return invalid_form(ui["need_item"], [{"field": "description", "index": 0, "message": ui["need_item"]}])
@@ -1620,7 +1651,7 @@ def generate():
 
     # Review implicit customer changes before publishing any invoice files.
     # The shared lock keeps this reviewed state stable until the final write.
-    customers = prepare_customer_update(data["buyer"])
+    customers = prepare_customer_update(data["buyer"], previous_customer_name(request.form))
     confirm_customer_changes(customers)
 
     is_xr = data["invoice"]["profile"] == "xrechnung"
@@ -1648,6 +1679,7 @@ def generate():
     filename = xml_filename = None
     reused = False
     validation_save_failed = False
+    customer_save_failed = False
     if valid:
         try:
             archived = archive_invoice(dict(data, issuer_id=current_issuer()), pdf, xml, output_dir(), seller_file(),
@@ -1667,7 +1699,13 @@ def generate():
                 output_dir() / (xml_filename or filename), xml if is_xr else pdf, ruleset, "valid",
                 data["invoice"]["profile"])
         # Only update customer data after a successful final archive operation.
-        _write_json(CUSTOMERS_FILE, customers)
+        try:
+            _write_json(CUSTOMERS_FILE, customers)
+        except OSError:
+            # Publication is already committed. Keep its success, links and number
+            # visible; a failed customer update must not invite another invoice.
+            logger.warning("Invoice archived, but customer update failed", exc_info=True)
+            customer_save_failed = True
 
     return render_template(
         "result.html",
@@ -1682,6 +1720,7 @@ def generate():
         sch=sch,
         reused=reused,
         validation_save_failed=validation_save_failed,
+        customer_save_failed=customer_save_failed,
     )
 
 
@@ -1973,9 +2012,9 @@ def _settings_context() -> dict:
     profiles = issuer_profiles(include_deleted=True)
     all_issuers = g.get("archive_all", False)
     selected = [p for p in profiles if p["available"] and (all_issuers or p["id"] == current_issuer())]
-    files = [(profile["id"], p, profile)
-             for profile in selected for p in archive_documents(issuer_output_dir(profile["id"]))]
-    for identity, p, profile in files:
+    files = [(profile["id"], p, profile, data)
+             for profile in selected for p, data in archive_records(profile["id"])]
+    for identity, p, profile, d in files:
         # Nummer, Kunde + Rechnungsbetrag aus dem Sidecar (fehlt/defekt: ohne).
         number, buyer_name, amount, currency = None, None, None, "EUR"
         sidecar = p.with_suffix(".json")
@@ -1984,9 +2023,8 @@ def _settings_context() -> dict:
         exportable = False
         profile_kind = None
         has_receipt = False
-        if sidecar.is_file() and not sidecar.is_symlink():
+        if d is not None:
             try:
-                d = json.loads(sidecar.read_text(encoding="utf-8"))
                 has_receipt = isinstance(d.get("_archive"), dict) and bool(d["_archive"].get("fingerprint"))
                 created_at = archive_created_at(d)
                 inv = d.get("invoice") or {}
@@ -2031,14 +2069,15 @@ def _settings_context() -> dict:
                 "created_sort": sort_date.timestamp() if sort_date else float("-inf"),
                 "has_draft": sidecar.is_file() and not sidecar.is_symlink(),
                 "can_export": exportable,
-                "validation": validation_status.read(checked_file, ruleset, profile_kind),
+                "validation": None,
+                "profile_kind": profile_kind,
                 "validation_file": checked_file.name,
                 "issuer_id": identity,
                 "issuer_label": profile["label"],
                 "issuer_deleted": profile["deleted"],
                 "year": period_date.year if period_date else None,
                 "quarter": (period_date.month - 1) // 3 + 1 if period_date else None,
-                "can_correct": correction_original(p.name, issuer=identity) is not None,
+                "can_correct": _correction_record(d, identity),
                 "can_revise": has_receipt and not profile["deleted"],
                 "has_versions": (p.parent / ".versions" / p.stem).is_dir(),
                 "xml_filename": (
@@ -2074,8 +2113,21 @@ def _settings_context() -> dict:
     quarters = [{"key": f"{y}-Q{q}", "year": y, "quarter": q}
                 for y, q in sorted({(row["year"], row["quarter"]) for row in archive if row["year"] is not None},
                                    key=lambda period: (-period[0], period[1]))]
+    candidates = [[row["issuer_id"], row["filename"], f'{row["year"]}-Q{row["quarter"]}']
+                  for row in archive if row["can_export"]]
+    total = len(archive)
+    pages = max(1, (total + 99) // 100)
+    page = max(1, min(request.args.get("page", 1, type=int) or 1, pages))
+    archive = archive[(page - 1) * 100:page * 100]
+    for row in archive:
+        checked_file = issuer_output_dir(row["issuer_id"]) / row["validation_file"]
+        row["validation"] = validation_status.read(checked_file, ruleset, row["profile_kind"])
     return {
         "archive": archive,
+        "archive_total": total,
+        "archive_page": page,
+        "archive_pages": pages,
+        "archive_candidates": candidates,
         "archive_validation_unsaved": any(row["validation"] and not row["validation"]["saved"] for row in archive),
         "archive_quarters": quarters,
         "archive_scope": issuer_store.issuer_scope(DATA_DIR),

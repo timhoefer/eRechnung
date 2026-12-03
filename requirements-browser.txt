@@ -1,0 +1,2 @@
+# Optional locally; required by the CI browser regression checks.
+playwright==1.65.3

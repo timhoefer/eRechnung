@@ -1,10 +1,14 @@
 """Validate editable invoice inputs before rendering or publishing an export."""
 from __future__ import annotations
 
-import math
 import re
 from datetime import date
 from decimal import Decimal
+
+# Keep entered values inside the calculation/rendering range. In particular,
+# finite exponents can still overflow Decimal quantization or expand huge text.
+MAX_INPUT_NUMBER = Decimal("1e12")
+MIN_INPUT_NUMBER = Decimal("1e-12")
 
 
 def normalize_number(value) -> str:
@@ -23,12 +27,17 @@ def normalize_number(value) -> str:
 
 def input_number(value) -> Decimal | None:
     """Reject partial parses, non-finite numbers and unsupported notation."""
+    if len(str(value or "").strip()) > 128:
+        return None
     text = normalize_number(value)
     if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text):
         return None
     try:
         number = Decimal(text)
-        return number if number.is_finite() and math.isfinite(float(number)) else None
+        if not number.is_finite():
+            return None
+        magnitude = number.copy_abs()
+        return number if magnitude == 0 or MIN_INPUT_NUMBER <= magnitude <= MAX_INPUT_NUMBER else None
     except (ValueError, ArithmeticError):
         return None
 

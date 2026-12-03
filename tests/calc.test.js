@@ -136,3 +136,9 @@ test("numbers are parsed completely; a currency suffix never displays a partial 
     assert.equal(calc.parseNumber(input), expected);
   }
 });
+
+
+test('supported numeric range rejects overflow, underflow and oversized input', () => {
+  for (const value of ['1e100', '1e13', '1e-1000000000', '1'.repeat(129)]) assert.equal(calc.parseNumber(value), null);
+  for (const value of ['1e12', '1e-12', '0e-1000000000']) assert.equal(calc.parseNumber(value), Number(value));
+});
