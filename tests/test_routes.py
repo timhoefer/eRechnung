@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from helpers import confirmed_post, export_invoice, write_invoice_pdf
+from helpers import configure_test_store, confirmed_post, export_invoice, write_invoice_pdf
 
 import app as appmod
 
@@ -21,11 +21,7 @@ except Exception:
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    out = tmp_path / "output"
-    out.mkdir()
-    monkeypatch.setattr(appmod, "OUTPUT_DIR", out)
-    monkeypatch.setattr(appmod, "SELLER_FILE", tmp_path / "seller.json")
-    monkeypatch.setattr(appmod, "CUSTOMERS_FILE", tmp_path / "customers.json")
+    configure_test_store(monkeypatch, tmp_path)
     (tmp_path / "seller.json").write_text(json.dumps({
         "name": "Selftest GmbH", "country": "DE", "city": "Berlin",
         "postcode": "10829", "address_line": "Teststr. 1",

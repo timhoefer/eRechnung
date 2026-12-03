@@ -3,6 +3,7 @@ import json
 from datetime import date
 
 import pytest
+from helpers import configure_test_store
 
 import app as appmod
 
@@ -21,16 +22,9 @@ OTHER = "a" * 32
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    root = tmp_path / "data"
-    root.mkdir()
-    (root / "output").mkdir()
+    root = configure_test_store(monkeypatch, tmp_path / "data", base=tmp_path / "app",
+                                config=tmp_path / "config.json")
     (root / ".erechnung.lock").touch()
-    monkeypatch.setattr(appmod, "BASE", tmp_path / "app")
-    monkeypatch.setattr(appmod, "DATA_DIR", root)
-    monkeypatch.setattr(appmod, "SELLER_FILE", root / "seller.json")
-    monkeypatch.setattr(appmod, "CUSTOMERS_FILE", root / "customers.json")
-    monkeypatch.setattr(appmod, "OUTPUT_DIR", root / "output")
-    monkeypatch.setattr(appmod, "CONFIG_FILE", tmp_path / "config.json")
     appmod.SELLER_FILE.write_text(json.dumps(SELLER))
     appmod.CUSTOMERS_FILE.write_text(json.dumps([BUYER]))
     return appmod.app.test_client()

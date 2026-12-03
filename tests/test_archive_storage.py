@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from helpers import confirmed_post
+from helpers import configure_test_store, confirmed_post
 
 import app as appmod
 import invoice_archive as archive
@@ -22,16 +22,10 @@ def read_seller(source):
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
-    source = tmp_path / "data"
-    source.mkdir()
-    (source / "output").mkdir()
+    source = configure_test_store(monkeypatch, tmp_path / "data")
     seller = {"name": "Example Studio", "country": "DE", "city": "Berlin",
               "address_line": "Teststr. 1", "postcode": "10829", "vat_id": "DE123456789"}
     (source / "seller.json").write_text(json.dumps(seller))
-    monkeypatch.setattr(appmod, "DATA_DIR", source)
-    monkeypatch.setattr(appmod, "OUTPUT_DIR", source / "output")
-    monkeypatch.setattr(appmod, "SELLER_FILE", source / "seller.json")
-    monkeypatch.setattr(appmod, "CUSTOMERS_FILE", source / "customers.json")
     data = {"issuer_id": "default", "seller_revision": seller_revision(seller), "seller": seller,
             "buyer": {"name": "Example Customer", "country": "DE"},
             "invoice": {"number": f"{date.today().year}-042", "issue_date": "2026-10-07",
