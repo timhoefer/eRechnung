@@ -505,7 +505,8 @@ function restoreForm(form, data) {
     });
   });
   Object.keys(data).forEach((name) => {
-    if (["issuer", "seller_revision", "correction_source", "_customer_identity"].includes(name) || repeating.includes(name)) return;
+    if (["issuer", "seller_revision", "correction_source", "revision_ticket", "_customer_identity"].includes(name) || repeating.includes(name)) return;
+    if (window.REVISION_TICKET && ["number", "doc_type", "ref_number", "ref_date"].includes(name)) return;
     if (window.CORRECTION_SOURCE && (["ref_number", "ref_date"].includes(name)
       || (name === "doc_type" && !["381", "384"].includes(data[name][0])))) return;
     const el = form.querySelector(`[name="${name}"]`);
@@ -547,7 +548,7 @@ function fillCustomer(idx) {
   const days = own >= 0 ? own : 14;
   if (termEl) termEl.value = days;
   // Selecting updated customer details must not extend a correction's deadline.
-  if (!window.CORRECTION_SOURCE) setDueDateFromTerm(days);
+  if (!window.CORRECTION_SOURCE && !window.REVISION_TICKET) setDueDateFromTerm(days);
   updateCustomerActions();
 }
 
@@ -598,7 +599,7 @@ function applyDraft() {
   set("language", inv.language);
   set("tax_treatment", inv.tax_treatment);
   set("profile", inv.profile);
-  if (window.CORRECTION_SOURCE) {
+  if (window.CORRECTION_SOURCE || window.REVISION_TICKET) {
     const due = form.querySelector('[name="due_date"]');
     if (due) due.value = inv.due_date || "";
     // Mirror the XML supply-date fallback: a correction has a new issue date,
@@ -639,7 +640,7 @@ function applyDraft() {
     // Share the complete line-field mapping with language/conflict restoration.
     // Ordinary templates start with fresh service dates; adjustments retain them.
     const fields = Object.entries(ITEM_FORM_DEFAULTS)
-      .filter(([name]) => window.CORRECTION_SOURCE || !["item_start", "item_end"].includes(name));
+      .filter(([name]) => window.CORRECTION_SOURCE || window.REVISION_TICKET || !["item_start", "item_end"].includes(name));
     restoreForm(form, Object.fromEntries(fields.map(([name, fallback]) =>
       [name, items.map((item) => item[name] ?? fallback)])));
   }
@@ -952,7 +953,7 @@ function highlightCust(delta) {
 }
 
 // ---- Bezugs-Combobox (Storno/Korrektur) – gleiche Optik wie die Kunden-Combobox.
-// Tippen ODER aus den im Tool erzeugten Rechnungen wählen (Auswahl füllt Datum).
+// Choosing an archived reference opens the same fully prefilled editor as the archive.
 let refMenu = null;
 let refInput = null;
 let refIndex = -1;
@@ -1012,11 +1013,42 @@ function openRefMenu(input) {
   menu.hidden = false;
   input.setAttribute("aria-expanded", "true");
 }
+let referenceLoadPending = false;
+async function loadReference(r) {
+  const kind = document.getElementById("doc_type")?.value;
+  const destination = r && r[kind];
+  if (!destination || window.CORRECTION_SOURCE || window.REVISION_TICKET || referenceLoadPending
+      || issuerSwitchPending || languageSwitchPending || invoiceSubmitPending) return;
+  referenceLoadPending = true;
+  try {
+    if (invoiceHasContent()) {
+      const dialog = document.getElementById("reference-load-dialog");
+      const accepted = await new Promise(resolve => {
+        dialog.returnValue = "cancel";
+        dialog.addEventListener("close", () => resolve(dialog.returnValue === "load"), {once: true});
+        dialog.showModal();
+      });
+      if (!accepted) return;
+    }
+    clearTimeout(sellerSaveTimer);
+    if (await flushSellerSaves()) window.location.assign(destination);
+  } catch (error) {
+    changeError(error);
+  } finally {
+    referenceLoadPending = false;
+  }
+}
 function chooseRef(r) {
+  const kind = document.getElementById("doc_type")?.value;
+  if (r[kind] && !window.CORRECTION_SOURCE && !window.REVISION_TICKET) {
+    closeRefMenu();
+    return loadReference(r);
+  }
   if (refInput) refInput.value = r.number || "";
   const dateEl = document.querySelector("[name='ref_date']");
   if (dateEl && r.date) dateEl.value = r.date;
   closeRefMenu();
+  return loadReference(r);
 }
 function highlightRef(delta) {
   if (!refMenu || refMenu.hidden) return;
@@ -1343,7 +1375,7 @@ function showSellerConflict(message) {
   if (message) flashError(message);
 }
 function autosaveSeller(interactive = false) {
-  if (window.ISSUER_RETIRED) return Promise.resolve(true);
+  if (window.ISSUER_RETIRED || window.REVISION_TICKET) return Promise.resolve(true);
   if (issuerDeletionPending || sellerConflict) return Promise.resolve(false);
   const form = document.getElementById("settings-form");
   if (!form || !window.SELLER_AUTOSAVE_URL) return Promise.resolve(true);
@@ -1468,7 +1500,7 @@ document.addEventListener("input", (e) => {
   schedulePreview();
   // A correction keeps its original deadline unless the payment term is edited.
   if (e.target.name === "buyer_payment_term_days"
-      || (e.target.name === "issue_date" && !window.CORRECTION_SOURCE)) {
+      || (e.target.name === "issue_date" && !window.CORRECTION_SOURCE && !window.REVISION_TICKET)) {
     const t = parseInt((document.querySelector('[name="buyer_payment_term_days"]') || {}).value, 10);
     if (t >= 0) setDueDateFromTerm(t);
   }
@@ -1483,6 +1515,11 @@ document.addEventListener("input", (e) => {
   if (e.target.classList.contains("cust-name")) openCustMenu(e.target);
 });
 document.addEventListener("change", (e) => {
+  if (e.target.name === "ref_number" || e.target.id === "doc_type") {
+    const number = document.querySelector('[name="ref_number"]')?.value.trim();
+    const reference = (window.REF_INVOICES || []).find(r => r.number === number);
+    if (reference) { closeRefMenu(); loadReference(reference); }
+  }
   if (e.target.name === "service_start" || e.target.name === "service_end") updatePeriodHint();
   // Bankkonto über das Custom-Menü gewählt (chooseUnit feuert "change") -> Vorschau.
   if (e.target.id === "bank-account-select") schedulePreview();
@@ -1900,7 +1937,7 @@ document.addEventListener("submit", async (e) => {
   if (form.id !== "invoice-form") return;
   if (e.submitter && e.submitter.hasAttribute("formaction")) return; // nur der Erzeugen-Button
   e.preventDefault();
-  if (invoiceSubmitPending) return;
+  if (invoiceSubmitPending || referenceLoadPending) return;
   if (sellerConflict) { showSellerConflict(); return; }
   const treatment = document.querySelector("#tax_treatment");
   const vat = form.querySelector('[name="buyer_vat_id"]');
@@ -2057,7 +2094,7 @@ async function switchIssuer(form) {
   const target = select && select.value;
   // Also reset ignored changes so the selector always names the loaded form.
   if (select) select.value = window.ISSUER_ID;
-  if (issuerSwitchPending || issuerDeletionPending) return;
+  if (issuerSwitchPending || issuerDeletionPending || referenceLoadPending) return;
   if (form.id === "issuer-switch-form" && target === window.ISSUER_ID) return;
   issuerSwitchPending = true;
   if (select) select.disabled = true;
@@ -2097,12 +2134,31 @@ for (const id of ["issuer-switch-form", "issuer-create-form"]) {
 
 function languageDraftKey() {
   const key = "erechnung:lang:" + (window.ISSUER_SCOPE || "legacy") + ":" + (window.ISSUER_ID || "default");
+  if (window.REVISION_TICKET) return key + ":revision:" + window.REVISION_TICKET;
   return window.CORRECTION_SOURCE ? key + ":correction:" + window.CORRECTION_SOURCE : key;
 }
 
 let languageSwitchPending = false;
+document.addEventListener("submit", async (event) => {
+  if (!event.target.matches?.(".archive-revise-form")) return;
+  event.preventDefault();
+  const button = event.submitter;
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
+  try {
+    const response = await changeFetch(event.target.action, {method: "POST", body: new FormData(event.target)}, true);
+    const data = await response.json();
+    if (!response.ok || !data.url) throw new Error(data.message || window.MSG_ACTION_FAILED);
+    window.location.assign(data.url);
+  } catch (error) {
+    changeError(error);
+  } finally {
+    if (button) button.disabled = false;
+  }
+});
+
 async function switchLanguage(url) {
-  if (languageSwitchPending || issuerSwitchPending || issuerDeletionPending
+  if (languageSwitchPending || issuerSwitchPending || issuerDeletionPending || referenceLoadPending
       || customerSavePending || customerDeletionPending || customerSwitchPending) return;
   languageSwitchPending = true;
   try {
@@ -2563,6 +2619,20 @@ function closeSettings() {
   restoreLivePreview();
 }
 
+async function revealArchiveFile(button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const response = await fetch(button.dataset.url, { method: "POST" });
+    const data = await response.json();
+    if (!response.ok || !data.ok) flashError(data.message);
+  } catch (_) {
+    flashError();
+  } finally {
+    button.disabled = false;
+  }
+}
+
 (function wireSettingsPane() {
   const pane = document.getElementById("settings-pane");
   const toggle = document.getElementById("settings-toggle");
@@ -2650,8 +2720,7 @@ function closeSettings() {
     const reveal = e.target.closest(".reveal-btn");
     if (reveal) {
       e.preventDefault();
-      fetch(reveal.dataset.url, { method: "POST" })
-        .catch(() => flashError());
+      revealArchiveFile(reveal);
       return;
     }
     // CSV einer Einzelrechnung (Desktop): Server schreibt sie + zeigt sie im Finder.
@@ -2680,7 +2749,7 @@ function closeSettings() {
   // Formulare im Panel ohne Seitenwechsel abschicken.
   pane.addEventListener("submit", (e) => {
     const form = e.target;
-    if (form.matches(".issuer-restore-form")) return; // handled by the document's switch guard
+    if (form.matches(".issuer-restore-form, .archive-revise-form")) return; // handled by document guards
     e.preventDefault();
     if (form.id === "archive-issuer-form") {
       switchArchive(form);
@@ -2714,6 +2783,7 @@ function checkInvoiceNumber() {
   const input = document.getElementById("invoice-number");
   const warn = document.getElementById("number-warning");
   if (!input || !warn) return;
+  if (window.REVISION_TICKET) { warn.hidden = true; return; }
   const val = input.value.trim();
   const used = Array.isArray(window.USED_NUMBERS) ? window.USED_NUMBERS : [];
   if (used.includes(val)) {  // bereits vergeben (Duplikat)

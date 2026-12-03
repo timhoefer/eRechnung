@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ t.revision_history }}</title>
+  {% include "_theme_script.html" %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ asset_version('style.css') }}">
+</head>
+<body>
+<main class="card change-page">
+  <h1>{{ t.revision_history }}</h1>
+  <p>{{ filename }} · {{ issuer_name }}</p>
+  <p><a href="{{ url_for('view', filename=filename) }}" target="_blank">{{ t.revision_current }}</a></p>
+  {% for version in versions %}
+  <section class="card">
+    <h2>{{ t.revision_previous }} {{ version.saved_at[:19]|replace('T', ' ') }} UTC</h2>
+    <p>{{ t.revision_record }}</p>
+    <div class="actions">
+    {% for name in version.sha256 if name.endswith(('.pdf', '.xml')) %}
+      {% if is_desktop %}
+      <button type="button" class="reveal-btn" data-url="{{ url_for('archive_version_reveal', filename=filename, version=version.id, extension=name.rsplit('.', 1)[1]) }}">{{ name }} · {{ t.reveal_finder }}</button>
+      {% else %}
+      <a href="{{ url_for('archive_version_file', filename=filename, version=version.id, extension=name.rsplit('.', 1)[1]) }}">{{ name }}</a>
+      {% endif %}
+    {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+  {% if is_desktop %}<p id="reveal-error" role="alert" hidden>{{ t.action_failed }}</p>{% endif %}
+  <a href="{{ url_for('validate') }}">{{ t.revision_back }}</a>
+</main>
+{% if is_desktop %}
+<script src="{{ url_for('static', filename='archive_versions.js') }}?v={{ asset_version('archive_versions.js') }}"></script>
+{% endif %}
+</body>
+</html>

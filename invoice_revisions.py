@@ -1,0 +1,276 @@
+"""Versioned replacement of explicitly confirmed, unissued invoices.
+
+Old bytes are durably published in the history before any current file changes.
+Recovery accepts only the captured old or newly validated bytes at each target.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import NoReturn
+
+from invoice_archive import (
+    ArchiveError,
+    _matches,
+    _read,
+    _sync_dir,
+    _write,
+    archived_number_files,
+    canonical,
+    data_lock,
+    digest,
+    recover_archive,
+    seller_details,
+)
+from invoice_core import safe_name
+
+
+def _fail() -> NoReturn:
+    raise ArchiveError("revision_conflict", "The invoice changed or its saved files are incomplete.")
+
+
+def _stem(source: str) -> str:
+    if not isinstance(source, str) or Path(source).name != source or Path(source).suffix not in {".pdf", ".xml"}:
+        _fail()
+    return Path(source).stem
+
+
+def _history(output: Path, source: str, version: str) -> Path:
+    if not isinstance(version, str) or not re.fullmatch(r"[a-f0-9]{32}", version):
+        _fail()
+    path = output / ".versions" / _stem(source) / version
+    if any(p.is_symlink() for p in (output, path.parent.parent, path.parent, path)):
+        _fail()
+    return path
+
+
+def _names(stem: str) -> set[str]:
+    return {stem + suffix for suffix in (".pdf", ".json", ".xml", ".csv")} | {
+        "." + stem + suffix + ".validation" for suffix in (".pdf", ".xml")}
+
+
+def _verify_files(directory: Path, hashes: dict) -> None:
+    if not hashes or not all(isinstance(h, str) and _matches(directory / n, h) for n, h in hashes.items()):
+        _fail()
+
+
+def snapshot(output: Path, source: str, issuer: str) -> tuple[dict, dict]:
+    """Capture a complete modern archive record, never guess from a loose PDF."""
+    stem = _stem(source)
+    if output.is_symlink():
+        _fail()
+    data = _read(output / (stem + ".json"))
+    inv, receipt = data.get("invoice", {}), data.get("_archive", {})
+    if (data.get("issuer_id", "default") != issuer or not isinstance(inv, dict)
+            or not isinstance(receipt, dict) or not isinstance(inv.get("number"), str)
+            or inv.get("profile") not in {"en16931", "xrechnung"}
+            or stem != "Rechnung_" + safe_name(inv.get("number", ""))):
+        _fail()
+    expected = {stem + ".pdf"} | ({stem + ".xml"} if inv["profile"] == "xrechnung" else set())
+    hashes = receipt.get("sha256")
+    if not isinstance(hashes, dict) or set(hashes) != expected or source not in expected:
+        _fail()
+    _verify_files(output, hashes)
+    try:
+        identity = {k: data[k] for k in ("seller", "buyer", "invoice", "items")}
+        identity.update(issuer_id=issuer, seller=seller_details(data["seller"]))
+    except (KeyError, TypeError, AttributeError):
+        _fail()
+    if digest(canonical(identity)) != receipt.get("fingerprint"):
+        _fail()
+    if archived_number_files(output, strict=True).get(inv["number"]) != [stem + ".json"]:
+        _fail()
+    captured = {}
+    for name in _names(stem):
+        path = output / name
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            _fail()
+        if path.is_file():
+            captured[name] = digest(path.read_bytes())
+    # Validation receipts are disposable and may be refreshed during editing.
+    captured = {n: h for n, h in captured.items() if not n.endswith(".validation")}
+    return data, captured
+
+
+def source_for_grant(output: Path, grant: dict) -> dict:
+    """Read the exact approved original, also after a successful retry."""
+    stem = _stem(grant["source"])
+    current = _read(output / (stem + ".json"))
+    directory = output
+    if current.get("_archive", {}).get("revision_id") == grant["id"]:
+        directory = _history(output, grant["source"], grant["id"])
+    _verify_files(directory, grant["sha256"])
+    # New sibling files arriving while editing also invalidate the approval.
+    if directory == output:
+        actual = {n for n in _names(stem) if not n.endswith(".validation")
+                  and ((output / n).exists() or (output / n).is_symlink())}
+        if actual != set(grant["sha256"]):
+            _fail()
+    return _read(directory / (stem + ".json"))
+
+
+def recover_revision(output: Path, manifest: dict) -> None:
+    pending = output / ".archive-pending"
+    source, version = manifest.get("source", ""), manifest.get("id", "")
+    stem = _stem(source)
+    history = _history(output, source, version)
+    old, new = manifest.get("previous"), manifest.get("sha256")
+    if (not isinstance(old, dict) or not isinstance(new, dict)
+            or not set(old) <= _names(stem) or not {stem + ".json", source} <= set(old)
+            or set(new) not in ({stem + ".json", stem + ".pdf"},
+                                {stem + ".json", stem + ".pdf", stem + ".xml"})):
+        _fail()
+    _verify_files(pending, new)
+    previous = history if history.exists() else pending / "previous"
+    if previous.is_symlink():
+        _fail()
+    _verify_files(previous, old)
+    record = _read(previous / "version.json")
+    if record != manifest.get("record") or record.get("sha256") != old:
+        _fail()
+    # Complete preflight before changing anything, including after a crash.
+    for name in old.keys() | new.keys():
+        path = output / name
+        if path.is_symlink():
+            _fail()
+        if path.exists():
+            if not ((name in old and _matches(path, old[name])) or (name in new and _matches(path, new[name]))):
+                _fail()
+        elif name in old and name in new:
+            _fail()  # os.replace never leaves a missing old target.
+    if previous != history:
+        history.parent.mkdir(parents=True, exist_ok=True)
+        _sync_dir(output)
+        _sync_dir(history.parent.parent)
+        _sync_dir(history.parent)
+        previous.rename(history)
+        _sync_dir(history.parent)
+        _sync_dir(pending)
+    for name in sorted(new, key=lambda n: n.endswith(".pdf")):
+        target = output / name
+        if _matches(target, new[name]):
+            continue
+        if target.exists() and (name not in old or not _matches(target, old[name])):
+            _fail()
+        temporary = pending / (name + ".publish")
+        if temporary.is_symlink() or (temporary.exists() and not temporary.is_file()):
+            _fail()
+        if temporary.exists():
+            if not _matches(temporary, new[name]):
+                # Only this disposable publication copy may be incomplete after
+                # a failed write. Its staged source and the original backup have
+                # already been verified above; never repair either of those.
+                temporary.unlink()
+        if not temporary.exists():
+            _write(temporary, (pending / name).read_bytes())
+        os.replace(temporary, target)
+        _sync_dir(output)
+    for name in old.keys() - new.keys():
+        target = output / name
+        if target.exists():
+            if not _matches(target, old[name]):
+                _fail()
+            target.unlink()
+            _sync_dir(output)
+    # The number is unchanged; never rewind or consume the next number.
+    completed = output / ".archive-completed"
+    if completed.is_symlink():
+        _fail()
+    if completed.exists():
+        shutil.rmtree(completed)
+    pending.rename(completed)
+    _sync_dir(output)
+    shutil.rmtree(completed)
+
+
+def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file: Path,
+                   grant: dict, lock_directory: Path | None = None) -> dict:
+    with data_lock(lock_directory or seller_file.parent):
+        recover_archive(output, seller_file)
+        if _read(seller_file).get("_deleted"):
+            _fail()
+        original = source_for_grant(output, grant)
+        stem = _stem(grant["source"])
+        sidecar = {key: data[key] for key in ("seller", "buyer", "invoice", "items")}
+        sidecar["issuer_id"] = data.get("issuer_id", "default")
+        if data["invoice"]["number"] != original["invoice"]["number"]:
+            _fail()
+        identity = dict(sidecar, seller=seller_details(sidecar["seller"]))
+        fingerprint = digest(canonical(identity))
+        current = _read(output / (stem + ".json"))
+        if current.get("_archive", {}).get("revision_id") == grant["id"]:
+            if current["_archive"].get("fingerprint") != fingerprint:
+                _fail()
+            snapshot(output, stem + ".pdf", sidecar["issuer_id"])
+            return {"reused": True, "filename": stem + ".pdf"}
+        # Check again under the write lock; the browser's earlier check is not enough.
+        _, hashes = snapshot(output, grant["source"], sidecar["issuer_id"])
+        if hashes != grant["sha256"]:
+            _fail()
+        if current["_archive"].get("fingerprint") == fingerprint:
+            return {"reused": True, "filename": stem + ".pdf"}
+        payloads = {stem + ".pdf": pdf}
+        if data["invoice"]["profile"] == "xrechnung":
+            payloads[stem + ".xml"] = xml
+        stamp = datetime.now(UTC).isoformat()
+        sidecar["_archive"] = {
+            "fingerprint": fingerprint, "created_at": original["_archive"]["created_at"],
+            "revised_at": stamp, "revision_id": grant["id"],
+            "sha256": {n: digest(raw) for n, raw in payloads.items()},
+        }
+        payloads[stem + ".json"] = canonical(sidecar)
+        record = {"id": grant["id"], "source": grant["source"], "saved_at": stamp,
+                  "number": data["invoice"]["number"], "sha256": hashes,
+                  "declaration": "not_sent_or_booked"}
+        stage = Path(tempfile.mkdtemp(prefix=".archive-stage-", dir=output))
+        try:
+            (stage / "previous").mkdir()
+            for name in hashes:
+                _write(stage / "previous" / name, (output / name).read_bytes())
+            _write(stage / "previous" / "version.json", canonical(record))
+            _sync_dir(stage / "previous")
+            for name, raw in payloads.items():
+                _write(stage / name, raw)
+            _write(stage / "manifest.json", canonical({
+                "type": "revision", "id": grant["id"], "source": grant["source"],
+                "previous": hashes, "record": record,
+                "sha256": {n: digest(raw) for n, raw in payloads.items()},
+            }))
+            _sync_dir(stage)
+            stage.rename(output / ".archive-pending")
+            _sync_dir(output)
+        finally:
+            if stage.exists():
+                shutil.rmtree(stage)
+        recover_archive(output, seller_file)
+        return {"reused": False, "filename": stem + ".pdf"}
+
+
+def versions(output: Path, source: str) -> list[dict]:
+    parent = _history(output, source, "0" * 32).parent
+    if not parent.is_dir():
+        return []
+    result = []
+    for path in parent.iterdir():
+        if not path.is_dir() or path.is_symlink() or not re.fullmatch(r"[a-f0-9]{32}", path.name):
+            continue
+        record = _read(path / "version.json")
+        if (record.get("id") != path.name or _stem(record.get("source", "")) != _stem(source)
+                or not isinstance(record.get("saved_at"), str) or not isinstance(record.get("sha256"), dict)):
+            _fail()
+        result.append(record)
+    return sorted(result, key=lambda r: r["saved_at"], reverse=True)
+
+
+def version_file(output: Path, source: str, version: str, extension: str) -> Path:
+    directory = _history(output, source, version)
+    record = _read(directory / "version.json")
+    name = _stem(source) + "." + extension
+    if extension not in {"pdf", "xml"} or name not in record.get("sha256", {}):
+        _fail()
+    _verify_files(directory, {name: record["sha256"][name]})
+    return directory / name

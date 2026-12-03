@@ -2,7 +2,8 @@
 
 The PDF is published last, so the archive only lists complete file sets. A durable
 pending transaction lets a retry finish after an interrupted write, including the
-invoice-number update. Existing files are never replaced. Locks coordinate local
+invoice-number update. Ordinary exports never replace files; explicitly confirmed
+revisions preserve the previous version before replacement. Locks coordinate local
 processes, not different computers connected through a cloud sync service.
 """
 from __future__ import annotations
@@ -157,21 +158,26 @@ def archived_number_files(output: Path, *, strict: bool = False) -> dict[str, li
 def archive_documents(output: Path) -> list[Path]:
     """One entry per invoice: PDF if present, otherwise the standalone XML.
 
-    Do not expose XML published by an unfinished archive transaction before its
-    PDF/sidecar are complete. Linked files are never archive entries.
+    Hide documents in an unfinished transaction until their PDF/sidecar are
+    complete, including replacements. Linked files are never archive entries.
     """
     # Snapshot candidates before checking pending transactions: a transaction
     # starting during the scan must not expose its XML before publishing the PDF.
     files = sorted(output.glob("*"), key=lambda p: (p.suffix.lower() != ".pdf", p.name))
     pending = output / ".archive-pending"
     try:
-        pending_names = {p.name for p in pending.iterdir()} if pending.is_dir() and not pending.is_symlink() else set()
+        pending_stems = (
+            {p.stem for p in pending.iterdir() if p.suffix.lower() in {".pdf", ".xml", ".json"}}
+            if pending.is_dir() and not pending.is_symlink() else set()
+        )
     except FileNotFoundError:
-        pending_names = set()  # The transaction completed while listing.
+        pending_stems = set()  # The transaction completed while listing.
     documents: dict[str, Path] = {}
     for path in files:
+        # A format change may leave an obsolete sibling until cleanup.
+        # Hide the entire invoice, not just its newly staged filenames.
         if (path.suffix.lower() in {".pdf", ".xml"} and not path.is_symlink() and path.is_file()
-                and not (path.suffix.lower() == ".xml" and path.name in pending_names)):
+                and path.stem not in pending_stems):
             documents.setdefault(path.stem, path)
     return list(documents.values())
 
@@ -213,6 +219,10 @@ def recover_archive(output: Path, seller_file: Path) -> None:
         _sync_dir(output)
         return
     manifest = _read(pending / "manifest.json")
+    if manifest.get("type") == "revision":
+        from invoice_revisions import recover_revision
+        recover_revision(output, manifest)
+        return
     number, checksums = manifest.get("number"), manifest.get("sha256")
     if not isinstance(number, str) or not isinstance(checksums, dict):
         raise ArchiveError("invalid_archive", "Invalid pending archive transaction.")
@@ -246,8 +256,12 @@ def recover_archive(output: Path, seller_file: Path) -> None:
 
 def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
                     seller_file: Path, *, expected_seller: dict | None = None,
-                    lock_directory: Path | None = None, allow_inactive: bool = False) -> dict:
+                    lock_directory: Path | None = None, allow_inactive: bool = False,
+                    revision: dict | None = None) -> dict:
     """Publish already validated invoice files; identical retries reuse originals."""
+    if revision is not None:
+        from invoice_revisions import revise_invoice
+        return revise_invoice(data, pdf, xml, output, seller_file, revision, lock_directory)
     number = data["invoice"]["number"].strip()
     if not number:
         raise ArchiveError("missing_number", "An invoice number is required.")

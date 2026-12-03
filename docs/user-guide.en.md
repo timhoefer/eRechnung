@@ -11,6 +11,7 @@ Downloads, prerequisites, installation and app builds are covered together in th
 - [Invoice formats](#generated-files)
 - [Multiple invoice issuers](#multiple-invoice-issuers)
 - [Confirming changes](#confirming-changes)
+- [Revising or correcting invoices](#revising-or-correcting-invoices)
 - [Archive and CSV selection](#archive-and-csv-selection)
 - [Invoice storage and validation status](#invoice-storage-and-validation-status)
 - [Tax settings](#tax-settings)
@@ -121,6 +122,29 @@ require a new confirmation. Without JavaScript, a confirmation page is shown.
 Confirmation is not proof of a human operator or an access control against programs
 with direct file or UI access. Checking and writing use the shared local process
 lock. Confirmations are bound to the running app; multiple Macs remain uncoordinated.
+
+## Revising or correcting invoices
+
+In the archive, **Edit and regenerate** opens a choice. With the checkbox left
+unchecked, **Create correction** opens a new invoice with a new number and a
+reference to the original. Editing under the same number requires confirmation
+that the invoice has not yet been sent or booked.
+
+Revisions keep the invoice number and original issuer details. Only a successfully
+validated export replaces the current version; the previous PDF, XML and saved
+invoice data remain in the version history. Download earlier PDF and XML files
+through **Version history** in the archive menu, or reveal them in Finder or
+Explorer in the desktop app. Revisions do not advance the
+number sequence. Invoices with version history cannot be deleted through the app.
+The feature requires complete invoice records saved by the app; a standalone
+imported PDF is not enough.
+
+You can also start a correction in the editor: select the document type and the
+original invoice in the reference field. A known number loads the customer, items,
+discounts, service periods and original payment deadline. A supply date previously
+derived from the issue date is copied explicitly so that the new issue date does
+not change it. If the current draft already contains details, the app asks before
+replacing them. External invoices can still be entered manually.
 
 ## Archive and CSV selection
 
