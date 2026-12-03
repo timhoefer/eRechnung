@@ -4,7 +4,7 @@ from datetime import date
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from helpers import confirmed_post, export_invoice, pdf_with_xml
+from helpers import configure_test_store, confirmed_post, export_invoice, pdf_with_xml
 from lxml import html
 
 import app as appmod
@@ -30,15 +30,8 @@ FORM = {
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    root = tmp_path / "data"
-    root.mkdir()
-    (root / "output").mkdir()
-    monkeypatch.setattr(appmod, "BASE", tmp_path / "app")
-    monkeypatch.setattr(appmod, "DATA_DIR", root)
-    monkeypatch.setattr(appmod, "SELLER_FILE", root / "seller.json")
-    monkeypatch.setattr(appmod, "CUSTOMERS_FILE", root / "customers.json")
-    monkeypatch.setattr(appmod, "OUTPUT_DIR", root / "output")
-    monkeypatch.setattr(appmod, "CONFIG_FILE", tmp_path / "config.json")
+    root = configure_test_store(monkeypatch, tmp_path / "data", base=tmp_path / "app",
+                                config=tmp_path / "config.json")
     (root / "seller.json").write_text(json.dumps(SELLER))
     return appmod.app.test_client()
 

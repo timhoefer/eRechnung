@@ -2,6 +2,30 @@
 from lxml import html
 
 
+def configure_test_store(monkeypatch, root, *, base=None, config=None):
+    """Point every app storage path at this test's temporary directory.
+
+    Callers retain their own fictional records and may explicitly choose separate
+    default/config paths for migration or profile tests. monkeypatch restores all
+    paths after the test, including when a test fails.
+    """
+    import app
+
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "output").mkdir(exist_ok=True)
+    paths = {
+        "BASE": base if base is not None else root,
+        "DATA_DIR": root,
+        "CONFIG_FILE": config if config is not None else root / "config.json",
+        "SELLER_FILE": root / "seller.json",
+        "CUSTOMERS_FILE": root / "customers.json",
+        "OUTPUT_DIR": root / "output",
+    }
+    for name, path in paths.items():
+        monkeypatch.setattr(app, name, path)
+    return root
+
+
 def write_invoice_pdf(document):
     """Replace placeholder PDF bytes with a real attachment matching the fixture."""
     import json

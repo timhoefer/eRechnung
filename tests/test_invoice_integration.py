@@ -4,7 +4,7 @@ import json
 import os
 
 import pytest
-from helpers import export_invoice
+from helpers import configure_test_store, export_invoice
 
 import app as appmod
 from zugferd import extract_xml_from_pdf, render_html_pdf, validate_schematron, validate_xml_bytes
@@ -26,11 +26,8 @@ def native_dependencies():
 def test_generated_invoice_roundtrip(tmp_path, monkeypatch, profile, language):
     from pypdf import PdfReader
 
+    configure_test_store(monkeypatch, tmp_path)
     out = tmp_path / "output"
-    out.mkdir()
-    monkeypatch.setattr(appmod, "OUTPUT_DIR", out)
-    monkeypatch.setattr(appmod, "SELLER_FILE", tmp_path / "seller.json")
-    monkeypatch.setattr(appmod, "CUSTOMERS_FILE", tmp_path / "customers.json")
     appmod.save_seller({
         "name": "Integration GmbH", "country": "DE", "city": "Berlin",
         "postcode": "10115", "address_line": "Teststr. 1", "vat_id": "DE123456789",

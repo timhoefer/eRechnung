@@ -2,6 +2,7 @@
 import json
 
 import pytest
+from helpers import configure_test_store
 from lxml import html
 
 import app as appmod
@@ -11,14 +12,8 @@ import app as appmod
 def client(tmp_path, monkeypatch):
     # Exercise an explicitly selected major feature announcement by default.
     monkeypatch.setattr(appmod, "ANNOUNCEMENT", dict(appmod.ANNOUNCEMENT, auto_open=True))
-    monkeypatch.setattr(appmod, "BASE", tmp_path)
-    monkeypatch.setattr(appmod, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(appmod, "CONFIG_FILE", tmp_path / "config.json")
-    monkeypatch.setattr(appmod, "SELLER_FILE", tmp_path / "seller.json")
-    monkeypatch.setattr(appmod, "CUSTOMERS_FILE", tmp_path / "customers.json")
-    monkeypatch.setattr(appmod, "OUTPUT_DIR", tmp_path / "output")
+    configure_test_store(monkeypatch, tmp_path)
     monkeypatch.setattr(appmod, "drafthorse_version_info", lambda: {})
-    appmod.OUTPUT_DIR.mkdir()
     appmod.SELLER_FILE.write_text('{"name": "Example Studio"}')
     return appmod.app.test_client()
 
