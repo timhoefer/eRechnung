@@ -1,0 +1,145 @@
+"""Export regressions: reject ambiguous input, retain drafts, publish only reviewed data."""
+import json
+import re
+import subprocess
+
+import pytest
+from helpers import export_invoice
+from lxml import etree
+from pypdf import PdfReader
+from test_invoice_revisions import begin, files, save
+from test_issuer_profiles import FORM, YEAR
+from test_issuer_profiles import client as client
+from test_issuer_profiles import fast_generation as fast_generation
+
+import app as appmod
+from invoice_validation import input_number
+
+
+def injected(response, name):
+    match = re.search(rf'window\.{name} = (.*?);\n', response.get_data(as_text=True))
+    assert match
+    return json.loads(match[1])
+
+
+def preserved(response, fields):
+    assert response.status_code == 422
+    restored = injected(response, 'SUBMITTED_FORM')
+    for key, value in fields.items():
+        assert restored[key] == (value if isinstance(value, list) else [value])
+    return injected(response, 'FORM_ERRORS')
+
+
+@pytest.mark.parametrize('field', ['quantity', 'unit_price', 'item_discount', 'discount', 'prepaid'])
+@pytest.mark.parametrize('value', ['100 EUR', '100 €', '1 000,00', 'NaN', 'Infinity', '1e999', '1.2.3', '1,200.00', '-10', '1e100', '1e13', '1e-1000000000'])
+def test_invalid_numbers_never_publish_or_change_customer_or_counter(client, field, value):
+    before = appmod.SELLER_FILE.read_bytes()
+    fields = dict(FORM, **{field: value}, order_reference='PO-123', note='Keep this draft')
+    errors = preserved(export_invoice(client, data=fields), fields)
+    assert any(e['field'] == field and e['index'] == 0 for e in errors)
+    assert appmod.SELLER_FILE.read_bytes() == before
+    assert not appmod.CUSTOMERS_FILE.exists()
+    assert not list(appmod.OUTPUT_DIR.iterdir())
+
+
+@pytest.mark.parametrize('second', [
+    {'unit_price': '200'}, {'quantity': '2'}, {'quantity': '0'},
+    {'item_discount': '10'}, {'item_discount_reason': 'Discount'},
+    {'item_start': '2026-09-01', 'item_end': '2026-09-30'},
+])
+def test_nonempty_line_without_description_is_not_discarded(client, second):
+    fields = dict(FORM)
+    defaults = dict(description='', quantity='1', unit_price='0', unit='HUR',
+                    item_discount='0', item_discount_reason='', item_start='', item_end='')
+    fields.update({key: [FORM.get(key, ''), value] for key, value in (defaults | second).items()})
+    errors = preserved(export_invoice(client, data=fields), fields)
+    assert any(e['field'] == 'description' and e['index'] == 1 for e in errors)
+    assert not list(appmod.OUTPUT_DIR.iterdir())
+
+
+@pytest.mark.parametrize('start,end', [('2026-09-01', ''), ('', '2026-09-30'),
+                                      ('2026-09-30', '2026-09-01')])
+@pytest.mark.parametrize('prefix', ['service', 'item'])
+def test_partial_or_reversed_period_does_not_export(client, prefix, start, end):
+    fields = dict(FORM, **{prefix + '_start': start, prefix + '_end': end})
+    errors = preserved(export_invoice(client, data=fields), fields)
+    assert any(e['field'].startswith(prefix + '_') for e in errors)
+    assert not list(appmod.OUTPUT_DIR.iterdir())
+
+
+@pytest.mark.parametrize('missing', ['phone', 'email'])
+def test_xrechnung_missing_seller_contact_keeps_complete_draft(client, missing):
+    seller = json.loads(appmod.SELLER_FILE.read_text())
+    seller.pop(missing)
+    appmod.SELLER_FILE.write_text(json.dumps(seller))
+    fields = dict(FORM, profile='xrechnung', note='Keep me', order_reference='PO-123')
+    errors = preserved(export_invoice(client, data=fields), fields)
+    assert any(e['field'] == missing for e in errors)
+    assert not list(appmod.OUTPUT_DIR.iterdir())
+
+
+@pytest.mark.parametrize('updates', [
+    {'description': ''}, {'tax_treatment': 'eu_reverse', 'buyer_vat_id': ''},
+    {'doc_type': '384', 'ref_number': ''}, {'profile': 'xrechnung', 'buyer_reference': ''},
+])
+def test_other_export_prerequisites_keep_draft(client, updates):
+    fields = dict(FORM, note='Retain all entered data', order_reference='PO-19', **updates)
+    assert preserved(export_invoice(client, data=fields), fields)
+
+
+@pytest.mark.parametrize('revision', [False, True])
+def test_rejected_adjustment_keeps_original_and_editing_context(client, fast_generation, revision):
+    assert export_invoice(client, data=FORM).status_code == 200
+    before = files(appmod.DATA_DIR)
+    if revision:
+        url = begin(client)
+        response = save(client, url, unit_price='100 EUR', order_reference='KEEP')
+    else:
+        response = export_invoice(client, data=dict(FORM, number=f'{YEAR}-012', doc_type='384',
+            correction_source=f'Rechnung_{FORM["number"]}.pdf', unit_price='100 EUR', order_reference='KEEP'))
+    assert response.status_code == 422
+    draft = injected(response, 'SUBMITTED_FORM')
+    assert draft['unit_price'] == ['100 EUR'] and draft['order_reference'] == ['KEEP']
+    assert draft['revision_ticket' if revision else 'correction_source'][0]
+    assert files(appmod.DATA_DIR) == before
+    if revision:
+        assert save(client, url, unit_price='101', order_reference='KEEP').status_code == 200
+
+
+@pytest.mark.parametrize('prefix', ['service', 'item'])
+@pytest.mark.parametrize('profile', ['en16931', 'xrechnung'])
+def test_corrected_input_exports_matching_pdf_and_xml_with_blank_unused_row(client, prefix, profile):
+    fields = dict(FORM, profile=profile, unit_price='100 EUR', order_reference='KEEP',
+                  **{prefix + '_start': f'{YEAR}-09-01', prefix + '_end': f'{YEAR}-09-30'})
+    preserved(export_invoice(client, data=fields), fields)
+    fields.update(description=['Design', ''], quantity=['1', '1'], unit=['C62', 'HUR'],
+                  unit_price=['1.234,56', '0'])
+    response = export_invoice(client, data=fields)
+    assert response.status_code == 200
+    path = next(appmod.OUTPUT_DIR.glob('*.pdf'))
+    pdf = PdfReader(path)
+    text = '\n'.join(page.extract_text() for page in pdf.pages)
+    assert f'01.09.{YEAR}' in text and f'30.09.{YEAR}' in text
+    xml = path.with_suffix('.xml').read_bytes() if profile == 'xrechnung' else pdf.attachments['factur-x.xml'][0]
+    root = etree.fromstring(xml)
+    assert root.xpath('string(//*[local-name()="GrandTotalAmount"])') == '1469.13'
+    assert len(root.xpath('//*[local-name()="IncludedSupplyChainTradeLineItem"]')) == 1
+    assert root.xpath('string(//*[local-name()="ActualDeliverySupplyChainEvent"]//*[local-name()="DateTimeString"])') == f'{YEAR}0930'
+    assert json.loads(appmod.SELLER_FILE.read_text())['last_invoice_number'] == FORM['number']
+
+
+def test_browser_and_server_accept_the_same_numeric_notation():
+    values = ['100 EUR', '100 €', '1 000,00', '1_000', 'NaN', 'Infinity', '1e309', '0x10',
+              '1,200.00', '1.2.3', '12,', ',5', '.5', '0', '', '1.234,56', '1.234.567', '1e9', '-2']
+    js = "const c=require('./static/calc.js'); console.log(JSON.stringify(JSON.parse(process.argv[1]).map(c.parseNumber)));"
+    actual = json.loads(subprocess.check_output(['node', '-e', js, json.dumps(values)], text=True))
+    expected = [float(parsed) if (parsed := input_number(value)) is not None else None for value in values]
+    assert actual == expected
+
+
+def test_invalid_price_does_not_hide_a_concurrent_issuer_change(client):
+    fields = dict(FORM, unit_price='100 EUR', seller_revision='stale')
+    response = client.post('/generate', data=fields)
+    assert response.status_code == 409
+    assert injected(response, 'SUBMITTED_FORM')['unit_price'] == ['100 EUR']
+    assert not list(appmod.OUTPUT_DIR.iterdir())

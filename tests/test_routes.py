@@ -125,9 +125,10 @@ _FORM = {
 
 
 def test_storno_requires_reference(client):
-    # 381 (Storno) ohne Bezug -> abgelehnt, kein PDF (Redirect vor dem Rendern).
+    # 381 ohne Bezug -> abgelehnt, Entwurf bleibt zur Korrektur im Formular.
     r = export_invoice(client, data=dict(_FORM, doc_type="381"))
-    assert r.status_code in (302, 303)
+    assert r.status_code == 422
+    assert b'window.SUBMITTED_FORM = {' in r.data
     assert not list(appmod.OUTPUT_DIR.glob("*.pdf"))
 
 

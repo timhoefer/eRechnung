@@ -14,7 +14,7 @@ function memoryStorage() {
   const values = new Map();
   return {getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)};
 }
-function fixture({restore, scope = 'folder-a:all:2026', storage = memoryStorage(), href = 'http://localhost/validate', order = [0, 1, 2], pairs} = {}) {
+function fixture({restore, scope = 'folder-a:all:2026', storage = memoryStorage(), href = 'http://localhost/validate', order = [0, 1, 2], pairs, candidates} = {}) {
   let entries = [element({quarter: '2026-Q1'}), element({quarter: '2026-Q2'}), element({quarter: '2026-Q1'})];
   entries.forEach((entry, i) => { entry.value = JSON.stringify([i === 0 ? 'default' : 'company', `Rechnung_${Math.max(0, i - 1)}.pdf`]); });
   entries = order.map(i => entries[i]);
@@ -28,7 +28,8 @@ function fixture({restore, scope = 'folder-a:all:2026', storage = memoryStorage(
   form.querySelector = () => submit;
   const card = element({archiveScope: scope, archiveSelectLabel: 'Select', archiveDoneLabel: 'Done', archiveCountLabel: '{n} selected', exportFailed: 'Failed', desktop: 'true'});
   card.querySelector = selector => ({'[data-archive-select]': toggle, '#archive-selection': form,
-    '[data-archive-all]': all, '[data-archive-count]': count, '[data-archive-export-status]': status}[selector]);
+    '[data-archive-all]': all, '[data-archive-count]': count, '[data-archive-export-status]': status,
+    '[data-archive-candidates]': candidates ? {textContent: JSON.stringify(candidates)} : null}[selector]);
   card.querySelectorAll = selector => ({'[data-archive-entry]:not(:disabled)': entries, '[data-archive-quarter]': quarters}[selector]);
   const calls = [];
   const context = {window: {location: {href}}, document: {querySelector: () => card, querySelectorAll: () => restore === undefined ? [card] : []},
@@ -261,4 +262,38 @@ test('a non-JSON export error shows the normal fallback message', async () => {
   f.entries[0].checked = true;
   await f.form.listeners.submit({preventDefault() {}, stopPropagation() {}});
   assert.equal(f.status.textContent, 'Failed');
+});
+
+
+test('paging preserves off-page choices and whole-quarter selection', async () => {
+  const candidates = [['default', 'a.pdf', '2026-Q1'], ['default', 'b.pdf', '2026-Q2'], ['default', 'c.pdf', '2026-Q1']];
+  const first = fixture({pairs: [['default', 'a.pdf']], candidates});
+  first.toggle.listeners.click();
+  first.quarters[0].checked = true;
+  first.quarters[0].listeners.change();
+  assert.equal(first.count.textContent, '2 selected');
+  assert.equal(first.entries[0].checked, true);
+  const saved = first.context.window.ArchiveSelection.capture();
+  const second = fixture({pairs: [['default', 'c.pdf']], candidates, restore: saved});
+  assert.equal(second.entries[0].checked, true);
+  assert.equal(second.count.textContent, '2 selected');
+  second.entries[0].checked = false;
+  second.entries[0].listeners.change();
+  await second.form.listeners.submit({preventDefault() {}, stopPropagation() {}});
+  assert.deepEqual(JSON.parse(second.calls[0].options.body).entries, [['default', 'a.pdf']]);
+  second.all.checked = true;
+  second.all.listeners.change();
+  assert.equal(second.count.textContent, '3 selected');
+});
+
+test('standalone paging carries hidden selections to the exact next page', () => {
+  const storage = memoryStorage();
+  const before = fixture({storage});
+  before.toggle.listeners.click();
+  before.entries[0].checked = true;
+  const href = 'http://localhost/validate?year=2026&page=2';
+  before.context.window.ArchiveSelection.rememberPage(href);
+  const after = fixture({storage, href});
+  assert.equal(after.entries[0].checked, true);
+  assert.equal(after.count.textContent, '1 selected');
 });

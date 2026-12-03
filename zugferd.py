@@ -523,6 +523,37 @@ def build_xml(data) -> bytes:
     return doc.serialize(schema="FACTUR-X_EN16931")
 
 
+def _pdf_url_fetcher():
+    """Only embedded logo data and the two bundled fonts may reach the renderer.
+
+    This policy also applies recursively to SVG images, CSS imports and fonts.
+    Block external URLs before opening them, rather than relying on timeouts or
+    on browser restrictions (WeasyPrint does not run inside the browser).
+    """
+    from pathlib import Path
+    from urllib.parse import urlsplit
+    from urllib.request import url2pathname
+
+    from weasyprint.urls import URLFetcher
+
+    fonts = Path(__file__).resolve().parent / "static" / "fonts"
+    allowed_files = {(fonts / name).resolve() for name in (
+        "IBMPlexSans-400.woff2", "IBMPlexSans-600.woff2",
+    )}
+
+    class InvoiceURLFetcher(URLFetcher):
+        def fetch(self, url, headers=None):
+            parts = urlsplit(url)
+            if parts.scheme == "data":
+                return super().fetch(url, headers)
+            if (parts.scheme == "file" and not parts.netloc
+                    and Path(url2pathname(parts.path)).resolve() in allowed_files):
+                return super().fetch(url, headers)
+            raise ValueError("Invoice resources must be embedded data or bundled fonts")
+
+    return InvoiceURLFetcher(allowed_protocols={"data", "file"}, allow_redirects=False)
+
+
 def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
     """HTML zu PDF rendern (WeasyPrint) – eine Stelle für beide Renderpfade, damit
     Seitenumbrüche/Fonts/base_url garantiert identisch sind.
@@ -535,14 +566,22 @@ def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
 
     base_url = str(Path(__file__).resolve().parent)
     kwargs = {"pdf_variant": "pdf/a-3b"} if pdf_a else {}
-    source = weasyprint.HTML(string=html, base_url=base_url)
+    source = weasyprint.HTML(string=html, base_url=base_url, url_fetcher=_pdf_url_fetcher())
     document = source.render(**kwargs)
     if len(document.pages) == 1:
         # Erst nach der Paginierung steht fest, ob ein Seitenfuß nötig ist.
         # Nur den Inhalt der Randbox ausblenden, die Druckränder bleiben gleich.
-        # !important: ein User-Stylesheet muss die Vorlage übersteuern können.
-        no_footer = weasyprint.CSS(string="@page { @bottom-center { content: none !important; } }")
-        document = source.render(stylesheets=[no_footer], **kwargs)
+        # WeasyPrint 70 exposes no public margin-box editing API. Isolate this
+        # small adapter and fall back to the supported render API if it changes.
+        # Removing a margin box cannot change pagination or the content area.
+        from weasyprint.formatting_structure.boxes import MarginBox
+        page_box = getattr(document.pages[0], "_page_box", None)
+        if page_box is not None and hasattr(page_box, "children"):
+            page_box.children = tuple(box for box in page_box.children
+                                      if not (isinstance(box, MarginBox) and box.at_keyword == "@bottom-center"))
+        else:
+            no_footer = weasyprint.CSS(string="@page { @bottom-center { content: none !important; } }")
+            document = source.render(stylesheets=[no_footer], **kwargs)
     return document.write_pdf(**kwargs)
 
 

@@ -281,6 +281,7 @@
 </details>
 
 <form method="post" action="{{ url_for('generate') }}" id="invoice-form">
+  <input type="hidden" name="_customer_identity" value="">
   <input type="hidden" name="issuer" value="{{ issuer_id }}">
   <input type="hidden" name="seller_revision" value="{{ seller_revision }}">
   {% if correction_source %}<input type="hidden" name="correction_source" value="{{ correction_source }}">{% endif %}
@@ -428,75 +429,10 @@
 
   <div class="card">
     <h2>{{ t['items'] }}</h2>
+    <template id="position-template">{% include "_position.html" %}</template>
     <div id="items">
-      <div class="position-row">
-        <div class="position">
-          <div class="position-head">
-          <div class="item">
-          <label class="f-desc">{{ t.description }}
-            <div class="combo">
-              <input name="description" class="combo-input" autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list">
-              <span class="combo-caret" aria-hidden="true"></span>
-            </div>
-          </label>
-          <label class="f-qtyunit">{{ t.quantity }}
-            <span class="qtyunit">
-              <input type="number" name="quantity" value="1" min="0" step="any" class="num qty">
-              <div class="unitsel">
-                <select name="unit" class="unit" aria-hidden="true" tabindex="-1">
-                  {% for code, label, plural in units %}
-                    <option value="{{ code }}" data-plural="{{ loc(plural, lang) }}" {{ 'selected' if code == 'HUR' else '' }}>{{ loc(label, lang) }}</option>
-                  {% endfor %}
-                </select>
-                <button type="button" class="unitsel-btn" role="combobox" aria-haspopup="listbox" aria-expanded="false"><span class="unitsel-label"></span></button>
-                <span class="combo-caret" aria-hidden="true"></span>
-              </div>
-            </span>
-          </label>
-          <label class="f-price">{{ t.unit_price }}
-            <input name="unit_price" value="0" class="num price">
-          </label>
-          <label class="f-sum">{{ t.amount }}
-            <span class="line-sum">0,00</span>
-          </label>
-          </div>
-          <button type="button" class="del" title="{{ t.delete }}" aria-label="{{ t.delete }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg></button>
-          </div>
-          <div class="item-extra">
-          <button type="button" class="add-extras">{{ t.add_extras }}</button>
-          <div class="extra-row" hidden>
-            <label class="period-label">{{ t.service_period }}
-              <span class="period">
-                <span class="daterange">
-                  <input name="item_start" type="date" aria-label="{{ t.service_from }}">
-                  <span class="period-sep">–</span>
-                  <input name="item_end" type="date" aria-label="{{ t.service_to }}">
-                </span>
-              </span>
-            </label>
-            <label class="discount-label">{{ t.discount }}
-              <span class="discfield">
-                <input name="item_discount" class="num disc-input" inputmode="decimal" value="0" aria-label="{{ t.discount }}">
-                <div class="unitsel">
-                  <select name="item_discount_type" class="disc-type unit" aria-hidden="true" tabindex="-1">
-                    <option value="pct">%</option>
-                    <option value="abs">€</option>
-                  </select>
-                  <button type="button" class="unitsel-btn" role="combobox" aria-haspopup="listbox" aria-expanded="false"><span class="unitsel-label"></span></button>
-                  <span class="combo-caret" aria-hidden="true"></span>
-                </div>
-              </span>
-            </label>
-            <label class="reason-label">{{ t.discount_reason }}
-              <span class="reason-row">
-                <input name="item_discount_reason" class="disc-reason" placeholder="{{ t.discount_reason_ph }}" aria-label="{{ t.discount_reason }}">
-                <button type="button" class="del-extras" title="{{ t.remove_extras }}" aria-label="{{ t.remove_extras }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg></button>
-              </span>
-            </label>
-          </div>
-          </div>
-        </div>
-      </div>
+      {% include "_position.html" %}
+
     </div>
     <div class="customer-bar">
       <button type="button" id="add-row" class="secondary button-with-icon">
@@ -620,6 +556,7 @@
   window.CUSTOMERS = {{ customers|tojson }};
   window.DRAFT = {{ draft|tojson }};
   window.SUBMITTED_FORM = {{ submitted_form|tojson }};
+  window.FORM_ERRORS = {{ form_errors|tojson }};
   window.ISSUER_RETIRED = {{ issuer_deleted|tojson }};
   window.REVISION_TICKET = {{ revision_ticket|tojson }};
   window.CORRECTION_SOURCE = {{ correction_source|tojson }};

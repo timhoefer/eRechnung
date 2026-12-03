@@ -32,6 +32,27 @@ Das Format wählst du pro Rechnung oben im Kopf:
 
 Beide werden gegen die offizielle XSD validiert; das Ergebnis lässt sich zusätzlich mit Validatoren wie dem [KoSIT-Validator] oder Mustang prüfen.
 
+## Eingaben vor dem Export prüfen
+
+Preise und andere Beträge müssen Zahlen ohne Währungszeichen oder sonstigen Text
+sein, zum Beispiel `1234,56`, `1.234,56` oder `1234.56`. Eine bereits ausgefüllte
+Position benötigt eine Beschreibung. Leistungszeiträume brauchen Anfang und Ende;
+für einen einzelnen Tag trägst du dasselbe Datum in beide Felder ein. Extrem große
+oder kleine Zahlen außerhalb des unterstützten Bereichs werden abgewiesen.
+
+Fehlen Angaben oder sind Eingaben ungültig, bleibt der Rechnungsentwurf erhalten.
+Die betroffenen Felder werden markiert, auch bei fehlenden XRechnung-Kontaktdaten
+des Ausstellers. Nach der Korrektur kannst du erneut exportieren. Neue Positionen
+starten ohne alte Fehlerhinweise; beim Entfernen optionaler Angaben werden auch
+deren Hinweise gelöscht.
+
+Eine gespeicherte Position übernimmt Menge, Einheit und Preis erst, wenn du sie
+aus der Vorschlagsliste auswählst. Das bloße Ändern der Beschreibung lässt diese
+Werte unverändert, auch bei einer Rechnungskorrektur.
+
+PNG-/JPEG-Logos und eigenständige SVG-Logos werden lokal eingebettet. Externe Bilder,
+Schriften oder Stylesheets innerhalb eines SVG werden beim PDF-Export nicht geladen.
+
 ## Käuferreferenz und Bestellnummer
 
 Die **Käuferreferenz (BT-10)** dient der internen Zuordnung beim Kunden, bei
@@ -179,14 +200,15 @@ Entwurf fragt die App vor dem Ersetzen. Externe Rechnungen bleiben manuell erfas
 Das Archiv zeigt zunächst das aktuelle Jahr. Über die Jahresauswahl lassen sich
 ältere Jahre oder alle Jahre anzeigen. Bei mehreren Ausstellern führt **Alle
 Aussteller** auch die Belege deaktivierter Profile zusammen; jede Rechnung zeigt
-ihren Aussteller. Dateiaktionen bleiben an diesen Aussteller gebunden.
+ihren Aussteller. Dateiaktionen bleiben an diesen Aussteller gebunden. Große
+Archive werden in Seiten mit jeweils bis zu 100 Rechnungen angezeigt.
 
 **Auswählen** blendet Checkboxen für einzelne Rechnungen, ganze Quartale und alle
-angezeigten Belege ein. Im Auswahlmodus markiert ein Klick auf die Rechnungszeile
+Belege im gewählten Jahr-/Ausstellerfilter ein, auch auf anderen Seiten. Im Auswahlmodus markiert ein Klick auf die Rechnungszeile
 (oder Enter/Leertaste auf der fokussierten Zeile) den Beleg; die Aktionsbuttons
 bleiben separat bedienbar. **CSV exportieren** exportiert genau diese Auswahl
 mit bis zu 10.000 Belegen pro Export. Beim
-Sortieren bleiben Auswahlmodus und markierte Rechnungen erhalten. Beim Wechsel
+Sortieren und beim Seitenwechsel bleiben Auswahlmodus und markierte Rechnungen erhalten. Beim Wechsel
 von Jahr oder Aussteller wird die Auswahl geleert. Ohne
 Buchungsdaten bleibt eine Datei sichtbar, kann aber nicht als CSV ausgewählt werden.
 Die bisherigen CSV-Links je Rechnung und der Export per Datumsbereich bleiben
@@ -210,8 +232,8 @@ geladen werden. Beim Sprachwechsel bleiben die Einstellungen mit ihren
 Archivfiltern und ausgewählten Rechnungen geöffnet, auch wenn das Archiv gerade
 nachlädt. In diesem Fall wird die noch sichtbare Ansicht wiederhergestellt.
 
-Die Liste bleibt durchgehend und wird insgesamt nach Erstellung, Nummer oder
-Kunde sortiert. Die Quartalsauswahl erscheint nur im Auswahlmodus. Quartale richten
+Die Liste wird vor der Aufteilung auf Seiten insgesamt nach Erstellung, Nummer
+oder Kunde sortiert. Die Quartalsauswahl erscheint nur im Auswahlmodus. Quartale richten
 sich nach dem Rechnungsdatum; fehlt es bei einer älteren Datei, wird der angezeigte
 Erstellungszeitpunkt verwendet. Ein Export aus der Ansicht **Alle Aussteller** enthält
 eine zusätzliche Aussteller-Spalte. In der macOS-App werden solche Exporte im
@@ -230,6 +252,11 @@ Es wird keine externe Agentenschnittstelle aktiviert.
 Ein Beleg wird nur nach erfolgreicher XSD- und Schematron-Prüfung archiviert.
 Fehlt die Prüfung oder schlägt sie fehl, zeigt die App die Fehler; Belegdateien,
 Kundendaten und Rechnungsnummernstand bleiben unverändert.
+
+Ist die Rechnung bereits erfolgreich archiviert, aber das anschließende Speichern
+der Kundendaten scheitert, bleiben Erfolgsmeldung und Download verfügbar. Ein
+separater Hinweis erklärt, dass nur die Kundendaten noch gespeichert werden müssen;
+die Rechnung muss dafür nicht erneut ausgestellt werden.
 
 Das Archiv zeigt einen grünen **✓ XML**-Chip, wenn die technische XML-Prüfung für die aktuelle
 Datei mit den aktuellen Prüfregeln bestanden wurde. Der Tooltip nennt die Prüfung
