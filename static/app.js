@@ -2619,6 +2619,20 @@ function closeSettings() {
   restoreLivePreview();
 }
 
+async function revealArchiveFile(button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const response = await fetch(button.dataset.url, { method: "POST" });
+    const data = await response.json();
+    if (!response.ok || !data.ok) flashError(data.message);
+  } catch (_) {
+    flashError();
+  } finally {
+    button.disabled = false;
+  }
+}
+
 (function wireSettingsPane() {
   const pane = document.getElementById("settings-pane");
   const toggle = document.getElementById("settings-toggle");
@@ -2706,8 +2720,7 @@ function closeSettings() {
     const reveal = e.target.closest(".reveal-btn");
     if (reveal) {
       e.preventDefault();
-      fetch(reveal.dataset.url, { method: "POST" })
-        .catch(() => flashError());
+      revealArchiveFile(reveal);
       return;
     }
     // CSV einer Einzelrechnung (Desktop): Server schreibt sie + zeigt sie im Finder.

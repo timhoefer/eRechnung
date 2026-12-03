@@ -601,17 +601,25 @@ def _guard_local_only():
                 abort(403)
 
 
+ARCHIVE_READ_ENDPOINTS = {
+    "export_csv", "download", "download_zip", "view", "archive_preview", "reveal",
+    "archive_versions", "archive_version_file", "archive_version_reveal",
+}
+
+
 @app.before_request
 def _lock_data_changes():
     # Serialize writes in the threaded local server, including read-modify-write
-    # operations. Pure previews do not need to wait for invoice generation.
+    # operations. Archive reads hold the same lock until all response bytes have
+    # been read, so a ZIP cannot mix files from before and after a replacement.
+    # Live previews do not need to wait for invoice generation.
     if (request.method == "POST" and request.endpoint in {
         "settings", "settings_autosave", "customers_autosave",
         "customers_items_save", "customers_save", "customers_delete",
         "generate", "archive_delete", "archive_revise", "data_dir_set", "whats_new_seen", "issuer_create", "issuer_delete",
         "issuer_set_default", "issuer_restore",
         "validate", "settings_panel",
-    }) or (request.method in {"GET", "HEAD", "POST"} and request.endpoint == "export_csv"):
+    }) or (request.method in {"GET", "HEAD", "POST"} and request.endpoint in ARCHIVE_READ_ENDPOINTS):
         DATA_LOCK.acquire()
         g.data_locked = True
         # Hold the shared process lock across the complete read/modify/write operation.
@@ -704,8 +712,8 @@ def _select_issuer():
     g.issuer_id = issuer
     g.issuer_seller_file = SELLER_FILE if issuer == "default" else directory / "seller.json"
     g.issuer_output_dir = OUTPUT_DIR if issuer == "default" else directory / "output"
-    # CSV reads a stable snapshot; it must not complete unfinished invoices.
-    if g.get("data_locked") and request.endpoint != "export_csv":
+    # Read a stable snapshot without completing unfinished invoices as a side effect.
+    if g.get("data_locked") and request.endpoint not in ARCHIVE_READ_ENDPOINTS:
         try:
             recover_archive(output_dir(), seller_file())
         except (OSError, ValueError) as exc:
@@ -1690,6 +1698,22 @@ def archive_error(error):
     return redirect(url_for("index"))
 
 
+def _archive_file(filename: str) -> Path:
+    """Resolve a committed invoice file while the request holds the data lock."""
+    path = output_dir() / filename
+    if (path.name != filename or path.suffix.lower() not in {".pdf", ".xml"}
+            or path.is_symlink() or not path.is_file()):
+        abort(404)
+    pending = output_dir() / ".archive-pending"
+    if (pending.is_symlink() or (pending.exists() and not pending.is_dir())
+            or path.stem not in {p.stem for p in archive_documents(output_dir())}):
+        message = translate(get_ui_lang(request))["archive_incomplete"]
+        if request.endpoint == "reveal":
+            abort(app.make_response(({"ok": False, "message": message}, 409)))
+        abort(Response(message, status=409, mimetype="text/plain"))
+    return path
+
+
 @app.route("/download/<path:filename>")
 def download(filename):
     return _serve(filename, inline=False)
@@ -1701,15 +1725,15 @@ def download_zip(filename):
     import io
     import zipfile
 
-    path = output_dir() / filename
-    if path.name != filename or path.suffix.lower() != ".pdf" or not path.exists():
+    if Path(filename).suffix.lower() != ".pdf":
         abort(404)
+    path = _archive_file(filename)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(path, arcname=path.name)
         xml = output_dir() / f"{path.stem}.xml"
-        if xml.exists():
-            z.write(xml, arcname=xml.name)
+        if xml.exists() or xml.is_symlink():
+            z.write(_archive_file(xml.name), arcname=xml.name)
     return Response(
         buf.getvalue(),
         mimetype="application/zip",
@@ -1739,9 +1763,7 @@ def reveal_in_finder(path) -> bool:
 def reveal(filename):
     """Datei im Finder zeigen. In der Desktop-App ersetzt das den Download –
     die Belege liegen ohnehin schon im output/-Ordner."""
-    path = output_dir() / filename
-    if path.name != filename or not path.exists():
-        abort(404)
+    path = _archive_file(filename)
     if not reveal_in_finder(path):
         return {"ok": False, "error": "failed"}
     return {"ok": True}
@@ -1757,10 +1779,7 @@ def view(filename):
 @app.route("/archive/preview/<path:filename>")
 def archive_preview(filename):
     """Original PDF or inert XML text, independent of current invoice templates."""
-    path = output_dir() / filename
-    if (path.name != filename or path.suffix.lower() not in {".pdf", ".xml"}
-            or path.is_symlink() or not path.is_file()):
-        abort(404)
+    path = _archive_file(filename)
     if path.suffix.lower() == ".xml":
         raw = path.read_bytes()
         encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
@@ -1855,9 +1874,7 @@ def archive_version_reveal(filename, version, extension):
 
 
 def _serve(filename, inline):
-    path = output_dir() / filename
-    if path.name != filename or path.is_symlink() or not path.is_file():
-        abort(404)
+    path = _archive_file(filename)
     disp = "inline" if inline else "attachment"
     mime = "application/xml" if path.suffix.lower() == ".xml" else "application/pdf"
     return Response(

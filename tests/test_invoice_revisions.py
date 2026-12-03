@@ -302,6 +302,14 @@ def test_interrupted_format_change_hides_all_invoice_documents(client, fast_gene
     assert [p.name for p in archive.archive_documents(appmod.OUTPUT_DIR)] == [other]
     page = html.fromstring(client.get("/settings/panel?year=all").data)
     assert len(page.xpath('//tr[@class="arch-row"]')) == 1
+    before_reads = files(appmod.DATA_DIR)
+    for extension in ("pdf", "xml"):
+        filename = Path(SOURCE).with_suffix("." + extension).name
+        for route in ("download", "view", "archive/preview"):
+            assert client.get(f"/{route}/{filename}").status_code == 409
+        assert client.post(f"/reveal/{filename}").status_code == 409
+    assert client.get(f"/download-zip/{SOURCE}").status_code == 409
+    assert files(appmod.DATA_DIR) == before_reads
     with archive.data_lock(appmod.DATA_DIR):
         archive.recover_archive(appmod.OUTPUT_DIR, appmod.SELLER_FILE)
     assert {p.name for p in archive.archive_documents(appmod.OUTPUT_DIR)} == {SOURCE, other}

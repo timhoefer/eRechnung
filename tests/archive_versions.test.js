@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 function history(fetchImpl) {
   const requests = [];
-  const error = { hidden: true };
+  const error = { hidden: true, textContent: "Action failed" };
   let click;
   const button = {
     disabled: false,
@@ -52,3 +52,16 @@ for (const [name, fail] of [
     assert.equal(ui.requests.length, 2);
   });
 }
+
+test("desktop download shows an interrupted-invoice message and resets it for later errors", async () => {
+  let attempts = 0;
+  const ui = history(async () => ++attempts === 1
+    ? {ok: false, json: async () => ({ok: false, message: "Please retry the export"})}
+    : {ok: false});
+  await ui.click();
+  assert.equal(ui.error.hidden, false);
+  assert.equal(ui.error.textContent, "Please retry the export");
+  await ui.click();
+  assert.equal(ui.error.hidden, false);
+  assert.equal(ui.error.textContent, "Action failed");
+});

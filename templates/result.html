@@ -70,13 +70,8 @@
   {% endif %}
 </div>
 {% if is_desktop %}
-<script>
-  document.querySelectorAll(".reveal-btn").forEach(function (b) {
-    b.addEventListener("click", function () {
-      fetch(b.dataset.url, { method: "POST" });
-    });
-  });
-</script>
+<p id="reveal-error" role="alert" hidden>{{ t.action_failed }}</p>
+<script src="{{ url_for('static', filename='archive_versions.js') }}?v={{ asset_version('archive_versions.js') }}"></script>
 {% endif %}
 </body>
 </html>
