@@ -55,8 +55,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 printf '%s\n' "product=$1" "image=$image" "iso=$iso_url" "iso_sha256=$iso_sha" > "$root/logs/source.log"
-curl --fail --location --retry 3 --max-time 900 --output "$root/windows.iso" "$iso_url"
-printf '%s  %s\n' "$iso_sha" "$root/windows.iso" | sha256sum --check
+bash scripts/download_windows_iso.sh "$iso_url" "$root/windows.iso" "$iso_sha"
 cp installer/*-setup.exe "$root/oem/current/"
 cp baseline/*-setup.exe "$root/oem/baseline/"
 cp -R ui-test "$root/oem/ui-test"
