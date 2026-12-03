@@ -683,9 +683,11 @@ def _select_issuer():
             recover_archive(output_dir(), seller_file())
         except (OSError, ValueError) as exc:
             raise ArchiveError("archive_io", str(exc)) from exc
-    if _issuer_deleted(g.issuer_seller_file) and request.endpoint not in archive_endpoints:
+    retired = _issuer_deleted(g.issuer_seller_file)
+    source = request.form.get("correction_source", request.args.get("correction_source", ""))
+    if (retired and request.endpoint not in archive_endpoints
+            or source and request.endpoint in CORRECTION_ENDPOINTS):
         kind = request.form.get("doc_type", request.args.get("doc_type"))
-        source = request.form.get("correction_source", request.args.get("correction_source", ""))
         original = correction_original(source) if source else None
         if request.endpoint not in CORRECTION_ENDPOINTS or kind not in {"381", "384"} or original is None:
             abort(410)
@@ -1189,7 +1191,7 @@ def load_draft(src: str | None) -> dict | None:
 
 
 def correction_original(source: str, *, issuer: str | None = None) -> dict | None:
-    """A retired issuer can issue adjustments only against its own archived document."""
+    """Load a correction source only from the selected issuer's own archive."""
     if Path(source).name != source or Path(source).suffix.lower() not in {".pdf", ".xml"}:
         return None
     identity = issuer if issuer is not None else current_issuer()
@@ -1352,6 +1354,7 @@ def index(submitted_form=None, master_conflict=False):
         defaults["doc_type"] = g.correction_kind
         defaults["ref_number"] = draft["invoice"]["number"]
         defaults["ref_date"] = draft["invoice"].get("issue_date") or ""
+        defaults["due_date"] = draft["invoice"].get("due_date") or ""
     # Erststart: noch kein Datenordner gewählt UND keine Stammdaten -> beim ersten
     # Öffnen aktiv nach dem Speicherort fragen (Vorschlag: sichtbarer Dokumente-Ordner
     # statt des versteckten Application-Support-Standards).

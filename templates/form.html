@@ -281,10 +281,10 @@
     <div class="grid grid-3">
       <label>{{ t.doc_type }}
         <select name="doc_type" id="doc_type">
-          {% if not issuer_deleted %}<option value="380">{{ t.doc_type_invoice }}</option>{% endif %}
+          {% if not correction_source %}<option value="380">{{ t.doc_type_invoice }}</option>{% endif %}
           <option value="381" {{ 'selected' if defaults.doc_type == '381' else '' }}>{{ t.doc_type_cancel }}</option>
           <option value="384" {{ 'selected' if defaults.doc_type == '384' else '' }}>{{ t.doc_type_correction }}</option>
-          {% if not issuer_deleted %}<option value="386">{{ t.doc_type_prepayment }}</option>{% endif %}
+          {% if not correction_source %}<option value="386">{{ t.doc_type_prepayment }}</option>{% endif %}
         </select>
       </label>
       <label>{{ t.invoice_language }}
@@ -304,12 +304,12 @@
       </label>
       <label class="ref-field" hidden>{{ t.ref_number }}
         <div class="combo">
-          <input name="ref_number" value="{{ defaults.ref_number or '' }}" {{ 'readonly' if issuer_deleted else '' }} class="combo-input ref-name" autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list">
+          <input name="ref_number" value="{{ defaults.ref_number or '' }}" {{ 'readonly' if correction_source else '' }} class="combo-input ref-name" autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list">
           <span class="combo-caret" aria-hidden="true"></span>
         </div>
       </label>
-      <label class="ref-field" hidden>{{ t.ref_date }}<input name="ref_date" type="date" value="{{ defaults.ref_date or '' }}" {{ 'readonly' if issuer_deleted else '' }}></label>
-      <p class="hint wide ref-field" id="ref-hint" hidden>{{ t.issuer_reference_hint if issuer_deleted else t.ref_hint }}</p>
+      <label class="ref-field" hidden>{{ t.ref_date }}<input name="ref_date" type="date" value="{{ defaults.ref_date or '' }}" {{ 'readonly' if correction_source else '' }}></label>
+      <p class="hint wide ref-field" id="ref-hint" hidden>{{ t.issuer_reference_hint if correction_source else t.ref_hint }}</p>
       <label>{{ t.invoice_no }}<input name="number" id="invoice-number" value="{{ defaults.number }}" required></label>
       <label>{{ t.invoice_date }}<input name="issue_date" type="date" value="{{ defaults.issue_date }}" required></label>
       <label>{{ t.due }}<input name="due_date" type="date" value="{{ defaults.due_date }}"></label>
@@ -593,6 +593,7 @@
   window.DRAFT = {{ draft|tojson }};
   window.SUBMITTED_FORM = {{ submitted_form|tojson }};
   window.ISSUER_RETIRED = {{ issuer_deleted|tojson }};
+  window.CORRECTION_SOURCE = {{ correction_source|tojson }};
   window.UI_LANG = {{ lang|tojson }};
   window.VAT_LABEL = {{ t.vat|tojson }};
   window.PREVIEW_URL = {{ url_for('preview_html')|tojson }};

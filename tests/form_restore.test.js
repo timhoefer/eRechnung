@@ -93,6 +93,18 @@ test("language drafts are scoped to both the data directory and issuer", () => {
   assert.notEqual(app.languageDraftKey(), first);
 });
 
+test("correction drafts cannot inherit a normal invoice or another original's draft", () => {
+  const app = loadApp();
+  const normal = app.languageDraftKey();
+  app.window.CORRECTION_SOURCE = "Rechnung_2026-001.pdf";
+  const first = app.languageDraftKey();
+  assert.notEqual(first, normal);
+  app.window.CORRECTION_SOURCE = "Rechnung_2026-002.pdf";
+  assert.notEqual(app.languageDraftKey(), first);
+  app.window.CORRECTION_SOURCE = "Rechnung_2026-001.pdf";
+  assert.equal(app.languageDraftKey(), first);
+});
+
 test("restoring an invoice from another issuer does not change any field", () => {
   const app = loadApp();
   app.window.ISSUER_ID = "company";
@@ -836,6 +848,7 @@ test("loading current master data preserves the invoice draft before reloading",
 test("retired issuer details are never autosaved and restored drafts cannot replace their original reference", async () => {
   const {app} = masterForm();
   app.window.ISSUER_RETIRED = true;
+  app.window.CORRECTION_SOURCE = "original.pdf";
   app.fetch = () => { throw new Error("retired master data must stay unchanged"); };
   assert.equal(await app.autosaveSeller(), true);
   const fields = {doc_type: {value: "381"}, ref_number: {value: "2026-011"}, ref_date: {value: "2026-10-01"}, correction_source: {value: "original.pdf"}};
@@ -847,11 +860,46 @@ test("retired issuer details are never autosaved and restored drafts cannot repl
   assert.equal(fields.correction_source.value, "original.pdf");
 });
 
-for (const retired of [false, true]) {
+test("active correction keeps its original reference across language and conflict restoration", () => {
+  const app = loadApp();
+  app.window.CORRECTION_SOURCE = "original.pdf";
+  const fields = {doc_type: {value: "384"}, ref_number: {value: "2026-011"},
+    ref_date: {value: "2026-10-01"}, buyer_address_line: {value: "Old address"}};
+  const form = {querySelectorAll: () => [], querySelector: (selector) => fields[selector.match(/name="([^"]+)"/)[1]]};
+  app.restoreForm(form, {doc_type: ["380"], ref_number: ["Wrong"], ref_date: ["2000-01-01"],
+    buyer_address_line: ["Correct address"]});
+  assert.equal(fields.doc_type.value, "384");
+  assert.equal(fields.ref_number.value, "2026-011");
+  assert.equal(fields.ref_date.value, "2026-10-01");
+  assert.equal(fields.buyer_address_line.value, "Correct address");
+});
+
+test("correction without an original due date does not introduce a payment deadline", () => {
+  const app = loadApp();
+  app.window.CORRECTION_SOURCE = "original.pdf";
+  app.window.DRAFT = {invoice: {}};
+  const due = {value: "2026-12-17"};
+  const form = {querySelector: (selector) => selector === '[name="due_date"]' ? due : null};
+  app.document.getElementById = (id) => id === "invoice-form" ? form : null;
+  app.applyDraft();
+  assert.equal(due.value, "");
+});
+
+test("selecting corrected customer details keeps the original correction deadline", () => {
+  const {app, fields} = customerSwitchForm();
+  app.window.CORRECTION_SOURCE = "original.pdf";
+  app.setDueDateFromTerm = () => { throw new Error("must keep the original deadline"); };
+  app.fillCustomer(1);
+  assert.equal(fields.buyer_name.value, "B");
+});
+
+for (const mode of ["template", "active correction", "retired correction"]) {
+  const correction = mode !== "template";
   for (const dates of ["period", "line", "implicit", "legacy", "prepayment"]) {
-    test(`archived invoice restores discounts and ${retired ? "original" : "fresh"} service dates: ${dates}`, () => {
+    test(`${mode} restores discounts and ${correction ? "original" : "fresh"} service dates: ${dates}`, () => {
       const app = loadApp();
-      app.window.ISSUER_RETIRED = retired;
+      app.window.ISSUER_RETIRED = mode === "retired correction";
+      app.window.CORRECTION_SOURCE = correction ? "original.pdf" : "";
       app.syncUnitDisplay = () => {};
       const items = [
         {description: "Design", quantity: "2", unit: "DAY", unit_price: "100", item_discount: "10", item_discount_type: "pct", item_discount_reason: "Discount", item_start: "2026-09-01", item_end: "2026-09-02"},
@@ -863,7 +911,7 @@ for (const retired of [false, true]) {
       }
       const fields = {};
       Object.keys(items[0]).forEach((name) => { fields[name] = items.map(() => ({value: ""})); });
-      for (const [name, value] of Object.entries({number: "2026-020", issue_date: "2026-10-29", due_date: "2026-11-12", doc_type: retired ? "381" : "380", ref_number: "2026-019", service_start: "", service_end: "", discount: "0", prepaid: "0"})) {
+      for (const [name, value] of Object.entries({number: "2026-020", issue_date: "2026-10-29", due_date: "2026-11-12", doc_type: correction ? "384" : "380", ref_number: "2026-019", service_start: "", service_end: "", discount: "0", prepaid: "0"})) {
         fields[name] = [{value}];
       }
       const rows = items.map((_, i) => ({querySelector(selector) {
@@ -882,11 +930,11 @@ for (const retired of [false, true]) {
       app.window.DRAFT = {items, invoice};
       app.applyDraft();
       for (const [name, value] of Object.entries(items[0])) {
-        assert.equal(fields[name][0].value, !retired && ["item_start", "item_end"].includes(name) ? "" : value ?? "", name);
+        assert.equal(fields[name][0].value, !correction && ["item_start", "item_end"].includes(name) ? "" : value ?? "", name);
       }
       assert.equal(fields.quantity[1].value, "0");
       assert.equal(fields.item_discount_reason[1].value, "");
-      const expected = !retired ? ["", ""] : {
+      const expected = !correction ? ["", ""] : {
         period: ["2026-09-01", "2026-09-02"], line: ["", ""],
         implicit: ["2026-09-03", "2026-09-03"], legacy: ["2026-08-31", "2026-08-31"],
         prepayment: ["", ""],
@@ -895,8 +943,8 @@ for (const retired of [false, true]) {
       assert.equal(fields.service_end[0].value, expected[1]);
       assert.equal(fields.number[0].value, "2026-020");
       assert.equal(fields.issue_date[0].value, "2026-10-29");
-      assert.equal(fields.due_date[0].value, "2026-11-12");
-      assert.equal(fields.doc_type[0].value, retired ? "381" : "380");
+      assert.equal(fields.due_date[0].value, correction ? "2026-09-17" : "2026-11-12");
+      assert.equal(fields.doc_type[0].value, correction ? "384" : "380");
       assert.equal(fields.ref_number[0].value, "2026-019");
       const totals = app.InvoiceCalc.totals({items: items.map((_, i) => ({qty: fields.quantity[i].value, price: fields.unit_price[i].value, discVal: fields.item_discount[i].value, discType: fields.item_discount_type[i].value})), rate: 19});
       assert.equal(totals.grand, 214.2);

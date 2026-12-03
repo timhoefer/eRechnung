@@ -833,6 +833,92 @@ def test_real_adjustment_for_retired_issuer_validates(client, kind, profile):
 
 
 @pytest.mark.parametrize("extra_profile", [False, True])
+@pytest.mark.parametrize("profile,extension", [("en16931", "pdf"), ("xrechnung", "xml")])
+def test_archive_correction_opens_prefilled_editor_without_changing_original(
+        client, fast_generation, extra_profile, profile, extension):
+    issuer, directory = add_issuer(client) if extra_profile else ("default", appmod.DATA_DIR)
+    (directory / "seller.json").write_text(json.dumps(SELLER))
+    assert export_invoice(client, data=dict(FORM, issuer=issuer, profile=profile)).status_code == 200
+    output = directory / "output"
+    # XML-only archive entries can also serve as correction sources.
+    if extension == "xml":
+        (output / f"Rechnung_{FORM['number']}.pdf").unlink()
+    before = {p: p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+    source = f"Rechnung_{FORM['number']}.{extension}"
+    for selected in (issuer, "all"):
+        page = html.fromstring(client.get("/settings/panel", query_string={"issuer": selected}).data)
+        links = page.xpath('//a[@role="menuitem" and contains(@href, "doc_type=384")]')
+        assert len(links) == 1 and links[0].text == "Korrektur erstellen"
+        query = parse_qs(urlparse(links[0].get("href")).query)
+        assert query == {"issuer": [issuer], "correction_source": [source], "doc_type": ["384"]}
+        editor = html.fromstring(client.get(links[0].get("href")).data)
+        assert editor.xpath('//*[@id="doc_type"]/option[@selected]/@value') == ["384"]
+        assert editor.xpath('//*[@id="doc_type"]/option/@value') == ["381", "384"]
+        assert editor.xpath('//input[@name="number"]/@value') == [f"{YEAR}-012"]
+        assert editor.xpath('//input[@name="issue_date"]/@value') == [date.today().isoformat()]
+        assert editor.xpath('//input[@name="due_date"]/@value') == [FORM["due_date"]]
+        assert editor.xpath('//input[@name="ref_number" and @readonly]/@value') == [FORM["number"]]
+        assert editor.xpath('//input[@name="ref_date" and @readonly]/@value') == [FORM["issue_date"]]
+        assert not editor.xpath('//*[@id="settings-form"]/fieldset[@disabled]')
+        script = "\n".join(editor.xpath("//script/text()"))
+        draft = json.loads(script.split("window.DRAFT = ", 1)[1].split(";\n", 1)[0])
+        original = json.loads((output / f"Rechnung_{FORM['number']}.json").read_bytes())
+        assert draft == original
+        form_query = parse_qs(urlparse(editor.get_element_by_id("invoice-form").get("action")).query)
+        assert form_query == query
+    assert all(p.read_bytes() == content for p, content in before.items())
+    assert {p for p in directory.rglob("*") if p.is_file()} == set(before)
+
+
+def test_active_corrections_reject_invalid_or_foreign_sources(client, fast_generation):
+    issuer, directory = add_issuer(client)
+    assert export_invoice(client, data=FORM).status_code == 200
+    source = f"Rechnung_{FORM['number']}.pdf"
+    for invalid in ("../output/" + source, "missing.pdf", "seller.json"):
+        assert client.get("/", query_string={"correction_source": invalid, "doc_type": "384"}).status_code == 410
+    assert client.get("/", query_string={"issuer": issuer, "correction_source": source, "doc_type": "384"}).status_code == 410
+    for p in appmod.OUTPUT_DIR.iterdir():
+        (directory / "output" / p.name).write_bytes(p.read_bytes())
+    assert client.get("/", query_string={"issuer": issuer, "correction_source": source, "doc_type": "384"}).status_code == 410
+    for kind in ("380", "386", "other", ""):
+        assert client.get("/", query_string={"correction_source": source, "doc_type": kind}).status_code == 410
+
+
+def test_archive_without_saved_invoice_data_has_no_correction_action(client, fast_generation):
+    assert export_invoice(client, data=FORM).status_code == 200
+    (appmod.OUTPUT_DIR / f"Rechnung_{FORM['number']}.json").unlink()
+    archive = html.fromstring(client.get("/settings/panel").data)
+    assert not archive.xpath('//a[contains(@href, "correction_source=")]')
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_active_correction_exports_valid_document_and_keeps_original(client, profile):
+    assert export_invoice(client, data=dict(FORM, profile=profile)).status_code == 200
+    before = {p: p.read_bytes() for p in appmod.OUTPUT_DIR.iterdir()}
+    source = f"Rechnung_{FORM['number']}.pdf"
+    fields = dict(FORM, profile=profile, doc_type="384", correction_source=source,
+                  number=f"{YEAR}-012", issue_date=date.today().isoformat(),
+                  service_start=FORM["issue_date"], service_end=FORM["issue_date"],
+                  buyer_address_line="Corrected Example Street 3", ref_number="FORGED", ref_date="2000-01-01")
+    response = export_invoice(client, data=fields)
+    assert response.status_code == 200 and "Validierung bestanden" in response.get_data(as_text=True)
+    result = html.fromstring(response.data)
+    new_invoice = result.xpath('//a[@class="link" and contains(@href, "issuer=")]')
+    assert new_invoice
+    assert parse_qs(urlparse(new_invoice[0].get("href")).query) == {"issuer": ["default"]}
+    corrected = json.loads((appmod.OUTPUT_DIR / f"Rechnung_{YEAR}-012.json").read_bytes())
+    assert corrected["invoice"]["doc_type"] == "384"
+    assert corrected["invoice"]["ref_number"] == FORM["number"]
+    assert corrected["invoice"]["ref_date"] == FORM["issue_date"]
+    assert corrected["invoice"]["due_date"] == FORM["due_date"]
+    assert corrected["invoice"]["service_end"] == FORM["issue_date"]
+    assert corrected["buyer"]["address_line"] == fields["buyer_address_line"]
+    original = json.loads(before[appmod.OUTPUT_DIR / f"Rechnung_{FORM['number']}.json"])
+    assert corrected["items"] == original["items"]
+    assert all(p.read_bytes() == content for p, content in before.items())
+
+
+@pytest.mark.parametrize("extra_profile", [False, True])
 def test_address_and_name_changes_keep_identity_numbering_and_originals(client, fast_generation, extra_profile):
     issuer, folder = add_issuer(client) if extra_profile else ("default", appmod.DATA_DIR)
     (folder / "seller.json").write_text(json.dumps(SELLER))
