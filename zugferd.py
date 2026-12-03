@@ -283,6 +283,12 @@ def compute_totals(items, rate: Decimal, discount=Decimal("0"), discount_type="a
     return computed, line_total, discount, tax_basis, tax_total, grand_total
 
 
+def payment_amounts(grand_total: Decimal, prepaid_value) -> tuple[Decimal, Decimal]:
+    """BT-113 prepayment and BT-115 amount due, shared by PDF and XML."""
+    prepaid = min(grand_total, max(Decimal("0"), q(_dec(prepaid_value or "0"))))
+    return prepaid, q(grand_total - prepaid)
+
+
 def build_xml(data) -> bytes:
     """EN-16931-konformes CII-XML aus dem Rechnungs-Dict erzeugen."""
     seller = data["seller"]
@@ -511,14 +517,10 @@ def build_xml(data) -> bytes:
     ms.grand_total = grand_total
     # Anzahlung (BT-113): bereits berechnete/erhaltene Vorauszahlung; mindert den
     # Zahlbetrag (BT-115 = Brutto − Anzahlung). Schlussrechnung über Anzahlungen.
-    prepaid = q(_dec(inv.get("prepaid") or "0"))
-    if prepaid < Decimal("0"):
-        prepaid = Decimal("0")
-    if prepaid > grand_total:
-        prepaid = grand_total
+    prepaid, due_amount = payment_amounts(grand_total, inv.get("prepaid"))
     if prepaid > 0:
         ms.prepaid_total = prepaid
-    ms.due_amount = q(grand_total - prepaid)
+    ms.due_amount = due_amount
 
     return doc.serialize(schema="FACTUR-X_EN16931")
 

@@ -11,7 +11,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from countries import COUNTRIES
 from i18n import t as translate
-from zugferd import TAX_TREATMENTS, _dec, compute_totals, fmt_money, loc, q
+from zugferd import TAX_TREATMENTS, _dec, compute_totals, fmt_money, loc, payment_amounts
 
 
 def price_filter(value, lang="de"):
@@ -242,12 +242,7 @@ def render_invoice_preview(seller, buyer, inv, items, mode=""):
         inv.get("discount_type") or "abs",
     )
     # Anzahlung (BT-113): vom Brutto abziehen -> Zahlbetrag (BT-115).
-    prepaid = q(_dec(inv.get("prepaid") or "0"))
-    if prepaid < Decimal("0"):
-        prepaid = Decimal("0")
-    if prepaid > grand_total:
-        prepaid = grand_total
-    due_amount = q(grand_total - prepaid)
+    prepaid, due_amount = payment_amounts(grand_total, inv.get("prepaid"))
     unit_labels = {code: loc(sg, inv_lang) for code, sg, pl in UNITS}
     unit_labels_pl = {code: loc(pl, inv_lang) for code, sg, pl in UNITS}
     body_class = "mini" if mode == "mini" else ("page" if mode else "")
