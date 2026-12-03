@@ -677,75 +677,108 @@ function savedItemsPool() {
 }
 
 // ---- Eigene Positions-Combobox (gestyltes Dropdown statt <datalist>) -------
-let comboInput = null; // aktuell aktives Beschreibungsfeld
-let comboMenu = null; // gemeinsames Dropdown-Element
-let comboIndex = -1; // hervorgehobene Option
-
-function ensureComboMenu() {
-  if (comboMenu) return comboMenu;
-  comboMenu = document.createElement("div");
-  comboMenu.className = "combo-menu";
-  comboMenu.hidden = true;
-  document.body.appendChild(comboMenu);
-  return comboMenu;
+// Shared mechanics only: each dropdown keeps its contents and selection behavior.
+class ComboDropdown {
+  constructor(minWidth) {
+    this.minWidth = minWidth;
+    this.menu = null;
+    this.input = null;
+    this.trigger = null;
+    this.index = -1;
+  }
+  get isOpen() { return !!this.menu && !this.menu.hidden; }
+  open(input, options, choose, trigger = input, index = -1) {
+    if (!this.menu) {
+      this.menu = document.createElement("div");
+      this.menu.className = "combo-menu";
+      this.menu.hidden = true;
+      document.body.appendChild(this.menu);
+    }
+    this.input = input;
+    this.trigger = trigger;
+    this.index = index;
+    this.options = options;
+    this.choose = choose;
+    this.menu.innerHTML = "";
+    options.forEach(({label, detail}, i) => {
+      const opt = document.createElement("div");
+      opt.className = "combo-opt";
+      opt.dataset.index = i;
+      const text = document.createElement("span");
+      text.className = "combo-opt-desc";
+      text.textContent = label || "";
+      opt.appendChild(text);
+      if (detail) {
+        const sub = document.createElement("span");
+        sub.className = "combo-opt-price";
+        sub.textContent = detail;
+        opt.appendChild(sub);
+      }
+      if (i === index) opt.classList.add("active");
+      opt.addEventListener("mousedown", ev => {
+        ev.preventDefault(); // Keep focus on the input/trigger.
+        choose(i);
+      });
+      this.menu.appendChild(opt);
+    });
+    this.menu.hidden = !options.length;
+    if (trigger) trigger.setAttribute("aria-expanded", String(!!options.length));
+    if (options.length) this.position();
+  }
+  close() {
+    if (this.menu) this.menu.hidden = true;
+    if (this.trigger) this.trigger.setAttribute("aria-expanded", "false");
+    this.input = this.trigger = null;
+    this.index = -1;
+  }
+  position() {
+    if (!this.isOpen || !this.trigger) return;
+    const r = this.trigger.getBoundingClientRect();
+    this.menu.style.left = r.left + "px";
+    this.menu.style.top = r.bottom + 3 + "px";
+    this.menu.style.width = Math.max(r.width, this.minWidth) + "px";
+  }
+  highlight(delta) {
+    if (!this.isOpen) return;
+    const opts = this.menu.querySelectorAll(".combo-opt");
+    if (!opts.length) return;
+    this.index = (this.index + delta + opts.length) % opts.length;
+    opts.forEach((opt, i) => opt.classList.toggle("active", i === this.index));
+    opts[this.index].scrollIntoView({block: "nearest"});
+  }
+  keydown(event, open, select = false) {
+    const activate = event.key === "Enter" || (select && event.key === " ");
+    if (!this.isOpen) {
+      if (event.key === "ArrowDown" || (select && activate)) {
+        open();
+        event.preventDefault();
+      }
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      this.highlight(event.key === "ArrowDown" ? 1 : -1);
+      event.preventDefault();
+    } else if (activate) {
+      if (this.index >= 0 && this.options[this.index]) {
+        this.choose(this.index);
+        event.preventDefault();
+      } else if (select) event.preventDefault();
+    } else if (event.key === "Escape") this.close();
+  }
 }
+const itemDropdown = new ComboDropdown(220);
+const customerDropdown = new ComboDropdown(240);
+const referenceDropdown = new ComboDropdown(240);
+const unitDropdown = new ComboDropdown(140);
 
-function closeComboMenu() {
-  if (comboMenu) comboMenu.hidden = true;
-  if (comboInput) comboInput.setAttribute("aria-expanded", "false");
-  comboInput = null;
-  comboIndex = -1;
-}
+function closeComboMenu() { itemDropdown.close(); }
 // Wird bei Kundenwechsel / nach dem Speichern aufgerufen.
-function refreshSavedItems() {
-  closeComboMenu();
-}
-
-function positionComboMenu(input) {
-  const r = input.getBoundingClientRect();
-  comboMenu.style.left = r.left + "px";
-  comboMenu.style.top = r.bottom + 3 + "px";
-  comboMenu.style.width = Math.max(r.width, 220) + "px";
-}
-
+function refreshSavedItems() { closeComboMenu(); }
 function openComboMenu(input) {
-  const menu = ensureComboMenu();
-  comboInput = input;
-  comboIndex = -1;
   const q = input.value.trim().toLowerCase();
   const pool = savedItemsPool().filter(
-    (it) => !q || (it.description || "").toLowerCase().includes(q)
+    it => !q || (it.description || "").toLowerCase().includes(q)
   );
-  menu.innerHTML = "";
-  menu._pool = pool;
-  if (pool.length === 0) {
-    menu.hidden = true;
-    input.setAttribute("aria-expanded", "false");
-    return;
-  }
-  pool.forEach((it, i) => {
-    const opt = document.createElement("div");
-    opt.className = "combo-opt";
-    opt.dataset.index = i;
-    const d = document.createElement("span");
-    d.className = "combo-opt-desc";
-    d.textContent = it.description || "";
-    opt.appendChild(d);
-    if (it.unit_price) {
-      const p = document.createElement("span");
-      p.className = "combo-opt-price";
-      p.textContent = it.unit_price;
-      opt.appendChild(p);
-    }
-    opt.addEventListener("mousedown", (ev) => {
-      ev.preventDefault(); // Fokus im Eingabefeld halten
-      chooseComboItem(input, it);
-    });
-    menu.appendChild(opt);
-  });
-  positionComboMenu(input);
-  menu.hidden = false;
-  input.setAttribute("aria-expanded", "true");
+  itemDropdown.open(input, pool.map(it => ({label: it.description, detail: it.unit_price})),
+    i => chooseComboItem(input, pool[i]));
 }
 
 function chooseComboItem(input, it) {
@@ -765,78 +798,15 @@ function chooseComboItem(input, it) {
   schedulePreview();
 }
 
-function highlightCombo(delta) {
-  if (!comboMenu || comboMenu.hidden) return;
-  const opts = comboMenu.querySelectorAll(".combo-opt");
-  if (!opts.length) return;
-  comboIndex = (comboIndex + delta + opts.length) % opts.length;
-  opts.forEach((o, i) => o.classList.toggle("active", i === comboIndex));
-  opts[comboIndex].scrollIntoView({ block: "nearest" });
-}
-
-// ---- Kunden-Combobox: Name/Firma schlägt gespeicherte Kunden vor ----------
-let custMenu = null;
-let custInput = null;
-let custIndex = -1;
-function ensureCustMenu() {
-  if (custMenu) return custMenu;
-  custMenu = document.createElement("div");
-  custMenu.className = "combo-menu";
-  custMenu.hidden = true;
-  document.body.appendChild(custMenu);
-  return custMenu;
-}
-function closeCustMenu() {
-  if (custMenu) custMenu.hidden = true;
-  if (custInput) custInput.setAttribute("aria-expanded", "false");
-  custInput = null;
-  custIndex = -1;
-}
-function positionCustMenu(input) {
-  const r = input.getBoundingClientRect();
-  custMenu.style.left = r.left + "px";
-  custMenu.style.top = r.bottom + 3 + "px";
-  custMenu.style.width = Math.max(r.width, 240) + "px";
-}
+// ---- Kunden-Combobox ----------------------------------------------------
+function closeCustMenu() { customerDropdown.close(); }
 function openCustMenu(input) {
-  const menu = ensureCustMenu();
-  custInput = input;
-  custIndex = -1;
   const q = input.value.trim().toLowerCase();
-  const pool = (window.CUSTOMERS || [])
-    .map((c, i) => ({ c, i }))
-    .filter(({ c }) => !q || (c.name || "").toLowerCase().includes(q));
-  menu.innerHTML = "";
-  menu._pool = pool;
-  if (pool.length === 0) {
-    menu.hidden = true;
-    input.setAttribute("aria-expanded", "false");
-    return;
-  }
-  pool.forEach(({ c, i }, idx) => {
-    const opt = document.createElement("div");
-    opt.className = "combo-opt";
-    opt.dataset.index = idx;
-    const d = document.createElement("span");
-    d.className = "combo-opt-desc";
-    d.textContent = c.name || "";
-    opt.appendChild(d);
-    const sub = [c.city, c.vat_id].filter(Boolean).join(" · ");
-    if (sub) {
-      const p = document.createElement("span");
-      p.className = "combo-opt-price";
-      p.textContent = sub;
-      opt.appendChild(p);
-    }
-    opt.addEventListener("mousedown", (ev) => {
-      ev.preventDefault();
-      chooseCust(i);
-    });
-    menu.appendChild(opt);
-  });
-  positionCustMenu(input);
-  menu.hidden = false;
-  input.setAttribute("aria-expanded", "true");
+  const pool = (window.CUSTOMERS || []).map((c, i) => ({c, i}))
+    .filter(({c}) => !q || (c.name || "").toLowerCase().includes(q));
+  customerDropdown.open(input, pool.map(({c}) => ({
+    label: c.name, detail: [c.city, c.vat_id].filter(Boolean).join(" · "),
+  })), i => chooseCust(pool[i].i));
 }
 function selectedSavedCustomer() {
   return (window.CUSTOMERS || []).find(c =>
@@ -928,75 +898,16 @@ async function chooseCust(idx) {
     if (!switched) scheduleCustomerSave();
   }
 }
-function highlightCust(delta) {
-  if (!custMenu || custMenu.hidden) return;
-  const opts = custMenu.querySelectorAll(".combo-opt");
-  if (!opts.length) return;
-  custIndex = (custIndex + delta + opts.length) % opts.length;
-  opts.forEach((o, i) => o.classList.toggle("active", i === custIndex));
-  opts[custIndex].scrollIntoView({ block: "nearest" });
-}
-
-// ---- Bezugs-Combobox (Storno/Korrektur) – gleiche Optik wie die Kunden-Combobox.
-// Choosing an archived reference opens the same fully prefilled editor as the archive.
-let refMenu = null;
-let refInput = null;
-let refIndex = -1;
-function ensureRefMenu() {
-  if (refMenu) return refMenu;
-  refMenu = document.createElement("div");
-  refMenu.className = "combo-menu";
-  refMenu.hidden = true;
-  document.body.appendChild(refMenu);
-  return refMenu;
-}
-function closeRefMenu() {
-  if (refMenu) refMenu.hidden = true;
-  if (refInput) refInput.setAttribute("aria-expanded", "false");
-  refInput = null;
-  refIndex = -1;
-}
-function positionRefMenu(input) {
-  const r = input.getBoundingClientRect();
-  refMenu.style.left = r.left + "px";
-  refMenu.style.top = r.bottom + 3 + "px";
-  refMenu.style.width = Math.max(r.width, 240) + "px";
-}
+// ---- Bezugs-Combobox (Storno/Korrektur) ----------------------------------
+function closeRefMenu() { referenceDropdown.close(); }
 function openRefMenu(input) {
   if (input.readOnly) return;
-  const menu = ensureRefMenu();
-  refInput = input;
-  refIndex = -1;
   const q = input.value.trim().toLowerCase();
   const pool = (window.REF_INVOICES || []).filter(
-    (r) => !q || (r.number || "").toLowerCase().includes(q)
+    r => !q || (r.number || "").toLowerCase().includes(q)
   );
-  menu.innerHTML = "";
-  menu._pool = pool;
-  if (!pool.length) {
-    menu.hidden = true;
-    input.setAttribute("aria-expanded", "false");
-    return;
-  }
-  pool.forEach((r) => {
-    const opt = document.createElement("div");
-    opt.className = "combo-opt";
-    const d = document.createElement("span");
-    d.className = "combo-opt-desc";
-    d.textContent = r.number || "";
-    opt.appendChild(d);
-    if (r.date) {
-      const p = document.createElement("span");
-      p.className = "combo-opt-price";
-      p.textContent = r.date;
-      opt.appendChild(p);
-    }
-    opt.addEventListener("mousedown", (ev) => { ev.preventDefault(); chooseRef(r); });
-    menu.appendChild(opt);
-  });
-  positionRefMenu(input);
-  menu.hidden = false;
-  input.setAttribute("aria-expanded", "true");
+  referenceDropdown.open(input, pool.map(r => ({label: r.number, detail: r.date})),
+    i => chooseRef(pool[i]));
 }
 let referenceLoadPending = false;
 async function loadReference(r) {
@@ -1029,45 +940,15 @@ function chooseRef(r) {
     closeRefMenu();
     return loadReference(r);
   }
-  if (refInput) refInput.value = r.number || "";
+  if (referenceDropdown.input) referenceDropdown.input.value = r.number || "";
   const dateEl = document.querySelector("[name='ref_date']");
   if (dateEl && r.date) dateEl.value = r.date;
   closeRefMenu();
   return loadReference(r);
 }
-function highlightRef(delta) {
-  if (!refMenu || refMenu.hidden) return;
-  const opts = refMenu.querySelectorAll(".combo-opt");
-  if (!opts.length) return;
-  refIndex = (refIndex + delta + opts.length) % opts.length;
-  opts.forEach((o, i) => o.classList.toggle("active", i === refIndex));
-  opts[refIndex].scrollIntoView({ block: "nearest" });
-}
-
-// ---- Eigenes Einheiten-Dropdown (gestylt wie die Beschreibungs-Combobox) ----
-// Der native <select class="unit"> bleibt versteckt als Werteträger erhalten,
-// damit XML-Erzeugung und Speichern unverändert über .value funktionieren.
-let unitMenu = null;
-let unitSelectEl = null; // aktuell geöffnetes <select>
-let unitIndex = -1;
-
-function ensureUnitMenu() {
-  if (unitMenu) return unitMenu;
-  unitMenu = document.createElement("div");
-  unitMenu.className = "combo-menu";
-  unitMenu.hidden = true;
-  document.body.appendChild(unitMenu);
-  return unitMenu;
-}
-function closeUnitMenu() {
-  if (unitMenu) unitMenu.hidden = true;
-  if (unitSelectEl) {
-    const btn = unitSelectEl.parentElement.querySelector(".unitsel-btn");
-    if (btn) btn.setAttribute("aria-expanded", "false");
-  }
-  unitSelectEl = null;
-  unitIndex = -1;
-}
+// ---- Eigenes Einheiten-Dropdown -----------------------------------------
+// The native select remains the value holder for forms and exports.
+function closeUnitMenu() { unitDropdown.close(); }
 // Sichtbares Label aus der aktuellen Auswahl des versteckten <select> übernehmen.
 function syncUnitDisplay(select) {
   if (!select) return;
@@ -1092,36 +973,10 @@ function syncUnitDisplay(select) {
 function syncAllUnitDisplays(scope) {
   (scope || document).querySelectorAll(".unitsel select.unit").forEach(syncUnitDisplay);
 }
-function positionUnitMenu(btn) {
-  const r = btn.getBoundingClientRect();
-  unitMenu.style.left = r.left + "px";
-  unitMenu.style.top = r.bottom + 3 + "px";
-  unitMenu.style.width = Math.max(r.width, 140) + "px";
-}
 function openUnitMenu(select) {
-  const menu = ensureUnitMenu();
-  unitSelectEl = select;
-  unitIndex = select.selectedIndex;
   const btn = select.parentElement.querySelector(".unitsel-btn");
-  menu.innerHTML = "";
-  [...select.options].forEach((o, i) => {
-    const opt = document.createElement("div");
-    opt.className = "combo-opt";
-    opt.dataset.index = i;
-    const d = document.createElement("span");
-    d.className = "combo-opt-desc";
-    d.textContent = o.text;
-    opt.appendChild(d);
-    if (i === select.selectedIndex) opt.classList.add("active");
-    opt.addEventListener("mousedown", (ev) => {
-      ev.preventDefault();
-      chooseUnit(select, i);
-    });
-    menu.appendChild(opt);
-  });
-  positionUnitMenu(btn);
-  menu.hidden = false;
-  if (btn) btn.setAttribute("aria-expanded", "true");
+  unitDropdown.open(select, [...select.options].map(o => ({label: o.text})),
+    i => chooseUnit(select, i), btn, select.selectedIndex);
 }
 function chooseUnit(select, i) {
   select.selectedIndex = i;
@@ -1129,15 +984,6 @@ function chooseUnit(select, i) {
   closeUnitMenu();
   select.dispatchEvent(new Event("change", { bubbles: true })); // löst Vorschau-Update aus
 }
-function highlightUnit(delta) {
-  if (!unitMenu || unitMenu.hidden) return;
-  const opts = unitMenu.querySelectorAll(".combo-opt");
-  if (!opts.length) return;
-  unitIndex = (unitIndex + delta + opts.length) % opts.length;
-  opts.forEach((o, i) => o.classList.toggle("active", i === unitIndex));
-  opts[unitIndex].scrollIntoView({ block: "nearest" });
-}
-
 function saveCustomerItems() {
   const form = document.getElementById("invoice-form");
   const status = document.querySelector("#items-status");
@@ -1522,79 +1368,15 @@ document.addEventListener("focusin", (e) => {
   if (e.target.classList.contains("ref-name")) openRefMenu(e.target);
 });
 document.addEventListener("keydown", (e) => {
-  if (!e.target.matches('#items [name="description"]')) return;
-  if (!comboMenu || comboMenu.hidden) {
-    if (e.key === "ArrowDown") {
-      openComboMenu(e.target);
-      e.preventDefault();
-    }
-    return;
-  }
-  if (e.key === "ArrowDown") {
-    highlightCombo(1);
-    e.preventDefault();
-  } else if (e.key === "ArrowUp") {
-    highlightCombo(-1);
-    e.preventDefault();
-  } else if (e.key === "Enter") {
-    if (comboIndex >= 0 && comboMenu._pool && comboMenu._pool[comboIndex]) {
-      chooseComboItem(e.target, comboMenu._pool[comboIndex]);
-      e.preventDefault();
-    }
-  } else if (e.key === "Escape") {
-    closeComboMenu();
-  }
-});
-// Tastaturbedienung der Kunden-Combobox.
-document.addEventListener("keydown", (e) => {
-  if (!e.target.classList || !e.target.classList.contains("cust-name")) return;
-  if (!custMenu || custMenu.hidden) {
-    if (e.key === "ArrowDown") {
-      openCustMenu(e.target);
-      e.preventDefault();
-    }
-    return;
-  }
-  if (e.key === "ArrowDown") {
-    highlightCust(1);
-    e.preventDefault();
-  } else if (e.key === "ArrowUp") {
-    highlightCust(-1);
-    e.preventDefault();
-  } else if (e.key === "Enter") {
-    const pool = custMenu._pool;
-    if (custIndex >= 0 && pool && pool[custIndex]) {
-      chooseCust(pool[custIndex].i);
-      e.preventDefault();
-    }
-  } else if (e.key === "Escape") {
-    closeCustMenu();
-  }
-});
-// Tastaturbedienung der Bezugs-Combobox.
-document.addEventListener("keydown", (e) => {
-  if (!e.target.classList || !e.target.classList.contains("ref-name")) return;
-  if (!refMenu || refMenu.hidden) {
-    if (e.key === "ArrowDown") {
-      openRefMenu(e.target);
-      e.preventDefault();
-    }
-    return;
-  }
-  if (e.key === "ArrowDown") {
-    highlightRef(1);
-    e.preventDefault();
-  } else if (e.key === "ArrowUp") {
-    highlightRef(-1);
-    e.preventDefault();
-  } else if (e.key === "Enter") {
-    const pool = refMenu._pool;
-    if (refIndex >= 0 && pool && pool[refIndex]) {
-      chooseRef(pool[refIndex]);
-      e.preventDefault();
-    }
-  } else if (e.key === "Escape") {
-    closeRefMenu();
+  if (e.target.matches('#items [name="description"]'))
+    itemDropdown.keydown(e, () => openComboMenu(e.target));
+  if (e.target.classList?.contains("cust-name"))
+    customerDropdown.keydown(e, () => openCustMenu(e.target));
+  if (e.target.classList?.contains("ref-name"))
+    referenceDropdown.keydown(e, () => openRefMenu(e.target));
+  if (e.target.closest(".unitsel-btn")) {
+    const select = e.target.closest(".unitsel").querySelector("select.unit");
+    if (select) unitDropdown.keydown(e, () => openUnitMenu(select), true);
   }
 });
 document.addEventListener("mousedown", (e) => {
@@ -1607,31 +1389,6 @@ document.addEventListener("mousedown", (e) => {
   const inRefCombo = combo && combo.querySelector(".ref-name");
   if (!inRefCombo && !inMenu) closeRefMenu();
   if (!e.target.closest("#format-trigger") && !e.target.closest("#format-menu")) closeFormatMenu();
-});
-// Tastaturbedienung des Einheiten-Dropdowns.
-document.addEventListener("keydown", (e) => {
-  if (!e.target.closest(".unitsel-btn")) return;
-  const sel = e.target.closest(".unitsel").querySelector("select.unit");
-  if (!sel) return;
-  if (!unitMenu || unitMenu.hidden) {
-    if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
-      openUnitMenu(sel);
-      e.preventDefault();
-    }
-    return;
-  }
-  if (e.key === "ArrowDown") {
-    highlightUnit(1);
-    e.preventDefault();
-  } else if (e.key === "ArrowUp") {
-    highlightUnit(-1);
-    e.preventDefault();
-  } else if (e.key === "Enter" || e.key === " ") {
-    if (unitIndex >= 0) chooseUnit(sel, unitIndex);
-    e.preventDefault();
-  } else if (e.key === "Escape") {
-    closeUnitMenu();
-  }
 });
 // Tastaturbedienung des Format-Menüs (ZUGFeRD/XRechnung) im Titel.
 document.addEventListener("keydown", (e) => {
@@ -1656,15 +1413,9 @@ document.addEventListener("keydown", (e) => {
   }
 });
 function repositionMenus() {
-  if (comboInput && comboMenu && !comboMenu.hidden) positionComboMenu(comboInput);
-  if (custInput && custMenu && !custMenu.hidden) positionCustMenu(custInput);
-  if (refInput && refMenu && !refMenu.hidden) positionRefMenu(refInput);
+  [itemDropdown, customerDropdown, referenceDropdown, unitDropdown].forEach(menu => menu.position());
   const fm = document.getElementById("format-menu");
   if (fm && !fm.hidden) positionFormatMenu();
-  if (unitSelectEl && unitMenu && !unitMenu.hidden) {
-    const btn = unitSelectEl.parentElement.querySelector(".unitsel-btn");
-    if (btn) positionUnitMenu(btn);
-  }
 }
 window.addEventListener("scroll", repositionMenus, true);
 window.addEventListener("resize", repositionMenus);
@@ -1828,7 +1579,7 @@ document.addEventListener("click", (e) => {
   if (unitTrigger) {
     const sel = unitTrigger.closest(".unitsel").querySelector("select.unit");
     if (sel) {
-      if (unitSelectEl === sel && unitMenu && !unitMenu.hidden) closeUnitMenu();
+      if (unitDropdown.input === sel && unitDropdown.menu && !unitDropdown.menu.hidden) closeUnitMenu();
       else openUnitMenu(sel);
     }
     return;
@@ -1837,19 +1588,19 @@ document.addEventListener("click", (e) => {
   if (caret) {
     const input = caret.parentElement.querySelector(".combo-input");
     if (input && input.classList.contains("cust-name")) {
-      if (custInput === input && custMenu && !custMenu.hidden) closeCustMenu();
+      if (customerDropdown.input === input && customerDropdown.menu && !customerDropdown.menu.hidden) closeCustMenu();
       else {
         input.focus();
         openCustMenu(input);
       }
     } else if (input && input.classList.contains("ref-name")) {
-      if (refInput === input && refMenu && !refMenu.hidden) closeRefMenu();
+      if (referenceDropdown.input === input && referenceDropdown.menu && !referenceDropdown.menu.hidden) closeRefMenu();
       else {
         input.focus();
         openRefMenu(input);
       }
     } else if (input) {
-      if (comboInput === input && comboMenu && !comboMenu.hidden) closeComboMenu();
+      if (itemDropdown.input === input && itemDropdown.menu && !itemDropdown.menu.hidden) closeComboMenu();
       else {
         input.focus();
         openComboMenu(input);

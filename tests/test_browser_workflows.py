@@ -202,3 +202,66 @@ def test_archive_page_navigation_preserves_selections(live_page, inplace):
     expect(page.locator('.arch-row')).to_have_count(5)
     expect(page.locator('[data-archive-entry]:checked')).to_have_count(5)
     expect(page.locator('[data-archive-count]')).to_contain_text('205')
+
+
+@pytest.mark.parametrize('kind', ['customer', 'item', 'reference', 'unit'])
+def test_dropdown_keyboard_focus_and_position(live_page, client, kind):
+    from playwright.sync_api import expect
+    # Real saved data, shared menu mechanics, four distinct selection behaviors.
+    if kind == 'reference':
+        assert export_invoice(client, data=FORM).status_code == 200
+    m._write_json(m.CUSTOMERS_FILE, [{'name': 'Client', 'city': 'Berlin', 'items': [
+        {'description': 'Design', 'quantity': '2', 'unit': 'DAY', 'unit_price': '300'}]}])
+    page = open_editor(live_page)
+    if kind == 'reference':
+        page.locator('[name="description"]').fill('Unsaved fictional draft')
+        page.locator('#doc_type').select_option('384')
+    selector = {'customer': '[name="buyer_name"]', 'item': '[name="description"]',
+                'reference': '[name="ref_number"]', 'unit': '.position-row .qtyunit .unitsel-btn'}[kind]
+    trigger = page.locator(selector).first
+    trigger.scroll_into_view_if_needed()
+    trigger.focus()
+    if kind == 'unit':
+        trigger.press('Enter')
+    menu = page.locator('.combo-menu:visible')
+    expect(menu).to_have_count(1)
+    expect(trigger).to_have_attribute('aria-expanded', 'true')
+    expect(trigger).to_be_focused()
+    trigger_box, menu_box = trigger.bounding_box(), menu.bounding_box()
+    assert abs(trigger_box['x'] - menu_box['x']) < 1
+    assert abs(trigger_box['y'] + trigger_box['height'] + 3 - menu_box['y']) < 1
+    # Menus continue following their trigger when the page scrolls.
+    page.evaluate('window.scrollBy(0, 40)')
+    page.wait_for_timeout(50)
+    trigger_box, menu_box = trigger.bounding_box(), menu.bounding_box()
+    assert abs(trigger_box['y'] + trigger_box['height'] + 3 - menu_box['y']) < 1
+    trigger.press('Escape')
+    expect(menu).to_have_count(0)
+    expect(trigger).to_have_attribute('aria-expanded', 'false')
+    expect(trigger).to_be_focused()
+    trigger.press('ArrowDown')  # Closed -> open, without advancing the selection.
+    expect(menu).to_have_count(1)
+    trigger.press('ArrowDown')
+    expect(menu.locator('.active')).to_have_count(1)
+    selected = menu.locator('.active .combo-opt-desc').inner_text()
+    if kind == 'reference':
+        # Loading an archived reference deliberately uses the existing draft dialog.
+        trigger.press('Enter')
+        expect(menu).to_have_count(0)
+        expect(page.locator('#reference-load-dialog')).to_be_visible()
+        page.locator('#reference-load-dialog').press('Escape')
+    else:
+        trigger.press('Enter')
+        expect(menu).to_have_count(0)
+        if kind == 'unit':
+            expect(trigger).to_contain_text(selected)
+        else:
+            expect(trigger).to_have_value(selected)
+        if kind == 'item':
+            expect(page.locator('[name="unit_price"]')).to_have_value('300')
+    # Refocus/pointer dismissal remains functional after keyboard use.
+    page.locator('h1').click()
+    trigger.click()
+    expect(menu).to_have_count(1)
+    page.locator('h1').click()
+    expect(menu).to_have_count(0)
