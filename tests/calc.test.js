@@ -126,3 +126,13 @@ test("negative Mengen und Preise ergeben keine positiven oder negativen Position
     }
   }
 });
+
+test("numbers are parsed completely; a currency suffix never displays a partial amount", () => {
+  for (const input of ["100 EUR", "100 €", "1 000,00", "1_000", "1,200.00", "1.2.3", "NaN", "Infinity", "1e309", "0x10"]) {
+    assert.equal(calc.parseNumber(input), null, input);
+    assert.equal(calc.num(input), 0, input);
+  }
+  for (const [input, expected] of [["0", 0], [",5", 0.5], ["1.234,56", 1234.56], ["1.234.567", 1234567]]) {
+    assert.equal(calc.parseNumber(input), expected);
+  }
+});

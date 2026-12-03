@@ -523,6 +523,37 @@ def build_xml(data) -> bytes:
     return doc.serialize(schema="FACTUR-X_EN16931")
 
 
+def _pdf_url_fetcher():
+    """Only embedded logo data and the two bundled fonts may reach the renderer.
+
+    This policy also applies recursively to SVG images, CSS imports and fonts.
+    Block external URLs before opening them, rather than relying on timeouts or
+    on browser restrictions (WeasyPrint does not run inside the browser).
+    """
+    from pathlib import Path
+    from urllib.parse import urlsplit
+    from urllib.request import url2pathname
+
+    from weasyprint.urls import URLFetcher
+
+    fonts = Path(__file__).resolve().parent / "static" / "fonts"
+    allowed_files = {(fonts / name).resolve() for name in (
+        "IBMPlexSans-400.woff2", "IBMPlexSans-600.woff2",
+    )}
+
+    class InvoiceURLFetcher(URLFetcher):
+        def fetch(self, url, headers=None):
+            parts = urlsplit(url)
+            if parts.scheme == "data":
+                return super().fetch(url, headers)
+            if (parts.scheme == "file" and not parts.netloc
+                    and Path(url2pathname(parts.path)).resolve() in allowed_files):
+                return super().fetch(url, headers)
+            raise ValueError("Invoice resources must be embedded data or bundled fonts")
+
+    return InvoiceURLFetcher(allowed_protocols={"data", "file"}, allow_redirects=False)
+
+
 def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
     """HTML zu PDF rendern (WeasyPrint) – eine Stelle für beide Renderpfade, damit
     Seitenumbrüche/Fonts/base_url garantiert identisch sind.
@@ -535,7 +566,7 @@ def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
 
     base_url = str(Path(__file__).resolve().parent)
     kwargs = {"pdf_variant": "pdf/a-3b"} if pdf_a else {}
-    source = weasyprint.HTML(string=html, base_url=base_url)
+    source = weasyprint.HTML(string=html, base_url=base_url, url_fetcher=_pdf_url_fetcher())
     document = source.render(**kwargs)
     if len(document.pages) == 1:
         # Erst nach der Paginierung steht fest, ob ein Seitenfuß nötig ist.

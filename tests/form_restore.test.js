@@ -1730,3 +1730,47 @@ test('without the confirmation feature, customer deletion still opens a named co
   await click('cust-delete-confirm');
   assert.equal(requests, 0);
 });
+
+test("export errors reveal hidden fields, retain values, and clear only their own hint", () => {
+  const app = loadApp();
+  const hints = [];
+  const classes = new Set();
+  const label = {appendChild(hint) { hints.push(hint); }, classList: {
+    add(value) { classes.add(value); }, remove(value) { classes.delete(value); },
+  }};
+  const extra = {hidden: true};
+  const add = {hidden: false};
+  const head = {insertAdjacentElement(where, hint) {
+    assert.equal(where, "afterend");
+    hints.push(hint);
+  }};
+  const details = {open: false};
+  const attributes = {"aria-describedby": "existing-help"};
+  const input = {
+    value: "100 EUR", listeners: {}, focused: false, scrolled: false,
+    closest(selector) { return selector === "label" ? label : selector === ".extra-row" ? extra
+      : selector === "details" ? details : selector === ".position"
+        ? {querySelector: key => key === ".position-head" ? head : add} : null; },
+    getAttribute(key) { return attributes[key] || null; },
+    setAttribute(key, value) { attributes[key] = value; },
+    removeAttribute(key) { delete attributes[key]; },
+    addEventListener(event, callback) { this.listeners[event] = callback; },
+    focus() { this.focused = true; }, scrollIntoView() { this.scrolled = true; },
+  };
+  app.document.querySelectorAll = () => [{}, input];
+  app.document.createElement = () => ({remove() { this.removed = true; }});
+  app.showInvoiceInputErrors([{field: "item_discount", index: 1, message: "Enter a valid number"}]);
+  assert.equal(input.value, "100 EUR");
+  assert.equal(extra.hidden, false);
+  assert.equal(add.hidden, true);
+  assert.equal(details.open, true);
+  assert.equal(input.focused && input.scrolled, true);
+  assert.equal(attributes["aria-invalid"], "true");
+  assert.equal(attributes["aria-describedby"], "existing-help invoice-input-error-0");
+  assert.equal(hints[0].textContent, "Enter a valid number");
+  input.listeners.input();
+  assert.equal(hints[0].removed, true);
+  assert.equal(attributes["aria-describedby"], "existing-help");
+  assert.equal(attributes["aria-invalid"], undefined);
+  assert.equal(classes.size, 0);
+});

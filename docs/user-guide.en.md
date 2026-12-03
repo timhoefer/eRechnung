@@ -33,6 +33,20 @@ Choose the format at the top of the invoice form:
 Both formats are validated against the official XSD. You can also check the output
 with tools such as the [KoSIT validator](https://github.com/itplr-kosit/validator) or Mustang.
 
+## Checking entries before export
+
+Prices and other amounts must be numbers without currency symbols or other text,
+for example `1234,56`, `1.234,56` or `1234.56`. A filled line item needs a description.
+Service periods require both a start and an end; for a single day, enter the same
+date in both fields.
+
+If entries are missing or invalid, your invoice draft is retained and the relevant
+fields are highlighted. This also applies to missing issuer contact details for
+XRechnung. Correct the entries and export again.
+
+PNG/JPEG logos and self-contained SVG logos are embedded locally. External images,
+fonts or stylesheets referenced within an SVG are not loaded during PDF export.
+
 ## Buyer reference and purchase order number
 
 The **buyer reference (BT-10)** supports routing within the customer's organization,

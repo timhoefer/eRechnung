@@ -63,6 +63,8 @@ from invoice_core import (
 from invoice_core import safe_name as safe_name
 from invoice_core import seller_accounts as seller_accounts
 from invoice_journal import JournalConflict, verify_csv_snapshots, verify_csv_source
+from invoice_validation import invoice_input_errors
+from invoice_validation import normalize_number as _num_str
 from issuer_store import seller_revision as seller_revision
 from version import __version__ as APP_VERSION
 from whats_new import ANNOUNCEMENT
@@ -1169,19 +1171,6 @@ def buyer_from_form(form) -> dict:
 # --- Helfer ----------------------------------------------------------------
 
 
-def _num_str(s) -> str:
-    """Zahleneingabe robust zu einem Punkt-Dezimal-String normalisieren – muss mit
-    num() in static/calc.js übereinstimmen, sonst weichen Vorschau und PDF ab.
-    Komma = Dezimaltrenner -> Tausender-Punkte entfernen, Komma zu Punkt; ohne
-    Komma bleibt der Punkt der Dezimaltrenner."""
-    s = str(s or "").strip()
-    if "," in s:
-        s = s.replace(".", "").replace(",", ".")
-    elif s.count(".") >= 2:  # "1.234.567" = Tausender (kein Komma) -> Punkte raus
-        s = s.replace(".", "")
-    return s or "0"
-
-
 def parse_items(form) -> list[dict]:
     items = []
     starts = form.getlist("item_start")
@@ -1399,7 +1388,7 @@ DEFAULT_TERM_DAYS = 14  # Standard-Zahlungsziel für neue Kunden (pro Kunde änd
 
 
 @app.route("/")
-def index(submitted_form=None, master_conflict=False):
+def index(submitted_form=None, master_conflict=False, form_errors=None):
     seller = invoice_seller()
     numbers = used_invoice_numbers()
     profiles = issuer_profiles(include_deleted=True)
@@ -1443,6 +1432,7 @@ def index(submitted_form=None, master_conflict=False):
         draft=draft,
         submitted_form=submitted_form.to_dict(flat=False) if submitted_form is not None else None,
         master_conflict=master_conflict,
+        form_errors=form_errors or [],
         used_numbers=numbers,
         ref_invoices=archived_invoices(),
         first_run=first_run,
@@ -1598,28 +1588,35 @@ def preview_pdf():
 
 @app.route("/generate", methods=["POST"])
 def generate():
+    ui = translate(get_ui_lang(request))
+    # Keep conflict detection ahead of input errors: an invalid amount must not
+    # silently refresh the issuer revision and conceal an external master edit.
+    if request.form.get("seller_revision") != seller_revision(invoice_seller()):
+        return index(submitted_form=request.form, master_conflict=True), 409
+
+    def invalid_form(message, errors=None):
+        flash(message, "err")
+        return index(submitted_form=request.form, form_errors=errors), 422
+
+    errors = invoice_input_errors(request.form)
+    if errors:
+        return invalid_form(ui["input_check_fields"], [dict(error, message=ui[error["key"]]) for error in errors])
     data, html, totals = _assemble(request.form)
     seller = data["seller"]
-    # DATA_LOCK covers this check through archiving: another window cannot change
-    # the reviewed issuer between the comparison and PDF/XML creation.
-    if request.form.get("seller_revision") != seller_revision(seller):
-        return index(submitted_form=request.form, master_conflict=True), 409
     if not data["items"]:
-        flash(translate(get_ui_lang(request))["need_item"], "err")
-        return redirect(url_for("index"))
+        return invalid_form(ui["need_item"], [{"field": "description", "index": 0, "message": ui["need_item"]}])
     if data["invoice"]["tax_treatment"] in ("eu_reverse", "non_eu") and not data["buyer"].get("vat_id"):
-        flash(translate(get_ui_lang(request))["need_buyer_vat"], "err")
-        return redirect(url_for("index"))
+        return invalid_form(ui["need_buyer_vat"], [{"field": "buyer_vat_id", "index": 0, "message": ui["need_buyer_vat"]}])
     # Storno (381) / Korrektur (384) brauchen den Bezug zur Originalrechnung (BT-25).
     if data["invoice"]["doc_type"] in ("381", "384") and not data["invoice"].get("ref_number"):
-        flash(translate(get_ui_lang(request))["need_ref"], "err")
-        return redirect(url_for("index"))
+        return invalid_form(ui["need_ref"], [{"field": "ref_number", "index": 0, "message": ui["need_ref"]}])
     if data["invoice"]["profile"] == "xrechnung":
         missing = xrechnung_missing(seller, data["buyer"])
         if missing:
-            ui = translate(get_ui_lang(request))
-            flash(ui["need_xrechnung"] + " " + ", ".join(ui[k] for k in missing), "err")
-            return redirect(url_for("index"))
+            fields = {"xr_seller_phone": "phone", "xr_seller_email": "email",
+                      "xr_buyer_email": "buyer_email", "xr_buyer_ref": "buyer_reference"}
+            return invalid_form(ui["need_xrechnung"] + " " + ", ".join(ui[k] for k in missing),
+                                [{"field": fields[k], "index": 0, "message": ui["input_required"]} for k in missing])
 
     # Review implicit customer changes before publishing any invoice files.
     # The shared lock keeps this reviewed state stable until the final write.

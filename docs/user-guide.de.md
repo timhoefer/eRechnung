@@ -32,6 +32,20 @@ Das Format wählst du pro Rechnung oben im Kopf:
 
 Beide werden gegen die offizielle XSD validiert; das Ergebnis lässt sich zusätzlich mit Validatoren wie dem [KoSIT-Validator] oder Mustang prüfen.
 
+## Eingaben vor dem Export prüfen
+
+Preise und andere Beträge müssen Zahlen ohne Währungszeichen oder sonstigen Text
+sein, zum Beispiel `1234,56`, `1.234,56` oder `1234.56`. Eine bereits ausgefüllte
+Position benötigt eine Beschreibung. Leistungszeiträume brauchen Anfang und Ende;
+für einen einzelnen Tag trägst du dasselbe Datum in beide Felder ein.
+
+Fehlen Angaben oder sind Eingaben ungültig, bleibt der Rechnungsentwurf erhalten.
+Die betroffenen Felder werden markiert, auch bei fehlenden XRechnung-Kontaktdaten
+des Ausstellers. Nach der Korrektur kannst du erneut exportieren.
+
+PNG-/JPEG-Logos und eigenständige SVG-Logos werden lokal eingebettet. Externe Bilder,
+Schriften oder Stylesheets innerhalb eines SVG werden beim PDF-Export nicht geladen.
+
 ## Käuferreferenz und Bestellnummer
 
 Die **Käuferreferenz (BT-10)** dient der internen Zuordnung beim Kunden, bei

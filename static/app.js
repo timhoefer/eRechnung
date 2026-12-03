@@ -2903,3 +2903,53 @@ initOrderReference();
     });
   }
 })();
+
+// Export errors are attached after every draft/extra-field restoration has run.
+// Use visible, persistent hints instead of native validity state that can become
+// stale when a related field (e.g. the other end of a period) is edited.
+function showInvoiceInputErrors(errors) {
+  let first = null;
+  errors.forEach((error, index) => {
+    const input = document.querySelectorAll(`[name="${error.field}"]`)[error.index || 0];
+    const label = input && input.closest("label");
+    if (!input || !label) return;
+    const details = input.closest("details");
+    if (details) details.open = true;
+    const extra = input.closest(".extra-row");
+    if (extra) {
+      extra.hidden = false;
+      const add = input.closest(".position")?.querySelector(".add-extras");
+      if (add) add.hidden = true;
+    }
+    const optional = input.closest("#discount-row, #prepaid-row");
+    if (optional) {
+      optional.hidden = false;
+      const add = document.getElementById("add-" + optional.id.replace("-row", ""));
+      if (add) add.hidden = true;
+    }
+    const hint = document.createElement("span");
+    hint.id = "invoice-input-error-" + index;
+    hint.className = "input-error-message";
+    hint.textContent = error.message;
+    const positionHead = input.closest(".position")?.querySelector(".position-head");
+    if (positionHead) positionHead.insertAdjacentElement("afterend", hint);
+    else label.appendChild(hint);
+    label.classList.add("export-field-error");
+    input.setAttribute("aria-invalid", "true");
+    const describedBy = input.getAttribute("aria-describedby");
+    input.setAttribute("aria-describedby", [describedBy, hint.id].filter(Boolean).join(" "));
+    input.addEventListener("input", () => {
+      hint.remove();
+      label.classList.remove("export-field-error");
+      input.removeAttribute("aria-invalid");
+      if (describedBy) input.setAttribute("aria-describedby", describedBy);
+      else input.removeAttribute("aria-describedby");
+    }, {once: true});
+    if (!first) first = input;
+  });
+  if (first) {
+    first.focus({preventScroll: true});
+    first.scrollIntoView({block: "center"});
+  }
+}
+showInvoiceInputErrors(window.FORM_ERRORS || []);
