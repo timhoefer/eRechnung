@@ -85,6 +85,69 @@ def submit_invoice(page):
     return response.value.status
 
 
+def test_windows_harness_waits_for_export_despite_hidden_settings_success(browser):
+    from scripts.windows_ui_test import wait_for_invoice_result
+
+    context = browser.new_context()
+    try:
+        page = context.new_page()
+        page.set_content('''<html><body><form id="invoice-form"></form>
+            <div id="settings-pane" hidden><div class="card status ok">Up to date</div></div>
+            </body></html>''')
+        page.evaluate('''() => setTimeout(() => {
+            document.body.innerHTML = '<div class="card status ok">Valid</div>' +
+                '<div class="actions"><a href="/view/Rechnung_TEST-0000.pdf?issuer=default">PDF</a></div>';
+        }, 350)''')
+        wait_for_invoice_result(page, 'TEST-0000')
+        assert page.locator('#invoice-form').count() == 0
+        assert page.locator('.actions a').count() == 1
+    finally:
+        context.close()
+
+
+def test_windows_harness_waits_for_editor_handlers_before_opening_archive(live_page, monkeypatch):
+    from playwright.sync_api import expect
+
+    from scripts.windows_ui_test import open_invoice_archive
+
+    seed_archive(1)
+    m.CONFIG_FILE.write_text(json.dumps({'seen_announcements': [m.ANNOUNCEMENT['id']]}))
+    requested, release = threading.Event(), threading.Event()
+    send_static = m.app.send_static_file
+
+    def delayed_script(filename):
+        if filename == 'app.js':
+            requested.set()
+            if not release.wait(10):
+                raise TimeoutError('Test did not release editor script')
+        return send_static(filename)
+
+    monkeypatch.setattr(m.app, 'send_static_file', delayed_script)
+    page, base = live_page
+    timer = None
+    try:
+        page.goto(base, wait_until='commit')
+        toggle = page.locator('#settings-toggle')
+        toggle.wait_for()
+        assert requested.wait(5)
+        assert page.evaluate('typeof openSettings') == 'undefined'
+        # Reproduce the original missed click while the button is already visible.
+        toggle.click()
+        expect(page.locator('#settings-pane')).to_be_hidden()
+        timer = threading.Timer(1, release.set)
+        timer.start()
+        row = open_invoice_archive(page, 'TEST-0000')
+        expect(row).to_be_visible()
+        expect(toggle).to_have_attribute('aria-expanded', 'true')
+        # Calling the helper again must not close an already open archive.
+        expect(open_invoice_archive(page, 'TEST-0000')).to_be_visible()
+    finally:
+        release.set()
+        if timer:
+            timer.cancel()
+            timer.join(timeout=5)
+
+
 def test_description_typo_correction_preserves_original_amounts(client, live_page):
     from playwright.sync_api import expect
     assert export_invoice(client, data=dict(FORM, description='Desgin', quantity='5', unit_price='200')).status_code == 200
