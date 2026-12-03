@@ -4,7 +4,17 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ['v*-windows-*']
   workflow_dispatch:
+    inputs:
+      full_vm:
+        description: "Run complete Windows 10/11 VM validation (required before releases)"
+        type: boolean
+        default: true
+
+# This source remains fixed so upgrades always start from a genuine older beta.
+env:
+  WINDOWS_UPGRADE_BASELINE: a2b6a69612960564f3b270eead88501dca706a9a
 
 concurrency:
   group: windows-beta-${{ github.head_ref || github.ref_name }}
@@ -14,6 +24,20 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full_vm: ${{ steps.scope.outputs.full_vm }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select Windows validation scope
+        id: scope
+        run: python3 scripts/windows_ci_scope.py
+
   build:
     runs-on: windows-2022
     timeout-minutes: 50
@@ -51,18 +75,47 @@ jobs:
       - name: Record native package versions
         shell: msys2 {0}
         run: pacman -Q > native-packages.txt
+      - name: Fingerprint the baseline build environment
+        id: baseline-environment
+        shell: pwsh
+        run: |
+          $PythonVersion = (& python -VV | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read Python version' }
+          $Packages = (& python -m pip freeze | Sort-Object | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read installed package versions' }
+          $NativePackages = (Get-Content native-packages.txt | Sort-Object | Out-String).Trim()
+          $Compiler = (Get-Item "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe").VersionInfo.FileVersion
+          $Inputs = "$PythonVersion`n$Packages`n$NativePackages`n$Compiler"
+          $Digest = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Inputs))).ToLowerInvariant()
+          "digest=$Digest" >> $env:GITHUB_OUTPUT
+      - name: Restore the unchanged previous-beta installer
+        id: baseline-cache
+        uses: actions/cache@v6
+        with:
+          path: build/windows-upgrade-baseline
+          key: windows-upgrade-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.WINDOWS_UPGRADE_BASELINE }}-${{ steps.baseline-environment.outputs.digest }}
       - name: Check out the actual previous beta for upgrade tests
+        if: steps.baseline-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v7
         with:
-          ref: a2b6a69612960564f3b270eead88501dca706a9a
+          ref: ${{ env.WINDOWS_UPGRADE_BASELINE }}
           path: upgrade-baseline
-      - name: Build previous beta from pinned source
+          persist-credentials: false
+      - name: Build previous beta from pinned source on cache miss
+        if: steps.baseline-cache.outputs.cache-hit != 'true'
         shell: pwsh
-        run: ./upgrade-baseline/scripts/build_windows.ps1 -NativeRoot '${{ steps.msys2.outputs.msys2-location }}\ucrt64'
+        run: |
+          ./upgrade-baseline/scripts/build_windows.ps1 -NativeRoot '${{ steps.msys2.outputs.msys2-location }}\ucrt64'
+          New-Item -ItemType Directory -Force build/windows-upgrade-baseline | Out-Null
+          Copy-Item upgrade-baseline/dist/windows/* build/windows-upgrade-baseline/
+          $env:WINDOWS_UPGRADE_BASELINE | Set-Content -Encoding utf8 build/windows-upgrade-baseline/source-commit.txt
+      - name: Verify the previous-beta source and installer checksum
+        shell: pwsh
+        run: python scripts/check_windows_baseline.py build/windows-upgrade-baseline $env:WINDOWS_UPGRADE_BASELINE
       - uses: actions/upload-artifact@v7
         with:
           name: Windows-upgrade-baseline-test-only
-          path: upgrade-baseline/dist/windows/
+          path: build/windows-upgrade-baseline/
           if-no-files-found: error
           retention-days: 7
       - name: Build beta installer
@@ -139,7 +192,8 @@ jobs:
 
   client-vm:
     name: Installed app on ${{ matrix.product }} x64
-    needs: build
+    needs: [scope, build]
+    if: needs.scope.outputs.full_vm == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -174,3 +228,18 @@ jobs:
           path: ${{ runner.temp }}/erechnung-client-vm/logs/
           if-no-files-found: warn
           retention-days: 30
+
+  windows-checks:
+    name: Windows checks
+    if: always()
+    needs: [scope, build, installed-app, client-vm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Require every check selected for this run
+        env:
+          WINDOWS_JOB_RESULTS: ${{ toJSON(needs) }}
+        run: python3 scripts/windows_ci_scope.py --check-results

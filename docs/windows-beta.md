@@ -65,15 +65,38 @@ nicht bitweise reproduzierbar.
 
 ## Automatische Prüfung
 
-Der Workflow führt die Python-Tests inklusive PDF-/XML-Roundtrips auf Windows aus
-und prüft denselben fertigen Installer in folgenden Umgebungen:
+Jeder Pull Request und Push auf `main` baut den Windows-Installer und führt die
+Python-Tests inklusive echter PDF-/XML-Roundtrips aus. Anschließend wird die
+installierte App auf Windows Server 2022/2025 und Windows 11 ARM geprüft,
+einschließlich Oberfläche, Upgrade, Neustart und Deinstallation.
 
-| System | Umgebung |
-| --- | --- |
-| Windows 10 Enterprise 22H2, x64 | Frisch installierte VM auf einem GitHub-Linux-Runner mit KVM |
-| Windows 11 Enterprise 25H2, x64 | Frisch installierte VM auf einem GitHub-Linux-Runner mit KVM |
-| Windows 11, ARM64 | GitHub-Runner `windows-11-arm`, App in x64-Emulation |
-| Windows Server 2022 und 2025, x64 | Zusätzliche GitHub-Runner |
+Die aufwendige Neuinstallation von Windows 10 und 11 in eigenen VMs kommt hinzu,
+wenn sich Installation, Desktop-Integration, Windows-Testwerkzeuge, Abhängigkeiten,
+App-Version oder CI-Workflows ändern. Normale Änderungen an Rechnungslogik,
+Formular oder Dokumentation benötigen diese beiden VM-Jobs nicht. Maßgeblich ist
+der gesamte PR beziehungsweise Push, einschließlich gelöschter oder verschobener
+Dateien. Kann der Umfang nicht zuverlässig bestimmt werden, läuft die volle Prüfung.
+
+| System | Umgebung | Wann |
+| --- | --- | --- |
+| Windows 10 Enterprise 22H2, x64 | Frisch installierte VM auf einem GitHub-Linux-Runner mit KVM | Vollständige Prüfung |
+| Windows 11 Enterprise 25H2, x64 | Frisch installierte VM auf einem GitHub-Linux-Runner mit KVM | Vollständige Prüfung |
+| Windows 11, ARM64 | GitHub-Runner `windows-11-arm`, App in x64-Emulation | Jeder Lauf |
+| Windows Server 2022 und 2025, x64 | GitHub-Runner | Jeder Lauf |
+
+**Vor einem Windows-Release:** Unter **Actions → Windows Beta → Run workflow** den
+gewünschten Quellstand wählen und **Run complete Windows 10/11 VM validation**
+aktiviert lassen (Standard). Erst nach Erfolg aller Prüfungen genau den getesteten
+Installer veröffentlichen. Pushes von Windows-Release-Tags (`v*-windows-*`) lösen
+zusätzlich immer die vollständige Prüfung aus. Ein manueller Lauf ohne diese
+Option ist ein schneller Entwicklungstest und keine vollständige Release-Prüfung.
+Der bestehende Veröffentlichungsablauf für Beta 1 verlangt weiterhin ausdrücklich
+erfolgreiche Windows-10/11-Jobs; übersprungene Jobs reichen dafür nicht aus.
+
+Der gemeinsame Abschluss **Windows checks** prüft alle für den jeweiligen Lauf
+verlangten Ergebnisse. Fehlgeschlagene, abgebrochene oder unerwartet übersprungene
+Tests werden dadurch nicht als Erfolg gewertet. Für Branch-Regeln kann dieser
+stabile Check als Pflichtprüfung verwendet werden.
 
 Die Client-VMs verwenden offizielle Microsoft-Evaluierungsabbilder mit festen
 SHA-256-Prüfsummen und eine per Digest fixierte [Dockur/QEMU-Umgebung](https://github.com/dockur/windows).
@@ -82,8 +105,15 @@ und keine Windows-Abbilder als Artefakt veröffentlicht. Jede VM wird nach dem T
 Die ISO-Versionen stehen in `scripts/check_windows_vm.sh`; diese Tests decken nicht
 automatisch alle Windows-Editionen und Update-Stände ab.
 
-Der Workflow baut zusätzlich die vorherige Beta **1.3.0-beta.1** aus dem festen
-Commit `a2b6a69612960564f3b270eead88501dca706a9a` und separate UI-Testwerkzeuge.
+Für Upgrades verwendet der Workflow die vorherige Beta **1.3.0-beta.1** aus dem
+festen Commit `a2b6a69612960564f3b270eead88501dca706a9a`. Deren fertiger Installer
+wird zwischengespeichert und bei unverändertem Quellstand und Build-Umgebung
+wiederverwendet. Der Schlüssel berücksichtigt Python, installierte Python- und
+native Pakete sowie Inno Setup; ein fehlender oder veralteter Cache führt zum
+Neubau. Vor jeder Verwendung werden Quellstand und Installer-Prüfsumme kontrolliert.
+Der aktuelle App-Installer und die separaten UI-Testwerkzeuge werden weiterhin
+bei jedem Lauf neu gebaut. Der erste Lauf und Änderungen an der Prüfinfrastruktur
+benötigen deshalb weiterhin die volle Zeit.
 Diese Testartefakte sind nicht Teil des Installers. Die alte Beta dient nur zum
 Anlegen echter Upgrade-Daten. Ihr bekannter SaxonC-Absturz beim Beenden (Exit 99)
 wird protokolliert; beim aktuellen Build sind ein sauberer Exit sowie die native

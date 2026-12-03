@@ -298,6 +298,20 @@ def verify_explorer_selection(target):
     wait_for(selected_file)
 
 
+def invoice_result_ready(page, number):
+    # Settings also contain .status.ok (dependency/file validation). They remain
+    # in the hidden pane while /generate is still rendering and archiving.
+    return bool(page.locator("body > .card.status.ok").count()
+                and page.locator(f'.actions a[href^="/view/Rechnung_{number}.pdf"]').count())
+
+
+def wait_for_invoice_result(page, number):
+    def generated():
+        confirm_fixture_change(page)
+        return invoice_result_ready(page, number)
+    wait_for(generated, 90)
+
+
 def generate(page, root, profile, language, expected_number=None, reveal=True, order_reference=None):
     from playwright.sync_api import expect
 
@@ -315,10 +329,7 @@ def generate(page, root, profile, language, expected_number=None, reveal=True, o
         expect(page.locator("#order-reference")).to_be_focused()
         page.locator("#order-reference").fill(order_reference)
     page.locator("#generate-btn").click()
-    def generated():
-        confirm_fixture_change(page)
-        return page.locator(".status.ok").count()
-    wait_for(generated, 90)
+    wait_for_invoice_result(page, number)
     expect(page.locator(".status.err")).to_have_count(0)
     out = root / "Rechnungen ä/output"
     pdf = out / f"Rechnung_{number}.pdf"
@@ -397,12 +408,7 @@ def verify_revision_history(page, output, number, screenshot):
         expect(page.locator("#order-reference")).to_have_value(order_reference)
     page.locator('#invoice-form [name="description"]').fill("Windows UI Testleistung corrected")
     page.locator("#generate-btn").click()
-
-    def generated():
-        confirm_fixture_change(page)
-        return page.locator(".status.ok").count()
-
-    wait_for(generated, 90)
+    wait_for_invoice_result(page, number)
     expect(page.locator(".status.err")).to_have_count(0)
     assert (output.parent / "seller.json").read_bytes() == seller_before
     current = json.loads((output / f"{stem}.json").read_text("utf-8"))
