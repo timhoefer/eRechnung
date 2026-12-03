@@ -39,34 +39,6 @@ function bankSelect(values) {
   };
 }
 
-test("archive reveal reports an interrupted invoice and allows retry", async () => {
-  const app = loadApp();
-  const button = {disabled: false, dataset: {url: "/reveal/invoice.pdf?issuer=studio"}};
-  const errors = [];
-  app.flashError = (message) => errors.push(message);
-  let finish;
-  let calls = 0;
-  app.fetch = (url, options) => {
-    calls++;
-    assert.equal(url, button.dataset.url);
-    assert.equal(options.method, "POST");
-    return new Promise(resolve => { finish = resolve; });
-  };
-  const first = app.revealArchiveFile(button);
-  assert.equal(button.disabled, true);
-  await app.revealArchiveFile(button);
-  assert.equal(calls, 1);
-  finish({ok: false, json: async () => ({ok: false, message: "Please retry the export"})});
-  await first;
-  assert.deepEqual(errors, ["Please retry the export"]);
-  assert.equal(button.disabled, false);
-  const retry = app.revealArchiveFile(button);
-  finish({ok: true, json: async () => ({ok: true})});
-  await retry;
-  assert.equal(button.disabled, false);
-  assert.equal(errors.length, 1);
-});
-
 for (const [name, stored, accounts, expected] of [
   ["international account number", "1234567890", ["DE123", "1234567890"], "1234567890"],
   ["account number before legacy index", "1", ["1", "DE123"], "1"],
@@ -429,6 +401,33 @@ test("failed default save restores the action without showing success", async ()
   assert.equal(error, true);
 });
 
+test("archive reveal reports an interrupted invoice and allows retry", async () => {
+  const app = loadApp();
+  const button = {disabled: false, dataset: {url: "/reveal/invoice.pdf?issuer=studio"}};
+  const errors = [];
+  app.flashError = (message) => errors.push(message);
+  let finish;
+  let calls = 0;
+  app.fetch = (url, options) => {
+    calls++;
+    assert.equal(url, button.dataset.url);
+    assert.equal(options.method, "POST");
+    return new Promise(resolve => { finish = resolve; });
+  };
+  const first = app.revealArchiveFile(button);
+  assert.equal(button.disabled, true);
+  await app.revealArchiveFile(button);
+  assert.equal(calls, 1);
+  finish({ok: false, json: async () => ({ok: false, message: "Please retry the export"})});
+  await first;
+  assert.deepEqual(errors, ["Please retry the export"]);
+  assert.equal(button.disabled, false);
+  const retry = app.revealArchiveFile(button);
+  finish({ok: true, json: async () => ({ok: true})});
+  await retry;
+  assert.equal(button.disabled, false);
+  assert.equal(errors.length, 1);
+});
 test("rapid archive switches ignore an older response and retain the chosen archive on reload", async () => {
   const app = loadApp();
   const pane = {innerHTML: ""};
