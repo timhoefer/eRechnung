@@ -242,6 +242,43 @@ def test_customer_rename_survives_failed_export_and_confirmation(live_page):
     assert [customer['name'] for customer in m.load_customers()] == ['Renamed customer']
 
 
+def test_customer_name_collision_keeps_editor_and_allows_corrected_export(live_page):
+    from playwright.sync_api import expect
+
+    m._write_json(m.CUSTOMERS_FILE, [
+        {'name': 'Customer Alpha', 'country': 'DE'},
+        {'name': 'Customer Beta', 'country': 'DE'},
+    ])
+    page = open_editor(live_page)
+    page.locator('[name="buyer_name"]').fill('Customer Alpha')
+    page.locator('.combo-menu:visible .combo-opt').get_by_text('Customer Alpha', exact=True).click()
+    fill_invoice(page, buyer_name='Customer Beta', note='Keep this invoice draft')
+    assert submit_invoice(page) == 409
+    expect(page.locator('#invoice-form')).to_be_visible()
+    expect(page.locator('[name="_customer_identity"]')).to_have_value('Customer Alpha')
+    expect(page.locator('[name="buyer_name"]')).to_have_value('Customer Beta')
+    expect(page.locator('[name="buyer_name"]')).to_have_attribute('aria-invalid', 'true')
+    expect(page.locator('.input-error-message')).to_contain_text('Unter diesem Namen')
+    for field in ('number', 'description', 'unit_price', 'due_date'):
+        expect(page.locator(f'[name="{field}"]')).to_have_value(FORM[field])
+    expect(page.locator('[name="note"]')).to_have_value('Keep this invoice draft')
+    assert [customer['name'] for customer in m.load_customers()] == ['Customer Alpha', 'Customer Beta']
+    assert not list(m.OUTPUT_DIR.glob('*.pdf'))
+
+    page.locator('[name="buyer_name"]').fill('Customer Gamma')
+    expect(page.locator('.input-error-message')).to_have_count(0)
+    # Explicitly approve the customer rename before retrying the export.
+    page.locator('#cust-save-btn').click()
+    expect(page.locator('#change-confirmation')).to_be_visible()
+    with page.expect_response(lambda response: '/customers/save?' in response.url and response.status == 200):
+        page.locator('#change-confirm-button').click()
+    expect(page.locator('[name="_customer_identity"]')).to_have_value('Customer Gamma')
+    assert submit_invoice(page) == 200
+    expect(page.locator('body > .card.status.ok')).to_be_visible()
+    assert [customer['name'] for customer in m.load_customers()] == ['Customer Gamma', 'Customer Beta']
+    assert len(list(m.OUTPUT_DIR.glob('*.pdf'))) == 1
+
+
 @pytest.mark.parametrize('inplace', [False, True])
 def test_archive_page_navigation_preserves_selections(live_page, inplace):
     from playwright.sync_api import expect

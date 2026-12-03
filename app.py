@@ -1117,6 +1117,21 @@ def save_customers(customers: list[dict]) -> None:
     _write_json(CUSTOMERS_FILE, customers)
 
 
+class CustomerNameConflict(Exception):
+    """The selected customer cannot take another saved customer's name."""
+
+
+@app.errorhandler(CustomerNameConflict)
+def customer_name_conflict(error):
+    message = translate(get_ui_lang(request))["customer_name_conflict"]
+    if request.endpoint == "customers_autosave" or request.headers.get("X-Requested-With") == "fetch":
+        return {"ok": False, "message": message}, 409
+    flash(message, "err")
+    return index(submitted_form=request.form, form_errors=[
+        {"field": "buyer_name", "index": 0, "message": message},
+    ]), 409
+
+
 def prepare_customer_update(buyer: dict, previous_name: str = "") -> list[dict]:
     """Kunden anhand des Namens anlegen oder aktualisieren."""
     customers = load_customers()
@@ -1124,9 +1139,7 @@ def prepare_customer_update(buyer: dict, previous_name: str = "") -> list[dict]:
         return customers
     target = next((c for c in customers if previous_name and c["name"].lower() == previous_name.lower()), None)
     if target is not None and any(c is not target and c["name"].lower() == buyer["name"].lower() for c in customers):
-        abort(app.make_response(({
-            "ok": False, "message": translate(get_ui_lang(request))["customer_name_conflict"],
-        }, 409)))
+        raise CustomerNameConflict
     if target is None:
         target = next((c for c in customers if c["name"].lower() == buyer["name"].lower()), None)
     if target is None:
