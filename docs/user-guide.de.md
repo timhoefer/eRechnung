@@ -9,6 +9,7 @@ Download, Voraussetzungen, Installation und App-Build stehen zusammen in der
 
 - [Sprache](#sprache-deutsch--englisch)
 - [Rechnungsformate](#was-erzeugt-wird)
+- [Käuferreferenz und Bestellnummer](#käuferreferenz-und-bestellnummer)
 - [Mehrere Rechnungsaussteller](#mehrere-rechnungsaussteller)
 - [Änderungen bestätigen](#änderungen-bestätigen)
 - [Rechnungen überarbeiten oder korrigieren](#rechnungen-überarbeiten-oder-korrigieren)
@@ -30,6 +31,23 @@ Das Format wählst du pro Rechnung oben im Kopf:
 - **XRechnung 3.0**: eine eigenständige, einreichbare **`.xml`** (XSD- und BR-DE-valide) plus ein **PDF als Sichtexemplar**. Hier ist die XML die eigentliche Rechnung; das PDF dient nur der menschlichen Ansicht.
 
 Beide werden gegen die offizielle XSD validiert; das Ergebnis lässt sich zusätzlich mit Validatoren wie dem [KoSIT-Validator] oder Mustang prüfen.
+
+## Käuferreferenz und Bestellnummer
+
+Die **Käuferreferenz (BT-10)** dient der internen Zuordnung beim Kunden, bei
+öffentlichen Auftraggebern beispielsweise als Leitweg-ID. Sie kann mit dem Kunden
+gespeichert werden. Das bisherige Feld „Kundenreferenz / Bestellnr.“ wird dafür
+eindeutig als Käuferreferenz bezeichnet; vorhandene Werte bleiben erhalten.
+
+Eine **Bestellnummer (BT-13)** bezieht sich auf eine konkrete Bestellung des Kunden.
+Blende das optionale Feld über **Bestellnummer hinzufügen** bei den Rechnungsangaben
+ein. Die Nummer wird mit dieser Rechnung gespeichert und in PDF und XML ausgegeben.
+Sie wird nicht in die Kundenstammdaten übernommen.
+
+Beim Laden einer Vorlage, Korrektur, eines Stornos oder einer Überarbeitung wird
+eine gespeicherte Bestellnummer übernommen und das Feld automatisch eingeblendet.
+**Entfernen** leert das Feld und klappt es ein. Ganz neue Rechnungen starten ohne
+Bestellnummer. Alte Werte aus der Käuferreferenz werden nicht automatisch verschoben.
 
 ## Mehrere Rechnungsaussteller
 

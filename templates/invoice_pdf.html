@@ -138,6 +138,7 @@
     {% elif inv.doc_type == '386' %}<div class="ref">{{ ti.pdf_prepayment_note }}</div>
     {% elif not ns.line_periods %}<div class="ref">{{ ti.pdf_service_eq_issue }}</div>{% endif %}
     {% if buyer.reference %}<div class="ref">{{ ti.pdf_reference }}: {{ buyer.reference }}</div>{% endif %}
+    {% if inv.order_reference %}<div class="ref">{{ ti.pdf_order_reference }}: {{ inv.order_reference }}</div>{% endif %}
   </div>
 
   <div class="intro">

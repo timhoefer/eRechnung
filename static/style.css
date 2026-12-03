@@ -390,6 +390,12 @@ select {
   font-size: var(--text-sm); font-weight: 600; cursor: pointer;
 }
 .add-extras:hover { background: none; color: var(--accent-d); text-decoration: underline; }
+.order-reference { margin-top: 14px; }
+.add-reference { display: inline-flex; align-items: center; gap: 5px; }
+.add-reference svg { flex: none; }
+.order-reference-input { display: flex; align-items: center; gap: 14px; margin-top: 4px; }
+.order-reference-input input { min-width: 0; flex: 1; }
+.order-reference-input button { flex: none; }
 .add-attn {
   width: fit-content; padding: 0; border: none; background: none; color: var(--accent);
   font-size: var(--text-sm); font-weight: 600; cursor: pointer; justify-self: start; margin: 2px 0;

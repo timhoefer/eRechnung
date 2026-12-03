@@ -338,6 +338,19 @@
       </span>
     </label>
     <div class="callout callout-why" id="period-hint">{{ t.service_period_hint }}</div>
+    <div class="order-reference">
+      <button type="button" class="add-extras add-reference" id="add-order-reference" aria-controls="order-reference-row" aria-expanded="{{ 'true' if defaults.order_reference else 'false' }}" {{ 'hidden' if defaults.order_reference else '' }}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>
+        {{ t.order_reference_add }}
+      </button>
+      <div id="order-reference-row" {{ 'hidden' if not defaults.order_reference else '' }}>
+        <label for="order-reference">{{ t.order_reference }}</label>
+        <div class="order-reference-input">
+          <input id="order-reference" name="order_reference" value="{{ defaults.order_reference }}">
+          <button type="button" class="add-extras" id="del-order-reference" aria-label="{{ t.order_reference_remove_label }}">{{ t.order_reference_remove }}</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div class="card">

@@ -22,7 +22,8 @@ def test_archive_error_preserves_complete_draft(client, fast_generation, monkeyp
     original = dict(FORM, issuer=issuer)
     assert export_invoice(client, data=original).status_code == 200
     fields = MultiDict(original)
-    fields.update(dict(note="Keep my draft", discount="10", discount_reason="Loyalty", prepaid="20", prepaid_ref="Deposit"))
+    fields.update(dict(note="Keep my draft", discount="10", discount_reason="Loyalty", prepaid="20", prepaid_ref="Deposit",
+                       order_reference="PO-RETRY-1"))
     fields.setlist("description", ["Revised design", "Additional work"])
     fields.setlist("quantity", ["2", "3"])
     fields.setlist("unit", ["C62", "HUR"])
@@ -46,6 +47,8 @@ def test_archive_error_preserves_complete_draft(client, fast_generation, monkeyp
     for key, values in fields.lists():
         assert draft[key] == values
     form = page.get_element_by_id("invoice-form")
+    assert page.get_element_by_id("order-reference").get("value") == "PO-RETRY-1"
+    assert "hidden" not in page.get_element_by_id("order-reference-row").attrib
     assert form.xpath('./input[@name="issuer"]/@value') == [issuer]
     if issuer_kind == "retired":
         assert form.xpath('./input[@name="correction_source"]/@value') == [fields["correction_source"]]

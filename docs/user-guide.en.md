@@ -9,6 +9,7 @@ Downloads, prerequisites, installation and app builds are covered together in th
 
 - [Languages](#languages-german--english)
 - [Invoice formats](#generated-files)
+- [Buyer reference and purchase order number](#buyer-reference-and-purchase-order-number)
 - [Multiple invoice issuers](#multiple-invoice-issuers)
 - [Confirming changes](#confirming-changes)
 - [Revising or correcting invoices](#revising-or-correcting-invoices)
@@ -31,6 +32,23 @@ Choose the format at the top of the invoice form:
 
 Both formats are validated against the official XSD. You can also check the output
 with tools such as the [KoSIT validator](https://github.com/itplr-kosit/validator) or Mustang.
+
+## Buyer reference and purchase order number
+
+The **buyer reference (BT-10)** supports routing within the customer's organization,
+for example a Leitweg ID for German public authorities. It can be saved with the
+customer. The previous “Customer reference / PO no.” field is now clearly labeled
+as buyer reference; existing values are retained.
+
+A **purchase order number (BT-13)** identifies a specific order placed by the buyer.
+Use **Add purchase order number** in the invoice details to reveal the optional
+field. The value is saved with the invoice and appears in its PDF and XML. It is
+not saved in the customer record.
+
+When loading a template, correction, cancellation or revision, a saved order number
+is retained and the field opens automatically. **Remove** clears and collapses it.
+Brand-new invoices start without a purchase order number. Old buyer-reference values
+are not moved automatically.
 
 ## Multiple invoice issuers
 

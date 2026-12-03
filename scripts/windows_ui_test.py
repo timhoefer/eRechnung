@@ -298,7 +298,7 @@ def verify_explorer_selection(target):
     wait_for(selected_file)
 
 
-def generate(page, root, profile, language, expected_number=None, reveal=True):
+def generate(page, root, profile, language, expected_number=None, reveal=True, order_reference=None):
     from playwright.sync_api import expect
 
     form = page.locator("#invoice-form")
@@ -309,6 +309,11 @@ def generate(page, root, profile, language, expected_number=None, reveal=True):
     page.locator(f'#format-menu [data-profile="{profile}"]').click()
     form.locator('[name="language"]').select_option(language)
     fill_fields(form, {**BUYER, "description": "Windows UI Testleistung", "unit_price": "100"})
+    if order_reference:
+        expect(page.locator("#order-reference-row")).to_be_hidden()
+        page.locator("#add-order-reference").click()
+        expect(page.locator("#order-reference")).to_be_focused()
+        page.locator("#order-reference").fill(order_reference)
     page.locator("#generate-btn").click()
     def generated():
         confirm_fixture_change(page)
@@ -322,6 +327,10 @@ def generate(page, root, profile, language, expected_number=None, reveal=True):
     text = "\n".join(p.extract_text() for p in reader.pages)
     assert number in text and "Windows UI Testleistung" in text
     assert ("119,00" if language == "de" else "119.00") in text
+    if order_reference:
+        assert order_reference in text
+        data = json.loads(pdf.with_suffix(".json").read_text("utf-8"))
+        assert data["invoice"]["order_reference"] == order_reference
     if profile == "xrechnung":
         target = pdf.with_suffix(".xml")
         assert b"xrechnung_3.0" in target.read_bytes()
@@ -382,6 +391,10 @@ def verify_revision_history(page, output, number, screenshot):
     page.locator("#change-confirm-button").click()
     expect(page.locator("#revision-notice")).to_be_visible()
     expect(page.locator("#invoice-number")).to_have_value(number)
+    order_reference = json.loads(original["json"])["invoice"].get("order_reference")
+    if order_reference:
+        expect(page.locator("#order-reference-row")).to_be_visible()
+        expect(page.locator("#order-reference")).to_have_value(order_reference)
     page.locator('#invoice-form [name="description"]').fill("Windows UI Testleistung corrected")
     page.locator("#generate-btn").click()
 
@@ -393,6 +406,7 @@ def verify_revision_history(page, output, number, screenshot):
     expect(page.locator(".status.err")).to_have_count(0)
     assert (output.parent / "seller.json").read_bytes() == seller_before
     current = json.loads((output / f"{stem}.json").read_text("utf-8"))
+    assert current["invoice"].get("order_reference") == order_reference
     previous = output / ".versions" / stem / current["_archive"]["revision_id"]
     for extension, content in original.items():
         assert (previous / f"{stem}.{extension}").read_bytes() == content
@@ -413,6 +427,36 @@ def verify_revision_history(page, output, number, screenshot):
     page.goto(editor_url)
     page.locator("#invoice-form").wait_for()
     print("PASS: same-number revision, original PDF/XML/JSON retained, historical PDF/XML selected in Explorer", flush=True)
+
+
+def verify_order_reference_forms(page, number, order_reference):
+    from playwright.sync_api import expect
+
+    editor_url = page.url
+    page.locator("#settings-toggle").click()
+    row = page.locator(".arch-row").filter(has_text=number)
+    row.locator(".row-menu summary").click()
+    row.locator('a[href*="doc_type=384"]').click()
+    expect(page.locator("#doc_type")).to_have_value("384")
+    expect(page.locator("#order-reference-row")).to_be_visible()
+    expect(page.locator("#order-reference")).to_have_value(order_reference)
+    expect(page.locator("#add-order-reference")).to_be_hidden()
+    page.locator('.langswitch a').filter(has_text="EN").click()
+    expect(page.locator('.langswitch a.active')).to_have_text("EN")
+    expect(page.locator("#order-reference-row")).to_be_visible()
+    expect(page.locator("#order-reference")).to_have_value(order_reference)
+    page.locator("#del-order-reference").click()
+    expect(page.locator("#order-reference-row")).to_be_hidden()
+    expect(page.locator("#order-reference")).to_have_value("")
+    expect(page.locator("#add-order-reference")).to_be_focused()
+    page.locator('.langswitch a').filter(has_text="DE").click()
+    expect(page.locator('.langswitch a.active')).to_have_text("DE")
+    expect(page.locator("#order-reference-row")).to_be_hidden()
+    expect(page.locator("#order-reference")).to_have_value("")
+    page.goto(editor_url)
+    page.locator("#invoice-form").wait_for()
+    expect(page.locator("#order-reference-row")).to_be_hidden()
+    print("PASS: purchase order retained and expanded in correction, DE/EN restoration and removal", flush=True)
 
 
 def verify_settings_loading(page):
@@ -581,8 +625,9 @@ def main():
                 page.locator("#settings-toggle").click()
                 choose_folder(page, app, root / "Rechnungen ä", settings=True)
                 page.locator("#settings-toggle").click()
-                third = generate(page, root, "en16931", "de", manifest["next"])
-                fourth = generate(page, root, "xrechnung", "en")
+                third = generate(page, root, "en16931", "de", manifest["next"], order_reference="PO-WINDOWS-1")
+                fourth = generate(page, root, "xrechnung", "en", order_reference="PO-WINDOWS-2")
+                verify_order_reference_forms(page, fourth, "PO-WINDOWS-2")
                 verify_revision_history(page, root / "Rechnungen ä/output", fourth,
                                         root / "invoice-version-history.png")
             # Issuer/customer metadata and number counter may legitimately update;
