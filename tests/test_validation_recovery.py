@@ -54,8 +54,8 @@ def test_manual_validation_never_marks_wrong_container_valid(archive, document_k
         data['invoice']['profile'] = 'xrechnung'
         data['buyer']['reference'] = 'TEST'
     xml = m.build_xml(data)
-    assert m.validate_xml_bytes(xml)[0]
-    assert m.validate_schematron(xml)['ok']
+    assert m.document_validation.validate_xml_bytes(xml)[0]
+    assert m.document_validation.validate_schematron(xml)['ok']
     path = pdf if document_kind == 'pdf' else pdf.with_suffix('.xml')
     # Simulate an accidental replacement with the wrong export format.
     path.write_bytes(xml if document_kind == 'pdf' else m.build_pdf('<p>Test invoice</p>', xml))
@@ -75,7 +75,7 @@ def test_unwritable_cache_cannot_leave_green_after_recheck(archive, validator, m
     client.post('/settings/panel', data={'filename': FILE})
     assert status.read(path, 'rules-1')['state'] == 'valid'
     original = {p: p.read_bytes() for p in folders['default'].iterdir() if p.suffix != '.validation'}
-    monkeypatch.setattr(m, 'validate_schematron', lambda raw: {
+    monkeypatch.setattr(m.document_validation, 'validate_schematron', lambda raw: {
         'available': outcome != 'unavailable', 'ok': outcome == 'valid',
         'errors': ['Invalid invoice'] if outcome == 'invalid' else [], 'warnings': [],
         'error': 'Validator could not complete' if outcome == 'unavailable' else None,
@@ -97,7 +97,7 @@ def test_unwritable_cache_cannot_leave_green_after_recheck(archive, validator, m
     assert not list(path.parent.glob('.validation-*'))
     assert all(p.read_bytes() == raw for p, raw in original.items())
     monkeypatch.setattr(status.os, 'replace', original_replace)
-    monkeypatch.setattr(m, 'validate_schematron', lambda raw: {
+    monkeypatch.setattr(m.document_validation, 'validate_schematron', lambda raw: {
         'available': True, 'ok': True, 'errors': [], 'warnings': [], 'error': None,
     })
     page = html.fromstring(client.post(endpoint, data={'filename': FILE}).text)
@@ -208,8 +208,8 @@ def test_recheck_rejects_profile_switch_and_recovers(archive, endpoint, expected
 
     def content():
         xml = m.build_xml(data)
-        assert m.validate_xml_bytes(xml)[0]
-        assert m.validate_schematron(xml)['ok']
+        assert m.document_validation.validate_xml_bytes(xml)[0]
+        assert m.document_validation.validate_schematron(xml)['ok']
         return xml if expected == 'xrechnung' else m.build_pdf('<p>Test invoice</p>', xml)
 
     original = content()

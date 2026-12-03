@@ -18,8 +18,8 @@ import zugferd
 def validator(monkeypatch):
     monkeypatch.setattr(m, "validation_ruleset", lambda: "rules-1")
     monkeypatch.setattr(m, "extract_xml_from_pdf", lambda raw: b"<invoice/>")
-    monkeypatch.setattr(m, "validate_xml_bytes", lambda raw: (True, []))
-    monkeypatch.setattr(m, "validate_schematron", lambda raw: {
+    monkeypatch.setattr(m.document_validation, "validate_xml_bytes", lambda raw: (True, []))
+    monkeypatch.setattr(m.document_validation, "validate_schematron", lambda raw: {
         "available": True, "ok": True, "errors": [], "warnings": [], "error": None,
     })
 
@@ -77,7 +77,7 @@ def test_failed_and_incomplete_checks_replace_previous_success(archive, validato
     client, folders = archive
     path = folders["default"] / FILE
     client.post("/settings/panel", data={"filename": FILE})
-    monkeypatch.setattr(m, "validate_schematron", lambda raw: {
+    monkeypatch.setattr(m.document_validation, "validate_schematron", lambda raw: {
         "available": available, "ok": ok, "errors": [], "warnings": [], "error": error,
     })
     client.post("/settings/panel", data={"filename": FILE})
@@ -94,7 +94,7 @@ def test_change_during_validation_never_records_success(archive, validator, monk
         else:
             monkeypatch.setattr(m, "validation_ruleset", lambda: "rules-2")
         return True, []
-    monkeypatch.setattr(m, "validate_xml_bytes", validate)
+    monkeypatch.setattr(m.document_validation, "validate_xml_bytes", validate)
     client.post("/settings/panel", data={"filename": FILE})
     assert status.read(path, "rules-1") is None
 

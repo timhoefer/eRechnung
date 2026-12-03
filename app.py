@@ -31,6 +31,7 @@ from flask import (
 )
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
+import document_validation
 import invoice_revisions
 import issuer_store
 import validation_status
@@ -77,8 +78,6 @@ from zugferd import (
     extract_xml_from_pdf,
     loc,
     render_html_pdf,
-    validate_schematron,
-    validate_xml_bytes,
     validation_ruleset,
 )
 
@@ -1663,18 +1662,12 @@ def generate():
     # Validierung: XSD-Struktur + EN16931/BR-DE-Geschäftsregeln (Schematron).
     # XRechnung direkt aus der standalone-XML, ZUGFeRD aus dem eingebetteten XML.
     ruleset = validation_ruleset()
-    sch: dict | None
-    if is_xr:
-        ok, messages = validate_xml_bytes(xml)
-        sch = validate_schematron(xml)
-    else:
-        embedded = extract_xml_from_pdf(pdf)
-        ok, messages = validate_xml_bytes(embedded) if embedded else (False, ["Kein XML im PDF gefunden."])
-        sch = validate_schematron(embedded) if embedded else None
-        if embedded is not None and embedded != xml:
-            ok = False
-            messages.append(translate(get_ui_lang(request))["archive_xml_mismatch"])
-    valid = bool(ok and sch and sch["available"] and sch["ok"] and not sch.get("error"))
+    checked_xml = xml if is_xr else extract_xml_from_pdf(pdf)
+    checked = document_validation.check_xml(checked_xml)
+    if not is_xr and checked_xml is not None and checked_xml != xml:
+        checked.xsd_ok = False
+        checked.xsd_messages.append(ui["archive_xml_mismatch"])
+    valid, messages, sch = checked.ok, checked.xsd_messages, checked.sch
 
     filename = xml_filename = None
     reused = False
@@ -2499,21 +2492,17 @@ def _validate_request():
             xml = None
     if not xml:
         return finish({"label": label, "ok": False, "xsd_messages": ["Kein eingebettetes XML gefunden."], "sch": None})
-    xsd_ok, xsd_messages = validate_xml_bytes(xml)
-    sch = validate_schematron(xml)
-    overall = bool(xsd_ok and sch["available"] and sch["ok"] and not sch.get("error"))
+    checked = document_validation.check_xml(xml, expected_profile)
     profile_message = None
-    if (xsd_ok and sch["available"] and not sch.get("error") and expected_profile is not None
-            and bool(sch.get("xrechnung")) != (expected_profile == "xrechnung")):
-        overall = False
+    if checked.profile_mismatch:
         profile_message = translate(get_ui_lang(request))["validation_profile_mismatch"].format(
             profile="XRechnung" if expected_profile == "xrechnung" else "ZUGFeRD (EN 16931)")
     return finish({
         "label": label,
-        "ok": overall,
-        "xsd_ok": xsd_ok,
-        "xsd_messages": xsd_messages,
-        "sch": sch,
+        "ok": checked.ok,
+        "xsd_ok": checked.xsd_ok,
+        "xsd_messages": checked.xsd_messages,
+        "sch": checked.sch,
         "profile_message": profile_message,
     })
 

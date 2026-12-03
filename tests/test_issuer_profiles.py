@@ -65,8 +65,8 @@ def revision(client, issuer="default"):
 def fast_generation(monkeypatch):
     monkeypatch.setattr(appmod, "build_pdf", lambda markup, xml: pdf_with_xml(xml))
     monkeypatch.setattr(appmod, "render_html_pdf", lambda markup: pdf_with_xml(None))
-    monkeypatch.setattr(appmod, "validate_xml_bytes", lambda xml: (True, []))
-    monkeypatch.setattr(appmod, "validate_schematron",
+    monkeypatch.setattr(appmod.document_validation, "validate_xml_bytes", lambda xml: (True, []))
+    monkeypatch.setattr(appmod.document_validation, "validate_schematron",
                         lambda xml: {"available": True, "ok": True, "errors": [], "warnings": []})
 
 
