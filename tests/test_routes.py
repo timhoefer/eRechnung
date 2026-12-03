@@ -646,8 +646,8 @@ def _mock_generation(monkeypatch):
     monkeypatch.setattr(appmod, 'build_xml', lambda data: b'<xml/>')
     monkeypatch.setattr(appmod, 'build_pdf', lambda html, xml: b'%PDF-test')
     monkeypatch.setattr(appmod, 'extract_xml_from_pdf', lambda pdf: b'<xml/>')
-    monkeypatch.setattr(appmod, 'validate_xml_bytes', lambda xml: (True, []))
-    monkeypatch.setattr(appmod, 'validate_schematron', lambda xml: {
+    monkeypatch.setattr(appmod.document_validation, 'validate_xml_bytes', lambda xml: (True, []))
+    monkeypatch.setattr(appmod.document_validation, 'validate_schematron', lambda xml: {
         'available': True, 'ok': True, 'errors': [], 'error': None,
     })
 
@@ -672,7 +672,7 @@ def test_generation_warns_when_only_validation_receipt_cannot_be_saved(client, m
 ])
 def test_generation_never_claims_unverified_success(client, monkeypatch, sch):
     _mock_generation(monkeypatch)
-    monkeypatch.setattr(appmod, 'validate_schematron', lambda xml: sch)
+    monkeypatch.setattr(appmod.document_validation, 'validate_schematron', lambda xml: sch)
     response = export_invoice(client, data=_FORM)
     assert response.status_code == 200
     assert 'Validierung bestanden' not in response.get_data(as_text=True)
@@ -717,7 +717,7 @@ def test_precise_price_in_invoice_preview(client):
 def test_uploaded_validation_requires_schematron(client, monkeypatch):
     import io
     _mock_generation(monkeypatch)
-    monkeypatch.setattr(appmod, 'validate_schematron', lambda xml: {
+    monkeypatch.setattr(appmod.document_validation, 'validate_schematron', lambda xml: {
         'available': False, 'ok': None, 'errors': [], 'error': None,
     })
     with appmod.app.test_request_context('/validate', method='POST', data={
@@ -802,9 +802,9 @@ def test_failed_validation_leaves_archive_customers_and_counter_unchanged(client
     appmod.CUSTOMERS_FILE.write_text('[{"name": "Example Client", "city": "Original"}]')
     customers = appmod.CUSTOMERS_FILE.read_bytes()
     if failure == "xsd":
-        monkeypatch.setattr(appmod, "validate_xml_bytes", lambda _: (False, ["Invalid XML"]))
+        monkeypatch.setattr(appmod.document_validation, "validate_xml_bytes", lambda _: (False, ["Invalid XML"]))
     elif failure in {"rules", "unavailable"}:
-        monkeypatch.setattr(appmod, "validate_schematron", lambda _: {
+        monkeypatch.setattr(appmod.document_validation, "validate_schematron", lambda _: {
             "available": failure != "unavailable", "ok": False, "errors": ["Failed rule"],
         })
     else:
