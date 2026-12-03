@@ -181,6 +181,8 @@
               {% if a.has_draft and not a.issuer_deleted %}<a href="{{ url_for('index', issuer=a.issuer_id, **{'from': a.filename}) }}" role="menuitem">{{ t.act_edit }}</a>{% endif %}
               {% if a.issuer_deleted and a.can_correct %}
               <a href="{{ url_for('index', issuer=a.issuer_id, correction_source=a.filename, doc_type='381') }}" role="menuitem">{{ t.issuer_cancel_invoice }}</a>
+              {% endif %}
+              {% if a.can_correct %}
               <a href="{{ url_for('index', issuer=a.issuer_id, correction_source=a.filename, doc_type='384') }}" role="menuitem">{{ t.issuer_correct_invoice }}</a>
               {% endif %}
               {% if a.has_draft %}

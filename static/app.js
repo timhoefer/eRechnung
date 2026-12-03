@@ -506,7 +506,7 @@ function restoreForm(form, data) {
   });
   Object.keys(data).forEach((name) => {
     if (["issuer", "seller_revision", "correction_source", "_customer_identity"].includes(name) || repeating.includes(name)) return;
-    if (window.ISSUER_RETIRED && (["ref_number", "ref_date"].includes(name)
+    if (window.CORRECTION_SOURCE && (["ref_number", "ref_date"].includes(name)
       || (name === "doc_type" && !["381", "384"].includes(data[name][0])))) return;
     const el = form.querySelector(`[name="${name}"]`);
     if (el) el.value = data[name][0];
@@ -546,7 +546,8 @@ function fillCustomer(idx) {
   const own = parseInt(c.payment_term_days, 10);
   const days = own >= 0 ? own : 14;
   if (termEl) termEl.value = days;
-  setDueDateFromTerm(days);
+  // Selecting updated customer details must not extend a correction's deadline.
+  if (!window.CORRECTION_SOURCE) setDueDateFromTerm(days);
   updateCustomerActions();
 }
 
@@ -597,7 +598,9 @@ function applyDraft() {
   set("language", inv.language);
   set("tax_treatment", inv.tax_treatment);
   set("profile", inv.profile);
-  if (window.ISSUER_RETIRED) {
+  if (window.CORRECTION_SOURCE) {
+    const due = form.querySelector('[name="due_date"]');
+    if (due) due.value = inv.due_date || "";
     // Mirror the XML supply-date fallback: a correction has a new issue date,
     // so an originally implicit supply date must now be shown explicitly.
     const fallbackDate = inv.service_date || (
@@ -636,7 +639,7 @@ function applyDraft() {
     // Share the complete line-field mapping with language/conflict restoration.
     // Ordinary templates start with fresh service dates; adjustments retain them.
     const fields = Object.entries(ITEM_FORM_DEFAULTS)
-      .filter(([name]) => window.ISSUER_RETIRED || !["item_start", "item_end"].includes(name));
+      .filter(([name]) => window.CORRECTION_SOURCE || !["item_start", "item_end"].includes(name));
     restoreForm(form, Object.fromEntries(fields.map(([name, fallback]) =>
       [name, items.map((item) => item[name] ?? fallback)])));
   }
@@ -1463,8 +1466,9 @@ document.addEventListener("input", (e) => {
   }
   recalc();
   schedulePreview();
-  // Zahlungsziel getippt oder Rechnungsdatum geändert -> "Fällig am" live nachziehen.
-  if (e.target.name === "buyer_payment_term_days" || e.target.name === "issue_date") {
+  // A correction keeps its original deadline unless the payment term is edited.
+  if (e.target.name === "buyer_payment_term_days"
+      || (e.target.name === "issue_date" && !window.CORRECTION_SOURCE)) {
     const t = parseInt((document.querySelector('[name="buyer_payment_term_days"]') || {}).value, 10);
     if (t >= 0) setDueDateFromTerm(t);
   }
@@ -2092,7 +2096,8 @@ for (const id of ["issuer-switch-form", "issuer-create-form"]) {
 }
 
 function languageDraftKey() {
-  return "erechnung:lang:" + (window.ISSUER_SCOPE || "legacy") + ":" + (window.ISSUER_ID || "default");
+  const key = "erechnung:lang:" + (window.ISSUER_SCOPE || "legacy") + ":" + (window.ISSUER_ID || "default");
+  return window.CORRECTION_SOURCE ? key + ":correction:" + window.CORRECTION_SOURCE : key;
 }
 
 let languageSwitchPending = false;
