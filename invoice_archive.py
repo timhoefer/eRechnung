@@ -165,13 +165,18 @@ def archive_documents(output: Path) -> list[Path]:
     files = sorted(output.glob("*"), key=lambda p: (p.suffix.lower() != ".pdf", p.name))
     pending = output / ".archive-pending"
     try:
-        pending_names = {p.name for p in pending.iterdir()} if pending.is_dir() and not pending.is_symlink() else set()
+        pending_stems = (
+            {p.stem for p in pending.iterdir() if p.suffix.lower() in {".pdf", ".xml", ".json"}}
+            if pending.is_dir() and not pending.is_symlink() else set()
+        )
     except FileNotFoundError:
-        pending_names = set()  # The transaction completed while listing.
+        pending_stems = set()  # The transaction completed while listing.
     documents: dict[str, Path] = {}
     for path in files:
+        # A format change may leave an obsolete sibling until cleanup.
+        # Hide the entire invoice, not just its newly staged filenames.
         if (path.suffix.lower() in {".pdf", ".xml"} and not path.is_symlink() and path.is_file()
-                and path.name not in pending_names):
+                and path.stem not in pending_stems):
             documents.setdefault(path.stem, path)
     return list(documents.values())
 

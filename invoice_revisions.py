@@ -157,10 +157,15 @@ def recover_revision(output: Path, manifest: dict) -> None:
         if target.exists() and (name not in old or not _matches(target, old[name])):
             _fail()
         temporary = pending / (name + ".publish")
+        if temporary.is_symlink() or (temporary.exists() and not temporary.is_file()):
+            _fail()
         if temporary.exists():
             if not _matches(temporary, new[name]):
-                _fail()
-        else:
+                # Only this disposable publication copy may be incomplete after
+                # a failed write. Its staged source and the original backup have
+                # already been verified above; never repair either of those.
+                temporary.unlink()
+        if not temporary.exists():
             _write(temporary, (pending / name).read_bytes())
         os.replace(temporary, target)
         _sync_dir(output)

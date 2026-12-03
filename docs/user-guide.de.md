@@ -143,7 +143,8 @@ verbucht wurde, kannst du sie unter derselben Nummer überarbeiten.
 Bei der Überarbeitung bleiben Nummer und Ausstellerdaten erhalten. Erst der
 erfolgreich geprüfte Export ersetzt die aktuelle Fassung; die bisherigen PDF-,
 XML- und Rechnungsdaten bleiben im Versionsverlauf gespeichert. Frühere PDF- und
-XML-Dateien kannst du über **Versionsverlauf** im Archivmenü herunterladen. Die
+XML-Dateien kannst du über **Versionsverlauf** im Archivmenü herunterladen oder
+in der Desktop-App im Finder beziehungsweise Explorer anzeigen. Die
 Nummernfolge wird dabei nicht erhöht. Rechnungen mit Versionsverlauf lassen sich
 nicht über die App löschen. Die Funktion benötigt vollständige, von der App
 gespeicherte Rechnungsdaten; einzelne importierte PDFs reichen nicht aus.

@@ -698,7 +698,7 @@ def _select_issuer():
         "validate", "settings_panel", "settings_depinfo", "view", "archive_preview",
         "download", "download_zip", "reveal", "export_csv", "setlang",
         "data_dir_set", "data_dir_browse", "check_updates", "whats_new_seen", "issuer_restore",
-        "archive_versions", "archive_version_file",
+        "archive_versions", "archive_version_file", "archive_version_reveal",
     }
     directory = issuer_directory(issuer)
     g.issuer_id = issuer
@@ -1841,6 +1841,17 @@ def archive_version_file(filename, version, extension):
         abort(404)
     return Response(path.read_bytes(), mimetype="application/pdf" if extension == "pdf" else "application/xml",
                     headers={"Content-Disposition": f'attachment; filename="{path.name}"'})
+
+
+@app.route("/archive/versions/<filename>/<version>/<extension>/reveal", methods=["POST"])
+def archive_version_reveal(filename, version, extension):
+    try:
+        path = invoice_revisions.version_file(output_dir(), filename, version, extension)
+    except (OSError, ValueError, ArchiveError):
+        abort(404)
+    if not reveal_in_finder(path):
+        return {"ok": False}, 503
+    return {"ok": True}
 
 
 def _serve(filename, inline):

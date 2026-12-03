@@ -271,6 +271,33 @@ def confirm_fixture_change(page):
         form.locator("button.danger").click()
 
 
+def verify_explorer_selection(target):
+    import win32com.client
+    shell = win32com.client.Dispatch("Shell.Application")
+    observations = set()
+
+    def selected_file():
+        for window in shell.Windows():
+            try:
+                selected = window.Document.SelectedItems()
+                paths = [selected.Item(i).Path for i in range(selected.Count)]
+                observation = f"Explorer {window.LocationURL}: selected={paths}"
+                if observation not in observations:
+                    observations.add(observation)
+                    print(observation, flush=True)
+                if any(Path(path) == target for path in paths):
+                    window.Quit()
+                    return True
+            except Exception as exc:
+                message = f"Explorer inspection: {exc}"
+                if message not in observations:
+                    observations.add(message)
+                    print(message, flush=True)
+                continue
+        return False
+    wait_for(selected_file)
+
+
 def generate(page, root, profile, language, expected_number=None, reveal=True):
     from playwright.sync_api import expect
 
@@ -307,30 +334,7 @@ def generate(page, root, profile, language, expected_number=None, reveal=True):
             page.locator(".reveal-btn").click()
         assert revealed.value.ok
         assert revealed.value.json().get("ok") is True, revealed.value.text()
-        import win32com.client
-        shell = win32com.client.Dispatch("Shell.Application")
-        observations = set()
-
-        def selected_file():
-            for window in shell.Windows():
-                try:
-                    selected = window.Document.SelectedItems()
-                    paths = [selected.Item(i).Path for i in range(selected.Count)]
-                    observation = f"Explorer {window.LocationURL}: selected={paths}"
-                    if observation not in observations:
-                        observations.add(observation)
-                        print(observation, flush=True)
-                    if any(Path(path) == target for path in paths):
-                        window.Quit()
-                        return True
-                except Exception as exc:
-                    message = f"Explorer inspection: {exc}"
-                    if message not in observations:
-                        observations.add(message)
-                        print(message, flush=True)
-                    continue
-            return False
-        wait_for(selected_file)
+        verify_explorer_selection(target)
     page.screenshot(path=str(root / f"invoice-{number}-{profile}-{language}.png"), full_page=True)
     print(f"PASS: UI export {number} {profile}/{language}, valid XML, PDF text; Explorer checked={reveal}", flush=True)
     page.locator(".actions a.link").click()
@@ -359,6 +363,56 @@ def verify_saved_ui(page, root, next_number, numbers):
         expect(page.locator(".archive-card")).to_contain_text(number)
     expect(page.locator("#data-dir-input")).to_have_value(str(root / "Rechnungen ä"))
     page.locator("#settings-toggle").click()
+
+
+def verify_revision_history(page, output, number, screenshot):
+    from playwright.sync_api import expect
+
+    editor_url = page.url
+    stem = f"Rechnung_{number}"
+    original = {ext: (output / f"{stem}.{ext}").read_bytes() for ext in ("pdf", "xml", "json")}
+    seller_before = (output.parent / "seller.json").read_bytes()
+    page.locator("#settings-toggle").click()
+    row = page.locator(".arch-row").filter(has_text=number)
+    row.locator(".row-menu summary").click()
+    row.locator(".archive-revise-form button").click()
+    expect(page.locator("#change-confirmation[open]")).to_be_visible()
+    expect(page.locator("#change-acknowledged")).not_to_be_checked()
+    page.locator("#change-acknowledged").check()
+    page.locator("#change-confirm-button").click()
+    expect(page.locator("#revision-notice")).to_be_visible()
+    expect(page.locator("#invoice-number")).to_have_value(number)
+    page.locator('#invoice-form [name="description"]').fill("Windows UI Testleistung corrected")
+    page.locator("#generate-btn").click()
+
+    def generated():
+        confirm_fixture_change(page)
+        return page.locator(".status.ok").count()
+
+    wait_for(generated, 90)
+    expect(page.locator(".status.err")).to_have_count(0)
+    assert (output.parent / "seller.json").read_bytes() == seller_before
+    current = json.loads((output / f"{stem}.json").read_text("utf-8"))
+    previous = output / ".versions" / stem / current["_archive"]["revision_id"]
+    for extension, content in original.items():
+        assert (previous / f"{stem}.{extension}").read_bytes() == content
+    page.locator(".actions a.link").click()
+    page.locator("#settings-toggle").click()
+    row.locator(".row-menu summary").click()
+    row.locator('a[href*="/archive/versions/"]').click()
+    expect(page.locator(".reveal-btn")).to_have_count(2)
+    for extension in ("pdf", "xml"):
+        button = page.locator(f'.reveal-btn[data-url*="/{extension}/reveal"]')
+        expect(button).to_contain_text("Im Explorer zeigen")
+        with page.expect_response(lambda r, ext=extension: f"/{ext}/reveal" in r.url) as revealed:
+            button.click()
+        assert revealed.value.ok and revealed.value.json().get("ok") is True
+        verify_explorer_selection(previous / f"{stem}.{extension}")
+        expect(page.locator("#reveal-error")).to_be_hidden()
+    page.screenshot(path=str(screenshot), full_page=True)
+    page.goto(editor_url)
+    page.locator("#invoice-form").wait_for()
+    print("PASS: same-number revision, original PDF/XML/JSON retained, historical PDF/XML selected in Explorer", flush=True)
 
 
 def verify_settings_loading(page):
@@ -529,6 +583,8 @@ def main():
                 page.locator("#settings-toggle").click()
                 third = generate(page, root, "en16931", "de", manifest["next"])
                 fourth = generate(page, root, "xrechnung", "en")
+                verify_revision_history(page, root / "Rechnungen ä/output", fourth,
+                                        root / "invoice-version-history.png")
             # Issuer/customer metadata and number counter may legitimately update;
             # the previously archived invoice files must remain byte-identical.
             verify_snapshot(root, {k: v for k, v in manifest["files"].items() if "/output/" in k.replace("\\", "/")})

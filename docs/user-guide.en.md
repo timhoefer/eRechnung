@@ -133,7 +133,8 @@ that the invoice has not yet been sent or booked.
 Revisions keep the invoice number and original issuer details. Only a successfully
 validated export replaces the current version; the previous PDF, XML and saved
 invoice data remain in the version history. Download earlier PDF and XML files
-through **Version history** in the archive menu. Revisions do not advance the
+through **Version history** in the archive menu, or reveal them in Finder or
+Explorer in the desktop app. Revisions do not advance the
 number sequence. Invoices with version history cannot be deleted through the app.
 The feature requires complete invoice records saved by the app; a standalone
 imported PDF is not enough.

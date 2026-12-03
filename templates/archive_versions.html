@@ -17,12 +17,20 @@
     <p>{{ t.revision_record }}</p>
     <div class="actions">
     {% for name in version.sha256 if name.endswith(('.pdf', '.xml')) %}
+      {% if is_desktop %}
+      <button type="button" class="reveal-btn" data-url="{{ url_for('archive_version_reveal', filename=filename, version=version.id, extension=name.rsplit('.', 1)[1]) }}">{{ name }} · {{ t.reveal_finder }}</button>
+      {% else %}
       <a href="{{ url_for('archive_version_file', filename=filename, version=version.id, extension=name.rsplit('.', 1)[1]) }}">{{ name }}</a>
+      {% endif %}
     {% endfor %}
     </div>
   </section>
   {% endfor %}
+  {% if is_desktop %}<p id="reveal-error" role="alert" hidden>{{ t.action_failed }}</p>{% endif %}
   <a href="{{ url_for('validate') }}">{{ t.revision_back }}</a>
 </main>
+{% if is_desktop %}
+<script src="{{ url_for('static', filename='archive_versions.js') }}?v={{ asset_version('archive_versions.js') }}"></script>
+{% endif %}
 </body>
 </html>
