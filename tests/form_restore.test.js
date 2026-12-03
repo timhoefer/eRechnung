@@ -105,6 +105,76 @@ test("correction drafts cannot inherit a normal invoice or another original's dr
   assert.equal(app.languageDraftKey(), first);
 });
 
+test("revision drafts are isolated by their signed editing session", () => {
+  const app = loadApp();
+  const ordinary = app.languageDraftKey();
+  app.window.REVISION_TICKET = "first-ticket";
+  const first = app.languageDraftKey();
+  assert.notEqual(first, ordinary);
+  app.window.REVISION_TICKET = "second-ticket";
+  assert.notEqual(app.languageDraftKey(), first);
+});
+
+test("revision restoration cannot change its number, type, reference or permission", async () => {
+  const app = loadApp();
+  app.window.REVISION_TICKET = "signed-ticket";
+  const fields = {number: {value: "2026-011"}, doc_type: {value: "380"}, ref_number: {value: ""},
+    ref_date: {value: ""}, revision_ticket: {value: "signed-ticket"}, buyer_address_line: {value: "Old"}};
+  const form = {querySelectorAll: () => [], querySelector: s => fields[s.match(/name="([^"]+)"/)[1]]};
+  app.restoreForm(form, {number: ["2026-012"], doc_type: ["384"], ref_number: ["Other"],
+    ref_date: ["2000-01-01"], revision_ticket: ["forged"], buyer_address_line: ["New"]});
+  assert.deepEqual(Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.value])), {
+    number: "2026-011", doc_type: "380", ref_number: "", ref_date: "", revision_ticket: "signed-ticket", buyer_address_line: "New"});
+  app.fetch = () => { throw new Error("must not save archived issuer details"); };
+  assert.equal(await app.autosaveSeller(), true);
+});
+
+for (const kind of ["381", "384"]) {
+  test(`choosing an archived reference loads the complete ${kind} editor after master saves`, async () => {
+    const app = loadApp();
+    const destination = `/?issuer=example&correction_source=original.pdf&doc_type=${kind}`;
+    app.document.getElementById = id => id === "doc_type" ? {value: kind} : null;
+    app.clearTimeout = () => {};
+    let finish, navigated;
+    app.flushSellerSaves = () => new Promise(resolve => { finish = resolve; });
+    app.window.location = {assign(url) { navigated = url; }};
+    const loading = app.chooseRef({number: "2026-011", [kind]: destination});
+    assert.equal(navigated, undefined);
+    finish(true);
+    await loading;
+    assert.equal(navigated, destination);
+  });
+}
+
+for (const choice of ["cancel", "load"]) {
+  test(`reference loading ${choice} protects an existing invoice draft`, async () => {
+    const app = loadApp();
+    const dialog = {addEventListener(_, fn) { this.finish = fn; }, showModal() {}};
+    app.document.getElementById = id => id === "doc_type" ? {value: "384"} : id === "reference-load-dialog" ? dialog : null;
+    app.invoiceHasContent = () => true;
+    app.clearTimeout = () => {};
+    let saves = 0, navigations = 0;
+    app.flushSellerSaves = async () => { saves++; return true; };
+    app.window.location = {assign() { navigations++; }};
+    const loading = app.loadReference({"384": "/?correction_source=original.pdf"});
+    assert.equal(navigations, 0);
+    dialog.returnValue = choice;
+    dialog.finish();
+    await loading;
+    assert.equal(saves, choice === "load" ? 1 : 0);
+    assert.equal(navigations, choice === "load" ? 1 : 0);
+  });
+}
+
+test("external references and already linked corrections do not reload the editor", async () => {
+  const app = loadApp();
+  app.document.getElementById = id => id === "doc_type" ? {value: "384"} : null;
+  app.flushSellerSaves = () => { throw new Error("must stay in the current editor"); };
+  await app.loadReference({number: "EXTERNAL-42"});
+  app.window.CORRECTION_SOURCE = "original.pdf";
+  await app.loadReference({"384": "/?correction_source=original.pdf"});
+});
+
 test("restoring an invoice from another issuer does not change any field", () => {
   const app = loadApp();
   app.window.ISSUER_ID = "company";
@@ -893,13 +963,14 @@ test("selecting corrected customer details keeps the original correction deadlin
   assert.equal(fields.buyer_name.value, "B");
 });
 
-for (const mode of ["template", "active correction", "retired correction"]) {
+for (const mode of ["template", "active correction", "retired correction", "revision"]) {
   const correction = mode !== "template";
   for (const dates of ["period", "line", "implicit", "legacy", "prepayment"]) {
     test(`${mode} restores discounts and ${correction ? "original" : "fresh"} service dates: ${dates}`, () => {
       const app = loadApp();
       app.window.ISSUER_RETIRED = mode === "retired correction";
-      app.window.CORRECTION_SOURCE = correction ? "original.pdf" : "";
+      app.window.CORRECTION_SOURCE = correction && mode !== "revision" ? "original.pdf" : "";
+      app.window.REVISION_TICKET = mode === "revision" ? "signed-ticket" : "";
       app.syncUnitDisplay = () => {};
       const items = [
         {description: "Design", quantity: "2", unit: "DAY", unit_price: "100", item_discount: "10", item_discount_type: "pct", item_discount_reason: "Discount", item_start: "2026-09-01", item_end: "2026-09-02"},

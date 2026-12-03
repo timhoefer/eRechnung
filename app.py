@@ -29,7 +29,9 @@ from flask import (
     session,
     url_for,
 )
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 
+import invoice_revisions
 import issuer_store
 import validation_status
 from change_confirmation import Confirmations
@@ -208,7 +210,11 @@ def _drop_identical(src_dir: Path, ref_dir: Path) -> None:
             if not (ref_dir / relative).is_symlink():
                 rm(src_dir / relative, ref_dir / relative)
     profiles: dict[str, list[Path]] = {}
-    for relative in _issuer_data_files(src_dir):
+    try:
+        source_files = _issuer_data_files(src_dir)
+    except OSError:
+        return  # Keep the entire source if its history cannot be checked safely.
+    for relative in source_files:
         issuer = relative.parts[1] if relative.parts[0] == "issuers" else "default"
         profiles.setdefault(issuer, []).append(relative)
     # Keep each identity and its entire archive together, including the legacy one.
@@ -246,6 +252,15 @@ def _issuer_data_files(directory: Path) -> list[Path]:
         out = profile / "output"
         if out.is_dir() and not out.is_symlink():
             paths.extend(out.iterdir())
+            history = out / ".versions"
+            if history.is_symlink():
+                raise OSError("Linked invoice history")
+            if history.is_dir():
+                for parent, directories, filenames in os.walk(history, followlinks=False):
+                    children = [Path(parent) / name for name in [*directories, *filenames]]
+                    if any(p.is_symlink() for p in children):
+                        raise OSError("Linked invoice history")
+                    paths.extend(Path(parent) / name for name in filenames)
         files.extend(p.relative_to(directory) for p in paths if p.is_file() and not p.is_symlink())
     return files
 
@@ -457,15 +472,21 @@ def confirm_change(title: str, message: str, before, after, details: list[dict])
     owner = session.setdefault("change_confirmation_owner", secrets.token_urlsafe(24))
     fields = request.form.to_dict(flat=False)
     fields.pop("_change_confirmation", None)
+    fields.pop("_change_acknowledged", None)
     payload = [str(DATA_DIR.resolve()), current_issuer(), request.path,
                request.args.to_dict(flat=False), fields, before, after]
     fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     token = request.headers.get("X-Change-Confirmation") or request.form.get("_change_confirmation", "")
+    acknowledgement = (translate(get_ui_lang(request))["revision_ack"]
+                       if request.endpoint == "archive_revise" else "")
     fresh = CHANGE_CONFIRMATIONS.check(token, owner, fingerprint)
     if fresh:
         raise ChangeConfirmationRequired({
             "token": fresh, "title": title, "message": message, "details": details,
             "cancel_url": url_for("change_confirmation_cancel", issuer=None),
+            "acknowledgement": acknowledgement,
+            "confirm_label": translate(get_ui_lang(request))["revision_start"] if acknowledgement else "",
+            "alternative_label": translate(get_ui_lang(request))["issuer_correct_invoice"] if acknowledgement else "",
         })
 
 
@@ -477,11 +498,16 @@ def change_confirmation_required(error):
             "ok": False, "message": ui["change_pending"], "confirmation": error.confirmation,
         }, 428))
     else:
+        draft_key = f"erechnung:lang:{issuer_scope()}:{current_issuer()}"
+        if g.get("revision_ticket"):
+            draft_key += ":revision:" + g.revision_ticket
+        elif g.get("correction_source"):
+            draft_key += ":correction:" + g.correction_source
         response = app.make_response((render_template(
             "confirm_change.html", confirmation=error.confirmation,
             action=request.full_path.rstrip("?"), fields=request.form.lists(),
             back=url_for("index"),
-            draft_key=f"erechnung:lang:{issuer_scope()}:{current_issuer()}" if request.endpoint == "generate" else "",
+            draft_key=draft_key if request.endpoint == "generate" else "",
         ), 428))
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -582,7 +608,7 @@ def _lock_data_changes():
     if (request.method == "POST" and request.endpoint in {
         "settings", "settings_autosave", "customers_autosave",
         "customers_items_save", "customers_save", "customers_delete",
-        "generate", "archive_delete", "data_dir_set", "whats_new_seen", "issuer_create", "issuer_delete",
+        "generate", "archive_delete", "archive_revise", "data_dir_set", "whats_new_seen", "issuer_create", "issuer_delete",
         "issuer_set_default", "issuer_restore",
         "validate", "settings_panel",
     }) or (request.method in {"GET", "HEAD", "POST"} and request.endpoint == "export_csv"):
@@ -672,6 +698,7 @@ def _select_issuer():
         "validate", "settings_panel", "settings_depinfo", "view", "archive_preview",
         "download", "download_zip", "reveal", "export_csv", "setlang",
         "data_dir_set", "data_dir_browse", "check_updates", "whats_new_seen", "issuer_restore",
+        "archive_versions", "archive_version_file",
     }
     directory = issuer_directory(issuer)
     g.issuer_id = issuer
@@ -694,6 +721,17 @@ def _select_issuer():
         g.correction_source = source
         g.correction_kind = kind
         g.correction_original = original
+    ticket = request.form.get("revision_ticket", request.args.get("revision_ticket", ""))
+    if ticket and request.endpoint in CORRECTION_ENDPOINTS:
+        try:
+            grant = URLSafeTimedSerializer(cast(str, app.secret_key), salt="invoice-revision").loads(ticket, max_age=4 * 60 * 60)
+            if (retired or source or grant["issuer"] != issuer or grant["scope"] != issuer_scope()
+                    or grant["owner"] != session.get("change_confirmation_owner")):
+                abort(409)
+            original = invoice_revisions.source_for_grant(output_dir(), grant)
+        except (BadSignature, KeyError, TypeError, AttributeError, OSError, ValueError) as exc:
+            raise ArchiveError("revision_conflict", "The revision session is no longer current.") from exc
+        g.revision_ticket, g.revision_grant, g.revision_original = ticket, grant, original
 
 
 def current_issuer() -> str:
@@ -728,6 +766,9 @@ def _issuer_urls(endpoint, values):
                 and g.get("correction_source") and values["issuer"] == current_issuer()):
             values.setdefault("correction_source", g.correction_source)
             values.setdefault("doc_type", g.correction_kind)
+        if (endpoint in CORRECTION_ENDPOINTS and has_request_context()
+                and g.get("revision_ticket") and values["issuer"] == current_issuer()):
+            values.setdefault("revision_ticket", g.revision_ticket)
 
 
 def issuer_label(seller: dict) -> str:
@@ -751,7 +792,9 @@ def _issuer_context():
     seller = invoice_seller()
     return {"issuer_id": current_issuer(), "issuer_name": issuer_label(seller),
             "issuer_deleted": seller.get("_deleted") is True,
-            "correction_source": g.get("correction_source", "")}
+            "correction_source": g.get("correction_source", ""),
+            "revision_ticket": g.get("revision_ticket", ""),
+            "revision_mode": bool(g.get("revision_ticket"))}
 
 
 def _create_issuer(seller: dict) -> str:
@@ -1213,6 +1256,8 @@ def correction_original(source: str, *, issuer: str | None = None) -> dict | Non
 
 
 def invoice_seller() -> dict:
+    if has_request_context() and g.get("revision_original"):
+        return g.revision_original["seller"]
     seller = load_seller()
     if has_request_context() and g.get("correction_original") and not seller.get("name"):
         # Older retired profiles kept only a label. Recover their details from
@@ -1269,6 +1314,10 @@ def _assemble(form):
         original = g.correction_original["invoice"]
         inv["ref_number"] = original["number"]
         inv["ref_date"] = original.get("issue_date")
+    if g.get("revision_original"):
+        original = g.revision_original["invoice"]
+        for key in ("number", "doc_type", "ref_number", "ref_date"):
+            inv[key] = original.get(key) or ("380" if key == "doc_type" else None)
     data = {
         "seller": seller, "buyer": buyer, "invoice": inv, "items": items,
         "bank": select_account(seller, inv["bank_account"]),  # gewähltes Zahlungskonto
@@ -1311,8 +1360,7 @@ def used_invoice_numbers() -> list[str]:
 
 
 def archived_invoices() -> list[dict]:
-    """Im Tool erzeugte Rechnungen als {number, date} aus den Sidecars – für den
-    Bezugs-Auswähler bei Storno/Korrektur. Neueste zuerst, je Nummer einmal."""
+    """References and complete adjustment-editor links for the selected issuer."""
     rows = []
     for p in archive_documents(output_dir()):
         sidecar = output_dir() / f"{p.stem}.json"
@@ -1324,7 +1372,11 @@ def archived_invoices() -> list[dict]:
             continue
         num = (inv.get("number") or "").strip()
         if num:
-            rows.append({"number": num, "date": inv.get("issue_date") or ""})
+            row = {"number": num, "date": inv.get("issue_date") or ""}
+            if correction_original(p.name) is not None:
+                row.update({kind: url_for("index", correction_source=p.name, doc_type=kind, revision_ticket=None)
+                            for kind in ("381", "384")})
+            rows.append(row)
     seen, uniq = set(), []
     for r in sorted(rows, key=lambda r: (r["date"], r["number"]), reverse=True):
         if r["number"] in seen:
@@ -1355,6 +1407,10 @@ def index(submitted_form=None, master_conflict=False):
         defaults["ref_number"] = draft["invoice"]["number"]
         defaults["ref_date"] = draft["invoice"].get("issue_date") or ""
         defaults["due_date"] = draft["invoice"].get("due_date") or ""
+    if g.get("revision_original"):
+        draft = g.revision_original
+        for key in ("number", "issue_date", "due_date", "doc_type", "ref_number", "ref_date"):
+            defaults[key] = draft["invoice"].get(key) or ("380" if key == "doc_type" else "")
     # Erststart: noch kein Datenordner gewählt UND keine Stammdaten -> beim ersten
     # Öffnen aktiv nach dem Speicherort fragen (Vorschlag: sichtbarer Dokumente-Ordner
     # statt des versteckten Application-Support-Standards).
@@ -1586,7 +1642,8 @@ def generate():
         try:
             archived = archive_invoice(dict(data, issuer_id=current_issuer()), pdf, xml, output_dir(), seller_file(),
                                        lock_directory=SELLER_FILE.parent,
-                                       allow_inactive=bool(g.get("correction_original")))
+                                       allow_inactive=bool(g.get("correction_original")),
+                                       revision=g.get("revision_grant"))
         except ArchiveError:
             raise
         except (OSError, ValueError) as exc:
@@ -1621,9 +1678,12 @@ def generate():
 @app.errorhandler(ArchiveError)
 def archive_error(error):
     ui = translate(get_ui_lang(request))
-    key = "archive_number_conflict" if error.code == "number_conflict" else "archive_save_failed"
+    key = ("archive_number_conflict" if error.code == "number_conflict" else
+           "revision_conflict" if error.code == "revision_conflict" else "archive_save_failed")
     if request.headers.get("X-Requested-With") == "fetch":
         return {"ok": False, "message": ui[key]}, 409
+    if error.code == "revision_conflict" and not g.get("revision_original"):
+        return render_template("revision_error.html", message=ui[key]), 409
     flash(ui[key], "err")
     if request.endpoint == "generate":
         return index(submitted_form=request.form), 409
@@ -1719,6 +1779,8 @@ def archive_delete():
     # Pfad-Traversal verhindern: nur einfache Dateinamen direkt im Ausgabeordner.
     if (filename and path.name == filename and path.suffix.lower() in {".pdf", ".xml"}
             and not path.is_symlink() and path.is_file()):
+        if invoice_revisions.versions(output_dir(), filename):
+            return translate(get_ui_lang(request))["revision_delete_protected"], 409
         files = list(dict.fromkeys([path, *(path.with_suffix("." + suffix) for suffix in ("pdf", "json", "xml", "csv"))]))
         if any(p.is_symlink() or (p.exists() and not p.is_file()) for p in files):
             abort(409)
@@ -1734,6 +1796,51 @@ def archive_delete():
             validation_status.receipt_path(document).unlink(missing_ok=True)
         flash(translate(get_ui_lang(request))["invoice_deleted"], "ok")
     return redirect(url_for("validate"))
+
+
+@app.route("/archive/revise", methods=["POST"])
+def archive_revise():
+    source = request.form.get("filename", "")
+    try:
+        original, hashes = invoice_revisions.snapshot(output_dir(), source, current_issuer())
+    except (OSError, ValueError, KeyError) as exc:
+        raise ArchiveError("revision_conflict", "Cannot revise this archive entry.") from exc
+    ui = translate(get_ui_lang(request))
+    confirm_change(ui["revision_title"] + " · " + original["invoice"]["number"],
+                   ui["revision_explain"], hashes, None, [])
+    if (request.headers.get("X-Change-Acknowledged") or request.form.get("_change_acknowledged")) != "1":
+        destination = url_for("index", correction_source=source, doc_type="384")
+        if request.headers.get("X-Requested-With") == "fetch":
+            return {"ok": True, "url": destination}
+        return redirect(destination, code=303)
+    grant = {"id": secrets.token_hex(16), "source": source, "sha256": hashes,
+             "issuer": current_issuer(), "scope": issuer_scope(),
+             "owner": session["change_confirmation_owner"]}
+    ticket = URLSafeTimedSerializer(cast(str, app.secret_key), salt="invoice-revision").dumps(grant)
+    destination = url_for("index", revision_ticket=ticket)
+    if request.headers.get("X-Requested-With") == "fetch":
+        return {"ok": True, "url": destination}
+    return redirect(destination, code=303)
+
+
+@app.route("/archive/versions/<filename>")
+def archive_versions(filename):
+    try:
+        versions = invoice_revisions.versions(output_dir(), filename)
+    except (OSError, ValueError, ArchiveError):
+        abort(404)
+    return render_template("archive_versions.html", filename=filename,
+                           versions=versions)
+
+
+@app.route("/archive/versions/<filename>/<version>/<extension>")
+def archive_version_file(filename, version, extension):
+    try:
+        path = invoice_revisions.version_file(output_dir(), filename, version, extension)
+    except (OSError, ValueError, ArchiveError):
+        abort(404)
+    return Response(path.read_bytes(), mimetype="application/pdf" if extension == "pdf" else "application/xml",
+                    headers={"Content-Disposition": f'attachment; filename="{path.name}"'})
 
 
 def _serve(filename, inline):
@@ -1846,9 +1953,11 @@ def _settings_context() -> dict:
         created_at = None
         exportable = False
         profile_kind = None
+        has_receipt = False
         if sidecar.is_file() and not sidecar.is_symlink():
             try:
                 d = json.loads(sidecar.read_text(encoding="utf-8"))
+                has_receipt = isinstance(d.get("_archive"), dict) and bool(d["_archive"].get("fingerprint"))
                 created_at = archive_created_at(d)
                 inv = d.get("invoice") or {}
                 profile_kind = inv.get("profile")
@@ -1900,6 +2009,8 @@ def _settings_context() -> dict:
                 "year": period_date.year if period_date else None,
                 "quarter": (period_date.month - 1) // 3 + 1 if period_date else None,
                 "can_correct": correction_original(p.name, issuer=identity) is not None,
+                "can_revise": has_receipt and not profile["deleted"],
+                "has_versions": (p.parent / ".versions" / p.stem).is_dir(),
                 "xml_filename": (
                     f"{p.stem}.xml" if p.with_suffix(".xml").exists() else None
                 ),

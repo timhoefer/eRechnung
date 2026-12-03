@@ -8,7 +8,10 @@ function harness(responses, answers = ['confirm']) {
   const calls = [], prompts = [];
   const nodes = {
     'change-title': {}, 'change-message': {}, 'change-cancel-error': {hidden: true},
-    'change-confirm-button': {disabled: false},
+    'change-confirm-button': {disabled: false, textContent: 'Confirm and proceed', dataset: {}, classList: {toggle() {}}},
+    'change-acknowledged': {checked: false}, 'change-acknowledgement': {hidden: true},
+    'change-acknowledgement-label': {},
+    'change-details': {hidden: false},
     'change-rows': {children: [], replaceChildren() { this.children = []; }, appendChild(row) { this.children.push(row); }},
   };
   let close;
@@ -49,6 +52,31 @@ function challenge(token = 'once', title = 'Delete invoice') {
   }})};
 }
 const success = {status: 200, ok: true};
+
+for (const checked of [false, true]) {
+  test(`unsent checkbox selects correction or revision explicitly: checked=${checked}`, async () => {
+    const request = {status: 428, json: async () => ({confirmation: {
+      token: 'revision', title: 'Edit invoice', message: 'Choose a path', details: [],
+      acknowledgement: 'Not sent or booked', confirm_label: 'Confirm and edit',
+      alternative_label: 'Create correction', cancel_url: '/changes/cancel',
+    }})};
+    const h = harness([request, success], ['wait']);
+    const pending = h.api.fetch('/archive/revise', {method: 'POST'});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.nodes['change-acknowledged'].checked, false);
+    assert.equal(h.nodes['change-confirm-button'].textContent, 'Create correction');
+    assert.equal(h.nodes['change-confirm-button'].disabled, false);
+    h.nodes['change-acknowledged'].checked = true;
+    h.nodes['change-acknowledged'].onchange();
+    assert.equal(h.nodes['change-confirm-button'].textContent, 'Confirm and edit');
+    h.nodes['change-acknowledged'].checked = checked;
+    h.nodes['change-acknowledged'].onchange();
+    assert.equal(h.nodes['change-confirm-button'].textContent, checked ? 'Confirm and edit' : 'Create correction');
+    h.answer('confirm');
+    assert.equal(await pending, success);
+    assert.equal(h.calls[1].headers.get('X-Change-Acknowledged'), checked ? '1' : '0');
+  });
+}
 
 test('confirmation retries the captured operation with the issued token', async () => {
   const h = harness([challenge(), success]);
@@ -151,7 +179,7 @@ function cancellationPage(exportDraft = false) {
   let stored, destination;
   const context = vm.createContext({
     window: {location: {assign(url) { destination = url; }}},
-    document: {getElementById: id => id === 'change-cancel-form' ? form : id === 'change-submit-form' ? original : error},
+    document: {getElementById: id => id === 'change-cancel-form' ? form : id === 'change-submit-form' ? original : id === 'change-cancel-error' ? error : null},
     FormData: class extends URLSearchParams { constructor(source) { super(source === original
       ? [['buyer_name', 'Customer'], ['description', 'First line'], ['description', 'Second line'], ['_change_confirmation', 'old-token']]
       : [['token', 'pending-token'], ['back', '/?issuer=default']]); } },

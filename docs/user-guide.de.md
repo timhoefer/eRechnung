@@ -11,6 +11,7 @@ Download, Voraussetzungen, Installation und App-Build stehen zusammen in der
 - [Rechnungsformate](#was-erzeugt-wird)
 - [Mehrere Rechnungsaussteller](#mehrere-rechnungsaussteller)
 - [Änderungen bestätigen](#änderungen-bestätigen)
+- [Rechnungen überarbeiten oder korrigieren](#rechnungen-überarbeiten-oder-korrigieren)
 - [Archiv und CSV-Auswahl](#archiv-und-csv-auswahl)
 - [Rechnungsablage und Prüfstatus](#rechnungsablage-und-prüfstatus)
 - [Steuerliche Behandlungen](#steuerliche-behandlungen)
@@ -131,6 +132,28 @@ Diese Bestätigung ist kein Nachweis eines menschlichen Bedieners und keine
 Zugriffskontrolle gegen Programme mit direktem Datei- oder Bedienzugriff. Die
 Prüfung und Schreiben verwenden die gemeinsame lokale Prozesssperre. Bestätigungen
 sind an die laufende App gebunden; mehrere Macs bleiben unkoordiniert.
+
+## Rechnungen überarbeiten oder korrigieren
+
+Im Archiv öffnet **Bearbeiten und neu erzeugen** eine Auswahl: Ohne Häkchen führt
+**Korrektur erstellen** zu einer neuen Rechnung mit neuer Nummer und Bezug auf das
+Original. Nur wenn du bestätigst, dass die Rechnung noch nicht versendet oder
+verbucht wurde, kannst du sie unter derselben Nummer überarbeiten.
+
+Bei der Überarbeitung bleiben Nummer und Ausstellerdaten erhalten. Erst der
+erfolgreich geprüfte Export ersetzt die aktuelle Fassung; die bisherigen PDF-,
+XML- und Rechnungsdaten bleiben im Versionsverlauf gespeichert. Frühere PDF- und
+XML-Dateien kannst du über **Versionsverlauf** im Archivmenü herunterladen. Die
+Nummernfolge wird dabei nicht erhöht. Rechnungen mit Versionsverlauf lassen sich
+nicht über die App löschen. Die Funktion benötigt vollständige, von der App
+gespeicherte Rechnungsdaten; einzelne importierte PDFs reichen nicht aus.
+
+Eine Korrektur lässt sich auch im Editor beginnen: Wähle die Belegart und die
+Originalrechnung im Bezugsfeld. Eine bekannte Nummer lädt Kunde, Positionen,
+Rabatte, Leistungszeiträume und ursprüngliche Fälligkeit. Ein zuvor nur aus dem
+Rechnungsdatum abgeleitetes Leistungsdatum wird ausdrücklich übernommen, damit es
+sich durch das neue Rechnungsdatum nicht ändert. Bei einem bereits ausgefüllten
+Entwurf fragt die App vor dem Ersetzen. Externe Rechnungen bleiben manuell erfassbar.
 
 ## Archiv und CSV-Auswahl
 

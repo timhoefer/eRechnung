@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ t.revision_history }}</title>
+  {% include "_theme_script.html" %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ asset_version('style.css') }}">
+</head>
+<body>
+<main class="card change-page">
+  <h1>{{ t.revision_history }}</h1>
+  <p>{{ filename }} · {{ issuer_name }}</p>
+  <p><a href="{{ url_for('view', filename=filename) }}" target="_blank">{{ t.revision_current }}</a></p>
+  {% for version in versions %}
+  <section class="card">
+    <h2>{{ t.revision_previous }} {{ version.saved_at[:19]|replace('T', ' ') }} UTC</h2>
+    <p>{{ t.revision_record }}</p>
+    <div class="actions">
+    {% for name in version.sha256 if name.endswith(('.pdf', '.xml')) %}
+      <a href="{{ url_for('archive_version_file', filename=filename, version=version.id, extension=name.rsplit('.', 1)[1]) }}">{{ name }}</a>
+    {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+  <a href="{{ url_for('validate') }}">{{ t.revision_back }}</a>
+</main>
+</body>
+</html>

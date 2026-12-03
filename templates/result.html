@@ -54,7 +54,7 @@
 <p class="hint result-note">{{ t.xrechnung_result_hint }}</p>
 {% endif %}
 <div class="actions">
-  <a href="{{ url_for('index') if issuer_deleted else url_for('index', correction_source=None, doc_type=None) }}" class="link">{{ t.new_invoice }}</a>
+  <a href="{{ url_for('index') if issuer_deleted else url_for('index', correction_source=None, doc_type=None, revision_ticket=None) }}" class="link">{{ t.new_invoice }}</a>
   <span class="spacer"></span>
   {% if filename %}
   <a href="{{ url_for('view', filename=filename) }}" target="_blank"><button type="button" class="secondary">{{ t.pdf_view }}</button></a>

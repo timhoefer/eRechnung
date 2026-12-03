@@ -1,7 +1,10 @@
 <dialog id="change-confirmation" class="modal change-confirmation" aria-labelledby="change-title" aria-describedby="change-message">
   <h3 id="change-title">{{ t.change_title }}</h3>
   <p id="change-message"></p>
-  <div class="change-details">
+  <label class="check" id="change-acknowledgement" hidden>
+    <input type="checkbox" id="change-acknowledged"><span id="change-acknowledgement-label"></span>
+  </label>
+  <div class="change-details" id="change-details">
     <table><thead><tr><th>{{ t.change_field }}</th><th>{{ t.change_before }}</th><th>{{ t.change_after }}</th></tr></thead>
       <tbody id="change-rows"></tbody>
     </table>

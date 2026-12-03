@@ -179,6 +179,13 @@
               </form>
               <a href="{{ url_for('view', filename=a.filename, issuer=a.issuer_id) }}" target="_blank" role="menuitem">{{ t.act_view }}</a>
               {% if a.has_draft and not a.issuer_deleted %}<a href="{{ url_for('index', issuer=a.issuer_id, **{'from': a.filename}) }}" role="menuitem">{{ t.act_edit }}</a>{% endif %}
+              {% if a.can_revise %}
+              <form method="post" action="{{ url_for('archive_revise', issuer=a.issuer_id) }}" class="archive-revise-form">
+                <input type="hidden" name="filename" value="{{ a.filename }}">
+                <button type="submit" role="menuitem">{{ t.revision_action }}</button>
+              </form>
+              {% endif %}
+              {% if a.has_versions %}<a href="{{ url_for('archive_versions', filename=a.filename, issuer=a.issuer_id) }}" role="menuitem">{{ t.revision_history }}</a>{% endif %}
               {% if a.issuer_deleted and a.can_correct %}
               <a href="{{ url_for('index', issuer=a.issuer_id, correction_source=a.filename, doc_type='381') }}" role="menuitem">{{ t.issuer_cancel_invoice }}</a>
               {% endif %}
@@ -193,7 +200,7 @@
                 {% endif %}
               {% endif %}
               {% if not is_desktop and a.xml_filename and a.xml_filename != a.filename %}<a href="{{ url_for('download', filename=a.xml_filename, issuer=a.issuer_id) }}" role="menuitem">XML</a>{% endif %}
-              {% if not a.issuer_deleted %}<button type="button" class="js-delete danger-item" data-url="{{ url_for('archive_delete', issuer=a.issuer_id) }}" data-filename="{{ a.filename }}" role="menuitem">{{ t.act_delete }}</button>{% endif %}
+              {% if not a.issuer_deleted and not a.has_versions %}<button type="button" class="js-delete danger-item" data-url="{{ url_for('archive_delete', issuer=a.issuer_id) }}" data-filename="{{ a.filename }}" role="menuitem">{{ t.act_delete }}</button>{% endif %}
             </div>
           </details>
         </td>

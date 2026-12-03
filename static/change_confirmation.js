@@ -6,11 +6,26 @@ window.ChangeConfirmation = (() => {
       const dialog = document.getElementById("change-confirmation");
       const error = document.getElementById("change-cancel-error");
       const confirm = document.getElementById("change-confirm-button");
+      const acknowledgement = document.getElementById("change-acknowledged");
+      const acknowledgementRow = document.getElementById("change-acknowledgement");
+      if (!confirm.dataset.defaultLabel) confirm.dataset.defaultLabel = confirm.textContent;
+      acknowledgement.checked = false;
+      acknowledgementRow.hidden = !change.acknowledgement;
+      document.getElementById("change-acknowledgement-label").textContent = change.acknowledgement || "";
+      const updateAction = () => {
+        confirm.textContent = change.acknowledgement
+          ? (acknowledgement.checked ? change.confirm_label : change.alternative_label)
+          : confirm.dataset.defaultLabel;
+      };
+      acknowledgement.onchange = updateAction;
+      confirm.classList.toggle("danger", !change.acknowledgement);
+      updateAction();
       error.hidden = true;
       confirm.disabled = false;
       document.getElementById("change-title").textContent = change.title;
       document.getElementById("change-message").textContent = change.message;
       const rows = document.getElementById("change-rows");
+      document.getElementById("change-details").hidden = !change.details.length;
       rows.replaceChildren();
       for (const detail of change.details) {
         const row = document.createElement("tr");
@@ -27,7 +42,7 @@ window.ChangeConfirmation = (() => {
           dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), {once: true});
           dialog.showModal();
         });
-        if (accepted && !confirm.disabled) return true;
+        if (accepted && !confirm.disabled) return {acknowledged: change.acknowledgement && acknowledgement.checked};
         try {
           const response = await fetch(change.cancel_url, {
             method: "POST", body: new URLSearchParams({token: change.token}),
@@ -54,12 +69,14 @@ window.ChangeConfirmation = (() => {
     let response = await fetch(url, {...options, headers});
     while (response.status === 428 && interactive) {
       const data = await response.json();
-      if (!data.confirmation || !await ask(data.confirmation)) {
+      const answer = data.confirmation && await ask(data.confirmation);
+      if (!answer) {
         const error = new Error("Change cancelled");
         error.name = "AbortError";
         throw error;
       }
       headers.set("X-Change-Confirmation", data.confirmation.token);
+      headers.set("X-Change-Acknowledged", answer.acknowledged ? "1" : "0");
       // Retry the captured request, never reread a form edited behind the dialog.
       response = await fetch(url, {...options, headers});
     }
@@ -72,6 +89,14 @@ window.ChangeConfirmation = (() => {
 // revoke first. Restore export fields explicitly: history alone does not reliably
 // retain dynamically filled customer and line-item controls across browsers.
 const changeCancelForm = document.getElementById("change-cancel-form");
+const changeAcknowledged = changeCancelForm && document.getElementById("change-acknowledged");
+if (changeAcknowledged) {
+  const submit = document.getElementById("change-submit-button");
+  changeAcknowledged.checked = false;
+  changeAcknowledged.addEventListener("change", () => {
+    submit.textContent = changeAcknowledged.checked ? submit.dataset.acknowledged : submit.dataset.default;
+  });
+}
 if (changeCancelForm) changeCancelForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = event.submitter;
