@@ -44,6 +44,78 @@ def publish(source, data):
     return archive.archive_invoice(data, b"%PDF-test", b"<xml/>", source / "output", source / "seller.json")
 
 
+def test_empty_pending_folder_does_not_block_exports_or_change_saved_invoices(setup):
+    source, data = setup
+    output = source / "output"
+    previous = dict(data, invoice=dict(data["invoice"], number="2026-041"))
+    publish(source, previous)
+    # A deleted unsent export may have already advanced the saved counter.
+    seller = read_seller(source)
+    seller["last_invoice_number"] = data["invoice"]["number"]
+    (source / "seller.json").write_text(json.dumps(seller))
+    before = {p.name: p.read_bytes() for p in output.iterdir() if p.is_file()}
+    seller_before = (source / "seller.json").read_bytes()
+    (output / ".archive-pending").mkdir()
+
+    result = publish(source, data)
+
+    assert not result["reused"]
+    assert (output / result["filename"]).read_bytes() == b"%PDF-test"
+    assert (output / result["filename"]).with_suffix(".json").is_file()
+    assert not (output / ".archive-pending").exists()
+    assert (source / "seller.json").read_bytes() == seller_before
+    assert all((output / name).read_bytes() == content for name, content in before.items())
+
+
+def test_empty_pending_folder_does_not_bypass_invoice_number_conflicts(setup):
+    source, data = setup
+    publish(source, data)
+    output = source / "output"
+    before = {p.name: p.read_bytes() for p in output.iterdir() if p.is_file()}
+    (output / ".archive-pending").mkdir()
+    changed = dict(data, buyer=dict(data["buyer"], name="Another customer"))
+
+    with pytest.raises(archive.ArchiveError) as error:
+        publish(source, changed)
+
+    assert error.value.code == "number_conflict"
+    assert all((output / name).read_bytes() == content for name, content in before.items())
+
+
+def test_nonempty_pending_folder_without_manifest_is_preserved(setup):
+    source, data = setup
+    pending = source / "output" / ".archive-pending"
+    pending.mkdir()
+    payload = pending / "Rechnung_unfinished.pdf"
+    payload.write_bytes(b"keep unfinished invoice")
+    seller_before = (source / "seller.json").read_bytes()
+
+    with pytest.raises(FileNotFoundError):
+        publish(source, data)
+
+    assert payload.read_bytes() == b"keep unfinished invoice"
+    assert (source / "seller.json").read_bytes() == seller_before
+    assert not list((source / "output").glob("Rechnung_*"))
+
+
+def test_pending_folder_receiving_a_file_during_cleanup_is_preserved(setup, monkeypatch):
+    source, data = setup
+    pending = source / "output" / ".archive-pending"
+    pending.mkdir()
+    real_rmdir = Path.rmdir
+    payload = pending / "Rechnung_arriving.pdf"
+
+    def file_arrives(path):
+        if path == pending:
+            payload.write_bytes(b"keep arriving invoice")
+        return real_rmdir(path)
+
+    monkeypatch.setattr(Path, "rmdir", file_arrives)
+    with pytest.raises(FileNotFoundError):
+        publish(source, data)
+    assert payload.read_bytes() == b"keep arriving invoice"
+
+
 @pytest.mark.parametrize("failure", ["sidecar", "pdf", "number"])
 def test_interrupted_commit_is_completed_on_retry(setup, monkeypatch, failure):
     source, data = setup

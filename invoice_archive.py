@@ -8,6 +8,7 @@ processes, not different computers connected through a cloud sync service.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -204,6 +205,18 @@ def recover_archive(output: Path, seller_file: Path) -> None:
     if output.is_symlink() or pending.is_symlink():
         raise ArchiveError("linked_archive", "The archive must not be a link.")
     if not pending.exists():
+        return
+    # A committed journal is staged with all payloads and its manifest before
+    # the atomic rename. An empty leftover directory cannot contain a recovery
+    # operation. rmdir only succeeds while it is still empty; never recursively
+    # clean a journal that may contain an invoice or newly arriving sync files.
+    try:
+        pending.rmdir()
+    except OSError as exc:
+        if exc.errno not in {errno.ENOTEMPTY, errno.EEXIST}:
+            raise
+    else:
+        _sync_dir(output)
         return
     manifest = _read(pending / "manifest.json")
     if manifest.get("type") == "revision":
