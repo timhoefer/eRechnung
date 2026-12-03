@@ -44,6 +44,7 @@ def test_generated_invoice_roundtrip(tmp_path, monkeypatch, profile, language):
         "buyer_name": "Beispiel GmbH", "buyer_country": "DE", "buyer_city": "Berlin",
         "buyer_postcode": "10115", "buyer_address_line": "Teststr. 2",
         "buyer_email": "buyer@example.com", "buyer_reference": "04011000-12345-67",
+        "order_reference": "PO-2026/017 & A",
         "description": "Integrationstest", "quantity": "2", "unit": "C62", "unit_price": "100",
     }
     with appmod.app.test_client() as client:
@@ -53,6 +54,9 @@ def test_generated_invoice_roundtrip(tmp_path, monkeypatch, profile, language):
     reader = PdfReader(io.BytesIO(pdf))
     text = "\n".join(page.extract_text() for page in reader.pages)
     assert "ROUNDTRIP-1" in text and "Integrationstest" in text
+    assert ("Bestellnummer: PO-2026/017 & A" if language == "de"
+            else "Purchase order number: PO-2026/017 & A") in text
+    assert "04011000-12345-67" in text
     assert ("238,00" if language == "de" else "238.00") in text
     assert len(reader.pages) == 1
     assert ("Seite 1 von 1" if language == "de" else "Page 1 of 1") not in text
@@ -74,6 +78,12 @@ def test_generated_invoice_roundtrip(tmp_path, monkeypatch, profile, language):
     assert b">238.00<" in xml
     sidecar = json.loads((out / "Rechnung_ROUNDTRIP-1.json").read_text())
     assert sidecar["invoice"]["profile"] == profile
+    assert sidecar["invoice"]["order_reference"] == form["order_reference"]
+    from lxml import etree
+    ns = {"ram": "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100"}
+    root = etree.fromstring(xml)
+    assert root.find(".//ram:BuyerOrderReferencedDocument/ram:IssuerAssignedID", ns).text == form["order_reference"]
+    assert root.find(".//ram:BuyerReference", ns).text == form["buyer_reference"]
 
 
 @pytest.mark.parametrize("pdf_a", [False, True])

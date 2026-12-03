@@ -39,6 +39,100 @@ function bankSelect(values) {
   };
 }
 
+function orderReferenceForm() {
+  const app = loadApp();
+  let focused = null;
+  const control = (id, hidden = false) => ({
+    value: "", hidden, listeners: {}, attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    addEventListener(event, callback) { this.listeners[event] = callback; },
+    focus() { focused = id; },
+  });
+  const input = control("input");
+  const add = control("add");
+  const row = control("row", true);
+  const del = control("delete");
+  const form = {
+    querySelectorAll: () => [],
+    querySelector: selector => selector === '[name="order_reference"]' ? input : null,
+  };
+  const elements = {"order-reference": input, "add-order-reference": add,
+    "order-reference-row": row, "del-order-reference": del, "invoice-form": form};
+  app.document.getElementById = id => elements[id] || null;
+  return {app, form, input, add, row, del, focus: () => focused};
+}
+
+test("purchase order add/remove focuses controls and clears the exported value", () => {
+  const {app, input, add, row, del, focus} = orderReferenceForm();
+  let previews = 0;
+  app.schedulePreview = () => { previews++; };
+  app.initOrderReference();
+  add.listeners.click();
+  assert.equal(row.hidden, false);
+  assert.equal(add.hidden, true);
+  assert.equal(add.attributes["aria-expanded"], "true");
+  assert.equal(focus(), "input");
+  input.value = "PO-123";
+  del.listeners.click();
+  assert.equal(input.value, "");
+  assert.equal(row.hidden, true);
+  assert.equal(add.hidden, false);
+  assert.equal(add.attributes["aria-expanded"], "false");
+  assert.equal(focus(), "add");
+  assert.equal(previews, 1);
+  add.listeners.click();
+  assert.equal(input.value, "");
+});
+
+for (const journey of ["template", "correction", "cancellation", "revision", "language/conflict restore"]) {
+  test(`saved purchase order is restored and expanded for ${journey}`, () => {
+    const {app, form, input, add, row} = orderReferenceForm();
+    if (["correction", "cancellation"].includes(journey)) app.window.CORRECTION_SOURCE = "original.pdf";
+    if (journey === "revision") app.window.REVISION_TICKET = "signed-ticket";
+    const value = "PO-2026/017 & A";
+    if (journey === "language/conflict restore") {
+      app.restoreForm(form, {order_reference: [value]});
+    } else {
+      app.window.DRAFT = {invoice: {order_reference: value}};
+      app.applyDraft();
+    }
+    assert.equal(input.value, value);
+    assert.equal(row.hidden, false);
+    assert.equal(add.hidden, true);
+    assert.equal(add.attributes["aria-expanded"], "true");
+  });
+}
+
+for (const value of [undefined, null, ""]) {
+  test(`an old invoice with order ${String(value)} does not inherit a buyer reference`, () => {
+    const {app, input, row, add} = orderReferenceForm();
+    app.window.DRAFT = {invoice: {order_reference: value}, buyer: {reference: "OLD-PO-OR-ROUTING"}};
+    app.applyDraft();
+    assert.equal(input.value, "");
+    assert.equal(row.hidden, true);
+    assert.equal(add.hidden, false);
+  });
+}
+
+test("selecting a saved customer leaves the invoice's purchase order unchanged", () => {
+  const {app, input} = orderReferenceForm();
+  input.value = "INVOICE-ORDER";
+  app.window.CUSTOMERS = [{name: "Example", reference: "ROUTING", order_reference: "IGNORED"}];
+  app.updateCustomerActions = () => {};
+  app.fillCustomer(0);
+  assert.equal(input.value, "INVOICE-ORDER");
+});
+
+test("restoring a removed purchase order closes the prefilled original's field", () => {
+  const {app, form, input, row, add} = orderReferenceForm();
+  input.value = "ORIGINAL-ORDER";
+  app.setOrderReferenceVisible(true);
+  app.restoreForm(form, {order_reference: [""]});
+  assert.equal(input.value, "");
+  assert.equal(row.hidden, true);
+  assert.equal(add.hidden, false);
+});
+
 for (const [name, stored, accounts, expected] of [
   ["international account number", "1234567890", ["DE123", "1234567890"], "1234567890"],
   ["account number before legacy index", "1", ["1", "DE123"], "1"],

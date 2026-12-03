@@ -475,6 +475,8 @@ function snapshotCustomerDraft(form) {
 }
 function revealInvoiceExtras(form) {
   if (!form) return;
+  const orderReference = form.querySelector('[name="order_reference"]');
+  if (orderReference) setOrderReferenceVisible(!!orderReference.value.trim());
   for (const [field, detail] of [["discount", "discount_reason"], ["prepaid", "prepaid_ref"]]) {
     const row = document.getElementById(field + "-row");
     const add = document.getElementById("add-" + field);
@@ -599,6 +601,11 @@ function applyDraft() {
   set("language", inv.language);
   set("tax_treatment", inv.tax_treatment);
   set("profile", inv.profile);
+  const orderReference = form.querySelector('[name="order_reference"]');
+  if (orderReference) {
+    orderReference.value = inv.order_reference || "";
+    setOrderReferenceVisible(!!orderReference.value.trim());
+  }
   if (window.CORRECTION_SOURCE || window.REVISION_TICKET) {
     const due = form.querySelector('[name="due_date"]');
     if (due) due.value = inv.due_date || "";
@@ -2816,6 +2823,32 @@ function checkInvoiceNumber() {
   input.addEventListener("input", checkInvoiceNumber);
   checkInvoiceNumber();
 })();
+
+function setOrderReferenceVisible(visible) {
+  const row = document.getElementById("order-reference-row");
+  const add = document.getElementById("add-order-reference");
+  if (!row || !add) return;
+  row.hidden = !visible;
+  add.hidden = visible;
+  add.setAttribute("aria-expanded", String(visible));
+}
+function initOrderReference() {
+  const add = document.getElementById("add-order-reference");
+  const del = document.getElementById("del-order-reference");
+  const input = document.getElementById("order-reference");
+  if (!add || !del || !input) return;
+  add.addEventListener("click", () => {
+    setOrderReferenceVisible(true);
+    input.focus();
+  });
+  del.addEventListener("click", () => {
+    input.value = "";
+    setOrderReferenceVisible(false);
+    add.focus();
+    schedulePreview();
+  });
+}
+initOrderReference();
 
 // === Gesamtrabatt ein-/ausklappen (analog zu den Positions-Zusatzfeldern) ====
 (function initOverallDiscount() {

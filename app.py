@@ -1310,6 +1310,7 @@ def _assemble(form):
         "doc_type": doc_type,
         "ref_number": form.get("ref_number", "").strip() or None,
         "ref_date": form.get("ref_date") or None,
+        "order_reference": form.get("order_reference", "").strip() or None,
         "discount": _num_str(form.get("discount", "0")),
         "discount_type": "abs" if form.get("discount_type") == "abs" else "pct",
         "discount_reason": form.get("discount_reason", "").strip() or None,
@@ -1419,6 +1420,10 @@ def index(submitted_form=None, master_conflict=False):
         draft = g.revision_original
         for key in ("number", "issue_date", "due_date", "doc_type", "ref_number", "ref_date"):
             defaults[key] = draft["invoice"].get(key) or ("380" if key == "doc_type" else "")
+    # Render saved references expanded immediately, including after a rejected
+    # export. Submitted values take precedence so removing a reference stays removed.
+    defaults["order_reference"] = (submitted_form.get("order_reference", "") if submitted_form is not None
+                                   else (draft or {}).get("invoice", {}).get("order_reference")) or ""
     # Erststart: noch kein Datenordner gewählt UND keine Stammdaten -> beim ersten
     # Öffnen aktiv nach dem Speicherort fragen (Vorschlag: sichtbarer Dokumente-Ordner
     # statt des versteckten Application-Support-Standards).

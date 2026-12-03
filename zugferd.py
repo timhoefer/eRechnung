@@ -381,6 +381,9 @@ def build_xml(data) -> bytes:
         b.electronic_address.uri_ID = ("EM", buyer["email"])
     # BT-10 Buyer reference: Pflicht-Geschäftsregel; Kundenreferenz oder Platzhalter
     doc.trade.agreement.buyer_reference = buyer.get("reference") or "N/A"
+    # BT-13 identifies the buyer's purchase order, separately from routing (BT-10).
+    if inv.get("order_reference"):
+        doc.trade.agreement.buyer_order.issuer_assigned_id = inv["order_reference"]
 
     # BT-73/BT-74 Abrechnungs-/Leistungszeitraum (optional): nur wenn beide Daten gesetzt.
     svc_start = inv.get("service_start")
