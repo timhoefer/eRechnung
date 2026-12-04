@@ -518,7 +518,10 @@ const BUYER_FIELDS = ["name", "contact", "address_line", "postcode", "city", "st
 function fillBuyerFields(scope, buyer) {
   for (const name of BUYER_FIELDS) {
     const el = scope.querySelector(`[name="buyer_${name}"]`);
-    if (el) el.value = buyer[name] || "";
+    if (el) {
+      if (el.getAttribute?.("aria-invalid") === "true") clearInvoiceInputError(el);
+      el.value = buyer[name] || "";
+    }
   }
   const country = scope.querySelector('[name="buyer_country"]');
   if (country && !country.value) country.value = "DE";
@@ -850,6 +853,7 @@ async function chooseCust(idx) {
     if (isNew) {
       const form = document.getElementById("invoice-form");
       form.querySelectorAll('[name^="buyer_"]').forEach(el => {
+        if (el.getAttribute?.("aria-invalid") === "true") clearInvoiceInputError(el);
         el.value = "";
         el.setCustomValidity("");
       });
@@ -1254,6 +1258,16 @@ let customerDeletionPending = false;
 let customerToDelete = "";
 let customerSwitchPending = false;
 let pendingCustomerSave = Promise.resolve();
+function showCustomerInputErrors(data, body, focus = true) {
+  if (!data?.form_errors?.length) return false;
+  const input = document.querySelector('[name="buyer_name"]');
+  // A delayed response must not mark a name the user has already changed.
+  if (input?.value.trim() === (body.get("buyer_name") || "").trim()
+      && lastSavedCustomerName === body.get("prev_name")) {
+    showInvoiceInputErrors(data.form_errors, focus);
+  }
+  return true;
+}
 function autosaveCustomer() {
   if (customerDeletionPending || customerSwitchPending || customerSavePending) return pendingCustomerSave;
   // Keep a new customer as a draft until the user explicitly saves it. Otherwise
@@ -1272,6 +1286,7 @@ function autosaveCustomer() {
     return changeFetch(window.CUSTOMER_AUTOSAVE_URL, { method: "POST", body: fd }, false)
     .then((r) => { showPendingChange("customer", r.status === 428); return r.json(); })
     .then((d) => {
+      if (showCustomerInputErrors(d, fd, false)) return;
       if (d && d.name) {
         setCustomerIdentity(d.name);
         if (d.customer) {
@@ -1455,7 +1470,7 @@ document.addEventListener("click", (e) => {
           if (d.customers) window.CUSTOMERS = d.customers;
           setCustomerIdentity((body.get("buyer_name") || "").trim());
           flashOk(d.message);
-        } else {
+        } else if (!showCustomerInputErrors(d, body)) {
           flashError(d.message);
         }
       })
@@ -2638,12 +2653,13 @@ function clearInvoiceInputError(input) {
 function clearInvoiceInputErrors(scope) {
   scope.querySelectorAll('[aria-invalid="true"]').forEach(clearInvoiceInputError);
 }
-function showInvoiceInputErrors(errors) {
+function showInvoiceInputErrors(errors, focus = true) {
   let first = null;
-  errors.forEach((error, index) => {
+  errors.forEach((error) => {
     const input = document.querySelectorAll(`[name="${error.field}"]`)[error.index || 0];
     const label = input && input.closest("label");
     if (!input || !label) return;
+    clearInvoiceInputError(input);
     const details = input.closest("details");
     if (details) details.open = true;
     const extra = input.closest(".extra-row");
@@ -2659,10 +2675,10 @@ function showInvoiceInputErrors(errors) {
       if (add) add.hidden = true;
     }
     const hint = document.createElement("span");
-    hint.id = "invoice-input-error-" + index;
+    hint.id = `invoice-input-error-${error.field}-${error.index || 0}`;
     hint.className = "input-error-message";
     hint.textContent = error.message;
-    const positionHead = input.closest(".position")?.querySelector(".position-head");
+    const positionHead = !extra && input.closest(".position")?.querySelector(".position-head");
     if (positionHead) positionHead.insertAdjacentElement("afterend", hint);
     else label.appendChild(hint);
     label.classList.add("export-field-error");
@@ -2672,7 +2688,7 @@ function showInvoiceInputErrors(errors) {
     input.addEventListener("input", () => clearInvoiceInputError(input), {once: true});
     if (!first) first = input;
   });
-  if (first) {
+  if (first && focus) {
     first.focus({preventScroll: true});
     first.scrollIntoView({block: "center"});
   }

@@ -1125,12 +1125,11 @@ class CustomerNameConflict(Exception):
 @app.errorhandler(CustomerNameConflict)
 def customer_name_conflict(error):
     message = translate(get_ui_lang(request))["customer_name_conflict"]
+    errors = [{"field": "buyer_name", "index": 0, "message": message}]
     if request.endpoint == "customers_autosave" or request.headers.get("X-Requested-With") == "fetch":
-        return {"ok": False, "message": message}, 409
+        return {"ok": False, "message": message, "form_errors": errors}, 409
     flash(message, "err")
-    return index(submitted_form=request.form, form_errors=[
-        {"field": "buyer_name", "index": 0, "message": message},
-    ]), 409
+    return index(submitted_form=request.form, form_errors=errors), 409
 
 
 def prepare_customer_update(buyer: dict, previous_name: str = "") -> list[dict]:

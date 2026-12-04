@@ -1395,6 +1395,27 @@ for (const isNew of [false, true]) {
   });
 }
 
+for (const action of ['save', 'autosave']) {
+  for (const changed of [false, true]) {
+    test(`customer conflict response attaches only to the submitted name: ${action}, changed=${changed}`, async () => {
+      const {app, fields, save} = customerSwitchForm();
+      fields.buyer_name.value = 'B';
+      const errors = [{field: 'buyer_name', index: 0, message: 'Name already used'}];
+      const shown = [];
+      app.showInvoiceInputErrors = (value, focus) => shown.push({value, focus});
+      app.flashError = () => { throw new Error('Field errors must not use a toast'); };
+      app.changeFetch = async () => {
+        if (changed) fields.buyer_name.value = 'New name';
+        return {status: 409, json: async () => ({ok: false, form_errors: errors})};
+      };
+      await (action === 'save' ? save() : app.autosaveCustomer());
+      assert.deepEqual(shown, changed ? [] : [{value: errors, focus: action === 'save'}]);
+      assert.equal(app.selectedSavedCustomer().name, 'A');
+      assert.equal(fields.buyer_name.value, changed ? 'New name' : 'B');
+    });
+  }
+}
+
 for (const flag of ['customerSavePending', 'customerDeletionPending', 'customerSwitchPending']) {
   test(`language switch cannot interrupt ${flag}`, async () => {
     const {app} = customerSwitchForm();
@@ -1767,7 +1788,7 @@ test("export errors reveal hidden fields, retain values, and clear only their ow
   assert.equal(details.open, true);
   assert.equal(input.focused && input.scrolled, true);
   assert.equal(attributes["aria-invalid"], "true");
-  assert.equal(attributes["aria-describedby"], "existing-help invoice-input-error-0");
+  assert.equal(attributes["aria-describedby"], "existing-help invoice-input-error-item_discount-1");
   assert.equal(hints[0].textContent, "Enter a valid number");
   input.listeners.input();
   assert.equal(hints[0].removed, true);

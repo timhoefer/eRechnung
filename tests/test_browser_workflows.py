@@ -199,6 +199,28 @@ def test_error_row_can_be_reset_or_followed_by_a_clean_row(live_page):
 
 
 
+def test_line_service_period_error_appears_below_its_date_fields(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page)
+    page.locator('.position .add-extras').click()
+    page.locator('[name="item_start"]').fill('2027-02-11')
+    page.locator('[name="item_end"]').fill('2026-12-17')
+    assert submit_invoice(page) == 422
+    label = page.locator('.period-label')
+    hint = label.locator('.input-error-message')
+    expect(hint).to_be_visible()
+    expect(hint).to_contain_text('nicht vor dem Anfang')
+    dates = label.locator('.daterange').bounding_box()
+    assert hint.bounding_box()['y'] >= dates['y'] + dates['height']
+    expect(page.locator('.position-head + .input-error-message')).to_have_count(0)
+    expect(page.locator('[name="item_start"]')).to_have_value('2027-02-11')
+    page.locator('[name="item_end"]').fill('2027-02-12')
+    expect(hint).to_have_count(0)
+    assert submit_invoice(page) == 200
+
+
 def test_invalid_optional_amounts_survive_rejection_and_clear_when_removed(live_page):
     from playwright.sync_api import expect
     page = open_editor(live_page)
@@ -242,23 +264,42 @@ def test_customer_rename_survives_failed_export_and_confirmation(live_page):
     assert [customer['name'] for customer in m.load_customers()] == ['Renamed customer']
 
 
-def test_customer_name_collision_keeps_editor_and_allows_corrected_export(live_page):
+@pytest.mark.parametrize('language', ['de', 'en'])
+@pytest.mark.parametrize('action', ['export', 'save', 'autosave'])
+def test_customer_name_collision_keeps_editor_and_allows_corrected_export(live_page, language, action):
     from playwright.sync_api import expect
 
     m._write_json(m.CUSTOMERS_FILE, [
         {'name': 'Customer Alpha', 'country': 'DE'},
         {'name': 'Customer Beta', 'country': 'DE'},
     ])
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
     page = open_editor(live_page)
     page.locator('[name="buyer_name"]').fill('Customer Alpha')
     page.locator('.combo-menu:visible .combo-opt').get_by_text('Customer Alpha', exact=True).click()
     fill_invoice(page, buyer_name='Customer Beta', note='Keep this invoice draft')
-    assert submit_invoice(page) == 409
+    if action == 'export':
+        assert submit_invoice(page) == 409
+    elif action == 'save':
+        # Repeated attempts must replace, not duplicate, the field hint.
+        for _ in range(2):
+            with page.expect_response(lambda response: '/customers/save?' in response.url and response.status == 409):
+                page.locator('#cust-save-btn').click()
+    else:
+        page.locator('[name="note"]').focus()
     expect(page.locator('#invoice-form')).to_be_visible()
     expect(page.locator('[name="_customer_identity"]')).to_have_value('Customer Alpha')
     expect(page.locator('[name="buyer_name"]')).to_have_value('Customer Beta')
     expect(page.locator('[name="buyer_name"]')).to_have_attribute('aria-invalid', 'true')
-    expect(page.locator('.input-error-message')).to_contain_text('Unter diesem Namen')
+    hint = page.locator('[name="buyer_name"]').locator('xpath=ancestor::label').locator('.input-error-message')
+    expect(hint).to_have_count(1)
+    expect(hint).to_have_text(m.translate(language)['customer_name_conflict'])
+    expect(hint).to_be_visible()
+    if action == 'autosave':
+        expect(page.locator('[name="note"]')).to_be_focused()
+    else:
+        expect(page.locator('[name="buyer_name"]')).to_be_focused()
     for field in ('number', 'description', 'unit_price', 'due_date'):
         expect(page.locator(f'[name="{field}"]')).to_have_value(FORM[field])
     expect(page.locator('[name="note"]')).to_have_value('Keep this invoice draft')
