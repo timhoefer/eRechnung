@@ -5,9 +5,11 @@
 @font-face { font-family: "IBM Plex Mono"; font-weight: 400; src: url("static/fonts/IBMPlexMono-400.woff2"); }
 @font-face { font-family: "IBM Plex Mono"; font-weight: 600; src: url("static/fonts/IBMPlexMono-500.woff2"); }
 @font-face { font-family: "IBM Plex Mono"; font-weight: 700; src: url("static/fonts/IBMPlexMono-500.woff2"); }
-{% if design.enabled %}
+/* Shared geometry also applies to the original style: changing one option must
+   not activate different widths, page margins or wrapping in other sections. */
 body { font-family: "{{ design.family }}"; margin: 0; }
 @page { @bottom-center { font-family: "{{ design.family }}"; } }
+.intro > :last-child { margin-bottom: 0; }
 {% if design.header_line == 'shown' %}
 section[data-design-module="header"] { border-bottom: 1px solid {{ design.accent }}; padding-bottom: 3mm; }
 {% endif %}
@@ -35,7 +37,7 @@ section[data-design-module="header"] { border-bottom: 1px solid {{ design.accent
 [data-design-details="right"] .invoice-line::before { left: auto; right: 0; }
 {% endif %}
 .totals .grand { background: {{ design.tint }}; border-color: {{ design.accent }}; }
-[data-design-total="line"] .totals .grand { background: transparent; border-top: 1.5px solid {{ design.accent }}; }
+[data-design-total="line"] .totals .grand { background: transparent; }
 [data-design-total="accent"] .totals .grand { background: {{ design.accent }}; color: {{ design.on_accent }}; }
 table.items { table-layout: fixed; }
 table.items th:first-child { width: {{ 38 if wide_amounts else 46 }}%; }
@@ -57,7 +59,7 @@ table.items thead { display: table-header-group; }
 [data-design-header="right"][data-design-recipient-align="middle"] .recipient { align-self: center; }
 [data-design-header="right"][data-design-recipient-align="bottom"] .recipient { align-self: flex-end; }
 [data-design-header="center"] .head, [data-design-header="line"] .head { flex-direction: column; gap: 0; }
-[data-design-header="center"] .sender { order: -1; width: 100%; max-width: none; text-align: center; margin-bottom: 7mm; }
+[data-design-header="center"] .sender { order: -1; width: 100%; max-width: none; text-align: center; margin-bottom: 6mm; }
 [data-design-header="center"] .sender .contact { margin: auto; }
 [data-design-header="center"] .sender .addr-label { display: none; }
 [data-design-header="center"] .sender .contact, [data-design-header="center"] .sender .contact tbody, [data-design-header="center"] .sender .contact tr { display: block; text-align: center; }
@@ -77,7 +79,7 @@ table.items thead { display: table-header-group; }
 .compact-sender[data-inline="false"] .compact-name { font-size: 9pt; margin-bottom: 1.5mm; }
 {% endif %}
 [data-design-details="right"] .invoice-line { text-align: right; }
-.invoice-details-columns { display: flex; gap: 6mm; align-items: flex-start; margin-top: 2mm; }
+.invoice-details-columns { display: flex; gap: 6mm; align-items: flex-start; margin-top: 1mm; }
 .invoice-details-columns > div { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
 .invoice-details-columns .invoice-references { text-align: right; }
 .invoice-details-columns > .date, .invoice-details-columns .ref:first-child { margin-top: 0; }
@@ -85,9 +87,9 @@ table.items thead { display: table-header-group; }
 .invoice-details-columns .date > .date-separator { display: none; }
 .invoice-details-columns .due-date { margin-top: .5mm; }
 [data-design-table="band"] table.items th { background: {{ design.accent }}; color: {{ design.on_accent }}; border-color: {{ design.accent }}; font-weight: 600; }
-[data-design-table="zebra"] table.items th { background: white; border-bottom: 2px solid {{ design.accent }}; }
+[data-design-table="zebra"] table.items th { background: white; border-bottom-color: {{ design.accent }}; }
 [data-design-table="zebra"] table.items tbody tr:nth-child(odd) td { background: {{ design.tint }}; }
-[data-design-table="zebra"] table.items td { border-bottom: none; }
+[data-design-table="zebra"] table.items td { border-bottom-color: transparent; }
 [data-design-footer="columns"][data-design-footer-position="flow"] .payment-end { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 4mm 3mm; }
 [data-design-footer="columns"][data-design-footer-position="flow"] .payment-end > * { margin-top: 0; }
 [data-design-footer="columns"][data-design-footer-position="flow"] .closing { width: 100%; }
@@ -146,7 +148,6 @@ table.items thead { display: table-header-group; }
   body.designer .payment-end, body.page .payment-end { margin-bottom: 12mm; }
   body.designer .page-footer, body.page .page-footer { position: static; order: 1; margin-top: auto; }
 }
-{% endif %}
 {% endif %}
 /* Keep the section boundary stable across block/flex layouts and optional content. */
 .payment-end { margin-top: 6mm; }

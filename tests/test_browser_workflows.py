@@ -162,6 +162,74 @@ def test_designer_long_combination_previews_stay_inside_paper(live_page):
         assert not result, (case, result)
 
 
+def test_designer_variant_switches_keep_gaps_and_use_full_preview_height(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    expect(page.locator('#design-save')).to_be_enabled()
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('.payment-end')).to_be_visible()
+
+    def measure():
+        preview.locator('body').evaluate('el => el.ownerDocument.fonts.ready')
+        return preview.locator('body').evaluate('''() => {
+            const rect = selector => document.querySelector(selector).getBoundingClientRect();
+            const header = rect('[data-design-module="header"]'), details = rect('.invoice-line');
+            const intro = rect('.intro p'), table = rect('table.items'), total = rect('.totals');
+            const closing = rect('.payment-end'), first = rect('.payment-end > :first-child');
+            const title = rect('.no'), date = rect('.date');
+            return {header: [header.x, header.y, header.width, header.height],
+                gaps: [details.top-header.bottom, table.top-intro.bottom, total.top-table.bottom,
+                       closing.top-total.bottom, first.top-closing.top, date.top-title.bottom],
+                tableHeight: table.height, totalHeight: total.height};
+        }''')
+
+    def edit(action):
+        height = page.locator('#design-canvas').bounding_box()['height']
+        preview.locator('body').evaluate('el => el.ownerDocument.defaultView.spacingCheckPending = true')
+        action()
+        assert page.locator('#design-canvas').bounding_box()['height'] == pytest.approx(height, abs=.1)
+        page.wait_for_function("document.getElementById('design-frame').contentWindow.spacingCheckPending !== true")
+        expect(page.locator('#design-preview-status')).to_be_empty()
+        return measure()
+
+    def assert_gaps(boxes):
+        assert boxes['gaps'] == pytest.approx([10 * 96 / 25.4, 5 * 96 / 25.4, 0, 6 * 96 / 25.4, 0, 96 / 25.4], abs=.1)
+        # Neither an empty status row nor loading feedback should resize the canvas.
+        dimensions = page.evaluate('''() => {
+            const canvas = document.querySelector('#design-canvas').getBoundingClientRect();
+            const stage = document.querySelector('.design-stage').getBoundingClientRect();
+            return [canvas.bottom, stage.bottom, canvas.height];
+        }''')
+        assert dimensions[0] == pytest.approx(dimensions[1], abs=.1)
+        return dimensions
+
+    original = measure()
+    assert_gaps(original)
+    changed = edit(page.locator('[data-color="#315C85"]').click)
+    assert changed['header'] == pytest.approx(original['header'], abs=.1)
+    assert_gaps(changed)
+    for section, prop, values in [('header', 'header', ('center', 'line', 'right')),
+                                  ('details', 'details', ('right', 'row', 'left')),
+                                  ('table', 'table', ('band', 'zebra', 'classic')),
+                                  ('total', 'total', ('line', 'accent', 'classic')),
+                                  ('footer', 'footer', ('columns', 'compact', 'stacked'))]:
+        preview.locator(f'[data-design-module="{section}"]').first.click()
+        for value in values:
+            changed = edit(page.locator(f'[data-property="{prop}"][data-value="{value}"]').click)
+            assert_gaps(changed)
+            if prop in ('table', 'total'):
+                assert changed['tableHeight'] == pytest.approx(original['tableHeight'], abs=.1)
+                assert changed['totalHeight'] == pytest.approx(original['totalHeight'], abs=.1)
+    page.locator('#design-back').click()
+    page.locator('[data-module="page_footer"]').click()
+    assert_gaps(edit(page.locator('#design-page-footer').check))
+    for value in ('two_columns', 'compact', 'columns'):
+        assert_gaps(edit(page.locator(f'[data-property="page_footer_style"][data-value="{value}"]').click))
+    assert_gaps(edit(page.locator('#design-page-footer').uncheck))
+
+
 def test_designer_section_navigation_keeps_edits_and_reveals_required_settings(live_page):
     from playwright.sync_api import expect
 

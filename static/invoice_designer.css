@@ -109,7 +109,8 @@
 #design-paper { margin: 0 auto; box-shadow: 0 3px 20px #0002; background: white; position: relative; }
 #design-frame { width: 794px; border: 0; display: block; transform-origin: top left; background: white; }
 #design-pdf-frame { width: 100%; height: 100%; min-height: 400px; border: 0; }
-.design-preview-status { min-height: 24px; color: var(--muted); text-align: center; font-size: 12px; padding: 3px; }
+.design-preview-status { position: absolute; bottom: 8px; left: 22px; right: 22px; width: fit-content; max-width: calc(100% - 44px); margin: 0 auto; z-index: 2; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; text-align: center; font-size: 12px; padding: 4px 10px; }
+.design-preview-status:empty { border: 0; padding: 0; }
 .design-bottom { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; background: var(--card); border-top: 1px solid var(--line); flex-shrink: 0; }
 #design-status { color: var(--muted); font-size: 13px; }
 #design-save { padding: 11px 20px; font-size: 14px; }

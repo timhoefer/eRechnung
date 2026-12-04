@@ -207,3 +207,52 @@ def test_designer_short_invoices_keep_the_same_layout_guards(case):
     document = _render_pdf_document(html)
     assert len(document.pages) == 1
     assert not (errors := inspect_document(document, 1)), errors
+
+
+def spacing_invoice(settings):
+    from test_invoice_design import SELLER
+
+    buyer = {"name": "Beispielkunde", "address_line": "Musterstraße 2", "postcode": "10115", "city": "Berlin", "country": "DE"}
+    inv = {"number": "SPACING-1", "issue_date": "2026-12-04", "due_date": "2026-12-18", "currency": "EUR", "language": "de",
+           "tax_treatment": "de_19", "payment_terms": "Zahlbar innerhalb von 14 Tagen.", "design": settings}
+    items = [{"description": "Beispielleistung", "quantity": "2", "unit": "HUR", "unit_price": "95"}]
+    return SELLER | {"logo": design.preview_logo('wide')}, buyer, inv, items
+
+
+def spacing_boxes(settings):
+    html, _ = render_invoice_preview(*spacing_invoice(settings))
+    document = _render_pdf_document(html)
+    assert len(document.pages) == 1
+    result = {}
+    for box in document.pages[0]._page_box.descendants():
+        if box.element is None:
+            continue
+        key = box.element.get('data-design-module') or box.element.get('class')
+        if key in ('header', 'details', 'table', 'total', 'footer', 'brand-mark', 'head', 'sender', 'recipient', 'no', 'date', 'intro', 'grand'):
+            result.setdefault(key, (box.border_box_x(), box.border_box_y(), box.border_width(), box.border_height()))
+    return result
+
+
+@pytest.mark.parametrize('font', design.CHOICES['font'])
+def test_decorative_choices_do_not_move_other_invoice_content(font):
+    base = design.DEFAULT | {'font': font}
+    original = spacing_boxes(base)
+    choices = [('accent', '#315c85')] + [(key, value) for key in ('table', 'total') for value in design.CHOICES[key]]
+    for key, value in choices:
+        changed = spacing_boxes(base | {key: value})
+        for region, geometry in original.items():
+            assert changed[region] == pytest.approx(geometry, abs=.1), (key, value, region)
+
+
+@pytest.mark.parametrize('key,value', [(key, value) for key in ('header', 'recipient_align', 'logo_align', 'logo_size', 'details', 'footer', 'page_footer_style', 'font', 'density') for value in design.CHOICES[key]])
+def test_variants_keep_section_boundaries_and_gaps(key, value):
+    settings = design.DEFAULT | {key: value}
+    if key == 'page_footer_style':
+        settings['footer_position'] = 'page'
+    boxes = spacing_boxes(settings)
+    assert boxes['header'][:2] == pytest.approx((18 * MM, 22 * MM), abs=.1)
+    for before, after, gap in [('brand-mark', 'head', 5), ('header', 'details', 10),
+                               ('details', 'intro', 7 if settings['density'] == 'compact' else 12),
+                               ('intro', 'table', 5), ('table', 'total', 0), ('total', 'footer', 6), ('no', 'date', 1)]:
+        actual = boxes[after][1] - boxes[before][1] - boxes[before][3]
+        assert actual == pytest.approx(gap * MM, abs=.1), (key, value, before, after)
