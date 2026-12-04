@@ -115,3 +115,29 @@ gh release create "$TAG" --verify-tag --draft --notes-file release-notes.md \
   'dist/eRechnung.dmg#macOS – DMG (empfohlen)' \
   'dist/eRechnung.app.zip#macOS – ZIP (Alternative)'
 ```
+
+### Windows-Beta im gemeinsamen Release
+
+Ab 1.4.0 gehören die Windows-Dateien zum selben Release-Tag wie die macOS-Downloads.
+Windows bleibt **Beta**; App-Name, Installer-Dateiname und eigener Datenordner
+behalten die Kennzeichnung. Der gemeinsame Release wird wegen der stabilen
+macOS-Version nicht insgesamt als Pre-Release markiert.
+
+Vor der Veröffentlichung zusätzlich:
+
+1. **Windows Beta** auf dem endgültigen Release-Commit mit vollständiger
+   Windows-10/11-Prüfung ausführen. Ein erfolgreicher Lauf vor der Versionsänderung
+   genügt nicht. Alle Installationsprüfungen einschließlich beider Client-VMs müssen
+   erfolgreich sein.
+2. Aus genau diesem Lauf das Artefakt **eRechnung-Windows-x64-Beta** verwenden.
+   Quell-Commit, App-Version und die SHA-256-Prüfsumme des Installers kontrollieren.
+   Keinen älteren Installer umbenennen und keine Upgrade-Baseline oder UI-Testtools hochladen.
+3. Den getesteten Installer, seine `.exe.sha256` und `README-Beta.txt` dem gemeinsamen
+   Release-Entwurf hinzufügen. Für 1.4.0 heißt der Installer
+   `eRechnung-1.4.0-windows-x64-beta.1-setup.exe`. Die Download-Beschriftung und
+   Release-Notizen müssen ausdrücklich **Windows Beta** nennen.
+
+**Release verification** prüft automatisch die macOS-Dateien. Die Windows-Laufergebnisse
+und die Übereinstimmung der hochgeladenen Windows-Dateien mit dem geprüften Artefakt
+müssen zusätzlich geprüft sein, bevor die Veröffentlichungsoption aktiviert wird.
+Der auf 1.3.2 festgelegte alte Windows-Veröffentlichungsablauf wird dafür nicht verwendet.
