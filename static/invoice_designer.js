@@ -49,6 +49,9 @@
     dialog.querySelectorAll('[data-property="footer"]').forEach(button => {
       button.disabled = draft.footer_position === 'page';
     });
+    dialog.querySelectorAll('[data-property="page_footer_style"]').forEach(button => {
+      button.disabled = draft.footer_position !== 'page';
+    });
     if ($('closing-note').value !== draft.closing_note) $('closing-note').value = draft.closing_note;
     $('color').value = draft.accent; $('color-text').value = draft.accent;
     const others = current().used_by.filter(p => p.id !== config.issuer);
@@ -138,10 +141,11 @@
     else e.target.setAttribute('aria-invalid', 'true');
   });
   $('reset').addEventListener('click', () => switchTemplate('standard'));
+  const canFocusSection = () => section !== 'global' && section !== 'templates'
+    && (section !== 'page_footer' || draft?.footer_position === 'page');
   function selectSection(value, moveFocus = false) {
     section = value;
     const general = value === 'global';
-    const element = !general && value !== 'templates';
     dialog.querySelector('.design-template-controls').hidden = value !== 'templates';
     dialog.querySelector('.design-modules').hidden = !general;
     $('section-navigation').hidden = general;
@@ -149,8 +153,8 @@
     dialog.querySelectorAll('[data-options]').forEach(p => p.hidden = p.dataset.options !== value);
     dialog.querySelector('.design-controls').scrollTop = 0;
     if (moveFocus) (general ? dialog.querySelector('[data-property="font"][aria-pressed="true"]') : $('back')).focus({ preventScroll: true });
-    $('focus').disabled = !element || pdfVisible;
-    if (!element) focused = false;
+    $('focus').disabled = !canFocusSection() || pdfVisible;
+    if (!canFocusSection()) focused = false;
     highlight(); scale(focused); $('focus').textContent = text(focused ? 'whole' : 'focus');
   }
   $('back').addEventListener('click', () => selectSection('global', true));
@@ -203,7 +207,9 @@
   }
   function showHtml() {
     pdfVisible = false; $('pdf-frame').hidden = true; $('paper').hidden = false;
-    $('pdf').textContent = text('pdf'); $('focus').disabled = section === 'global' || section === 'templates'; scale();
+    $('pdf').textContent = text('pdf'); $('focus').disabled = !canFocusSection();
+    if (!canFocusSection()) focused = false;
+    $('focus').textContent = text(focused ? 'whole' : 'focus'); scale();
   }
   function preview() {
     clearTimeout(previewTimer); if (previewAbort) previewAbort.abort();

@@ -15,6 +15,7 @@ CHOICES = {
     "header": ("right", "center", "line"),
     "recipient_align": ("top", "middle", "bottom"),
     "logo_size": ("standard", "small", "large"),
+    "logo_align": ("right", "left", "center"),
     "details": ("left", "right", "row"),
     "details_line": ("hidden", "shown"),
     "details_line_width": ("100", "75", "50", "25"),
@@ -24,6 +25,7 @@ CHOICES = {
     "footer": ("stacked", "columns", "compact"),
     "return_address": ("hidden", "shown"),
     "footer_position": ("flow", "page"),
+    "page_footer_style": ("columns", "two_columns", "compact"),
 }
 DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333333", "closing_note": ""}
 FONT_FAMILIES = {"sans": "IBM Plex Sans", "serif": "IBM Plex Serif", "mono": "IBM Plex Mono"}
@@ -72,7 +74,7 @@ def validate_settings(value) -> dict:
     result["closing_note"] = note
     if "details_line" not in value:
         # Older customized templates always drew a line; the original did not.
-        legacy_keys = DEFAULT.keys() - {"details_line", "details_line_width", "details_line_weight"}
+        legacy_keys = DEFAULT.keys() - {"details_line", "details_line_width", "details_line_weight", "page_footer_style", "logo_align"}
         result["details_line"] = "shown" if any(result[key] != DEFAULT[key] for key in legacy_keys) else "hidden"
     return result
 

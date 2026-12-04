@@ -187,6 +187,24 @@ def logo_data(width, height, kind="svg"):
     return f"data:image/{mime};base64," + base64.b64encode(raw).decode("ascii")
 
 
+@pytest.mark.parametrize("header,alignment", list(product(design.CHOICES["header"], ("left", "center", "right"))))
+def test_logo_alignment_is_independent_of_header_and_keeps_proportions(header, alignment):
+    inv = {"number": "ALIGN-1", "issue_date": "2026-12-04", "language": "de", "tax_treatment": "de_19",
+           "design": design.DEFAULT | {"header": header, "logo_align": alignment}}
+    html, _ = render_invoice_preview(SELLER | {"logo": logo_data(480, 120)}, BUYER, inv, [])
+    document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
+    boxes = list(document.pages[0]._page_box.descendants())
+    brand = next(box for box in boxes if box.element is not None and box.element.get("class") == "brand-mark")
+    logo = next(box for box in boxes if box.element_tag == "img")
+    x = logo.position_x + logo.margin_left
+    expected_x = brand.position_x + (brand.width - logo.width) * {"left": 0, "center": .5, "right": 1}[alignment]
+    assert x == pytest.approx(expected_x, abs=.1)
+    assert logo.width / logo.height == pytest.approx(4)
+    assert logo.width <= 45 * 96 / 25.4 + .1
+    head = next(box for box in boxes if box.element is not None and box.element.get("class") == "head")
+    assert head.position_y > logo.position_y + logo.height
+
+
 @pytest.mark.parametrize("kind,shape,size", list(product(("svg", "png", "jpeg"), design.LOGO_PREVIEWS, ("small", "standard", "large"))))
 def test_logo_shapes_keep_proportions_and_fit_pdf(kind, shape, size):
     width, height = design.LOGO_PREVIEWS[shape]
@@ -320,6 +338,46 @@ def test_retired_issuer_cannot_change_design(client):
     assert (m.SELLER_FILE.parent / design.FILE_NAME).read_bytes() == before
 
 
+@pytest.mark.parametrize("font,style", list(product(design.CHOICES["font"], design.CHOICES["page_footer_style"])))
+def test_footer_styles_fit_long_company_and_contact_details(font, style):
+    seller = SELLER | {"name": "Beispielgesellschaft für Gestaltung und Kommunikation GmbH",
+                       "subtitle": "Strategie und Design", "address_line": "An der Alten Musterwerkstatt 123",
+                       "email": "rechnungen@beispielgesellschaft-gestaltung.example",
+                       "web": "www.beispielgesellschaft-gestaltung.example", "tax_number": "123/456/78910"}
+    inv = {"number": "LONG-FOOTER-1", "issue_date": "2026-12-04", "language": "de", "tax_treatment": "de_19",
+           "design": design.DEFAULT | {"font": font, "footer_position": "page", "page_footer_style": style}}
+    html, _ = render_invoice_preview(seller, BUYER, inv, [])
+    document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
+    page = document.pages[0]
+    content = next(b for b in page._page_box.children if b.element_tag == "html")
+    footer = next(b for b in page._page_box.children if getattr(b, "at_keyword", "") == "@bottom-center")
+    for box in footer.descendants():
+        if getattr(box, "text", None):
+            assert box.position_y >= content.position_y + content.height
+            assert box.position_y + box.height <= page.height - 6 * 96 / 25.4
+            assert box.position_x >= 18 * 96 / 25.4 - .1
+            assert box.position_x + box.width <= page.width - 18 * 96 / 25.4 + .1
+    blocks = {}
+    for box in footer.descendants():
+        if box.element is not None:
+            blocks.setdefault(box.element.get("class"), box)
+    company, bank, contact = (blocks[key] for key in ("footer-company", "footer-bank", "footer-contact"))
+    if style == "compact":
+        assert company.position_y + company.height <= bank.position_y + .1
+        assert bank.position_y + bank.height <= contact.position_y + .1
+    else:
+        assert company.position_y == pytest.approx(bank.position_y, abs=.1)
+        assert company.position_x + company.width < bank.position_x
+        if style == "columns":
+            assert bank.position_x + bank.width < contact.position_x
+        else:
+            assert contact.position_x == pytest.approx(bank.position_x, abs=.1)
+    pdf = PdfReader(io.BytesIO(document.write_pdf()))
+    text = ''.join(''.join(p.extract_text().split()) for p in pdf.pages)
+    for key in ("name", "email", "web", "iban", "tax_number"):
+        assert ''.join(seller[key].split()) in text
+
+
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
 def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, profile):
     settings = design.DEFAULT | {'font': 'serif', 'details_line': 'shown', 'details_line_width': '50', 'details_line_weight': '2'}
@@ -380,12 +438,13 @@ def test_design_storage_moves_with_data_folder(client, tmp_path, monkeypatch):
     assert client.get("/designs").json["assigned"] != "standard"
 
 
+@pytest.mark.parametrize("style", design.CHOICES["page_footer_style"])
 @pytest.mark.parametrize("language,count", list(product(("de", "en"), (1, 40))))
-def test_business_footer_survives_single_page_and_repeats_on_every_page(language, count):
+def test_business_footer_survives_single_page_and_repeats_on_every_page(language, count, style):
     seller = SELLER | {"tax_number": "TAX-FOOTER-123", "phone": "+4930123456"}
     inv = {"number": "FOOTER-1", "issue_date": "2026-12-04", "currency": "EUR", "language": language,
            "tax_treatment": "de_19", "payment_terms": "PAYMENT-TERMS",
-           "closing_note": "CLOSING-NOTE", "design": {"footer_position": "page", "return_address": "shown"}}
+           "closing_note": "CLOSING-NOTE", "design": {"footer_position": "page", "page_footer_style": style, "return_address": "shown"}}
     items = [{"description": f"FOOTER-ITEM-{i:02}", "quantity": "1", "unit": "C62", "unit_price": "100"} for i in range(count)]
     html, _ = render_invoice_preview(seller, BUYER, inv, items)
     document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
@@ -449,12 +508,13 @@ def test_invalid_template_note_cannot_be_saved(client, note):
     assert not (m.SELLER_FILE.parent / design.FILE_NAME).exists()
 
 
-def test_footer_uses_selected_payment_account_and_respects_hidden_tax_number():
+@pytest.mark.parametrize("style", design.CHOICES["page_footer_style"])
+def test_footer_uses_selected_payment_account_and_respects_hidden_tax_number(style):
     seller = SELLER | {"tax_number": "HIDDEN-TAX-NUMBER", "show_tax_number": False,
                        "accounts": [{"kind": "intl", "account_number": "9876543210", "bank_name": "SECOND-BANK",
                                      "account_name": "Design Test GmbH", "routing": "123456", "swift": "TESTUS33"}]}
     inv = {"number": "BANK-1", "issue_date": "2026-12-04", "currency": "EUR", "language": "en",
-           "tax_treatment": "de_19", "bank_account": "9876543210", "design": {"footer_position": "page"}}
+           "tax_treatment": "de_19", "bank_account": "9876543210", "design": {"footer_position": "page", "page_footer_style": style}}
     html, _ = render_invoice_preview(seller, BUYER, inv, [])
     text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(render_html_pdf(html))).pages)
     for value in ("SECOND-BANK", "9876543210", "123456", "TESTUS33"):

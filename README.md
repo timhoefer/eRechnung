@@ -316,15 +316,20 @@ Hinweise zur Aufbewahrung stehen in der [Bedienungsanleitung](docs/user-guide.de
 
 **Design anpassen** unter der Live-Vorschau öffnet den Rechnungsdesigner für den
 aktuellen Aussteller. Für Kopfzeile, Rechnungsdetails, Positionstabelle, Rechnungsbetrag und
-Fußbereich stehen jeweils drei Anordnungen bereit. Dazu kommen Akzentfarbe,
+Rechnungsabschluss stehen jeweils drei Anordnungen bereit. Dazu kommen Akzentfarbe,
 Abstände und die mitgelieferten Open-Source-Schriften IBM Plex Sans, Serif und
 Mono. Alle Schriften funktionieren offline und werden im PDF eingebettet.
+Das Gestaltungsprinzip ist eine Auswahl abgestimmter Varianten: Größen,
+Proportionen und Abstände bleiben in einem festen Rahmen. Neue Varianten müssen
+auch mit langen Angaben, allen angebotenen Schriften und auf Folgeseiten funktionieren.
 Bei der Kopfzeile **Block rechts** lässt sich die Kundenadresse neben dem Absender
 vertikal **oben**, **mittig** oder **unten** ausrichten. In den gestapelten
 Kopfzeilen bleibt die Adresse im Dokumentfluss.
 
 Unter **Kopfzeile → Logo-Größe** stehen Klein, Standard und Groß zur Wahl.
 Logos behalten ihr Seitenverhältnis; sie werden weder gestreckt noch zugeschnitten.
+**Logo-Ausrichtung** platziert das Logo unabhängig von der Kopfzeilen-Anordnung
+**links**, **mittig** oder **rechts** innerhalb derselben Seitenränder.
 **Logo in der Vorschau** bietet quadratische, breite und hohe Platzhalter zum
 Ausprobieren (1:1, 4:1 und 1:2). Diese gelten nur für die Designer-Vorschau samt
 PDF-Seitenprüfung und werden weder als Ausstellerlogo noch in der Vorlage gespeichert.
@@ -333,13 +338,15 @@ Eigene Logos werden unter **Stammdaten** hochgeladen: PNG, JPG oder SVG, maximal
 
 Unter **Kopfzeile** lässt sich eine Absenderzeile über der Kundenadresse einblenden.
 Sie übernimmt den Namen und die Anschrift automatisch aus den Stammdaten.
-Unter **Fußbereich** können Firmenangaben, das gewählte Zahlungskonto und
-Kontaktdaten in eine dreispaltige **Seitenfußzeile** verschoben werden. Diese
+Die **Seitenfußzeile** ist ein eigener Bereich mit Ein-/Ausschalter und den Stilen
+**Drei Spalten**, **Zwei Spalten** und **Kompakt**. Firmenangaben, das gewählte
+Zahlungskonto und Kontaktdaten werden automatisch übernommen. Die Fußzeile
 erscheint auf jeder PDF-Seite, auch bei einer einseitigen Rechnung; Seitenzahlen
 werden nur bei mehreren Seiten angezeigt. Das gewählte Konto bleibt identisch
 mit dem Zahlungskonto der XML. Eine ausgeblendete Steuernummer bleibt ausgeblendet.
 
-Die optionale **Bemerkung unter dem Rechnungsbetrag** steht vor den
+Der **Rechnungsabschluss** bleibt ein separater Bereich. Seine optionale
+**Bemerkung unter dem Rechnungsbetrag** steht vor den
 Zahlungsbedingungen. Sie gilt für die jeweilige Vorlage, wird bei jedem Export
 mit den Rechnungsdaten archiviert und auch als XML-Rechnungshinweis übernommen.
 Es sind bis zu 500 Zeichen und sechs Zeilen möglich; HTML wird als Text behandelt.

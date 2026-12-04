@@ -47,7 +47,7 @@
           <h3>{{ t.design_density }}</h3>{{ variants('density', [('standard', 'standard_spacing'), ('compact', 'compact'), ('airy', 'airy')]) }}
         </div>
         <nav class="design-modules" aria-label="{{ t.design_layout }}">
-          {% for key, label in [('header', t.design_header), ('details', t.design_details), ('table', t.design_table), ('total', t.design_total), ('footer', t.design_footer)] %}
+          {% for key, label in [('header', t.design_header), ('details', t.design_details), ('table', t.design_table), ('total', t.design_total), ('footer', t.design_footer), ('page_footer', t.design_page_footer)] %}
           <button type="button" data-module="{{ key }}" aria-pressed="false"><span class="design-module-dot" aria-hidden="true"></span>{{ label }}</button>
           {% endfor %}
         </nav>
@@ -58,6 +58,8 @@
           <p id="design-alignment-hint" class="design-hint" hidden>{{ t.design_recipient_align_hint }}</p>
           <label class="design-checkbox"><input type="checkbox" id="design-return-address">{{ t.design_return_address }}</label>
           <p class="design-hint">{{ t.design_return_address_hint }}</p>
+          <h3>{{ t.design_logo_align }}</h3>
+          {{ variants('logo_align', [('left', 'align_left'), ('center', 'align_center'), ('right', 'align_right')]) }}
           <h3>{{ t.design_logo_size }}</h3>
           {{ variants('logo_size', [('small', 'small'), ('standard', 'standard_size'), ('large', 'large')]) }}
           <p class="design-hint">{{ t.design_logo_size_hint }}</p>
@@ -87,11 +89,16 @@
         <div class="design-options" data-options="total" hidden><h3>{{ t.design_total }}</h3><p class="design-hint">{{ t.design_total_hint }}</p>{{ variants('total', [('classic', 'highlight'), ('line', 'rule'), ('accent', 'accent_fill')]) }}</div>
         <div class="design-options" data-options="footer" hidden>
           <h3>{{ t.design_footer }}</h3><p class="design-hint">{{ t.design_footer_hint }}</p>{{ variants('footer', [('stacked', 'stacked'), ('columns', 'columns'), ('compact', 'compact')]) }}
-          <label class="design-checkbox"><input type="checkbox" id="design-page-footer">{{ t.design_page_footer }}</label>
-          <p class="design-hint">{{ t.design_page_footer_hint }}</p>
           <label for="design-closing-note">{{ t.design_closing_note }}</label>
           <textarea id="design-closing-note" rows="4" maxlength="500" aria-describedby="design-closing-note-hint"></textarea>
           <p id="design-closing-note-hint" class="design-hint">{{ t.design_closing_note_hint }}</p>
+        </div>
+        <div class="design-options" data-options="page_footer" hidden>
+          <h3>{{ t.design_page_footer }}</h3>
+          <label class="design-checkbox"><input type="checkbox" id="design-page-footer">{{ t.design_page_footer_enabled }}</label>
+          <p class="design-hint">{{ t.design_page_footer_hint }}</p>
+          <h3>{{ t.design_page_footer_style }}</h3>
+          {{ variants('page_footer_style', [('columns', 'three_columns'), ('two_columns', 'columns'), ('compact', 'compact')]) }}
         </div>
       </aside>
       <section class="design-stage" aria-label="{{ t.design_preview }}">

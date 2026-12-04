@@ -1,4 +1,11 @@
-<footer id="invoice-page-footer" class="page-footer" data-design-module="footer">
+{% macro contact_details() %}
+  <div class="footer-contact">
+    {% if seller.phone %}<div>{{ ti.phone }}: {{ seller.phone }}</div>{% endif %}
+    {% if seller.email %}<div>{{ seller.email }}</div>{% endif %}
+    {% if seller.web %}<div>{{ seller.web }}</div>{% endif %}
+  </div>
+{% endmacro %}
+<footer id="invoice-page-footer" class="page-footer" data-design-module="page_footer" data-style="{{ design.page_footer_style }}">
   <table class="footer-columns"><tr>
     <td class="footer-company">
       <strong>{{ seller.name }}</strong>
@@ -9,11 +16,10 @@
       {% if seller.vat_id %}<div>{{ ti.vat_id }}: {{ seller.vat_id }}</div>{% endif %}
       {% if seller.tax_number and seller.get('show_tax_number', True) %}<div>{{ ti.tax_number }}: {{ seller.tax_number }}</div>{% endif %}
     </td>
-    <td class="footer-bank">{% if has_payment_account %}{{ bank_table(acct, akind, seller, ti) }}{% endif %}</td>
-    <td class="footer-contact">
-      {% if seller.phone %}<div>{{ ti.phone }}: {{ seller.phone }}</div>{% endif %}
-      {% if seller.email %}<div>{{ seller.email }}</div>{% endif %}
-      {% if seller.web %}<div>{{ seller.web }}</div>{% endif %}
+    <td class="footer-bank">
+      {% if has_payment_account %}{{ bank_table(acct, akind, seller, ti) }}{% endif %}
+      {% if design.page_footer_style == 'two_columns' %}{{ contact_details() }}{% endif %}
     </td>
+    {% if design.page_footer_style != 'two_columns' %}<td>{{ contact_details() }}</td>{% endif %}
   </tr></table>
 </footer>
