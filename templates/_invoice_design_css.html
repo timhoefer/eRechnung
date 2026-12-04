@@ -88,12 +88,11 @@ table.items thead { display: table-header-group; }
 [data-design-table="zebra"] table.items th { background: white; border-bottom: 2px solid {{ design.accent }}; }
 [data-design-table="zebra"] table.items tbody tr:nth-child(odd) td { background: {{ design.tint }}; }
 [data-design-table="zebra"] table.items td { border-bottom: none; }
-[data-design-footer="columns"] .payment-end { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3mm; }
-[data-design-footer="columns"] .closing { width: 100%; }
-[data-design-footer="columns"] .pay { width: 65%; }
-[data-design-footer="columns"] .signoff { width: 30%; text-align: right; }
-[data-design-footer="compact"] .payment-end { margin-top: 6mm; }
-[data-design-footer="compact"] .payment-end > :first-child { margin-top: 0; }
+[data-design-footer="columns"][data-design-footer-position="flow"] .payment-end { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 4mm 3mm; }
+[data-design-footer="columns"][data-design-footer-position="flow"] .payment-end > * { margin-top: 0; }
+[data-design-footer="columns"][data-design-footer-position="flow"] .closing { width: 100%; }
+[data-design-footer="columns"][data-design-footer-position="flow"] .pay { width: 65%; }
+[data-design-footer="columns"][data-design-footer-position="flow"] .signoff { width: 30%; text-align: right; }
 [data-design-footer="compact"] .pay { font-size: 8pt; margin-top: 2mm; }
 [data-design-footer="compact"] .pay table, [data-design-footer="compact"] .pay tbody { display: block; }
 [data-design-footer="compact"] .pay tr { display: inline-block; margin-right: 4mm; }
@@ -149,6 +148,9 @@ table.items thead { display: table-header-group; }
 }
 {% endif %}
 {% endif %}
+/* Keep the section boundary stable across block/flex layouts and optional content. */
+.payment-end { margin-top: 6mm; }
+.payment-end > :first-child { margin-top: 0; }
 @media screen {
   html.designer { background: transparent; }
   body.designer { width: 210mm; min-height: 297mm; margin: 0; padding: 22mm 18mm 24mm; background: white; }
