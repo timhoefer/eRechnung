@@ -42,7 +42,7 @@ def save(client, *, issuer="default", action="create", **fields):
     return client.post("/designs/save", query_string={"issuer": issuer}, json=payload)
 
 
-@pytest.mark.parametrize("value", [None, [], {"font": "url(https://example.com)"}, {"accent": "red;display:none"}, {"accent": "#fff"}, {"css": "body{display:none}"}, {"table": None}])
+@pytest.mark.parametrize("value", [None, [], {"font": "url(https://example.com)"}, {"accent": "red;display:none"}, {"accent": "#fff"}, {"css": "body{display:none}"}, {"table": None}, {"details_line": True}, {"details_line_width": "200"}, {"details_line_weight": "1px;display:none"}])
 def test_rejects_arbitrary_style_input(value):
     with pytest.raises(design.DesignError):
         design.validate_settings(value)
@@ -101,17 +101,50 @@ def test_original_cannot_be_overwritten_and_restores_initial_rendering(client):
     assert client.post("/preview-html", data=FORM).data != original_html
 
 
-def test_older_templates_get_top_alignment_without_rewriting_storage(client):
+def test_older_templates_keep_their_line_and_get_top_alignment_without_rewriting_storage(client):
     state = {"version": 1, "templates": {OTHER: {"name": "Older design", "settings": {"font": "serif"}}}, "assignments": {"default": OTHER}}
     path = m.SELLER_FILE.parent / design.FILE_NAME
     path.write_text(json.dumps(state))
     before = path.read_bytes()
     response = client.get("/designs").json
     template = next(t for t in response["templates"] if t["id"] == OTHER)
-    assert template["settings"] == design.DEFAULT | {"font": "serif"}
+    assert template["settings"] == design.DEFAULT | {"font": "serif", "details_line": "shown"}
     assert response["revision"] == design.revision(state)
     assert path.read_bytes() == before
     assert save(client, action="update", id=OTHER, settings=template["settings"] | {"recipient_align": "bottom"}).status_code == 200
+
+
+def test_original_and_legacy_default_settings_keep_the_line_hidden():
+    legacy_default = {key: value for key, value in design.DEFAULT.items() if not key.startswith('details_line')}
+    assert design.validate_settings(legacy_default) == design.DEFAULT
+    assert design.render_style()['details_line'] == 'hidden'
+    assert not design.render_style()['enabled']
+
+
+@pytest.mark.parametrize('layout', ['left', 'right', 'row'])
+@pytest.mark.parametrize('visible,width,weight', [('hidden', '50', '2'), ('shown', '100', '1'), ('shown', '25', '0.5'), ('shown', '50', '2')])
+def test_details_line_pdf_geometry_is_independent_of_alignment(layout, visible, width, weight):
+    settings = design.DEFAULT | {'details': layout, 'details_line': visible, 'details_line_width': width, 'details_line_weight': weight}
+    inv = {'number': 'LINE-1', 'issue_date': '2026-12-04', 'language': 'de', 'tax_treatment': 'de_19', 'design': settings}
+    html, _ = render_invoice_preview(SELLER, BUYER, inv, [])
+    document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
+    boxes = list(document.pages[0]._page_box.descendants())
+    details = next(box for box in boxes if box.element is not None and box.element.get('class') == 'invoice-line')
+    lines = [box for box in boxes if box.element_tag == 'div::before' and box.element.get('class') == 'invoice-line']
+    if visible == 'hidden':
+        assert not lines
+        assert details.border_top_width == 0
+    else:
+        assert len(lines) == 1
+        line = lines[0]
+        assert line.border_top_width == float(weight)
+        assert line.width == pytest.approx(details.width * int(width) / 100, abs=.1)
+        if layout == 'right':
+            assert line.position_x + line.width == pytest.approx(details.position_x + details.width, abs=.1)
+        else:
+            assert line.position_x == pytest.approx(details.position_x, abs=.1)
+        title = next(box for box in boxes if box.element is not None and box.element.get('class') == 'no')
+        assert line.position_y + line.border_top_width < title.position_y
 
 
 def logo_data(width, height, kind="svg"):
@@ -261,13 +294,15 @@ def test_retired_issuer_cannot_change_design(client):
 
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
 def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, profile):
-    assert save(client).status_code == 200
+    settings = design.DEFAULT | {'font': 'serif', 'details_line': 'shown', 'details_line_width': '50', 'details_line_weight': '2'}
+    assert save(client, settings=settings).status_code == 200
     response = export_invoice(client, data=FORM | {"profile": profile})
     assert response.status_code == 200
     pdf_path = m.OUTPUT_DIR / "Rechnung_DESIGN-1.pdf"
     pdf = pdf_path.read_bytes()
     archived = json.loads(pdf_path.with_suffix(".json").read_text())
     assert archived["invoice"]["design"]["font"] == "serif"
+    assert archived["invoice"]["design"] == settings
     xml = pdf_path.with_suffix(".xml").read_bytes() if profile == "xrechnung" else extract_xml_from_pdf(pdf)
     assert validate_xml_bytes(xml)[0]
     no_design = json.loads(json.dumps(archived))

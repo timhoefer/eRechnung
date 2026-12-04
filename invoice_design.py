@@ -16,6 +16,9 @@ CHOICES = {
     "recipient_align": ("top", "middle", "bottom"),
     "logo_size": ("standard", "small", "large"),
     "details": ("left", "right", "row"),
+    "details_line": ("hidden", "shown"),
+    "details_line_width": ("100", "75", "50", "25"),
+    "details_line_weight": ("1", "0.5", "2"),
     "table": ("classic", "band", "zebra"),
     "total": ("classic", "line", "accent"),
     "footer": ("stacked", "columns", "compact"),
@@ -67,6 +70,10 @@ def validate_settings(value) -> dict:
     if len(note) > 500 or len(note.splitlines()) > 6 or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", note):
         raise DesignError("design_closing_note_invalid")
     result["closing_note"] = note
+    if "details_line" not in value:
+        # Older customized templates always drew a line; the original did not.
+        legacy_keys = DEFAULT.keys() - {"details_line", "details_line_width", "details_line_weight"}
+        result["details_line"] = "shown" if any(result[key] != DEFAULT[key] for key in legacy_keys) else "hidden"
     return result
 
 

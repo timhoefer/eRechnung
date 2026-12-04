@@ -135,6 +135,52 @@ def test_designer_section_navigation_keeps_edits_and_reveals_required_settings(l
     page.locator('#design-discard-confirm').click()
 
 
+def test_designer_details_line_toggle_width_and_save(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    expect(page.locator('#design-save')).to_be_enabled()
+    preview = page.frame_locator('#design-frame')
+    preview.locator('[data-design-module="details"]').click()
+    expect(page.locator('#design-details-line')).not_to_be_checked()
+    expect(page.locator('#design-details-line-width')).to_be_disabled()
+    for layout in ('left', 'right', 'row'):
+        page.locator(f'[data-property="details"][data-value="{layout}"]').click()
+        expect(preview.locator('body')).to_have_attribute('data-design-details', layout)
+        expect(page.locator('#design-details-line')).not_to_be_checked()
+        page.locator('#design-details-line').check()
+        page.locator('#design-details-line-width').select_option('50')
+        page.locator('#design-details-line-weight').select_option('2')
+        page.wait_for_function('''() => {
+            const doc = document.getElementById('design-frame').contentDocument;
+            const node = doc?.querySelector('.invoice-line');
+            if (!node) return false;
+            const line = doc.defaultView.getComputedStyle(node, '::before');
+            return line.content !== 'none' && line.borderTopWidth === '2px'
+                && Math.abs(parseFloat(line.width) / node.getBoundingClientRect().width - 0.5) < 0.01;
+        }''')
+        page.locator('#design-details-line').uncheck()
+        page.wait_for_function('''() => {
+            const doc = document.getElementById('design-frame').contentDocument;
+            const node = doc?.querySelector('.invoice-line');
+            return node && doc.defaultView.getComputedStyle(node, '::before').content === 'none';
+        }''')
+        expect(page.locator('#design-details-line-weight')).to_be_disabled()
+    page.locator('#design-details-line').check()
+    page.locator('#design-manage').click()
+    page.locator('#design-name').fill('Linie-Test')
+    page.locator('#design-save').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    page.locator('#design-open').click()
+    expect(page.locator('#design-save')).to_be_enabled()
+    preview.locator('[data-design-module="details"]').click()
+    expect(page.locator('#design-details-line')).to_be_checked()
+    expect(page.locator('#design-details-line-width')).to_have_value('50')
+    expect(page.locator('#design-details-line-weight')).to_have_value('2')
+    page.locator('#design-close').click()
+
+
 def fill_invoice(page, **updates):
     for key, value in (FORM | updates).items():
         control = page.locator(f'#invoice-form [name="{key}"]')

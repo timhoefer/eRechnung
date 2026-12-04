@@ -71,7 +71,18 @@
           </select>
           <p id="design-logo-hint" class="design-hint">{{ t.design_logo_hint }}</p>
         </div>
-        <div class="design-options" data-options="details" hidden><h3>{{ t.design_details }}</h3><p class="design-hint">{{ t.design_details_hint }}</p>{{ variants('details', [('left', 'left'), ('right', 'right'), ('row', 'row')]) }}</div>
+        <div class="design-options" data-options="details" hidden>
+          <h3>{{ t.design_details }}</h3><p class="design-hint">{{ t.design_details_hint }}</p>{{ variants('details', [('left', 'left'), ('right', 'right'), ('row', 'row')]) }}
+          <label class="design-checkbox"><input type="checkbox" id="design-details-line">{{ t.design_details_line }}</label>
+          <div class="design-line-controls">
+            <div><label for="design-details-line-width">{{ t.design_details_line_width }}</label>
+              <select id="design-details-line-width" disabled>{% for width in ['25', '50', '75', '100'] %}<option value="{{ width }}">{{ width }} %</option>{% endfor %}</select>
+            </div>
+            <div><label for="design-details-line-weight">{{ t.design_details_line_weight }}</label>
+              <select id="design-details-line-weight" disabled><option value="0.5">{{ t.design_line_thin }}</option><option value="1">{{ t.design_line_normal }}</option><option value="2">{{ t.design_line_bold }}</option></select>
+            </div>
+          </div>
+        </div>
         <div class="design-options" data-options="table" hidden><h3>{{ t.design_table }}</h3><p class="design-hint">{{ t.design_table_hint }}</p>{{ variants('table', [('classic', 'classic'), ('band', 'band'), ('zebra', 'zebra')]) }}</div>
         <div class="design-options" data-options="total" hidden><h3>{{ t.design_total }}</h3><p class="design-hint">{{ t.design_total_hint }}</p>{{ variants('total', [('classic', 'highlight'), ('line', 'rule'), ('accent', 'accent_fill')]) }}</div>
         <div class="design-options" data-options="footer" hidden>

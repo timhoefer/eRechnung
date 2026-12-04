@@ -77,6 +77,8 @@
 .design-mini-density-compact { gap: 2px; }
 .design-mini-density-airy { gap: 6px; }
 .design-color-row { display: flex; gap: 10px; align-items: center; }
+.design-line-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.design-line-controls select:disabled { opacity: .45; cursor: default; }
 #design-color { width: 44px; height: 40px; padding: 3px; border-radius: 8px; flex-shrink: 0; }
 .design-swatches { display: flex; gap: 12px; margin: 14px 0 22px; }
 .design-swatches button { width: 23px; height: 23px; min-height: 0; padding: 0; border-radius: 50%; background: var(--swatch); border: 2px solid var(--card); outline: 1px solid var(--line); }

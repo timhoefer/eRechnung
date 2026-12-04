@@ -14,7 +14,11 @@ body { font-family: "{{ design.family }}"; margin: 0; }
 .sender .contact .v { white-space: normal; overflow-wrap: anywhere; }
 .sender { max-width: 83mm; }
 .recipient { overflow-wrap: anywhere; }
-.invoice-line { border-top: 1px solid {{ design.accent }}; padding-top: 3mm; }
+{% if design.details_line == 'shown' %}
+.invoice-line { position: relative; padding-top: 3mm; }
+.invoice-line::before { content: ""; position: absolute; top: 0; left: 0; width: {{ design.details_line_width }}%; border-top: {{ design.details_line_weight }}px solid {{ design.accent }}; }
+[data-design-details="right"] .invoice-line::before { left: auto; right: 0; }
+{% endif %}
 .totals .grand { background: {{ design.tint }}; border-color: {{ design.accent }}; }
 [data-design-total="line"] .totals .grand { background: transparent; border-top: 1.5px solid {{ design.accent }}; }
 [data-design-total="accent"] .totals .grand { background: {{ design.accent }}; color: {{ design.on_accent }}; }
