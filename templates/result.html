@@ -45,9 +45,19 @@
   <h2>{{ t.summary }}</h2>
   <table class="summary">
     <tr><td>{{ t.treatment_label }}</td><td>{{ totals.treatment_label }}</td></tr>
-    <tr><td>{{ t.net }}</td><td>{{ totals.line_total|money(lang) }} {{ inv.currency }}</td></tr>
+    {% if totals.discount > 0 %}
+    <tr><td>{{ t.pdf_subtotal }}</td><td>{{ totals.line_total|money(lang) }} {{ inv.currency }}</td></tr>
+    <tr><td>{{ t.pdf_discount }}{% if inv.discount_reason %} ({{ inv.discount_reason }}){% endif %}</td><td>− {{ totals.discount|money(lang) }} {{ inv.currency }}</td></tr>
+    {% endif %}
+    <tr><td>{{ t.net }}</td><td>{{ totals.tax_basis|money(lang) }} {{ inv.currency }}</td></tr>
     <tr><td>{{ t.vat }}</td><td>{{ totals.tax_total|money(lang) }} {{ inv.currency }}</td></tr>
+    {% if totals.prepaid > 0 %}
+    <tr><td>{{ t.pdf_gross_total }}</td><td>{{ totals.grand_total|money(lang) }} {{ inv.currency }}</td></tr>
+    <tr><td>{{ t.pdf_prepaid }}{% if inv.prepaid_ref %} ({{ inv.prepaid_ref }}){% endif %}</td><td>− {{ totals.prepaid|money(lang) }} {{ inv.currency }}</td></tr>
+    <tr class="grand"><td>{{ t.pdf_due_amount }}</td><td>{{ totals.due_amount|money(lang) }} {{ inv.currency }}</td></tr>
+    {% else %}
     <tr class="grand"><td>{{ t.total }}</td><td>{{ totals.grand_total|money(lang) }} {{ inv.currency }}</td></tr>
+    {% endif %}
   </table>
 </div>
 

@@ -23,7 +23,8 @@ def native_dependencies():
 
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
 @pytest.mark.parametrize("language", ["de", "en"])
-def test_generated_invoice_roundtrip(tmp_path, monkeypatch, profile, language):
+@pytest.mark.parametrize("adjustments", [False, True])
+def test_generated_invoice_roundtrip(tmp_path, monkeypatch, profile, language, adjustments):
     from pypdf import PdfReader
 
     configure_test_store(monkeypatch, tmp_path)
@@ -44,7 +45,12 @@ def test_generated_invoice_roundtrip(tmp_path, monkeypatch, profile, language):
         "order_reference": "PO-2026/017 & A",
         "description": "Integrationstest", "quantity": "2", "unit": "C62", "unit_price": "100",
     }
+    if adjustments:
+        form.update(description=["Integrationstest", "Anfahrt"], quantity=["2", "1"],
+                    unit=["HUR", "C62"], unit_price=["100", "50"],
+                    discount="10", discount_type="pct", prepaid="50")
     with appmod.app.test_client() as client:
+        client.set_cookie("lang", language)
         response = export_invoice(client, data=form)
     assert response.status_code == 200
     pdf = (out / "Rechnung_ROUNDTRIP-1.pdf").read_bytes()
@@ -54,9 +60,19 @@ def test_generated_invoice_roundtrip(tmp_path, monkeypatch, profile, language):
     assert ("Bestellnummer: PO-2026/017 & A" if language == "de"
             else "Purchase order number: PO-2026/017 & A") in text
     assert "04011000-12345-67" in text
-    assert ("238,00" if language == "de" else "238.00") in text
-    assert len(reader.pages) == 1
-    assert ("Seite 1 von 1" if language == "de" else "Page 1 of 1") not in text
+    expected_due = ("217,75" if language == "de" else "217.75") if adjustments else (
+        "238,00" if language == "de" else "238.00")
+    assert expected_due in text
+    from lxml import html
+    summary = html.fromstring(response.data).xpath('//table[@class="summary"]')[0]
+    assert summary.xpath('.//tr[@class="grand"]/td[2]/text()') == [expected_due + " EUR"]
+    if adjustments:
+        for value in ("250.00", "25.00", "225.00", "42.75", "267.75", "50.00"):
+            localized = value.replace(".", ",") if language == "de" else value
+            assert localized in text and localized in summary.text_content()
+    else:
+        assert len(reader.pages) == 1
+        assert ("Seite 1 von 1" if language == "de" else "Page 1 of 1") not in text
     embedded = extract_xml_from_pdf(pdf)
     if profile == "xrechnung":
         assert embedded is None  # PDF ist ausschließlich Sichtexemplar
@@ -72,7 +88,7 @@ def test_generated_invoice_roundtrip(tmp_path, monkeypatch, profile, language):
     assert result["available"] and result["ok"] is True, result
     assert result["error"] is None
     assert result["xrechnung"] == (profile == "xrechnung")
-    assert b">238.00<" in xml
+    assert (b">217.75<" if adjustments else b">238.00<") in xml
     sidecar = json.loads((out / "Rechnung_ROUNDTRIP-1.json").read_text())
     assert sidecar["invoice"]["profile"] == profile
     assert sidecar["invoice"]["order_reference"] == form["order_reference"]

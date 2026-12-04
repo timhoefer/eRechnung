@@ -77,6 +77,7 @@ from zugferd import (
     compute_totals,
     extract_xml_from_pdf,
     loc,
+    payment_amounts,
     render_html_pdf,
     validation_ruleset,
 )
@@ -1347,12 +1348,15 @@ def _assemble(form):
 
     html, (line_total, discount, tax_basis, tax_total, grand_total, treatment) = \
         render_invoice_preview(seller, buyer, inv, items, mode=form.get("_full") or "")
+    prepaid, due_amount = payment_amounts(grand_total, inv["prepaid"])
     totals = {
         "line_total": line_total,
         "discount": discount,
         "tax_basis": tax_basis,
         "tax_total": tax_total,
         "grand_total": grand_total,
+        "prepaid": prepaid,
+        "due_amount": due_amount,
         "treatment_label": loc(treatment["label"], get_ui_lang(request)),
     }
     return data, html, totals
