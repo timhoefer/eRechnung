@@ -8,31 +8,31 @@ manuell erreichbar. ANNOUNCEMENT = None deaktiviert auch den Menüeintrag.
 from typing import Any
 
 ANNOUNCEMENT: dict[str, Any] | None = {
-    "id": "archive-and-csv-1.3.0",
+    "id": "invoice-corrections-and-order-reference",
     "auto_open": True,
     "items": [
         {
             "icon": "archive",
-            "title": {"de": "Dein Archiv im Überblick", "en": "Your archive at a glance"},
+            "title": {"de": "Korrekturen direkt aus dem Archiv", "en": "Create corrections from the archive"},
             "text": {
-                "de": "Filtere Rechnungen nach Jahr und Aussteller oder zeige alle Aussteller gemeinsam an. Auch reine XML-Rechnungen findest du jetzt im Archiv.",
-                "en": "Filter invoices by year and issuer, or view all issuers together. XML-only invoices now appear in the archive too.",
+                "de": "Starte über das Rechnungsmenü eine Korrektur. Kundendaten, Positionen und Leistungszeiträume werden übernommen – mit neuer Rechnungsnummer und Bezug zum Original.",
+                "en": "Start a correction from an invoice’s menu. Customer details, line items and service periods are prefilled, with a new invoice number and a reference to the original.",
             },
         },
         {
             "icon": "invoice",
-            "title": {"de": "CSV-Export nach deiner Auswahl", "en": "Export your selection to CSV"},
+            "title": {"de": "Tippfehler vor dem Versand beheben", "en": "Fix typos before sending"},
             "text": {
-                "de": "Wähle einzelne Rechnungen, alle angezeigten Belege oder ganze Quartale aus. Vor dem Export gleicht eRechnung die Werte mit der archivierten XML ab.",
-                "en": "Select individual invoices, all displayed invoices or entire quarters. Before exporting, eRechnung checks the values against the archived XML.",
+                "de": "Bestätige im Archiv, dass die Rechnung noch nicht versendet oder verbucht wurde. Dann kannst du sie mit derselben Nummer neu erzeugen. Die vorherige Fassung bleibt im Versionsverlauf erhalten.",
+                "en": "Confirm in the archive that the invoice has not been sent or booked. You can then regenerate it with the same number. The previous version stays in the version history.",
             },
         },
         {
             "icon": "invoice",
-            "title": {"de": "XML-Prüfstatus direkt sichtbar", "en": "See the XML validation status"},
+            "title": {"de": "Bestellnummer separat ergänzen", "en": "Add a separate purchase order number"},
             "text": {
-                "de": "Der XML-Chip zeigt die technische Prüfung der unveränderten Rechnungsdaten. Über das Zeilenmenü kannst du jederzeit erneut prüfen. Der Status bewertet nicht die steuerliche Richtigkeit.",
-                "en": "The XML badge shows technical validation of unchanged invoice data. Run another check at any time from the row menu. This status does not assess tax correctness.",
+                "de": "Ergänze bei Bedarf eine Bestellnummer (BT-13) direkt im Formular. Sie bleibt von der Käuferreferenz (BT-10) getrennt und wird bei Korrekturen übernommen.",
+                "en": "Add a purchase order number (BT-13) directly in the form when needed. It stays separate from the buyer reference (BT-10) and is carried over to corrections.",
             },
         },
     ],
