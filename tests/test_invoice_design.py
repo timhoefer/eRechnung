@@ -287,7 +287,7 @@ def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, prof
 @pytest.mark.parametrize("font,language", list(product(["sans", "serif", "mono"], ["de", "en"])))
 def test_variant_combinations_paginate_without_losing_content(font, language):
     index = ["sans", "serif", "mono"].index(font)
-    settings = design.DEFAULT | {key: choices[index] for key, choices in design.CHOICES.items()} | {"accent": "#eeeccc"}
+    settings = design.DEFAULT | {key: choices[index % len(choices)] for key, choices in design.CHOICES.items()} | {"accent": "#eeeccc"}
     inv = {"number": "MULTI-1", "issue_date": "2026-11-29", "currency": "EUR", "language": language, "tax_treatment": "de_19", "design": settings, "payment_terms": "Zahlbar innerhalb von 14 Tagen."}
     items = [{"description": f"POSITION-{i:02} Long description for invoice rendering", "quantity": "1", "unit": "C62", "unit_price": "100"} for i in range(40)]
     html, _ = render_invoice_preview(SELLER, BUYER, inv, items)
@@ -315,3 +315,86 @@ def test_design_storage_moves_with_data_folder(client, tmp_path, monkeypatch):
     assert (destination / design.FILE_NAME).read_bytes() == raw
     assert not (old / design.FILE_NAME).exists()
     assert client.get("/designs").json["assigned"] != "standard"
+
+
+@pytest.mark.parametrize("language,count", list(product(("de", "en"), (1, 40))))
+def test_business_footer_survives_single_page_and_repeats_on_every_page(language, count):
+    seller = SELLER | {"tax_number": "TAX-FOOTER-123", "phone": "+4930123456"}
+    inv = {"number": "FOOTER-1", "issue_date": "2026-12-04", "currency": "EUR", "language": language,
+           "tax_treatment": "de_19", "payment_terms": "PAYMENT-TERMS",
+           "closing_note": "CLOSING-NOTE", "design": {"footer_position": "page", "return_address": "shown"}}
+    items = [{"description": f"FOOTER-ITEM-{i:02}", "quantity": "1", "unit": "C62", "unit_price": "100"} for i in range(count)]
+    html, _ = render_invoice_preview(seller, BUYER, inv, items)
+    document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
+    for page in document.pages:
+        boxes = page._page_box.children
+        content = next(b for b in boxes if b.element_tag == "html")
+        footer = next(b for b in boxes if getattr(b, "at_keyword", "") == "@bottom-center")
+        footer_table = next(b for b in footer.descendants() if b.element is not None and b.element.get("class") == "footer-columns")
+        assert content.position_y + content.height <= footer_table.position_y
+        assert footer_table.position_y + footer_table.height < page.height - 6 * 96 / 25.4
+        assert footer_table.position_x >= 18 * 96 / 25.4 - .1
+        assert footer_table.position_x + footer_table.width <= page.width - 18 * 96 / 25.4 + .1
+    pages = PdfReader(io.BytesIO(render_html_pdf(html))).pages
+    assert len(pages) == 1 if count == 1 else len(pages) > 1
+    texts = [p.extract_text() for p in pages]
+    for index, text in enumerate(texts, 1):
+        assert "DE02120300000000202051" in text
+        assert "TAX-FOOTER-123" in text
+        assert "test@example.com" in text
+        if count > 1:
+            counter = f"Seite {index} von {len(pages)}" if language == "de" else f"Page {index} of {len(pages)}"
+            assert counter in text
+    joined = "\n".join(texts)
+    assert joined.count("CLOSING-NOTE") == 1
+    assert joined.index("CLOSING-NOTE") < joined.index("PAYMENT-TERMS")
+    for i in range(count):
+        assert joined.count(f"FOOTER-ITEM-{i:02}") == 1
+    if count == 1:
+        assert ("Seite 1" if language == "de" else "Page 1") not in joined
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_template_note_is_escaped_in_pdf_saved_in_xml_and_frozen_in_archive(client, profile):
+    note = 'Danke & bis bald! <script>alert("test")</script>\nIhr Team'
+    assert save(client, settings={"closing_note": note, "footer_position": "page"}).status_code == 200
+    preview = client.post("/preview-html", data=FORM).get_data(as_text=True)
+    assert "&lt;script&gt;" in preview and '<script>alert("test")</script>' not in preview
+    response = export_invoice(client, data=FORM | {"profile": profile})
+    assert response.status_code == 200
+    pdf_path = m.OUTPUT_DIR / "Rechnung_DESIGN-1.pdf"
+    pdf = pdf_path.read_bytes()
+    archived = json.loads(pdf_path.with_suffix(".json").read_text())
+    assert archived["invoice"]["closing_note"] == note
+    xml = pdf_path.with_suffix(".xml").read_bytes() if profile == "xrechnung" else extract_xml_from_pdf(pdf)
+    assert validate_xml_bytes(xml)[0]
+    from lxml import etree
+    tree = etree.fromstring(xml)
+    assert note in tree.xpath('//*[local-name()="IncludedNote"]/*[local-name()="Content"]/text()')
+    text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf)).pages)
+    assert "Danke & bis bald!" in text and 'alert("test")' in text
+    # A subsequent template edit cannot change the exported note or document.
+    assert save(client, settings={"closing_note": "Neue Bemerkung"}).status_code == 200
+    assert pdf_path.read_bytes() == pdf
+    assert json.loads(pdf_path.with_suffix(".json").read_text())["invoice"]["closing_note"] == note
+
+
+@pytest.mark.parametrize("note", [None, [], "x" * 501, "a\nb\nc\nd\ne\nf\ng", "bad\x00text", "bad\ud800text"])
+def test_invalid_template_note_cannot_be_saved(client, note):
+    response = save(client, settings={"closing_note": note})
+    assert response.status_code == 400
+    assert not (m.SELLER_FILE.parent / design.FILE_NAME).exists()
+
+
+def test_footer_uses_selected_payment_account_and_respects_hidden_tax_number():
+    seller = SELLER | {"tax_number": "HIDDEN-TAX-NUMBER", "show_tax_number": False,
+                       "accounts": [{"kind": "intl", "account_number": "9876543210", "bank_name": "SECOND-BANK",
+                                     "account_name": "Design Test GmbH", "routing": "123456", "swift": "TESTUS33"}]}
+    inv = {"number": "BANK-1", "issue_date": "2026-12-04", "currency": "EUR", "language": "en",
+           "tax_treatment": "de_19", "bank_account": "9876543210", "design": {"footer_position": "page"}}
+    html, _ = render_invoice_preview(seller, BUYER, inv, [])
+    text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(render_html_pdf(html))).pages)
+    for value in ("SECOND-BANK", "9876543210", "123456", "TESTUS33"):
+        assert value in text
+    assert SELLER["iban"] not in text
+    assert "HIDDEN-TAX-NUMBER" not in text

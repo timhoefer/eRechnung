@@ -1287,7 +1287,7 @@ def invoice_seller() -> dict:
 
 def _assemble(form, *, design_override=None, logo_override=None):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
-    if request.endpoint in {"preview", "preview_html", "preview_pdf"}:
+    if request.endpoint in {"preview", "preview_html", "preview_pdf", "design_preview"}:
         form = form.copy()
         for field in ("quantity", "unit_price", "item_discount", "discount", "prepaid"):
             form.setlist(field, [value if input_number(value) is not None else "0" for value in form.getlist(field)])
@@ -1339,6 +1339,8 @@ def _assemble(form, *, design_override=None, logo_override=None):
               invoice_design.assigned_settings(invoice_design.read(SELLER_FILE.parent), current_issuer()))
     if design != invoice_design.DEFAULT:
         inv["design"] = design
+    if design["closing_note"]:
+        inv["closing_note"] = design["closing_note"]
     buyer = buyer_from_form(form)
     if g.get("correction_original"):
         original = g.correction_original["invoice"]

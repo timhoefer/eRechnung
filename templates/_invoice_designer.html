@@ -48,6 +48,8 @@
           <h3>{{ t.design_recipient_align }}</h3>
           {{ variants('recipient_align', [('top', 'top'), ('middle', 'middle'), ('bottom', 'bottom')]) }}
           <p id="design-alignment-hint" class="design-hint" hidden>{{ t.design_recipient_align_hint }}</p>
+          <label class="design-checkbox"><input type="checkbox" id="design-return-address">{{ t.design_return_address }}</label>
+          <p class="design-hint">{{ t.design_return_address_hint }}</p>
           <h3>{{ t.design_logo_size }}</h3>
           {{ variants('logo_size', [('small', 'small'), ('standard', 'standard_size'), ('large', 'large')]) }}
           <p class="design-hint">{{ t.design_logo_size_hint }}</p>
@@ -64,7 +66,14 @@
         <div class="design-options" data-options="details" hidden><h3>{{ t.design_details }}</h3><p class="design-hint">{{ t.design_details_hint }}</p>{{ variants('details', [('left', 'left'), ('right', 'right'), ('row', 'row')]) }}</div>
         <div class="design-options" data-options="table" hidden><h3>{{ t.design_table }}</h3><p class="design-hint">{{ t.design_table_hint }}</p>{{ variants('table', [('classic', 'classic'), ('band', 'band'), ('zebra', 'zebra')]) }}</div>
         <div class="design-options" data-options="total" hidden><h3>{{ t.design_total }}</h3><p class="design-hint">{{ t.design_total_hint }}</p>{{ variants('total', [('classic', 'highlight'), ('line', 'rule'), ('accent', 'accent_fill')]) }}</div>
-        <div class="design-options" data-options="footer" hidden><h3>{{ t.design_footer }}</h3><p class="design-hint">{{ t.design_footer_hint }}</p>{{ variants('footer', [('stacked', 'stacked'), ('columns', 'columns'), ('compact', 'compact')]) }}</div>
+        <div class="design-options" data-options="footer" hidden>
+          <h3>{{ t.design_footer }}</h3><p class="design-hint">{{ t.design_footer_hint }}</p>{{ variants('footer', [('stacked', 'stacked'), ('columns', 'columns'), ('compact', 'compact')]) }}
+          <label class="design-checkbox"><input type="checkbox" id="design-page-footer">{{ t.design_page_footer }}</label>
+          <p class="design-hint">{{ t.design_page_footer_hint }}</p>
+          <label for="design-closing-note">{{ t.design_closing_note }}</label>
+          <textarea id="design-closing-note" rows="4" maxlength="500" aria-describedby="design-closing-note-hint"></textarea>
+          <p id="design-closing-note-hint" class="design-hint">{{ t.design_closing_note_hint }}</p>
+        </div>
       </aside>
       <section class="design-stage" aria-label="{{ t.design_preview }}">
         <div class="design-preview-toolbar">

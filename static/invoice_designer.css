@@ -14,7 +14,8 @@
 .design-controls { overflow-y: auto; background: var(--card); border-right: 1px solid var(--line); padding: 22px; }
 .design-controls label:not(.design-checkbox), .design-controls h3 { display: block; margin: 18px 0 8px; color: var(--muted); font-size: 13px; font-weight: 500; }
 .design-controls label:first-child { margin-top: 0; }
-.design-controls input:not([type=checkbox]):not([type=color]), .design-controls select { margin: 0; width: 100%; padding: 10px 12px; font-size: 14px; }
+.design-controls input:not([type=checkbox]):not([type=color]), .design-controls select, .design-controls textarea { margin: 0; width: 100%; padding: 10px 12px; font-size: 14px; }
+.design-controls textarea { resize: vertical; min-height: 100px; font: inherit; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; }
 .design-checkbox { display: flex; gap: 9px; align-items: flex-start; font-size: 13px; line-height: 1.5; margin: 14px 0 0; color: var(--ink); }
 .design-checkbox input { width: 16px; height: 16px; flex-shrink: 0; margin: 2px 0 0; }
 .design-shared { border: 1px solid var(--warn-border); background: var(--warn-bg); border-radius: 8px; padding: 10px; }
@@ -26,6 +27,7 @@
 .design-variants { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .design-variant { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; min-height: 112px; padding: 12px 5px; border: 1px solid var(--line); border-radius: 10px; font-size: 11px; font-weight: 400; background: var(--card); color: var(--ink); }
 .design-variant:hover { background: var(--surface-hi); }
+.design-variant:disabled { opacity: .5; cursor: default; }
 .design-variant[aria-pressed=true] { border: 2px solid var(--accent); padding: 11px 4px; background: var(--tint); }
 .design-check { position: absolute; top: 4px; right: 6px; font-size: 11px; color: var(--accent); visibility: hidden; }
 .design-variant[aria-pressed=true] .design-check { visibility: visible; }

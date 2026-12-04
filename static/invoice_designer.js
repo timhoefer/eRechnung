@@ -39,6 +39,12 @@
       else button.removeAttribute('aria-describedby');
     });
     $('alignment-hint').hidden = draft.header === 'right';
+    $('return-address').checked = draft.return_address === 'shown';
+    $('page-footer').checked = draft.footer_position === 'page';
+    dialog.querySelectorAll('[data-property="footer"]').forEach(button => {
+      button.disabled = draft.footer_position === 'page';
+    });
+    if ($('closing-note').value !== draft.closing_note) $('closing-note').value = draft.closing_note;
     $('color').value = draft.accent; $('color-text').value = draft.accent;
     const others = current().used_by.filter(p => p.id !== config.issuer);
     $('used-by').textContent = current().used_by.length ? text('used_by') + ': ' + current().used_by.map(p => p.label).join(', ') : '';
@@ -116,6 +122,9 @@
   dialog.querySelectorAll('[data-property]').forEach(b => b.addEventListener('click', () => edit(b.dataset.property, b.dataset.value)));
   dialog.querySelectorAll('[data-color]').forEach(b => b.addEventListener('click', () => edit('accent', b.dataset.color.toLowerCase())));
   $('color').addEventListener('input', e => edit('accent', e.target.value));
+  $('return-address').addEventListener('change', e => edit('return_address', e.target.checked ? 'shown' : 'hidden'));
+  $('page-footer').addEventListener('change', e => edit('footer_position', e.target.checked ? 'page' : 'flow'));
+  $('closing-note').addEventListener('input', e => edit('closing_note', e.target.value));
   $('color-text').addEventListener('input', e => {
     if (/^#[0-9a-f]{6}$/i.test(e.target.value)) edit('accent', e.target.value.toLowerCase());
     else e.target.setAttribute('aria-invalid', 'true');

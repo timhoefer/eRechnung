@@ -301,3 +301,40 @@ every invoice yourself and consult your tax adviser about tax treatment when nee
 
 The app is an invoice generator, **not an audit-proof archive**.
 See the [user guide](docs/user-guide.en.md#usage-and-retention-notes) for retention notes.
+
+## Invoice designer and reusable templates
+
+**Customize design**, below the live preview, opens the invoice designer for the
+current issuer. It offers modular header, invoice details, table, total and closing
+layouts, address alignment, proportional logo sizes, accent colors, spacing and
+bundled IBM Plex Sans, Serif and Mono fonts. Square, wide and tall preview logos
+are for testing only; exported invoices always use the saved issuer logo.
+
+The **Header** can show a return-address line above the customer address, using
+the issuer's saved name and address. In **Closing section**, company details,
+the selected payment account and contact details can move into a three-column
+**page footer**. It appears on every PDF page, including single-page invoices;
+page numbers appear only on multi-page invoices. The payment account matches the
+XML, and a hidden tax number remains hidden.
+
+An optional **note below the invoice total** appears before the payment terms.
+It is saved with the template and included in both the PDF and XML of new exports.
+The limit is 500 characters and six lines; HTML is treated as plain text.
+
+Edits remain local until **Save and use**. Templates can be shared between issuers,
+copied or edited; changing a shared template requires confirmation for the listed
+issuers. The immutable original layout is always available. New exports archive
+a snapshot of the design and note; editing a template leaves existing documents
+unchanged. Templates are stored in `invoice_designs.json` and move with the data folder.
+
+Click invoice sections in the preview to edit them. Preview the current draft or
+short/long samples; **Check page breaks** shows the actual PDF pagination and
+repeating footer. The HTML preview is continuous. All fonts work offline.
+
+For an isolated test with fictional data, run:
+
+```sh
+.venv/bin/python scripts/preview_designer.py
+# Or run a local browser preview:
+.venv/bin/python scripts/preview_designer.py --browser
+```

@@ -336,10 +336,11 @@ def build_xml(data) -> bytes:
         n = IncludedNote()
         n.content = note_text
         doc.header.notes.add(n)
-    if inv.get("note"):
-        n2 = IncludedNote()
-        n2.content = inv["note"]
-        doc.header.notes.add(n2)
+    for key in ("note", "closing_note"):
+        if inv.get(key):
+            n2 = IncludedNote()
+            n2.content = inv[key]
+            doc.header.notes.add(n2)
 
     # Verkäufer (du)
     s = doc.trade.agreement.seller
@@ -572,7 +573,11 @@ def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
     kwargs = {"pdf_variant": "pdf/a-3b"} if pdf_a else {}
     source = weasyprint.HTML(string=html, base_url=base_url, url_fetcher=_pdf_url_fetcher())
     document = source.render(**kwargs)
-    if len(document.pages) == 1:
+    if len(document.pages) == 1 and '<footer id="invoice-page-footer"' in html:
+        # Business details remain on a single page; only omit its page counter.
+        no_counter = weasyprint.CSS(string=".page-footer::after { content: none !important; }")
+        document = source.render(stylesheets=[no_counter], **kwargs)
+    elif len(document.pages) == 1:
         # Erst nach der Paginierung steht fest, ob ein Seitenfuß nötig ist.
         # Nur den Inhalt der Randbox ausblenden, die Druckränder bleiben gleich.
         # WeasyPrint 70 exposes no public margin-box editing API. Isolate this

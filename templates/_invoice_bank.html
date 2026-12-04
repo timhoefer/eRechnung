@@ -1,0 +1,14 @@
+{% macro bank_table(acct, akind, seller, ti) %}
+    <table>
+      <tr><td class="k">{{ ti.pdf_payable_to }}</td><td class="v">{{ acct.account_name or seller.name }}</td></tr>
+      {% if acct.bank_name %}<tr><td class="k">{{ ti.bank_name.split(' ')[0] }}</td><td class="v">{{ acct.bank_name }}</td></tr>{% endif %}
+      {% if akind == 'intl' %}
+        <tr><td class="k">{{ ti.pdf_account_number }}</td><td class="v">{{ acct.account_number }}</td></tr>
+        {% if acct.routing %}<tr><td class="k">{{ ti.pdf_routing }}</td><td class="v">{{ acct.routing }}</td></tr>{% endif %}
+        {% if acct.swift %}<tr><td class="k">{{ ti.pdf_swift }}</td><td class="v">{{ acct.swift }}</td></tr>{% endif %}
+      {% else %}
+        <tr><td class="k">{{ ti.iban }}</td><td class="v">{{ acct.iban }}</td></tr>
+        {% if acct.bic %}<tr><td class="k">{{ ti.bic }}</td><td class="v">{{ acct.bic }}</td></tr>{% endif %}
+      {% endif %}
+    </table>
+{% endmacro %}

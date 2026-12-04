@@ -331,6 +331,20 @@ PDF-Seitenprüfung und werden weder als Ausstellerlogo noch in der Vorlage gespe
 Eigene Logos werden unter **Stammdaten** hochgeladen: PNG, JPG oder SVG, maximal
 512 KB. SVGs werden im PDF als Vektoren gerendert.
 
+Unter **Kopfzeile** lässt sich eine Absenderzeile über der Kundenadresse einblenden.
+Sie übernimmt den Namen und die Anschrift automatisch aus den Stammdaten.
+Unter **Fußbereich** können Firmenangaben, das gewählte Zahlungskonto und
+Kontaktdaten in eine dreispaltige **Seitenfußzeile** verschoben werden. Diese
+erscheint auf jeder PDF-Seite, auch bei einer einseitigen Rechnung; Seitenzahlen
+werden nur bei mehreren Seiten angezeigt. Das gewählte Konto bleibt identisch
+mit dem Zahlungskonto der XML. Eine ausgeblendete Steuernummer bleibt ausgeblendet.
+
+Die optionale **Bemerkung unter dem Rechnungsbetrag** steht vor den
+Zahlungsbedingungen. Sie gilt für die jeweilige Vorlage, wird bei jedem Export
+mit den Rechnungsdaten archiviert und auch als XML-Rechnungshinweis übernommen.
+Es sind bis zu 500 Zeichen und sechs Zeilen möglich; HTML wird als Text behandelt.
+Die HTML-Vorschau ist durchgehend, die PDF-Ansicht zeigt die Fußzeile auf jeder Seite.
+
 Der **Rechnungsbetrag** kann mit dezenter Fläche, nur einer Linie oder einer
 Akzentfläche hervorgehoben werden. Die Schriftfarbe auf der Akzentfläche passt sich
 für guten Kontrast automatisch an. Bei Anzahlungen gilt der Stil für den Restbetrag.
@@ -356,7 +370,8 @@ PDFs bleiben unverändert; neue Belege speichern ihre Designwerte zusätzlich in
 Buchungsdaten. Layoutvorlagen liegen in `invoice_designs.json` im Datenordner und
 ziehen mit diesem um. Gleichzeitige Änderungen aus einem veralteten Designer werden
 abgewiesen, statt neuere Werte zu überschreiben. Die Gestaltung verändert keine
-Rechnungsbeträge oder XML-Inhalte.
+Rechnungsbeträge. Ein zusätzlicher Bemerkungstext wird auch als Rechnungshinweis
+in der XML gespeichert.
 
 Für einen isolierten lokalen Test mit zwei fiktiven Ausstellern:
 

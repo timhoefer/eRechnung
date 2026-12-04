@@ -1,0 +1,19 @@
+<footer id="invoice-page-footer" class="page-footer" data-design-module="footer">
+  <table class="footer-columns"><tr>
+    <td class="footer-company">
+      <strong>{{ seller.name }}</strong>
+      {% if seller.subtitle %}<div>{{ seller.subtitle }}</div>{% endif %}
+      <div>{{ seller.address_line }}</div>
+      <div>{{ seller.postcode }} {{ seller.city }}</div>
+      {% if seller_country %}<div>{{ seller_country }}</div>{% endif %}
+      {% if seller.vat_id %}<div>{{ ti.vat_id }}: {{ seller.vat_id }}</div>{% endif %}
+      {% if seller.tax_number and seller.get('show_tax_number', True) %}<div>{{ ti.tax_number }}: {{ seller.tax_number }}</div>{% endif %}
+    </td>
+    <td class="footer-bank">{% if has_payment_account %}{{ bank_table(acct, akind, seller, ti) }}{% endif %}</td>
+    <td class="footer-contact">
+      {% if seller.phone %}<div>{{ ti.phone }}: {{ seller.phone }}</div>{% endif %}
+      {% if seller.email %}<div>{{ seller.email }}</div>{% endif %}
+      {% if seller.web %}<div>{{ seller.web }}</div>{% endif %}
+    </td>
+  </tr></table>
+</footer>

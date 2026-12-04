@@ -63,6 +63,37 @@ def open_editor(live_page, path='/'):
     return page
 
 
+def test_designer_letterhead_options_preview_save_and_reload(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    expect(page.locator('#design-save')).to_be_enabled()
+    page.locator('[data-module="header"]').click()
+    page.locator('#design-return-address').check()
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('.return-address')).to_be_visible()
+    page.locator('[data-module="footer"]').click()
+    page.locator('#design-page-footer').check()
+    note = 'Danke für das gemeinsame Projekt.\nIhr Beispiel-Team'
+    page.locator('#design-closing-note').fill(note)
+    expect(preview.locator('.closing-note')).to_have_text(note)
+    expect(preview.locator('#invoice-page-footer')).to_be_visible()
+    page.locator('#design-name').fill('Briefpapier-Test')
+    with page.expect_response(lambda response: '/designs/save' in response.url) as saved:
+        page.locator('#design-save').click()
+    assert saved.value.status == 200
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    page.locator('#design-open').click()
+    expect(page.locator('#design-name')).to_have_value('Briefpapier-Test')
+    page.locator('[data-module="header"]').click()
+    expect(page.locator('#design-return-address')).to_be_checked()
+    page.locator('[data-module="footer"]').click()
+    expect(page.locator('#design-page-footer')).to_be_checked()
+    expect(page.locator('#design-closing-note')).to_have_value(note)
+    page.locator('#design-close').click()
+
+
 def fill_invoice(page, **updates):
     for key, value in (FORM | updates).items():
         control = page.locator(f'#invoice-form [name="{key}"]')

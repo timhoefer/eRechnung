@@ -19,8 +19,10 @@ CHOICES = {
     "table": ("classic", "band", "zebra"),
     "total": ("classic", "line", "accent"),
     "footer": ("stacked", "columns", "compact"),
+    "return_address": ("hidden", "shown"),
+    "footer_position": ("flow", "page"),
 }
-DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333333"}
+DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333333", "closing_note": ""}
 FONT_FAMILIES = {"sans": "IBM Plex Sans", "serif": "IBM Plex Serif", "mono": "IBM Plex Mono"}
 LOGO_PREVIEWS = {"square": (160, 160), "wide": (480, 120), "tall": (120, 240)}
 
@@ -58,6 +60,13 @@ def validate_settings(value) -> dict:
     if not isinstance(result["accent"], str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", result["accent"]):
         raise DesignError()
     result["accent"] = result["accent"].lower()
+    note = result["closing_note"]
+    if not isinstance(note, str):
+        raise DesignError("design_closing_note_invalid")
+    note = note.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if len(note) > 500 or len(note.splitlines()) > 6 or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", note):
+        raise DesignError("design_closing_note_invalid")
+    result["closing_note"] = note
     return result
 
 
