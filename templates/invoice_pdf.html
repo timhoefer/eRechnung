@@ -24,6 +24,7 @@
   .addr-label { font-size: 8pt; font-weight: 400; color: #666; margin-bottom: 1.5mm; }
   .recipient .name { font-weight: 600; }
   .recipient div { margin: .3mm 0; }
+  .recipient .email { overflow-wrap: break-word; }
 
   .sender { text-align: left; font-size: 8pt; line-height: 1.4; }
   .sender .contact tr td { padding: .2mm 0; vertical-align: top; }
@@ -110,6 +111,7 @@
       {% if buyer.contact %}<div>{{ buyer.contact }}</div>{% endif %}
       {% for line in buyer_address_lines %}<div>{{ line }}</div>{% endfor %}
       {% if buyer.vat_id %}<div>{{ ti.vat_id }}: {{ buyer.vat_id }}</div>{% endif %}
+      {% if buyer.email %}<div class="email">{{ ti.email }}: {{ buyer.email }}</div>{% endif %}
     </div>
     <div class="sender">
       <div class="addr-label" aria-hidden="true" style="margin:0">&nbsp;</div>
