@@ -320,12 +320,16 @@
       </label>
       <label class="ref-field" hidden>{{ t.ref_number }}
         <div class="combo">
-          <input name="ref_number" value="{{ defaults.ref_number or '' }}" {{ 'readonly' if correction_source or revision_mode else '' }} class="combo-input ref-name" autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list">
+          <input name="ref_number" value="{{ defaults.ref_number or '' }}" class="combo-input ref-name" autocomplete="off" {% if correction_source or revision_mode %}readonly aria-describedby="ref-hint"{% else %}role="combobox" aria-expanded="false" aria-autocomplete="list"{% endif %}>
+          {% if correction_source or revision_mode %}
+          <svg class="combo-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>
+          {% else %}
           <span class="combo-caret" aria-hidden="true"></span>
+          {% endif %}
         </div>
       </label>
       <label class="ref-field" hidden>{{ t.ref_date }}<input name="ref_date" type="date" value="{{ defaults.ref_date or '' }}" {{ 'readonly' if correction_source or revision_mode else '' }}></label>
-      <p class="hint wide ref-field" id="ref-hint" hidden>{{ t.issuer_reference_hint if correction_source else t.ref_hint }}</p>
+      <p class="{{ 'callout callout-why' if correction_source or revision_mode else 'hint' }} wide ref-field" id="ref-hint" hidden>{{ t.issuer_reference_hint if correction_source or revision_mode else t.ref_hint }}</p>
       <label>{{ t.invoice_no }}<input name="number" id="invoice-number" value="{{ defaults.number }}" {{ "readonly" if revision_mode else "" }} required></label>
       <label>{{ t.invoice_date }}<input name="issue_date" type="date" value="{{ defaults.issue_date }}" required></label>
       <label>{{ t.due }}<input name="due_date" type="date" value="{{ defaults.due_date }}"></label>

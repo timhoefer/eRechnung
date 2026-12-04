@@ -335,6 +335,8 @@ select {
 .combo-caret::before { content: ""; width: 10px; height: 7px; position: relative; top: 1px;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='7' viewBox='0 0 10 7'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%236b7280' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center; }
 .combo-caret:hover { color: var(--ink); }
+.combo-lock { position: absolute; right: 11px; top: 50%; transform: translateY(-50%);
+  width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
 .combo-menu { position: fixed; z-index: 80; background: var(--card); border: 1px solid var(--line);
   border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.16); max-height: 260px;
   overflow-y: auto; padding: 4px; }
@@ -480,9 +482,9 @@ button.secondary:hover { background: var(--surface-2-h); }
 .hint { color: var(--muted); font-size: var(--text-sm); margin: 8px 0 0; }
 .hint.settings-description { margin-bottom: 16px; }
 .hint code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
-.discount-row { display: flex; gap: 12px; align-items: flex-end; margin: 10px 0 4px; }
-.discount-row label:first-child { flex: 0 0 140px; }
-.discount-row label:last-child { flex: 1; }
+.discount-row, .prepaid-row { display: flex; gap: 12px; align-items: flex-end; margin: 10px 0 4px; }
+.discount-row label:first-child, .prepaid-row label:first-child { flex: 0 0 140px; }
+.discount-row label:last-child, .prepaid-row label:last-child { flex: 1; min-width: 0; }
 #t-disc-row { color: var(--muted); }
 .totals { margin-top: 16px; margin-left: auto; width: 280px; }
 .totals div { display: flex; justify-content: space-between; padding: 5px 4px; font-variant-numeric: tabular-nums; }
@@ -672,7 +674,7 @@ table.archive td.arch-date { color: var(--muted); white-space: nowrap;
   font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 /* Archiv-Aktionen: Datei öffnen/zeigen + Overflow-Menü (⋯) */
 .arch-actions > * + * { margin-left: 8px; }
-.arch-actions .row-menu form.check-file-form { margin: 0; }
+.arch-actions .row-menu form { margin: 0; }
 .abtn { /* Link in Button-Optik (sekundär, klein) */
   display: inline-block; padding: calc(5px - var(--button-label-offset)) 11px calc(5px + var(--button-label-offset)); border-radius: 8px;
   background: var(--surface-2); color: var(--ink); font-size: var(--text-sm);
@@ -749,6 +751,8 @@ body:has(.whats-new[open]) { overflow: hidden; }
 .whats-new-actions { display: flex; justify-content: center; margin: 0; }
 .whats-new-actions button { min-width: 136px; }
 @media (max-width: 600px) {
+  .discount-row, .prepaid-row { flex-direction: column; align-items: stretch; }
+  .discount-row label:first-child, .prepaid-row label:first-child { flex-basis: auto; }
   .whats-new { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); padding: 32px 24px 24px; border-radius: 18px; }
   .whats-new h2 { font-size: 25px; }
   .whats-new-features { margin: 32px 0; gap: 24px; }
