@@ -2678,7 +2678,7 @@ function showInvoiceInputErrors(errors, focus = true) {
     hint.id = `invoice-input-error-${error.field}-${error.index || 0}`;
     hint.className = "input-error-message";
     hint.textContent = error.message;
-    const positionHead = input.closest(".position")?.querySelector(".position-head");
+    const positionHead = !extra && input.closest(".position")?.querySelector(".position-head");
     if (positionHead) positionHead.insertAdjacentElement("afterend", hint);
     else label.appendChild(hint);
     label.classList.add("export-field-error");

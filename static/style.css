@@ -406,6 +406,7 @@ select {
   grid-template-columns: 50% minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
 }
 .extra-row > .period-label { grid-column: 1; }
+.extra-row:has(.input-error-message) { align-items: start; }
 .extra-row > .discount-label { grid-column: 2; }
 .extra-row > .reason-label { grid-column: 3 / -1; }
 .period-label, .discount-label, .reason-label {

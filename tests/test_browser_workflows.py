@@ -199,6 +199,28 @@ def test_error_row_can_be_reset_or_followed_by_a_clean_row(live_page):
 
 
 
+def test_line_service_period_error_appears_below_its_date_fields(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page)
+    page.locator('.position .add-extras').click()
+    page.locator('[name="item_start"]').fill('2027-02-11')
+    page.locator('[name="item_end"]').fill('2026-12-17')
+    assert submit_invoice(page) == 422
+    label = page.locator('.period-label')
+    hint = label.locator('.input-error-message')
+    expect(hint).to_be_visible()
+    expect(hint).to_contain_text('nicht vor dem Anfang')
+    dates = label.locator('.daterange').bounding_box()
+    assert hint.bounding_box()['y'] >= dates['y'] + dates['height']
+    expect(page.locator('.position-head + .input-error-message')).to_have_count(0)
+    expect(page.locator('[name="item_start"]')).to_have_value('2027-02-11')
+    page.locator('[name="item_end"]').fill('2027-02-12')
+    expect(hint).to_have_count(0)
+    assert submit_invoice(page) == 200
+
+
 def test_invalid_optional_amounts_survive_rejection_and_clear_when_removed(live_page):
     from playwright.sync_api import expect
     page = open_editor(live_page)
