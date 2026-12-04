@@ -47,7 +47,9 @@ def test_customer_conflict_preserves_draft_and_json_clients(client, endpoint, fe
             {'field': 'buyer_name', 'index': 0, 'message': message},
         ]
     else:
-        assert response.json == {'ok': False, 'message': message}
+        assert response.json == {'ok': False, 'message': message, 'form_errors': [
+            {'field': 'buyer_name', 'index': 0, 'message': message},
+        ]}
     assert m.SELLER_FILE.read_bytes() == before_seller
     assert m.CUSTOMERS_FILE.read_bytes() == before_customers
     assert not list(m.OUTPUT_DIR.iterdir())
