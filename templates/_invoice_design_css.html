@@ -10,9 +10,9 @@
 body { font-family: "{{ design.family }}"; margin: 0; }
 @page { @bottom-center { font-family: "{{ design.family }}"; } }
 .intro > :last-child { margin-bottom: 0; }
-{% if design.header_line == 'shown' %}
-section[data-design-module="header"] { border-bottom: 1px solid {{ design.accent }}; padding-bottom: 3mm; }
-{% endif %}
+{% for edge in ['top', 'bottom'] if design.header_line in [edge, 'both'] %}
+section[data-design-module="header"] { border-{{ edge }}: 1px solid {{ design.accent }}; padding-{{ edge }}: 3mm; }
+{% endfor %}
 .brand-mark[data-align="left"] img { margin-left: 0; margin-right: auto; }
 .brand-mark[data-align="center"] img { margin-left: auto; margin-right: auto; }
 .brand-mark[data-align="right"] img { margin-left: auto; margin-right: 0; }
@@ -31,11 +31,11 @@ section[data-design-module="header"] { border-bottom: 1px solid {{ design.accent
 .totals .amt { flex-shrink: 0; }
 .invoice-end { break-inside: avoid; }
 .totals { break-inside: avoid; }
-{% if design.details_line == 'shown' %}
-.invoice-line { position: relative; padding-top: 3mm; }
-.invoice-line::before { content: ""; position: absolute; top: 0; left: 0; width: {{ design.details_line_width }}%; border-top: {{ design.details_line_weight }}px solid {{ design.accent }}; }
-[data-design-details="right"] .invoice-line::before { left: auto; right: 0; }
-{% endif %}
+{% for edge, pseudo in [('top', 'before'), ('bottom', 'after')] if design.details_line in [edge, 'both'] %}
+.invoice-line { position: relative; padding-{{ edge }}: 3mm; }
+.invoice-line::{{ pseudo }} { content: ""; position: absolute; {{ edge }}: 0; left: 0; width: {{ design.details_line_width }}%; border-top: {{ design.details_line_weight }}px solid {{ design.accent }}; }
+[data-design-details="right"] .invoice-line::{{ pseudo }} { left: auto; right: 0; }
+{% endfor %}
 .totals .grand { background: {{ design.tint }}; border-color: {{ design.accent }}; }
 [data-design-total="line"] .totals .grand { background: transparent; }
 [data-design-total="accent"] .totals .grand { background: {{ design.accent }}; color: {{ design.on_accent }}; }
@@ -111,7 +111,9 @@ table.items thead { display: table-header-group; }
   margin-bottom: 55mm;
   @bottom-center { content: element(invoice-footer); width: 100%; vertical-align: bottom; padding-bottom: 12mm; }
 }
-.page-footer { position: running(invoice-footer); width: 100%; font-family: "{{ design.family }}"; font-size: 7.5pt; line-height: 1.35; color: #444; text-align: left; {% if design.page_footer_line == 'shown' %}border-top: 1px solid {{ design.accent }};{% endif %} padding-top: 3mm; }
+.page-footer { position: running(invoice-footer); width: 100%; font-family: "{{ design.family }}"; font-size: 7.5pt; line-height: 1.35; color: #444; text-align: left;
+  {% for edge in ['top', 'bottom'] if design.page_footer_line in [edge, 'both'] %}border-{{ edge }}: 1px solid {{ design.accent }}; padding-{{ edge }}: 3mm;{% endfor %}
+}
 .page-footer::after { content: "{{ ti.pdf_page }} " counter(page) " {{ ti.pdf_of }} " counter(pages); display: block; margin-top: 3mm; font-size: 7pt; color: #666; text-align: right; white-space: nowrap; }
 .footer-columns { width: 100%; table-layout: fixed; border-collapse: collapse; }
 .footer-columns > tbody > tr > td { width: 33.333%; vertical-align: top; overflow-wrap: anywhere; padding: 0 4mm 0 0; }

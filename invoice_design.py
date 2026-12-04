@@ -11,15 +11,15 @@ from pathlib import Path
 
 FILE_NAME = "invoice_designs.json"
 CHOICES = {
-    "font": ("sans", "serif", "mono"),
+    "font": ("sans", "serif"),
     "density": ("standard", "compact", "airy"),
     "header": ("right", "center", "line"),
-    "header_line": ("hidden", "shown"),
+    "header_line": ("none", "top", "bottom", "both"),
     "recipient_align": ("top", "middle", "bottom"),
     "logo_size": ("standard", "small", "large"),
     "logo_align": ("right", "left", "center"),
     "details": ("left", "right", "row"),
-    "details_line": ("hidden", "shown"),
+    "details_line": ("none", "top", "bottom", "both"),
     "details_line_width": ("100", "75", "50", "25"),
     "details_line_weight": ("1", "0.5", "2"),
     "table": ("classic", "band", "zebra"),
@@ -28,7 +28,7 @@ CHOICES = {
     "return_address": ("hidden", "shown"),
     "footer_position": ("flow", "page"),
     "page_footer_style": ("columns", "two_columns", "compact"),
-    "page_footer_line": ("shown", "hidden"),
+    "page_footer_line": ("top", "none", "bottom", "both"),
 }
 DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333333", "closing_note": ""}
 FONT_FAMILIES = {"sans": "IBM Plex Sans", "serif": "IBM Plex Serif", "mono": "IBM Plex Mono"}
@@ -93,7 +93,17 @@ def validate_settings(value) -> dict:
     if not isinstance(value, dict) or set(value) - set(DEFAULT):
         raise DesignError()
     result = DEFAULT | value
+    # Read older snapshots without changing their line placement or rewriting
+    # the stored template. New saves use the explicit positions.
+    for key, position in (("header_line", "bottom"), ("details_line", "top"), ("page_footer_line", "top")):
+        if result[key] == "shown":
+            result[key] = position
+        elif result[key] == "hidden":
+            result[key] = "none"
     for key, choices in CHOICES.items():
+        # Mono is retained for existing templates/archives, not offered anew.
+        if key == "font" and result[key] == "mono":
+            continue
         if result[key] not in choices:
             raise DesignError()
     if not isinstance(result["accent"], str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", result["accent"]):
@@ -109,7 +119,7 @@ def validate_settings(value) -> dict:
     if "details_line" not in value:
         # Older customized templates always drew a line; the original did not.
         legacy_keys = DEFAULT.keys() - {"details_line", "details_line_width", "details_line_weight", "page_footer_style", "logo_align", "header_line", "page_footer_line"}
-        result["details_line"] = "shown" if any(result[key] != DEFAULT[key] for key in legacy_keys) else "hidden"
+        result["details_line"] = "top" if any(result[key] != DEFAULT[key] for key in legacy_keys) else "none"
     return result
 
 

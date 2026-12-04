@@ -617,6 +617,17 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
             table.items { margin-top: 3mm !important; }
         """))
         document = source.render(stylesheets=stylesheets, **kwargs)
+        fitted_rows = [item_rows(page) for page in document.pages]
+        if len(fitted_rows) > 1 and (short_overflow or (not fitted_rows[0] and any(fitted_rows[1:]))):
+            # Stacked letterheads, long references and dividers can still leave
+            # too little room for the first row. Keep the table consistent and
+            # readable while avoiding an otherwise empty cover page.
+            stylesheets.append(weasyprint.CSS(string="""
+                table.items td { font-size: 9pt !important; line-height: 1.35 !important;
+                                 padding-top: 2mm !important; padding-bottom: 2mm !important; }
+                table.items th { padding-top: 1.5mm !important; padding-bottom: 1.5mm !important; }
+            """))
+            document = source.render(stylesheets=stylesheets, **kwargs)
     if len(document.pages) == 1 and '<footer id="invoice-page-footer"' in html:
         # Business details remain on a single page; only omit its page counter.
         no_counter = weasyprint.CSS(string=".page-footer::after { content: none !important; }")

@@ -108,7 +108,7 @@ def test_older_templates_keep_their_line_and_get_top_alignment_without_rewriting
     before = path.read_bytes()
     response = client.get("/designs").json
     template = next(t for t in response["templates"] if t["id"] == OTHER)
-    assert template["settings"] == design.DEFAULT | {"font": "serif", "details_line": "shown"}
+    assert template["settings"] == design.DEFAULT | {"font": "serif", "details_line": "top"}
     assert response["revision"] == design.revision(state)
     assert path.read_bytes() == before
     assert save(client, action="update", id=OTHER, settings=template["settings"] | {"recipient_align": "bottom"}).status_code == 200
@@ -117,34 +117,96 @@ def test_older_templates_keep_their_line_and_get_top_alignment_without_rewriting
 def test_original_and_legacy_default_settings_keep_the_line_hidden():
     legacy_default = {key: value for key, value in design.DEFAULT.items() if not key.startswith('details_line')}
     assert design.validate_settings(legacy_default) == design.DEFAULT
-    assert design.render_style()['details_line'] == 'hidden'
+    assert design.render_style()['details_line'] == 'none'
     assert not design.render_style()['enabled']
 
 
 @pytest.mark.parametrize('layout', ['left', 'right', 'row'])
-@pytest.mark.parametrize('visible,width,weight', [('hidden', '50', '2'), ('shown', '100', '1'), ('shown', '25', '0.5'), ('shown', '50', '2')])
-def test_details_line_pdf_geometry_is_independent_of_alignment(layout, visible, width, weight):
-    settings = design.DEFAULT | {'details': layout, 'details_line': visible, 'details_line_width': width, 'details_line_weight': weight}
+@pytest.mark.parametrize('position,width,weight', [('none', '50', '2'), ('top', '100', '1'), ('bottom', '25', '0.5'), ('both', '50', '2')])
+def test_details_line_pdf_geometry_is_independent_of_alignment(layout, position, width, weight):
+    settings = design.DEFAULT | {'details': layout, 'details_line': position, 'details_line_width': width, 'details_line_weight': weight}
     inv = {'number': 'LINE-1', 'issue_date': '2026-12-04', 'language': 'de', 'tax_treatment': 'de_19', 'design': settings}
     html, _ = render_invoice_preview(SELLER, BUYER, inv, [])
     document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
     boxes = list(document.pages[0]._page_box.descendants())
     details = next(box for box in boxes if box.element is not None and box.element.get('class') == 'invoice-line')
-    lines = [box for box in boxes if box.element_tag == 'div::before' and box.element.get('class') == 'invoice-line']
-    if visible == 'hidden':
-        assert not lines
-        assert details.border_top_width == 0
-    else:
-        assert len(lines) == 1
-        line = lines[0]
+    lines = [box for box in boxes if box.element_tag in ('div::before', 'div::after') and box.element.get('class') == 'invoice-line']
+    assert len(lines) == {'none': 0, 'top': 1, 'bottom': 1, 'both': 2}[position]
+    for line in lines:
         assert line.border_top_width == float(weight)
         assert line.width == pytest.approx(details.width * int(width) / 100, abs=.1)
         if layout == 'right':
             assert line.position_x + line.width == pytest.approx(details.position_x + details.width, abs=.1)
         else:
             assert line.position_x == pytest.approx(details.position_x, abs=.1)
-        title = next(box for box in boxes if box.element is not None and box.element.get('class') == 'no')
-        assert line.position_y + line.border_top_width < title.position_y
+        content = [box for box in details.descendants() if getattr(box, 'text', '')]
+        if line.element_tag.endswith('::before'):
+            assert position in ('top', 'both')
+            assert line.position_y + line.border_top_width < min(box.position_y for box in content)
+        else:
+            assert position in ('bottom', 'both')
+            assert line.position_y > max(box.position_y + box.height for box in content)
+
+
+@pytest.mark.parametrize('old,header,other', [('shown', 'bottom', 'top'), ('hidden', 'none', 'none')])
+def test_older_line_switches_keep_positions_without_rewriting_storage(client, old, header, other):
+    settings = design.DEFAULT | {'font': 'mono', 'header_line': old, 'details_line': old, 'page_footer_line': old}
+    state = {'version': 1, 'templates': {OTHER: {'name': 'Legacy', 'settings': settings}}, 'assignments': {'default': OTHER}}
+    path = m.SELLER_FILE.parent / design.FILE_NAME
+    path.write_text(json.dumps(state))
+    before = path.read_bytes()
+    response = client.get('/designs').json
+    template = next(t for t in response['templates'] if t['id'] == OTHER)
+    expected = settings | {'header_line': header, 'details_line': other, 'page_footer_line': other}
+    assert template['settings'] == expected
+    assert path.read_bytes() == before
+    inv = {'number': 'OLD-1', 'issue_date': '2026-12-04', 'language': 'de', 'tax_treatment': 'de_19'}
+    assert render_invoice_preview(SELLER, BUYER, inv | {'design': settings}, [])[0] == render_invoice_preview(SELLER, BUYER, inv | {'design': expected}, [])[0]
+
+
+@pytest.mark.parametrize('position', ['none', 'top', 'bottom', 'both'])
+@pytest.mark.parametrize('layout', ['right', 'center', 'line'])
+def test_header_lines_frame_the_complete_header(position, layout):
+    from test_designer_layout_matrix import spacing_invoice
+
+    from zugferd import _render_pdf_document
+
+    settings = design.DEFAULT | {'header': layout, 'header_line': position}
+    html, _ = render_invoice_preview(*spacing_invoice(settings))
+    doc = _render_pdf_document(html)
+    header = next(box for box in doc.pages[0]._page_box.descendants() if box.element is not None and box.element.get('data-design-module') == 'header')
+    assert header.border_top_width == (1 if position in ('top', 'both') else 0)
+    assert header.border_bottom_width == (1 if position in ('bottom', 'both') else 0)
+    assert header.border_box_x() == pytest.approx(18 * 96 / 25.4, abs=.01)
+    assert header.border_width() == pytest.approx(174 * 96 / 25.4, abs=.01)
+    details = next(box for box in doc.pages[0]._page_box.descendants() if box.element is not None and box.element.get('data-design-module') == 'details')
+    assert details.border_box_y() - header.border_box_y() - header.border_height() == pytest.approx(10 * 96 / 25.4, abs=.01)
+
+
+@pytest.mark.parametrize('position', ['none', 'top', 'bottom', 'both'])
+@pytest.mark.parametrize('style', ['columns', 'two_columns', 'compact'])
+def test_page_footer_lines_repeat_with_space_for_content_and_counter(position, style):
+    from test_designer_layout_matrix import spacing_invoice
+
+    from zugferd import _render_pdf_document
+
+    settings = design.DEFAULT | {'footer_position': 'page', 'page_footer_style': style, 'page_footer_line': position}
+    seller, buyer, inv, items = spacing_invoice(settings)
+    for count in (1, 32):
+        html, _ = render_invoice_preview(seller, buyer, inv, items * count)
+        doc = _render_pdf_document(html)
+        assert (len(doc.pages) == 1) == (count == 1)
+        for page in doc.pages:
+            footer = next(box for box in page._page_box.descendants() if box.element is not None and box.element.get('id') == 'invoice-page-footer')
+            assert footer.border_top_width == (1 if position in ('top', 'both') else 0)
+            assert footer.border_bottom_width == (1 if position in ('bottom', 'both') else 0)
+            assert footer.border_box_y() + footer.border_height() <= page.height - 12 * 96 / 25.4 + .1
+            for box in footer.descendants():
+                if getattr(box, 'text', '').strip():
+                    assert footer.border_box_y() + footer.border_top_width <= box.position_y
+                    assert box.position_y + box.height <= footer.border_box_y() + footer.border_height() - footer.border_bottom_width + .1
+            content_bottom = page._page_box.margin_top + page._page_box.height
+            assert content_bottom + 5.9 * 96 / 25.4 <= footer.border_box_y()
 
 
 @pytest.mark.parametrize('font,language', list(product(('sans', 'serif', 'mono'), ('de', 'en'))))
@@ -380,7 +442,7 @@ def test_footer_styles_fit_long_company_and_contact_details(font, style):
 
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
 def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, profile):
-    settings = design.DEFAULT | {'font': 'serif', 'details_line': 'shown', 'details_line_width': '50', 'details_line_weight': '2'}
+    settings = design.DEFAULT | {'font': 'serif', 'details_line': 'top', 'details_line_width': '50', 'details_line_weight': '2'}
     assert save(client, settings=settings).status_code == 200
     response = export_invoice(client, data=FORM | {"profile": profile})
     assert response.status_code == 200
@@ -408,7 +470,7 @@ def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, prof
 @pytest.mark.parametrize("font,language", list(product(["sans", "serif", "mono"], ["de", "en"])))
 def test_variant_combinations_paginate_without_losing_content(font, language):
     index = ["sans", "serif", "mono"].index(font)
-    settings = design.DEFAULT | {key: choices[index % len(choices)] for key, choices in design.CHOICES.items()} | {"accent": "#eeeccc"}
+    settings = design.DEFAULT | {key: choices[index % len(choices)] for key, choices in design.CHOICES.items()} | {"font": font, "accent": "#eeeccc"}
     inv = {"number": "MULTI-1", "issue_date": "2026-11-29", "currency": "EUR", "language": language, "tax_treatment": "de_19", "design": settings, "payment_terms": "Zahlbar innerhalb von 14 Tagen."}
     items = [{"description": f"POSITION-{i:02} Long description for invoice rendering", "quantity": "1", "unit": "C62", "unit_price": "100"} for i in range(40)]
     html, _ = render_invoice_preview(SELLER, BUYER, inv, items)

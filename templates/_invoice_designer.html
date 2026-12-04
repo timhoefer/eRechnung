@@ -1,5 +1,5 @@
 {% macro variants(property, values) %}
-<div class="design-variants" role="group" aria-label="{{ t['design_' + property] if property != 'density' else t.design_density }}">
+<div class="design-variants{% if property == 'font' %} design-variants-font{% endif %}" role="group" aria-label="{{ t['design_' + property] if property != 'density' else t.design_density }}">
   {% for value, label in values %}
   <button type="button" class="design-variant" data-property="{{ property }}" data-value="{{ value }}" aria-pressed="false">
     {% if property == 'font' %}<span class="design-font-sample design-font-{{ value }}" aria-hidden="true">Aa</span>
@@ -8,6 +8,12 @@
   </button>
   {% endfor %}
 </div>
+{% endmacro %}
+{% macro lines(block) %}
+<label for="design-{{ block|replace('_', '-') }}-line">{{ t.design_lines }}</label>
+<select id="design-{{ block|replace('_', '-') }}-line" data-line-property="{{ block }}_line" aria-label="{{ t['design_' + block] }}: {{ t.design_lines }}">
+  {% for value in ['none', 'top', 'bottom', 'both'] %}<option value="{{ value }}">{{ t['design_lines_' + value] }}</option>{% endfor %}
+</select>
 {% endmacro %}
 <dialog id="invoice-designer" aria-labelledby="design-title">
   <div class="design-shell">
@@ -37,8 +43,9 @@
         </div>
         <div class="design-options" data-options="global">
           <h3 class="design-panel-title">{{ t.design_general }}</h3>
-          <h3>{{ t.design_font }}</h3>{{ variants('font', [('sans', 'sans'), ('serif', 'serif'), ('mono', 'mono')]) }}
+          <h3>{{ t.design_font }}</h3>{{ variants('font', [('sans', 'sans'), ('serif', 'serif')]) }}
           <p class="design-hint">{{ t.design_fonts_hint }}</p>
+          <p id="design-legacy-font" class="design-hint" hidden>{{ t.design_legacy_font }}</p>
           <label for="design-color">{{ t.design_accent }}</label>
           <div class="design-color-row"><input type="color" id="design-color" value="#333333"><input id="design-color-text" aria-label="{{ t.design_color_hint }}" pattern="#[0-9a-fA-F]{6}" maxlength="7" spellcheck="false"></div>
           <div class="design-swatches" role="group" aria-label="{{ t.design_accent }}">
@@ -53,7 +60,7 @@
         </nav>
         <div class="design-options" data-options="header" hidden>
           <h3>{{ t.design_header }}</h3><p class="design-hint">{{ t.design_header_hint }}</p>{{ variants('header', [('right', 'right'), ('center', 'center'), ('line', 'line')]) }}
-          <label class="design-checkbox"><input type="checkbox" id="design-header-line">{{ t.design_header_line }}</label>
+          {{ lines('header') }}
           <h3>{{ t.design_recipient_align }}</h3>
           {{ variants('recipient_align', [('top', 'top'), ('middle', 'middle'), ('bottom', 'bottom')]) }}
           <p id="design-alignment-hint" class="design-hint" hidden>{{ t.design_recipient_align_hint }}</p>
@@ -76,7 +83,7 @@
         </div>
         <div class="design-options" data-options="details" hidden>
           <h3>{{ t.design_details }}</h3><p class="design-hint">{{ t.design_details_hint }}</p>{{ variants('details', [('left', 'left'), ('right', 'right'), ('row', 'row')]) }}
-          <label class="design-checkbox"><input type="checkbox" id="design-details-line">{{ t.design_details_line }}</label>
+          {{ lines('details') }}
           <div class="design-line-controls">
             <div><label for="design-details-line-width">{{ t.design_details_line_width }}</label>
               <select id="design-details-line-width" disabled>{% for width in ['25', '50', '75', '100'] %}<option value="{{ width }}">{{ width }} %</option>{% endfor %}</select>
@@ -101,7 +108,7 @@
           <p class="design-hint">{{ t.design_page_footer_hint }}</p>
           <h3>{{ t.design_page_footer_style }}</h3>
           {{ variants('page_footer_style', [('columns', 'three_columns'), ('two_columns', 'columns'), ('compact', 'compact')]) }}
-          <label class="design-checkbox"><input type="checkbox" id="design-page-footer-line">{{ t.design_page_footer_line }}</label>
+          {{ lines('page_footer') }}
         </div>
       </aside>
       <section class="design-stage" aria-label="{{ t.design_preview }}">

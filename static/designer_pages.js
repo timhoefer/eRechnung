@@ -23,7 +23,9 @@
       const task = (async () => {
         const page = await pdf.getPage(Number(sheet.dataset.page));
         const viewport = page.getViewport({ scale: 96 / 72 });
-        const canvas = sheet.querySelector('canvas'), scale = Math.min(2, Math.max(1, devicePixelRatio || 1));
+        // Supersample even on 1x displays: half-pixel rules can otherwise vanish
+        // between canvas pixels. Only pages near the viewport are rendered.
+        const canvas = sheet.querySelector('canvas'), scale = 2;
         canvas.width = Math.ceil(viewport.width * scale); canvas.height = Math.ceil(viewport.height * scale);
         await page.render({ canvasContext: canvas.getContext('2d'), viewport, transform: [scale, 0, 0, scale, 0, 0] }).promise;
         sheet.dataset.rendered = 'true';

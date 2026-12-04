@@ -317,8 +317,9 @@ Hinweise zur Aufbewahrung stehen in der [Bedienungsanleitung](docs/user-guide.de
 **Design anpassen** unter der Live-Vorschau öffnet den Rechnungsdesigner für den
 aktuellen Aussteller. Für Kopfzeile, Rechnungsdetails, Positionstabelle, Rechnungsbetrag und
 Rechnungsabschluss stehen jeweils drei Anordnungen bereit. Dazu kommen Akzentfarbe,
-Abstände und die mitgelieferten Open-Source-Schriften IBM Plex Sans, Serif und
-Mono. Alle Schriften funktionieren offline und werden im PDF eingebettet.
+Abstände und die mitgelieferten Open-Source-Schriften IBM Plex Sans und Serif.
+Die Schriften funktionieren offline und werden im PDF eingebettet. Bestehende
+Mono-Vorlagen bleiben lesbar; im Designer lässt sich ihre Schrift wechseln.
 Das Gestaltungsprinzip ist eine Auswahl abgestimmter Varianten: Größen,
 Proportionen und Abstände bleiben in einem festen Rahmen. Neue Varianten müssen
 auch mit langen Angaben, allen angebotenen Schriften und auf Folgeseiten funktionieren.
@@ -342,8 +343,11 @@ Eigene Logos werden unter **Stammdaten** hochgeladen: PNG, JPG oder SVG, maximal
 
 Unter **Kopfzeile** lässt sich eine Absenderzeile über der Kundenadresse einblenden.
 Sie übernimmt den Namen und die Anschrift automatisch aus den Stammdaten.
-Die Trennlinien unter der Kopfzeile und über der Seitenfußzeile lassen sich
-jeweils separat ausschalten. Unter dem Logo gibt es keine feste Trennlinie.
+Für **Kopfzeile**, **Rechnungsdetails** und **Seitenfußzeile** lässt sich jeweils
+**Keine**, **Linie oben**, **Linie unten** oder **Linie oben und unten** wählen.
+Bei den Rechnungsdetails sind zusätzlich Breite und Strichstärke einstellbar.
+Ältere Vorlagen behalten ihre bisherige Linienposition. Unter dem Logo gibt es
+keine feste Trennlinie.
 Die **Seitenfußzeile** ist ein eigener Bereich mit Ein-/Ausschalter und den Stilen
 **Drei Spalten**, **Zwei Spalten** und **Kompakt**. Firmenangaben, das gewählte
 Zahlungskonto und Kontaktdaten werden automatisch übernommen. Die Fußzeile
@@ -364,6 +368,8 @@ Rechnungsbetrag, Bemerkung und Zahlungsabschluss bleiben nach Möglichkeit zusam
 Bei Platzmangel werden Abstände und Metadaten behutsam verdichtet und ein großes
 Logo auf Standardgröße begrenzt, damit kurze Rechnungen keine unnötige Folgeseite
 bekommen und mehrseitige Rechnungen bereits auf der ersten Seite Positionen zeigen.
+Reicht das bei langen Kopfzeilen und zusätzlichen Linien noch nicht aus, wird die
+Positionstabelle einheitlich auf 9 pt und engere Zeilenabstände angepasst.
 
 Der **Rechnungsbetrag** kann mit dezenter Fläche, nur einer Linie oder einer
 Akzentfläche hervorgehoben werden. Die Schriftfarbe auf der Akzentfläche passt sich

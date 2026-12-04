@@ -74,8 +74,8 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(page.locator('.design-template-controls')).not_to_be_visible()
     expect(page.locator('.design-modules')).not_to_be_visible()
     expect(page.locator('#design-back')).to_be_visible()
-    expect(page.locator('#design-header-line')).not_to_be_checked()
-    page.locator('#design-header-line').check()
+    expect(page.locator('#design-header-line')).to_have_value('none')
+    page.locator('#design-header-line').select_option('bottom')
     page.locator('#design-return-address').check()
     expect(preview.locator('body')).to_have_attribute('data-design-return-address', 'shown')
     page.locator('#design-logo-preview').select_option('wide')
@@ -93,7 +93,7 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(page.locator('#design-focus')).to_be_disabled()
     expect(page.locator('[data-property="page_footer_style"]').first).to_be_disabled()
     page.locator('#design-page-footer').check()
-    page.locator('#design-page-footer-line').uncheck()
+    page.locator('#design-page-footer-line').select_option('none')
     for style in ('columns', 'two_columns', 'compact'):
         page.locator(f'[data-property="page_footer_style"][data-value="{style}"]').click()
         expect(preview.locator('body')).to_have_attribute('data-design-page-footer-style', style)
@@ -119,14 +119,14 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(page.locator('#design-name')).to_have_value('Briefpapier-Test')
     preview.locator('[data-design-module="header"]').press('Enter')
     expect(page.locator('#design-return-address')).to_be_checked()
-    expect(page.locator('#design-header-line')).to_be_checked()
+    expect(page.locator('#design-header-line')).to_have_value('bottom')
     expect(page.locator('[data-property="logo_align"][data-value="center"]')).to_have_attribute('aria-pressed', 'true')
     preview.locator('[data-design-module="footer"]').press('Space')
     expect(page.locator('#design-closing-note')).to_have_value(note)
     preview.locator('[data-design-module="page_footer"]').press('Enter')
     expect(page.locator('[data-options="page_footer"]')).to_be_visible()
     expect(page.locator('#design-page-footer')).to_be_checked()
-    expect(page.locator('#design-page-footer-line')).not_to_be_checked()
+    expect(page.locator('#design-page-footer-line')).to_have_value('none')
     expect(page.locator('[data-property="page_footer_style"][data-value="compact"]')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('#design-closing-note')).not_to_be_visible()
     page.locator('#design-close').click()
@@ -346,26 +346,26 @@ def test_designer_details_line_toggle_width_and_save(live_page):
     expect(page.locator('#design-save')).to_be_enabled()
     preview = page.frame_locator('#design-frame')
     preview.locator('[data-design-module="details"]').click()
-    expect(page.locator('#design-details-line')).not_to_be_checked()
+    expect(page.locator('#design-details-line')).to_have_value('none')
     expect(page.locator('#design-details-line-width')).to_be_disabled()
     for layout in ('left', 'right', 'row'):
         page.locator(f'[data-property="details"][data-value="{layout}"]').click()
         expect(preview.locator('body')).to_have_attribute('data-design-details', layout)
-        expect(page.locator('#design-details-line')).not_to_be_checked()
-        page.locator('#design-details-line').check()
+        expect(page.locator('#design-details-line')).to_have_value('none')
+        page.locator('#design-details-line').select_option('top')
         page.locator('#design-details-line-width').select_option('50')
         page.locator('#design-details-line-weight').select_option('2')
-        expect(preview.locator('body')).to_have_attribute('data-design-details-line', 'shown')
+        expect(preview.locator('body')).to_have_attribute('data-design-details-line', 'top')
         expect(preview.locator('body')).to_have_attribute('data-design-details-line-width', '50')
         expect(preview.locator('body')).to_have_attribute('data-design-details-line-weight', '2')
         expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
         with_line = preview.locator('[data-design-module="details"]').screenshot()
-        page.locator('#design-details-line').uncheck()
-        expect(preview.locator('body')).to_have_attribute('data-design-details-line', 'hidden')
+        page.locator('#design-details-line').select_option('none')
+        expect(preview.locator('body')).to_have_attribute('data-design-details-line', 'none')
         expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
         assert preview.locator('[data-design-module="details"]').screenshot() != with_line
         expect(page.locator('#design-details-line-weight')).to_be_disabled()
-    page.locator('#design-details-line').check()
+    page.locator('#design-details-line').select_option('top')
     page.locator('#design-manage').click()
     page.locator('#design-name').fill('Linie-Test')
     page.locator('#design-save').click()
@@ -373,10 +373,89 @@ def test_designer_details_line_toggle_width_and_save(live_page):
     page.locator('#design-open').click()
     expect(page.locator('#design-save')).to_be_enabled()
     preview.locator('[data-design-module="details"]').click()
-    expect(page.locator('#design-details-line')).to_be_checked()
+    expect(page.locator('#design-details-line')).to_have_value('top')
     expect(page.locator('#design-details-line-width')).to_have_value('50')
     expect(page.locator('#design-details-line-weight')).to_have_value('2')
     page.locator('#design-close').click()
+
+
+def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    expect(page.locator('[data-property="font"]')).to_have_count(2)
+    expect(page.locator('[data-property="font"][data-value="mono"]')).to_have_count(0)
+    preview = page.frame_locator('#design-frame')
+    for block in ('header', 'details', 'page_footer'):
+        page.locator(f'[data-module="{block}"]').click()
+        control = page.locator('#design-' + block.replace('_', '-') + '-line')
+        if block == 'page_footer':
+            expect(control).to_be_disabled()
+            page.locator('#design-page-footer').check()
+        for position in ('none', 'top', 'bottom', 'both'):
+            control.select_option(position)
+            expect(preview.locator('body')).to_have_attribute('data-design-' + block.replace('_', '-') + '-line', position)
+            expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+        if block == 'details':
+            page.locator('#design-details-line-weight').select_option('0.5')
+            expect(preview.locator('body')).to_have_attribute('data-design-details-line-weight', '0.5')
+            expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+            # Both thin rules must actually paint on a non-Retina canvas too.
+            ink = preview.locator('[data-design-module="details"]').evaluate('''el => {
+                const canvas = el.parentElement.querySelector('canvas');
+                const scale = canvas.width / parseFloat(el.parentElement.style.width);
+                const x = parseFloat(el.style.left), y = parseFloat(el.style.top);
+                const w = parseFloat(el.style.width), h = parseFloat(el.style.height);
+                return [y, y+h-1].map(row => {
+                    const pixels = canvas.getContext('2d').getImageData(x*scale, row*scale, w*scale, Math.ceil(scale)).data;
+                    let ink = 0;
+                    for (let i=0; i<pixels.length; i+=4) if (pixels[i]<240 && pixels[i+3]) ink++;
+                    return ink;
+                });
+            }''')
+            assert min(ink) > 100
+        page.locator('#design-back').click()
+    page.locator('#design-manage').click()
+    page.locator('#design-name').fill('Linienpositionen')
+    page.locator('#design-save').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    page.locator('#design-open').click()
+    expect(page.locator('#design-save')).to_be_enabled()
+    page.locator('#design-sample').select_option('long')
+    expect(preview.locator('.designer-page').nth(1)).to_be_attached()
+    for block in ('header', 'details', 'page_footer'):
+        page.locator(f'[data-module="{block}"]').click()
+        expect(page.locator('#design-' + block.replace('_', '-') + '-line')).to_have_value('both')
+        page.locator('#design-back').click()
+    expect(preview.locator('[data-design-module="page_footer"]')).to_have_count(preview.locator('.designer-page').count())
+
+
+def test_designer_legacy_mono_template_can_navigate_and_switch_fonts(live_page):
+    from playwright.sync_api import expect
+
+    import invoice_design as design
+
+    identity = 'c' * 32
+    stored = {'version': 1, 'templates': {identity: {'name': 'Bisherige Vorlage', 'settings': design.DEFAULT | {'font': 'mono'}}}, 'assignments': {'default': identity}}
+    path = m.SELLER_FILE.parent / design.FILE_NAME
+    m._write_json(path, stored)
+    before = path.read_bytes()
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    expect(page.locator('#design-legacy-font')).to_be_visible()
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('body')).to_have_attribute('data-design-font', 'mono')
+    page.locator('[data-module="details"]').click()
+    page.locator('#design-back').click()
+    expect(page.locator('[data-property="font"][data-value="sans"]')).to_be_focused()
+    assert path.read_bytes() == before
+    page.locator('[data-property="font"][data-value="serif"]').click()
+    expect(page.locator('#design-legacy-font')).not_to_be_visible()
+    expect(preview.locator('body')).to_have_attribute('data-design-font', 'serif')
+    page.locator('#design-save').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    assert json.loads(path.read_text())['templates'][identity]['settings']['font'] == 'serif'
 
 
 def fill_invoice(page, **updates):

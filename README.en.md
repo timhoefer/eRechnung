@@ -307,7 +307,8 @@ See the [user guide](docs/user-guide.en.md#usage-and-retention-notes) for retent
 **Customize design**, below the live preview, opens the invoice designer for the
 current issuer. It offers modular header, invoice details, table, total and closing
 layouts, address alignment, proportional logo sizes, accent colors, spacing and
-bundled IBM Plex Sans, Serif and Mono fonts. Square, wide and tall preview logos
+bundled IBM Plex Sans and Serif fonts. Existing Mono templates remain readable
+and can switch typefaces in the designer. Square, wide and tall preview logos
 are for testing only; exported invoices always use the saved issuer logo.
 Logo alignment can be left, centered or right independently of the header layout.
 The compact header fits a single line using a readable font size of at least 7 pt.
@@ -321,8 +322,10 @@ details, the selected payment account and contact details appear on every PDF pa
 including single-page invoices;
 page numbers appear only on multi-page invoices. The payment account matches the
 XML, and a hidden tax number remains hidden.
-Header and page-footer dividers have separate on/off switches. There is no fixed
-divider under the logo.
+Header, invoice details and page footer each offer **None**, **Line above**,
+**Line below** and **Lines above and below**. Invoice details also offer line
+width and thickness. Older templates retain their previous line placement.
+There is no fixed divider under the logo.
 
 An optional **note below the invoice total** appears before the payment terms.
 It is saved with the template and included in both the PDF and XML of new exports.
@@ -342,6 +345,8 @@ PDFs reserve space for the actual footer height and keep totals, notes and payme
 details together where possible. When space is tight, bounded spacing adjustments,
 9 pt metadata and a standard-size logo prevent unnecessary pages on short invoices
 and help the first line items stay on the first page.
+If long letterheads and added dividers still leave too little room, the entire
+item table uses a consistent 9 pt size and tighter row spacing.
 
 Layout tests cover every pair of offered options, plus all combinations of font,
 spacing and header and of font, footer visibility and footer style. Short and long
