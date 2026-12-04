@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from helpers import pdf_with_xml
-from lxml import html
+from lxml import etree, html
 from test_archive_storage import setup as setup
 
 import app as m
@@ -301,3 +301,58 @@ def test_discount_prepayment_and_credit_sign_match_original(invoice, doc_type):
     assert response.status_code == 200
     row = list(csv.DictReader(io.StringIO(response.data.decode("utf-8-sig")), delimiter=";"))[0]
     assert row["Brutto"] == ("-107,10" if doc_type == "381" else "107,10")
+    assert row["Anzahlung"] == ("-20,00" if doc_type == "381" else "20,00")
+    assert row["Zahlbetrag"] == ("-87,10" if doc_type == "381" else "87,10")
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+@pytest.mark.parametrize("format", ["pdf", "xml", "xrechnung-pair"])
+@pytest.mark.parametrize("prepaid,expected_prepaid,expected_due", [
+    (None, "0.00", "107.10"), ("20", "20.00", "87.10"),
+    ("107.10", "107.10", "0.00"), ("200", "107.10", "0.00"),
+    ("20.005", "20.01", "87.09"),
+])
+def test_payment_columns_match_archived_amounts(invoice, language, format, prepaid, expected_prepaid, expected_due):
+    client, document, data = invoice
+    data["invoice"].update(discount="10", prepaid=prepaid)
+    if format != "pdf":
+        data["invoice"]["profile"] = "xrechnung"
+    xml = build_xml(data)
+    document.write_bytes(pdf_with_xml(xml if format == "pdf" else None))
+    if format != "pdf":
+        document.with_suffix(".xml").write_bytes(xml)
+    document.with_suffix(".json").write_text(json.dumps(data))
+    if format == "xml":
+        document.unlink()
+        document = document.with_suffix(".xml")
+    client.set_cookie("lang", language)
+    response = export(client, document)
+    assert response.status_code == 200
+    de = language == "de"
+    row = list(csv.DictReader(io.StringIO(response.data.decode("utf-8-sig")), delimiter=";" if de else ","))[0]
+    assert row["Anzahlung" if de else "Prepayment"] == (expected_prepaid.replace(".", ",") if de else expected_prepaid)
+    assert row["Zahlbetrag" if de else "Amount payable"] == (expected_due.replace(".", ",") if de else expected_due)
+
+
+@pytest.mark.parametrize("field", ["TotalPrepaidAmount", "DuePayableAmount"])
+@pytest.mark.parametrize("format", ["pdf", "xml"])
+@pytest.mark.parametrize("change", ["mismatch", "nonfinite", "missing", "duplicate"])
+def test_changed_payment_xml_blocks_csv(invoice, field, format, change):
+    client, document, data = invoice
+    data["invoice"]["prepaid"] = "20"
+    if format == "xml":
+        data["invoice"]["profile"] = "xrechnung"
+        document.unlink()
+        document = document.with_suffix(".xml")
+    root = etree.fromstring(build_xml(data))
+    element = root.xpath(f'//*[local-name()="{field}"]')[0]
+    if change == "missing":
+        element.getparent().remove(element)
+    elif change == "duplicate":
+        element.getparent().append(copy.deepcopy(element))
+    else:
+        element.text = "NaN" if change == "nonfinite" else "77.00"
+    xml = etree.tostring(root)
+    document.write_bytes(pdf_with_xml(xml) if format == "pdf" else xml)
+    document.with_suffix(".json").write_text(json.dumps(data))
+    assert export(client, document).status_code == 409
