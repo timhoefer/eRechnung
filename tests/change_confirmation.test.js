@@ -9,6 +9,7 @@ function harness(responses, answers = ['confirm']) {
   const nodes = {
     'change-title': {}, 'change-message': {}, 'change-cancel-error': {hidden: true},
     'change-confirm-button': {disabled: false, textContent: 'Confirm and proceed', dataset: {}, classList: {toggle() {}}},
+    'change-alternative-button': {disabled: false, hidden: true},
     'change-acknowledged': {checked: false}, 'change-acknowledgement': {hidden: true},
     'change-acknowledgement-label': {},
     'change-details': {hidden: false},
@@ -53,28 +54,33 @@ function challenge(token = 'once', title = 'Delete invoice') {
 }
 const success = {status: 200, ok: true};
 
-for (const checked of [false, true]) {
-  test(`unsent checkbox selects correction or revision explicitly: checked=${checked}`, async () => {
+for (const action of ['edit', 'correction', 'correction-checked']) {
+  test(`separate correction/edit buttons keep edit disabled until acknowledgement: ${action}`, async () => {
     const request = {status: 428, json: async () => ({confirmation: {
       token: 'revision', title: 'Edit invoice', message: 'Choose a path', details: [],
-      acknowledgement: 'Not sent or booked', confirm_label: 'Confirm and edit',
+      acknowledgement: 'Not sent or booked', confirm_label: 'Edit',
       alternative_label: 'Create correction', cancel_url: '/changes/cancel',
     }})};
     const h = harness([request, success], ['wait']);
     const pending = h.api.fetch('/archive/revise', {method: 'POST'});
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(h.nodes['change-acknowledged'].checked, false);
-    assert.equal(h.nodes['change-confirm-button'].textContent, 'Create correction');
-    assert.equal(h.nodes['change-confirm-button'].disabled, false);
+    assert.equal(h.nodes['change-confirm-button'].textContent, 'Edit');
+    assert.equal(h.nodes['change-confirm-button'].disabled, true);
+    assert.equal(h.nodes['change-alternative-button'].textContent, 'Create correction');
+    assert.equal(h.nodes['change-alternative-button'].hidden, false);
+    assert.equal(h.nodes['change-alternative-button'].disabled, false);
     h.nodes['change-acknowledged'].checked = true;
     h.nodes['change-acknowledged'].onchange();
-    assert.equal(h.nodes['change-confirm-button'].textContent, 'Confirm and edit');
-    h.nodes['change-acknowledged'].checked = checked;
+    assert.equal(h.nodes['change-confirm-button'].textContent, 'Edit');
+    assert.equal(h.nodes['change-confirm-button'].disabled, false);
+    h.nodes['change-acknowledged'].checked = action !== 'correction';
     h.nodes['change-acknowledged'].onchange();
-    assert.equal(h.nodes['change-confirm-button'].textContent, checked ? 'Confirm and edit' : 'Create correction');
-    h.answer('confirm');
+    assert.equal(h.nodes['change-confirm-button'].textContent, 'Edit');
+    assert.equal(h.nodes['change-confirm-button'].disabled, action === 'correction');
+    h.answer(action === 'edit' ? 'confirm' : 'alternative');
     assert.equal(await pending, success);
-    assert.equal(h.calls[1].headers.get('X-Change-Acknowledged'), checked ? '1' : '0');
+    assert.equal(h.calls[1].headers.get('X-Change-Acknowledged'), action === 'edit' ? '1' : '0');
   });
 }
 

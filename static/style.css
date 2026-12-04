@@ -724,7 +724,8 @@ table.archive td.arch-date { color: var(--muted); white-space: nowrap;
 }
 .modal h3 { margin: 0 0 10px; font-size: var(--text-lg); }
 .modal p { margin: 0 0 20px; font-size: var(--text-base); color: var(--ink); }
-.modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.modal-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.modal-actions button:disabled { background: var(--surface-2); color: var(--muted); cursor: default; }
 .change-confirmation.modal { width: 720px; max-width: calc(100vw - 32px); max-height: calc(100vh - 48px); }
 .change-details { overflow: auto; max-height: 50vh; margin: 20px 0; }
 .change-details table { width: 100%; table-layout: fixed; }

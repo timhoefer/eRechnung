@@ -6,22 +6,26 @@ window.ChangeConfirmation = (() => {
       const dialog = document.getElementById("change-confirmation");
       const error = document.getElementById("change-cancel-error");
       const confirm = document.getElementById("change-confirm-button");
+      const alternative = document.getElementById("change-alternative-button");
+      let cancelling = false;
       const acknowledgement = document.getElementById("change-acknowledged");
       const acknowledgementRow = document.getElementById("change-acknowledgement");
       if (!confirm.dataset.defaultLabel) confirm.dataset.defaultLabel = confirm.textContent;
       acknowledgement.checked = false;
+      acknowledgement.disabled = false;
       acknowledgementRow.hidden = !change.acknowledgement;
       document.getElementById("change-acknowledgement-label").textContent = change.acknowledgement || "";
       const updateAction = () => {
-        confirm.textContent = change.acknowledgement
-          ? (acknowledgement.checked ? change.confirm_label : change.alternative_label)
-          : confirm.dataset.defaultLabel;
+        confirm.textContent = change.acknowledgement ? change.confirm_label : confirm.dataset.defaultLabel;
+        confirm.disabled = cancelling || (!!change.acknowledgement && !acknowledgement.checked);
+        alternative.hidden = !change.acknowledgement;
+        alternative.textContent = change.alternative_label || "";
+        alternative.disabled = cancelling;
       };
       acknowledgement.onchange = updateAction;
       confirm.classList.toggle("danger", !change.acknowledgement);
       updateAction();
       error.hidden = true;
-      confirm.disabled = false;
       document.getElementById("change-title").textContent = change.title;
       document.getElementById("change-message").textContent = change.message;
       const rows = document.getElementById("change-rows");
@@ -37,12 +41,13 @@ window.ChangeConfirmation = (() => {
         rows.appendChild(row);
       }
       for (;;) {
-        const accepted = await new Promise(resolve => {
+        const action = await new Promise(resolve => {
           dialog.returnValue = "cancel";
-          dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), {once: true});
+          dialog.addEventListener("close", () => resolve(dialog.returnValue), {once: true});
           dialog.showModal();
         });
-        if (accepted && !confirm.disabled) return {acknowledged: change.acknowledgement && acknowledgement.checked};
+        if (action === "confirm" && !confirm.disabled) return {acknowledged: !!change.acknowledgement && acknowledgement.checked};
+        if (action === "alternative" && !alternative.hidden && !alternative.disabled) return {acknowledged: false};
         try {
           const response = await fetch(change.cancel_url, {
             method: "POST", body: new URLSearchParams({token: change.token}),
@@ -54,7 +59,9 @@ window.ChangeConfirmation = (() => {
           // Keep this dialog's place in the queue until revocation succeeds.
           // Once cancellation was requested, only retrying it is allowed.
           error.hidden = false;
-          confirm.disabled = true;
+          cancelling = true;
+          acknowledgement.disabled = true;
+          updateAction();
         }
       }
     };
@@ -93,9 +100,9 @@ const changeAcknowledged = changeCancelForm && document.getElementById("change-a
 if (changeAcknowledged) {
   const submit = document.getElementById("change-submit-button");
   changeAcknowledged.checked = false;
-  submit.textContent = submit.dataset.default;
+  submit.disabled = true;
   changeAcknowledged.addEventListener("change", () => {
-    submit.textContent = changeAcknowledged.checked ? submit.dataset.acknowledged : submit.dataset.default;
+    submit.disabled = !changeAcknowledged.checked;
   });
 }
 if (changeCancelForm) changeCancelForm.addEventListener("submit", async (event) => {
