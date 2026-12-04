@@ -28,6 +28,7 @@
   function setBusy(value) {
     busy = value;
     dialog.querySelector('.design-controls').inert = value;
+    $('manage').disabled = value || !state;
     $('save').disabled = value || !state; $('close').disabled = value && !loading;
   }
   function sync() {
@@ -130,15 +131,24 @@
     else e.target.setAttribute('aria-invalid', 'true');
   });
   $('reset').addEventListener('click', () => switchTemplate('standard'));
-  function selectSection(value) {
+  function selectSection(value, moveFocus = false) {
     section = value;
+    const general = value === 'global';
+    const element = !general && value !== 'templates';
+    dialog.querySelector('.design-template-controls').hidden = value !== 'templates';
+    dialog.querySelector('.design-modules').hidden = !general;
+    $('section-navigation').hidden = general;
     dialog.querySelectorAll('[data-module]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.module === value)));
     dialog.querySelectorAll('[data-options]').forEach(p => p.hidden = p.dataset.options !== value);
-    $('focus').disabled = value === 'global' || pdfVisible;
-    if (value === 'global') focused = false;
+    dialog.querySelector('.design-controls').scrollTop = 0;
+    if (moveFocus) (general ? dialog.querySelector('[data-property="font"][aria-pressed="true"]') : $('back')).focus({ preventScroll: true });
+    $('focus').disabled = !element || pdfVisible;
+    if (!element) focused = false;
     highlight(); scale(focused); $('focus').textContent = text(focused ? 'whole' : 'focus');
   }
-  dialog.querySelectorAll('[data-module]').forEach(b => b.addEventListener('click', () => { showHtml(); selectSection(b.dataset.module); }));
+  $('back').addEventListener('click', () => selectSection('global', true));
+  $('manage').addEventListener('click', () => selectSection('templates', true));
+  dialog.querySelectorAll('[data-module]').forEach(b => b.addEventListener('click', () => { showHtml(); selectSection(b.dataset.module, true); }));
   function highlight() {
     const doc = $('frame').contentDocument;
     if (!doc) return;
@@ -168,7 +178,7 @@
     if (!doc || !dialog.open) return;
     doc.querySelectorAll('[data-design-module]').forEach(node => {
       node.tabIndex = 0; node.setAttribute('role', 'button'); node.setAttribute('aria-label', text(node.dataset.designModule));
-      const select = () => selectSection(node.dataset.designModule);
+      const select = () => selectSection(node.dataset.designModule, true);
       node.addEventListener('click', select);
       node.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } });
     });
@@ -186,7 +196,7 @@
   }
   function showHtml() {
     pdfVisible = false; $('pdf-frame').hidden = true; $('paper').hidden = false;
-    $('pdf').textContent = text('pdf'); $('focus').disabled = section === 'global'; scale();
+    $('pdf').textContent = text('pdf'); $('focus').disabled = section === 'global' || section === 'templates'; scale();
   }
   function preview() {
     clearTimeout(previewTimer); if (previewAbort) previewAbort.abort();
@@ -222,10 +232,10 @@
   });
   $('save').addEventListener('click', async () => {
     if (!state || busy) return;
-    if ($('color-text').getAttribute('aria-invalid') === 'true') { error(text('invalid')); $('color-text').focus(); return; }
+    if ($('color-text').getAttribute('aria-invalid') === 'true') { error(text('invalid')); selectSection('global'); $('color-text').focus(); return; }
     const operation = action();
-    if (operation !== 'assign' && !$('name').value.trim()) { error(text('name_required')); $('name').setAttribute('aria-invalid', 'true'); $('name').focus(); return; }
-    if (!$('shared-row').hidden && !$('shared').checked) { error(text('shared_confirm')); $('shared').focus(); return; }
+    if (operation !== 'assign' && !$('name').value.trim()) { error(text('name_required')); selectSection('templates'); $('name').setAttribute('aria-invalid', 'true'); $('name').focus(); return; }
+    if (!$('shared-row').hidden && !$('shared').checked) { error(text('shared_confirm')); selectSection('templates'); $('shared').focus(); return; }
     setBusy(true); error('');
     try {
       const result = await readResponse(await fetch(config.saveUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
