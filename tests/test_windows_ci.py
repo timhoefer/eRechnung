@@ -33,13 +33,14 @@ def test_packaging_and_release_changes_require_both_client_vms(path):
     assert full_vm_reason("pull_request", {}, "refs/pull/44/merge", ["app.py", path])
 
 
-def test_manual_validation_defaults_to_full_and_release_tags_cannot_be_quick():
+@pytest.mark.parametrize("tag", ["v1.4.0", "v1.3.3-windows-beta.1"])
+def test_manual_validation_defaults_to_full_and_release_tags_cannot_be_quick(tag):
     assert full_vm_reason("workflow_dispatch", {}, "refs/heads/main", None)
     for selected in [False, "false"]:
         event = {"inputs": {"full_vm": selected}}
         assert full_vm_reason("workflow_dispatch", event, "refs/heads/main", None) is None
-        assert full_vm_reason("workflow_dispatch", event, "refs/tags/v1.3.3-windows-beta.1", None)
-    assert full_vm_reason("push", {}, "refs/tags/v1.3.3-windows-beta.1", [])
+        assert full_vm_reason("workflow_dispatch", event, f"refs/tags/{tag}", None)
+    assert full_vm_reason("push", {}, f"refs/tags/{tag}", [])
     assert full_vm_reason("pull_request", {}, "refs/pull/44/merge", None)
     assert full_vm_reason("unexpected-event", {}, "refs/heads/main", [])
 

@@ -1,5 +1,16 @@
 # Änderungen
 
+## 1.4.0
+
+- Korrekturen lassen sich im Archiv oder über die Originalrechnung im Editor starten. Kunde, Positionen, Rabatte, Anzahlung, Bestellnummer, Leistungszeitraum und ursprüngliche Fälligkeit werden übernommen; die Korrektur erhält eine neue Nummer und einen festen Originalbezug.
+- Noch nicht versendete oder verbuchte Rechnungen können nach ausdrücklicher Bestätigung unter derselben Nummer bearbeitet und neu erzeugt werden. Die vorherige Fassung bleibt im Versionsverlauf verfügbar. „Bearbeiten“ bleibt bis zur Bestätigung sichtbar, grau und inaktiv; „Korrektur erstellen“ ist eine eigene Aktion.
+- Die optionale Bestellnummer (BT-13) lässt sich direkt im Formular hinzufügen und bleibt von der Käuferreferenz (BT-10) getrennt. Vorhandene Bestellnummern werden beim erneuten Öffnen sichtbar übernommen.
+- Ungültige Beträge, bepreiste Positionen ohne Beschreibung und unvollständige oder vertauschte Leistungszeiträume verhindern den Export mit konkreten Feldhinweisen. Fehlende XRechnung-Angaben und Kundenkonflikte erhalten den vollständigen Entwurf.
+- Die Export-Zusammenfassung zeigt Rabatt, Netto nach Rabatt, Brutto, Anzahlung und verbleibenden Zahlbetrag passend zu PDF und XML. Der CSV-Export enthält eigene Spalten für Anzahlung und Zahlbetrag und gleicht sie mit der archivierten XML ab.
+- Kunden-E-Mails erscheinen im PDF und in der Vorschau. Logos bleiben proportional innerhalb von 45 × 18 mm. Archivmenü, Anzahlungsfelder, feste Referenzen und Feldhinweise sind einheitlicher angeordnet.
+- Unterbrochene Archivierung und leere temporäre Archivordner werden sicher behandelt. Externe Ressourcen in SVG-Logos werden beim PDF-Erzeugen blockiert. Zusätzliche Browser- und Exporttests sichern Korrekturen, Überarbeitung und Datenerhalt ab.
+- macOS und Windows werden unter einem gemeinsamen Release angeboten. **Windows bleibt Beta**: eigener App-Name und Datenordner, Kennzeichnung im Installer-Dateinamen und weiterhin unsignierter Installer. Release-Tags lösen die vollständigen Windows-10/11-Prüfungen aus.
+
 ## 1.3.2
 
 - Die Einstellungen öffnen sofort mit einem Ladehinweis, während das Archiv geladen wird. „Neu in eRechnung“ zeigt automatisch die aktuelle App-Version; bereits gelesene Feature-Hinweise erscheinen bei einem Patch-Update nicht erneut.

@@ -115,3 +115,28 @@ gh release create "$TAG" --verify-tag --draft --notes-file release-notes.md \
   'dist/eRechnung.dmg#macOS – DMG (recommended)' \
   'dist/eRechnung.app.zip#macOS – ZIP (alternative)'
 ```
+
+### Windows beta in the shared release
+
+From 1.4.0, Windows files use the same release tag as the macOS downloads.
+Windows remains **beta**; the app name, installer filename and separate data folder
+retain that designation. The shared release is not marked as a pre-release because
+the macOS version is stable.
+
+Before publishing, also:
+
+1. Run **Windows Beta** on the final release commit with full Windows 10/11
+   validation enabled. A successful run before changing the version is insufficient.
+   All installation checks, including both client VMs, must succeed.
+2. Use **eRechnung-Windows-x64-Beta** from that exact run. Verify the source commit,
+   app version and installer SHA-256 checksum. Do not rename an older installer or
+   upload the upgrade baseline or UI test tools.
+3. Add the tested installer, its `.exe.sha256` and `README-Beta.txt` to the shared
+   release draft. For 1.4.0 the installer is named
+   `eRechnung-1.4.0-windows-x64-beta.1-setup.exe`. Download labels and release notes
+   must explicitly say **Windows Beta**.
+
+**Release verification** automatically checks the macOS files. Windows run results
+and the uploaded Windows files' match with the tested artifact must also be verified
+before enabling the publish option. The old Windows publishing workflow pinned to
+1.3.2 is not used for this release.
