@@ -77,6 +77,7 @@ from zugferd import (
     compute_totals,
     extract_xml_from_pdf,
     loc,
+    payment_amounts,
     render_html_pdf,
     validation_ruleset,
 )
@@ -2288,6 +2289,7 @@ def export_csv():
                 d.get("items") or [], cast(Decimal, treatment["rate"]),
                 _dec(inv.get("discount") or "0"), inv.get("discount_type") or "abs",
             )
+            prepaid, due = payment_amounts(gross, inv.get("prepaid"))
             buyer = d.get("buyer") or {}
             doc_type = inv.get("doc_type") or "380"
             sign = -1 if doc_type == "381" else 1
@@ -2298,6 +2300,7 @@ def export_csv():
                 "currency": inv.get("currency", "EUR"), "type": doc_type,
                 "reference": inv.get("ref_number") or "", "category": treatment["category"],
                 "rate": treatment["rate"], "net": net, "vat": vat, "gross": gross,
+                "prepaid": prepaid, "due": due,
                 "tax_basis": net, "tax_amount": vat,
             }, identity))
             # Check dates before filtering: stale JSON must not silently exclude
@@ -2307,7 +2310,9 @@ def export_csv():
             rows.append([
                 inv.get("number", ""), issue, buyer.get("name", ""), buyer.get("country", ""),
                 loc(treatment["label"], lang), treatment["category"], str(treatment["rate"]),
-                fnum(sign * net), fnum(sign * vat), fnum(sign * gross), inv.get("currency", "EUR"),
+                fnum(sign * net), fnum(sign * vat), fnum(sign * gross),
+                fnum(sign * prepaid if prepaid else Decimal("0")),
+                fnum(sign * due if due else Decimal("0")), inv.get("currency", "EUR"),
                 doc_type, inv.get("ref_number") or "",
                 *([profiles[identity]["label"]] if all_issuers else []),
             ])
@@ -2317,9 +2322,9 @@ def export_csv():
 
     header = (
         ["Nummer", "Datum", "Kunde", "Land", "Behandlung", "USt-Code",
-         "USt-Satz %", "Netto", "USt-Betrag", "Brutto", "Währung", "Belegart", "Originalrechnung"] if de else
+         "USt-Satz %", "Netto", "USt-Betrag", "Brutto", "Anzahlung", "Zahlbetrag", "Währung", "Belegart", "Originalrechnung"] if de else
         ["Number", "Date", "Customer", "Country", "Treatment", "VAT code",
-         "VAT rate %", "Net", "VAT amount", "Gross", "Currency", "Document type", "Original invoice"]
+         "VAT rate %", "Net", "VAT amount", "Gross", "Prepayment", "Amount payable", "Currency", "Document type", "Original invoice"]
     )
     if all_issuers:
         header.append("Aussteller" if de else "Issuer")
@@ -2332,7 +2337,7 @@ def export_csv():
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=";" if de else ",")
     writer.writerow(header)
-    writer.writerows([[c if i in (7, 8, 9) else csv_safe(c)
+    writer.writerows([[c if i in (7, 8, 9, 10, 11) else csv_safe(c)
                        for i, c in enumerate(r)] for r in rows])
     data = ("\ufeff" + buf.getvalue()).encode("utf-8")  # BOM -> Umlaute in Excel
     verify_csv_snapshots(snapshots)

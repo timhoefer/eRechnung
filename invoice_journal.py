@@ -42,7 +42,9 @@ def _record(xml: bytes) -> dict:
             raise ValueError("Missing or ambiguous journal field")
         return nodes[0].text or ""
 
-    def number(path):
+    def number(path, *, optional=False):
+        if optional and not root.xpath(path, namespaces=NS):
+            return Decimal("0")
         result = Decimal(value(path))
         if not result.is_finite():
             raise ValueError("Non-finite journal amount")
@@ -72,6 +74,8 @@ def _record(xml: bytes) -> dict:
         "category": value(tax + "CategoryCode"), "rate": number(tax + "RateApplicablePercent"),
         "net": number(totals + "TaxBasisTotalAmount"), "vat": number(totals + "TaxTotalAmount"),
         "gross": number(totals + "GrandTotalAmount"),
+        "prepaid": number(totals + "TotalPrepaidAmount", optional=True),
+        "due": number(totals + "DuePayableAmount"),
         "tax_basis": number(tax + "BasisAmount"), "tax_amount": number(tax + "CalculatedAmount"),
     }
 
