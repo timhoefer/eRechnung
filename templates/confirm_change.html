@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ asset_version('style.css') }}">
 </head>
 <body>
+{% set fields = fields|list %}
 <main class="card change-page">
   <h1>{{ confirmation.title }}</h1>
   <p>{{ confirmation.message }}</p>
@@ -20,15 +21,22 @@
     <input type="hidden" name="token" value="{{ confirmation.token }}">
     <input type="hidden" name="back" value="{{ back }}">
   </form>
+  {% if confirmation.acknowledgement %}
+  <form id="change-alternative-form" method="post" action="{{ action }}">
+    {% for name, values in fields %}{% if name not in ['_change_confirmation', '_change_acknowledged'] %}{% for value in values %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}{% endif %}{% endfor %}
+    <input type="hidden" name="_change_confirmation" value="{{ confirmation.token }}">
+  </form>
+  {% endif %}
   <p id="change-cancel-error" class="callout" role="alert" hidden>{{ t.action_failed }}</p>
   <form id="change-submit-form" method="post" action="{{ action }}" class="modal-actions">
     {% for name, values in fields %}{% if name not in ['_change_confirmation', '_change_acknowledged'] %}{% for value in values %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}{% endif %}{% endfor %}
     <input type="hidden" name="_change_confirmation" value="{{ confirmation.token }}">
     {% if confirmation.acknowledgement %}<label class="check">
-      <input type="checkbox" id="change-acknowledged" name="_change_acknowledged" value="1">{{ confirmation.acknowledgement }}
+      <input type="checkbox" id="change-acknowledged" name="_change_acknowledged" value="1" required>{{ confirmation.acknowledgement }}
     </label>{% endif %}
     <button type="submit" form="change-cancel-form" class="secondary" autofocus>{{ t.cancel }}</button>
-    <button type="submit" id="change-submit-button" class="{{ '' if confirmation.acknowledgement else 'danger' }}" data-default="{{ confirmation.alternative_label or t.change_confirm }}" data-acknowledged="{{ confirmation.confirm_label }}">{{ t.whats_new_continue if confirmation.acknowledgement else t.change_confirm }}</button>
+    {% if confirmation.acknowledgement %}<button type="submit" form="change-alternative-form" class="secondary">{{ confirmation.alternative_label }}</button>{% endif %}
+    <button type="submit" id="change-submit-button" class="{{ '' if confirmation.acknowledgement else 'danger' }}">{{ confirmation.confirm_label if confirmation.acknowledgement else t.change_confirm }}</button>
   </form>
 </main>
 <script src="{{ url_for('static', filename='change_confirmation.js') }}?v={{ asset_version('change_confirmation.js') }}"></script>

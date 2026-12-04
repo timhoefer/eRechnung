@@ -83,10 +83,11 @@ def test_full_page_confirmation_obeys_checkbox_without_javascript(client, fast_g
     page = html.fromstring(response.data)
     assert response.status_code == 428
     assert not page.xpath('//*[@id="change-acknowledged"]/@checked')
-    # Without JavaScript the label stays neutral; JS selects the checkbox's action.
-    assert "Weiter" in page.get_element_by_id("change-submit-button").text_content()
-    assert page.get_element_by_id("change-submit-button").get("data-default") == "Korrektur erstellen"
-    fields = {"filename": SOURCE, "_change_confirmation": page.xpath('//input[@name="_change_confirmation"]/@value')[0]}
+    assert page.get_element_by_id("change-submit-button").text_content() == "Bearbeiten"
+    assert page.get_element_by_id("change-acknowledged").get("required") is not None
+    form = page.get_element_by_id("change-submit-form" if checked else "change-alternative-form")
+    fields = {field.get("name"): field.get("value") for field in form.xpath('.//input[@type="hidden"]')}
+    assert fields['filename'] == SOURCE
     if checked:
         fields["_change_acknowledged"] = "1"
     result = client.post("/archive/revise", data=fields)

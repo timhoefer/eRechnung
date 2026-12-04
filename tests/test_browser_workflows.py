@@ -279,6 +279,41 @@ def test_customer_name_collision_keeps_editor_and_allows_corrected_export(live_p
     assert len(list(m.OUTPUT_DIR.glob('*.pdf'))) == 1
 
 
+@pytest.mark.parametrize('language', ['de', 'en'])
+@pytest.mark.parametrize('inplace', [False, True])
+@pytest.mark.parametrize('action', ['edit', 'correction', 'correction-checked'])
+def test_revision_actions_are_explicit_and_edit_requires_acknowledgement(client, live_page, language, inplace, action):
+    from playwright.sync_api import expect
+
+    assert export_invoice(client, data=FORM).status_code == 200
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page, '/' if inplace else '/validate')
+    if inplace:
+        page.locator('#settings-toggle').click()
+    page.locator('.row-menu').first.locator('summary').click()
+    page.locator('.archive-revise-form button').first.click()
+    edit = page.locator('#change-confirm-button' if inplace else '#change-submit-button')
+    correction = page.locator('#change-alternative-button' if inplace else 'button[form="change-alternative-form"]')
+    ack = page.locator('#change-acknowledged')
+    expect(edit).to_be_visible()
+    expect(edit).to_have_text(m.translate(language)['revision_start'])
+    expect(edit).to_be_disabled()
+    expect(correction).to_be_visible()
+    expect(correction).to_be_enabled()
+    ack.check()
+    expect(edit).to_be_enabled()
+    ack.uncheck()
+    expect(edit).to_be_disabled()
+    if action != 'correction':
+        ack.check()
+    with page.expect_navigation():
+        (edit if action == 'edit' else correction).click()
+    expect(page.locator('#invoice-number')).to_have_value(FORM['number'] if action == 'edit' else f'{m.date.today().year}-012')
+    assert ('revision_ticket=' if action == 'edit' else 'correction_source=') in page.url
+    assert len(list(m.OUTPUT_DIR.glob('*.pdf'))) == 1
+
+
 @pytest.mark.parametrize('inplace', [False, True])
 def test_archive_page_navigation_preserves_selections(live_page, inplace):
     from playwright.sync_api import expect
