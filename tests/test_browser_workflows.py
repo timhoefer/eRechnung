@@ -299,10 +299,13 @@ def test_revision_actions_are_explicit_and_edit_requires_acknowledgement(client,
     expect(edit).to_be_visible()
     expect(edit).to_have_text(m.translate(language)['revision_start'])
     expect(edit).to_be_disabled()
+    disabled_style = edit.evaluate('el => ({background: getComputedStyle(el).backgroundColor, cursor: getComputedStyle(el).cursor})')
+    assert disabled_style['cursor'] == 'default'
     expect(correction).to_be_visible()
     expect(correction).to_be_enabled()
     ack.check()
     expect(edit).to_be_enabled()
+    assert edit.evaluate('el => getComputedStyle(el).backgroundColor') != disabled_style['background']
     ack.uncheck()
     expect(edit).to_be_disabled()
     if action != 'correction':
