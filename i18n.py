@@ -2,6 +2,8 @@
 
 import re
 
+from designer_i18n import STRINGS as DESIGN_STRINGS
+
 LANGUAGES = {"de": "Deutsch", "en": "English"}
 DEFAULT_LANG = "de"
 
@@ -880,6 +882,11 @@ LANG = {
 def get_ui_lang(request) -> str:
     lang = request.cookies.get("lang", DEFAULT_LANG)
     return lang if lang in LANG else DEFAULT_LANG
+
+
+
+for _key, _translations in DESIGN_STRINGS.items():
+    LANG["de"][_key], LANG["en"][_key] = _translations
 
 
 def t(lang: str) -> dict:

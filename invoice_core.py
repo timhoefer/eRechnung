@@ -11,6 +11,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from countries import COUNTRIES
 from i18n import t as translate
+from invoice_design import render_style
 from zugferd import TAX_TREATMENTS, _dec, compute_totals, fmt_money, loc, payment_amounts
 
 
@@ -245,10 +246,11 @@ def render_invoice_preview(seller, buyer, inv, items, mode=""):
     prepaid, due_amount = payment_amounts(grand_total, inv.get("prepaid"))
     unit_labels = {code: loc(sg, inv_lang) for code, sg, pl in UNITS}
     unit_labels_pl = {code: loc(pl, inv_lang) for code, sg, pl in UNITS}
-    body_class = "mini" if mode == "mini" else ("page" if mode else "")
+    body_class = "designer" if mode == "designer" else ("mini" if mode == "mini" else ("page" if mode else ""))
     bank = select_account(seller, inv.get("bank_account"))
     html = _templates.get_template("invoice_pdf.html").render(
         ti=translate(inv_lang),
+        design=render_style(inv.get("design")),
         body_class=body_class,
         seller=seller,
         seller_country=format_seller_country(seller, buyer, inv_lang),

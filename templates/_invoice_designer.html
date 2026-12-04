@@ -1,0 +1,96 @@
+{% macro variants(property, values) %}
+<div class="design-variants" role="group" aria-label="{{ t['design_' + property] if property != 'density' else t.design_density }}">
+  {% for value, label in values %}
+  <button type="button" class="design-variant" data-property="{{ property }}" data-value="{{ value }}" aria-pressed="false">
+    {% if property == 'font' %}<span class="design-font-sample design-font-{{ value }}" aria-hidden="true">Aa</span>
+    {% else %}<span class="design-mini design-mini-{{ property }}-{{ value }}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>{% endif %}
+    <span>{{ t['design_' + label] }}</span><span class="design-check" aria-hidden="true">✓</span>
+  </button>
+  {% endfor %}
+</div>
+{% endmacro %}
+<dialog id="invoice-designer" aria-labelledby="design-title">
+  <div class="design-shell">
+    <header class="design-head">
+      <div><h2 id="design-title">{{ t.design_title }}</h2><p>{{ t.design_for }} <strong>{{ issuer_name }}</strong></p></div>
+      <button type="button" id="design-close" class="btn-secondary" aria-label="{{ t.close }}">×</button>
+    </header>
+    <div class="design-workspace">
+      <aside class="design-controls" aria-label="{{ t.design_title }}">
+        <div class="design-template-controls">
+          <label for="design-template">{{ t.design_template }}</label><select id="design-template"></select>
+          <div class="design-original">
+            <p class="design-hint">{{ t.design_original_hint }}</p>
+            <button type="button" id="design-reset" class="btn-secondary"><span aria-hidden="true">↶</span> {{ t.design_reset }}</button>
+          </div>
+          <label for="design-name">{{ t.design_name }}</label><input id="design-name" maxlength="80" autocomplete="off">
+          <label class="design-checkbox"><input type="checkbox" id="design-copy">{{ t.design_copy }}</label>
+          <p id="design-used-by" class="design-hint"></p>
+          <label id="design-shared-row" class="design-checkbox design-shared" hidden><input type="checkbox" id="design-shared">{{ t.design_shared }}</label>
+        </div>
+        <nav class="design-modules" aria-label="{{ t.design_layout }}">
+          {% for key, label in [('global', t.design_global), ('header', t.design_header), ('details', t.design_details), ('table', t.design_table), ('total', t.design_total), ('footer', t.design_footer)] %}
+          <button type="button" data-module="{{ key }}" aria-pressed="{{ 'true' if key == 'global' else 'false' }}"><span class="design-module-dot" aria-hidden="true"></span>{{ label }}</button>
+          {% endfor %}
+        </nav>
+        <div class="design-options" data-options="global">
+          <h3>{{ t.design_font }}</h3>{{ variants('font', [('sans', 'sans'), ('serif', 'serif'), ('mono', 'mono')]) }}
+          <p class="design-hint">{{ t.design_fonts_hint }}</p>
+          <label for="design-color">{{ t.design_accent }}</label>
+          <div class="design-color-row"><input type="color" id="design-color" value="#333333"><input id="design-color-text" aria-label="{{ t.design_color_hint }}" pattern="#[0-9a-fA-F]{6}" maxlength="7" spellcheck="false"></div>
+          <div class="design-swatches" role="group" aria-label="{{ t.design_accent }}">
+            {% for color in ['#333333', '#315C85', '#356859', '#815B80', '#A14C35', '#B78B36'] %}<button type="button" data-color="{{ color }}" style="--swatch:{{ color }}" aria-label="{{ color }}"></button>{% endfor %}
+          </div>
+          <h3>{{ t.design_density }}</h3>{{ variants('density', [('standard', 'standard_spacing'), ('compact', 'compact'), ('airy', 'airy')]) }}
+        </div>
+        <div class="design-options" data-options="header" hidden>
+          <h3>{{ t.design_header }}</h3><p class="design-hint">{{ t.design_header_hint }}</p>{{ variants('header', [('right', 'right'), ('center', 'center'), ('line', 'line')]) }}
+          <h3>{{ t.design_recipient_align }}</h3>
+          {{ variants('recipient_align', [('top', 'top'), ('middle', 'middle'), ('bottom', 'bottom')]) }}
+          <p id="design-alignment-hint" class="design-hint" hidden>{{ t.design_recipient_align_hint }}</p>
+          <h3>{{ t.design_logo_size }}</h3>
+          {{ variants('logo_size', [('small', 'small'), ('standard', 'standard_size'), ('large', 'large')]) }}
+          <p class="design-hint">{{ t.design_logo_size_hint }}</p>
+          <label for="design-logo-preview">{{ t.design_logo_preview }}</label>
+          <select id="design-logo-preview" aria-describedby="design-logo-hint">
+            <option value="issuer">{{ t.design_logo_issuer if seller.logo else t.design_logo_no_issuer }}</option>
+            <option value="square">{{ t.design_logo_square }}</option>
+            <option value="wide">{{ t.design_logo_wide }}</option>
+            <option value="tall">{{ t.design_logo_tall }}</option>
+            {% if seller.logo %}<option value="none">{{ t.design_logo_none }}</option>{% endif %}
+          </select>
+          <p id="design-logo-hint" class="design-hint">{{ t.design_logo_hint }}</p>
+        </div>
+        <div class="design-options" data-options="details" hidden><h3>{{ t.design_details }}</h3><p class="design-hint">{{ t.design_details_hint }}</p>{{ variants('details', [('left', 'left'), ('right', 'right'), ('row', 'row')]) }}</div>
+        <div class="design-options" data-options="table" hidden><h3>{{ t.design_table }}</h3><p class="design-hint">{{ t.design_table_hint }}</p>{{ variants('table', [('classic', 'classic'), ('band', 'band'), ('zebra', 'zebra')]) }}</div>
+        <div class="design-options" data-options="total" hidden><h3>{{ t.design_total }}</h3><p class="design-hint">{{ t.design_total_hint }}</p>{{ variants('total', [('classic', 'highlight'), ('line', 'rule'), ('accent', 'accent_fill')]) }}</div>
+        <div class="design-options" data-options="footer" hidden><h3>{{ t.design_footer }}</h3><p class="design-hint">{{ t.design_footer_hint }}</p>{{ variants('footer', [('stacked', 'stacked'), ('columns', 'columns'), ('compact', 'compact')]) }}</div>
+      </aside>
+      <section class="design-stage" aria-label="{{ t.design_preview }}">
+        <div class="design-preview-toolbar">
+          <label class="sr-only" for="design-sample">{{ t.design_sample }}</label>
+          <select id="design-sample"><option value="short">{{ t.design_short }}</option><option value="long">{{ t.design_long }}</option><option value="current">{{ t.design_current }}</option></select>
+          <button type="button" id="design-focus" class="btn-secondary" disabled>{{ t.design_focus }}</button>
+          <button type="button" id="design-pdf" class="btn-secondary">{{ t.design_pdf }}</button>
+        </div>
+        <p class="design-preview-hint">{{ t.design_preview_hint }}</p>
+        <p id="design-logo-notice" class="design-logo-notice" role="status" hidden>{{ t.design_logo_notice }}</p>
+        <div id="design-canvas" class="design-canvas"><div id="design-paper"><iframe id="design-frame" title="{{ t.design_preview }}" scrolling="no"></iframe></div><iframe id="design-pdf-frame" title="{{ t.pdf_preview }}" hidden></iframe></div>
+        <div id="design-preview-status" class="design-preview-status" role="status" aria-live="polite"></div>
+      </section>
+    </div>
+    <div id="design-error" class="design-error" role="alert" hidden><span aria-hidden="true">⚠</span><span id="design-error-text"></span><button type="button" id="design-reload" class="btn-secondary" hidden>{{ t.design_reload }}</button></div>
+    <footer class="design-bottom">
+      <span id="design-status" role="status" aria-live="polite"></span>
+      <div id="design-discard" hidden><span>{{ t.design_discard_question }}</span><button type="button" id="design-keep" class="btn-secondary">{{ t.design_keep }}</button><button type="button" id="design-discard-confirm" class="btn-danger">{{ t.design_discard }}</button></div>
+      <button type="button" id="design-save">{{ t.design_apply }}</button>
+    </footer>
+  </div>
+</dialog>
+<script>
+window.INVOICE_DESIGNER = {
+  stateUrl: {{ url_for('design_state')|tojson }}, saveUrl: {{ url_for('design_save')|tojson }}, previewUrl: {{ url_for('design_preview')|tojson }},
+  issuer: {{ issuer_id|tojson }}, scope: {{ issuer_scope|tojson }},
+  text: { {% for key, value in t.items() if key.startswith('design_') %}{{ key|tojson }}: {{ value|tojson }}{{ ',' if not loop.last else '' }}{% endfor %} }
+};
+</script>

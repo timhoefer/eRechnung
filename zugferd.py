@@ -526,7 +526,7 @@ def build_xml(data) -> bytes:
 
 
 def _pdf_url_fetcher():
-    """Only embedded logo data and the two bundled fonts may reach the renderer.
+    """Only embedded logo data and bundled invoice fonts may reach the renderer.
 
     This policy also applies recursively to SVG images, CSS imports and fonts.
     Block external URLs before opening them, rather than relying on timeouts or
@@ -541,6 +541,8 @@ def _pdf_url_fetcher():
     fonts = Path(__file__).resolve().parent / "static" / "fonts"
     allowed_files = {(fonts / name).resolve() for name in (
         "IBMPlexSans-400.woff2", "IBMPlexSans-600.woff2",
+        "IBMPlexSerif-400.ttf", "IBMPlexSerif-600.ttf",
+        "IBMPlexMono-400.woff2", "IBMPlexMono-500.woff2",
     )}
 
     class InvoiceURLFetcher(URLFetcher):

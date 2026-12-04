@@ -100,9 +100,11 @@
     body.mini::after { content: ""; position: fixed; left: 0; right: 0; bottom: 0;
       height: 24mm; background: #fff; pointer-events: none; z-index: 2; }
   }
+  {% include "_invoice_design_css.html" %}
 </style>
 </head>
-<body class="{{ body_class }}">
+<body class="{{ body_class }}" data-design-font="{{ design.font }}" data-design-header="{{ design.header }}" data-design-recipient-align="{{ design.recipient_align }}" data-design-logo-size="{{ design.logo_size }}" data-design-details="{{ design.details }}" data-design-table="{{ design.table }}" data-design-total="{{ design.total }}" data-design-footer="{{ design.footer }}" data-design-density="{{ design.density }}">
+  <section data-design-module="header">
   {% if seller.logo %}<div class="brand-mark"><img src="{{ seller.logo }}" alt=""></div>{% endif %}
   <div class="head">
     <div class="recipient">
@@ -130,8 +132,9 @@
     </div>
   </div>
 
+  </section>
   {% set doc_title = ti.pdf_cancel if inv.doc_type == '381' else (ti.pdf_correction if inv.doc_type == '384' else (ti.pdf_prepayment if inv.doc_type == '386' else ti.pdf_invoice)) %}
-  <div class="invoice-line">
+  <div class="invoice-line" data-design-module="details">
     <div class="no">{{ doc_title }} {{ ti.pdf_no }} {{ inv.number }}</div>
     <div class="date">{{ ti.pdf_date }}: {{ inv.issue_date|datefmt }}{% if inv.due_date %} &middot; {{ ti.pdf_due }}: {{ inv.due_date|datefmt }}{% endif %}</div>
     {% if inv.ref_number %}<div class="ref">{{ ti.pdf_ref_to }}: {{ inv.ref_number }}{% if inv.ref_date %} ({{ inv.ref_date|datefmt }}){% endif %}</div>{% endif %}
@@ -148,7 +151,7 @@
     <p>{% if inv.note %}{{ inv.note }}{% else %}{{ ti.letter_intro }}{% endif %}</p>
   </div>
 
-  <table class="items">
+  <table class="items" data-design-module="table">
     <thead>
       <tr>
         <th>{{ ti.description }}</th>
@@ -169,7 +172,7 @@
     </tbody>
   </table>
 
-  <div class="totals">
+  <div class="totals" data-design-module="total">
     {% if discount and discount > 0 %}
     <div><span>{{ ti.pdf_subtotal }}</span><span class="amt">{{ inv.currency }} {{ line_total|money(inv.language) }}</span></div>
     <div><span>{{ ti.pdf_discount }}{% if inv.discount_reason %} ({{ inv.discount_reason }}){% endif %}</span><span class="amt">− {{ inv.currency }} {{ discount|money(inv.language) }}</span></div>
@@ -198,7 +201,7 @@
     {# Hinweis bereits oben in den Summen gezeigt #}
   {% endif %}
 
-  <div class="payment-end">
+  <div class="payment-end" data-design-module="footer">
   {% if inv.payment_terms %}
   <div class="closing">
     <p style="margin:0">{{ inv.payment_terms }}</p>

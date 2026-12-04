@@ -311,3 +311,62 @@ deiner Steuerberatung klären.
 
 Die App ist ein Rechnungs-Generator, **kein revisionssicheres Archiv**.
 Hinweise zur Aufbewahrung stehen in der [Bedienungsanleitung](docs/user-guide.de.md#hinweise).
+
+## Rechnungsdesign und Layoutvorlagen
+
+**Design anpassen** unter der Live-Vorschau öffnet den Rechnungsdesigner für den
+aktuellen Aussteller. Für Kopfzeile, Rechnungsdetails, Positionstabelle, Rechnungsbetrag und
+Fußbereich stehen jeweils drei Anordnungen bereit. Dazu kommen Akzentfarbe,
+Abstände und die mitgelieferten Open-Source-Schriften IBM Plex Sans, Serif und
+Mono. Alle Schriften funktionieren offline und werden im PDF eingebettet.
+Bei der Kopfzeile **Block rechts** lässt sich die Kundenadresse neben dem Absender
+vertikal **oben**, **mittig** oder **unten** ausrichten. In den gestapelten
+Kopfzeilen bleibt die Adresse im Dokumentfluss.
+
+Unter **Kopfzeile → Logo-Größe** stehen Klein, Standard und Groß zur Wahl.
+Logos behalten ihr Seitenverhältnis; sie werden weder gestreckt noch zugeschnitten.
+**Logo in der Vorschau** bietet quadratische, breite und hohe Platzhalter zum
+Ausprobieren (1:1, 4:1 und 1:2). Diese gelten nur für die Designer-Vorschau samt
+PDF-Seitenprüfung und werden weder als Ausstellerlogo noch in der Vorlage gespeichert.
+Eigene Logos werden unter **Stammdaten** hochgeladen: PNG, JPG oder SVG, maximal
+512 KB. SVGs werden im PDF als Vektoren gerendert.
+
+Der **Rechnungsbetrag** kann mit dezenter Fläche, nur einer Linie oder einer
+Akzentfläche hervorgehoben werden. Die Schriftfarbe auf der Akzentfläche passt sich
+für guten Kontrast automatisch an. Bei Anzahlungen gilt der Stil für den Restbetrag.
+
+Die Vorschau aktualisiert sich beim Ausprobieren. Ein Klick auf einen Bereich der
+Rechnung öffnet dessen Optionen; **Bereich fokussieren** vergrößert ihn. Als Inhalt
+lassen sich der aktuelle Entwurf oder Beispiele mit drei bzw. 32 Positionen
+verwenden. **Seitenumbrüche prüfen** zeigt ein PDF mit der tatsächlichen Paginierung.
+Diese Vorschauen legen keine Rechnungen an und ändern keinen Nummernlauf.
+
+Erst **Speichern und verwenden** übernimmt die Änderungen. Eine benannte Vorlage
+kann von mehreren Ausstellern verwendet werden. Bei Änderungen an einer gemeinsam
+genutzten Vorlage werden die betroffenen Aussteller angezeigt und eine Bestätigung
+verlangt. **Als neue Vorlage speichern** erstellt eine unabhängige Kopie. Über
+**Zum Original-Layout** lässt sich jederzeit das unveränderliche ursprüngliche
+Layout auswählen und mit **Für diesen Aussteller verwenden** wieder zuordnen.
+Eigene gespeicherte Vorlagen bleiben dabei erhalten. Änderungen am Original
+werden immer als eigene Vorlage gespeichert; das Original ist nicht überschreibbar.
+Schließen oder Escape bietet bei ungespeicherten Änderungen das Verwerfen an.
+
+Das zugeordnete Design gilt für künftig erzeugte Rechnungen. Bereits archivierte
+PDFs bleiben unverändert; neue Belege speichern ihre Designwerte zusätzlich in den
+Buchungsdaten. Layoutvorlagen liegen in `invoice_designs.json` im Datenordner und
+ziehen mit diesem um. Gleichzeitige Änderungen aus einem veralteten Designer werden
+abgewiesen, statt neuere Werte zu überschreiben. Die Gestaltung verändert keine
+Rechnungsbeträge oder XML-Inhalte.
+
+Für einen isolierten lokalen Test mit zwei fiktiven Ausstellern:
+
+```sh
+.venv/bin/python scripts/preview_designer.py
+# Alternativ als lokaler Server für einen Browser:
+.venv/bin/python scripts/preview_designer.py --browser
+```
+
+Der Start aktiviert immer den Testmodus und verwendet einen frischen temporären
+Datenordner. Ein eigenes Logo wird weiterhin in den Stammdaten des Ausstellers
+hinterlegt. Frei verschiebbare Elemente, eigene CSS-Regeln und Schrift-Uploads
+sind nicht Teil des Designers.
