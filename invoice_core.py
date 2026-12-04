@@ -265,7 +265,7 @@ def render_invoice_preview(seller, buyer, inv, items, mode=""):
     # Keep room for descriptions on ordinary invoices; widen amount columns only
     # when their formatted values need it, using the actual bundled font metrics.
     amount_space = (174 * .16 - 4) * 72 / 25.4 - 2
-    wide_amounts = design["enabled"] and any(
+    wide_amounts = any(
         text_width(f"{inv.get('currency', 'EUR')} {value}", design["font"], 10) > amount_space
         for item in computed for value in (price_filter(item["unit_price"], inv_lang), money_filter(item["net"], inv_lang))
     )

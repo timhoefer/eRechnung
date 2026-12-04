@@ -15,7 +15,8 @@
   if (!dialog) return;
   let state, selected, draft, baseline, busy = false, loading = false;
   let section = 'global', focused = false, pdfVisible = false, pendingDiscard = null;
-  let previewAbort, loadAbort, previewTimer, generation = 0, pdfUrl = null;
+  let selectedPage = 1;
+  let previewAbort, loadAbort, previewTimer, generation = 0, displayedGeneration = 0, pdfUrl = null;
   const clone = value => JSON.parse(JSON.stringify(value));
   const current = () => state.templates.find(t => t.id === selected);
   const snapshot = () => JSON.stringify([selected, draft, $('name').value, $('copy').checked]);
@@ -105,6 +106,7 @@
   function close() {
     clearTimeout(previewTimer); if (previewAbort) previewAbort.abort(); if (loadAbort) loadAbort.abort(); generation++;
     if (pdfUrl) URL.revokeObjectURL(pdfUrl); pdfUrl = null; $('pdf-frame').removeAttribute('src');
+    $('frame').removeAttribute('srcdoc');
     state = null; baseline = null; clearDiscard(); dialog.close(); $('open').focus();
   }
   $('open').addEventListener('click', () => {
@@ -151,8 +153,9 @@
   $('reset').addEventListener('click', () => switchTemplate('standard'));
   const canFocusSection = () => section !== 'global' && section !== 'templates'
     && (section !== 'page_footer' || draft?.footer_position === 'page');
-  function selectSection(value, moveFocus = false) {
+  function selectSection(value, moveFocus = false, pageNumber = 1) {
     section = value;
+    selectedPage = pageNumber;
     const general = value === 'global';
     dialog.querySelector('.design-template-controls').hidden = value !== 'templates';
     dialog.querySelector('.design-modules').hidden = !general;
@@ -184,7 +187,9 @@
     frame.style.height = height + 'px'; frame.style.transform = 'scale(' + ratio + ')';
     $('paper').style.width = 794 * ratio + 'px'; $('paper').style.height = height * ratio + 'px';
     if (center) {
-      const node = doc.querySelector('[data-selected]');
+      const nodes = [...doc.querySelectorAll('[data-selected]')];
+      const distance = node => Math.abs(Number(node.closest('[data-page]')?.dataset.page || 1) - selectedPage);
+      const node = nodes.reduce((nearest, item) => !nearest || distance(item) < distance(nearest) ? item : nearest, null);
       if (node) canvas.scrollTo({ top: Math.max(0, node.getBoundingClientRect().top * ratio - 70), left: Math.max(0, (794 * ratio - canvas.clientWidth) / 2) });
     }
   }
@@ -197,7 +202,7 @@
     if (!doc || !dialog.open) return;
     doc.querySelectorAll('[data-design-module]').forEach(node => {
       node.tabIndex = 0; node.setAttribute('role', 'button'); node.setAttribute('aria-label', text(node.dataset.designModule));
-      const select = () => selectSection(node.dataset.designModule, true);
+      const select = () => selectSection(node.dataset.designModule, true, Number(node.closest('[data-page]')?.dataset.page || 1));
       node.addEventListener('click', select);
       node.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } });
     });
@@ -206,10 +211,19 @@
     if (doc.fonts) doc.fonts.ready.then(() => { if (doc === $('frame').contentDocument) scale(focused); });
   });
   if (window.ResizeObserver) new ResizeObserver(() => scale()).observe($('canvas'));
+  window.addEventListener('message', e => {
+    const doc = $('frame').contentDocument;
+    if (!dialog.open || pdfVisible || displayedGeneration !== generation
+        || e.source !== $('frame').contentWindow || e.origin !== location.origin
+        || e.data?.type !== 'designer-pages' || e.data.identity !== doc?.body?.dataset.previewId) return;
+    $('preview-status').textContent = e.data.state === 'ready' ? '' : text('preview_failed');
+    scale(focused);
+  });
   function data(pdf = false) {
     const form = new FormData(document.getElementById('invoice-form'));
     form.set('design', JSON.stringify(draft)); form.set('design_scope', state.scope); form.set('design_sample', $('sample').value);
     form.set('design_logo', $('logo-preview').value);
+    if (!pdf) form.set('design_pages', '1');
     if (pdf) form.set('design_pdf', '1');
     return form;
   }
@@ -239,8 +253,8 @@
         if (pdfUrl) URL.revokeObjectURL(pdfUrl); pdfUrl = URL.createObjectURL(value);
         $('pdf-frame').src = pdfUrl; $('pdf-frame').hidden = false; $('paper').hidden = true;
         pdfVisible = true; $('pdf').textContent = text('back_preview'); $('focus').disabled = true;
-      } else $('frame').srcdoc = value;
-      $('preview-status').textContent = '';
+      } else { displayedGeneration = serial; $('frame').srcdoc = value; }
+      if (pdf) $('preview-status').textContent = '';
     } catch (e) { if (e.name !== 'AbortError' && serial === generation) $('preview-status').textContent = text('preview_failed'); }
   }
   $('sample').addEventListener('change', () => { showHtml(); preview(); });

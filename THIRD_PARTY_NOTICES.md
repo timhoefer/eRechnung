@@ -30,6 +30,12 @@ Notes:
 
 ## Bundled data artefacts
 
+The interactive, paginated designer preview uses Mozilla PDF.js 6.5.438
+(legacy build), bundled unmodified in `static/vendor/pdfjs/` under the
+Apache License 2.0. Source: https://github.com/mozilla/pdf.js/tree/v6.5.438.
+Its license is included in `static/vendor/pdfjs/LICENSE`; the bundled scripts
+retain the upstream notices. No CDN is contacted when displaying invoices.
+
 | File | License | Source / Copyright |
 |---|---|---|
 | `schematron/EN16931-CII-validation.xslt` | **EUPL-1.2** | ConnectingEurope/eInvoicing-EN16931 — © European Union |

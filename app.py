@@ -31,6 +31,7 @@ from flask import (
 )
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
+import designer_preview
 import document_validation
 import invoice_design
 import invoice_revisions
@@ -1659,6 +1660,12 @@ def design_preview():
     )
     if request.form.get("design_pdf") == "1":
         return Response(render_html_pdf(html), mimetype="application/pdf")
+    if request.form.get("design_pages") == "1":
+        response = Response(render_template('designer_pages.html', preview=designer_preview.paginated_preview(html),
+                            settings=settings, preview_id=secrets.token_urlsafe(12), language=form.get('language', 'de'),
+                            t=translate(get_ui_lang(request))), mimetype='text/html')
+        response.headers['Cache-Control'] = 'no-store'
+        return response
     return html
 
 

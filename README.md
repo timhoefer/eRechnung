@@ -356,7 +356,9 @@ Der **Rechnungsabschluss** bleibt ein separater Bereich. Seine optionale
 Zahlungsbedingungen. Sie gilt für die jeweilige Vorlage, wird bei jedem Export
 mit den Rechnungsdaten archiviert und auch als XML-Rechnungshinweis übernommen.
 Es sind bis zu 500 Zeichen und sechs Zeilen möglich; HTML wird als Text behandelt.
-Die HTML-Vorschau ist durchgehend, die PDF-Ansicht zeigt die Fußzeile auf jeder Seite.
+Die Live-Vorschau im Designer zeigt einzelne Seiten mit denselben Umbrüchen,
+Tabellenköpfen und Fußzeilen wie das PDF. Die Bereiche bleiben auf jeder Seite anklickbar.
+Der Vorschaurenderer wird mitgeliefert und funktioniert vollständig offline.
 Der PDF-Export reserviert den Platz für die tatsächliche Höhe der Fußzeile.
 Rechnungsbetrag, Bemerkung und Zahlungsabschluss bleiben nach Möglichkeit zusammen.
 Bei Platzmangel werden Abstände und Metadaten behutsam verdichtet und ein großes
@@ -370,7 +372,7 @@ für guten Kontrast automatisch an. Bei Anzahlungen gilt der Stil für den Restb
 Die Vorschau aktualisiert sich beim Ausprobieren. Ein Klick auf einen Bereich der
 Rechnung öffnet dessen Optionen; **Bereich fokussieren** vergrößert ihn. Als Inhalt
 lassen sich der aktuelle Entwurf oder Beispiele mit drei bzw. 32 Positionen
-verwenden. **Seitenumbrüche prüfen** zeigt ein PDF mit der tatsächlichen Paginierung.
+verwenden. **PDF-Ansicht öffnen** öffnet zusätzlich die normale PDF-Ansicht.
 Diese Vorschauen legen keine Rechnungen an und ändern keinen Nummernlauf.
 
 Erst **Speichern und verwenden** übernimmt die Änderungen. Eine benannte Vorlage

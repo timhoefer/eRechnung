@@ -77,17 +77,17 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(page.locator('#design-header-line')).not_to_be_checked()
     page.locator('#design-header-line').check()
     page.locator('#design-return-address').check()
-    expect(preview.locator('.return-address')).to_be_visible()
+    expect(preview.locator('body')).to_have_attribute('data-design-return-address', 'shown')
     page.locator('#design-logo-preview').select_option('wide')
     for alignment in ('left', 'center', 'right'):
         page.locator(f'[data-property="logo_align"][data-value="{alignment}"]').click()
-        expect(preview.locator('.brand-mark')).to_have_attribute('data-align', alignment)
+        expect(preview.locator('body')).to_have_attribute('data-design-logo-align', alignment)
     page.locator('[data-property="logo_align"][data-value="center"]').click()
-    preview.locator('.payment-end').click()
+    preview.locator('[data-design-module="footer"]').click()
     expect(page.locator('#design-page-footer')).not_to_be_visible()
     note = 'Danke für das gemeinsame Projekt.\nIhr Beispiel-Team'
     page.locator('#design-closing-note').fill(note)
-    expect(preview.locator('.closing-note')).to_have_text(note)
+    expect(preview.locator('.page-text')).to_contain_text('Danke für das gemeinsame Projekt.')
     page.locator('#design-back').click()
     page.locator('[data-module="page_footer"]').click()
     expect(page.locator('#design-focus')).to_be_disabled()
@@ -96,16 +96,16 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     page.locator('#design-page-footer-line').uncheck()
     for style in ('columns', 'two_columns', 'compact'):
         page.locator(f'[data-property="page_footer_style"][data-value="{style}"]').click()
-        expect(preview.locator('#invoice-page-footer')).to_have_attribute('data-style', style)
+        expect(preview.locator('body')).to_have_attribute('data-design-page-footer-style', style)
     page.locator('#design-focus').click()
-    expect(preview.locator('#invoice-page-footer')).to_be_visible()
+    expect(preview.locator('[data-design-module="page_footer"]')).to_be_visible()
     page.locator('#design-page-footer').uncheck()
-    expect(preview.locator('#invoice-page-footer')).to_have_count(0)
+    expect(preview.locator('[data-design-module="page_footer"]')).to_have_count(0)
     expect(page.locator('#design-focus')).to_be_disabled()
-    expect(preview.locator('.pay')).to_be_visible()
+    expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'flow')
     page.locator('#design-page-footer').check()
-    expect(preview.locator('#invoice-page-footer')).to_have_attribute('data-style', 'compact')
-    expect(preview.locator('.pay')).to_have_count(0)
+    expect(preview.locator('body')).to_have_attribute('data-design-page-footer-style', 'compact')
+    expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'page')
     page.locator('#design-manage').click()
     page.locator('#design-name').fill('Briefpapier-Test')
     page.locator('#design-back').click()
@@ -121,15 +121,92 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(page.locator('#design-return-address')).to_be_checked()
     expect(page.locator('#design-header-line')).to_be_checked()
     expect(page.locator('[data-property="logo_align"][data-value="center"]')).to_have_attribute('aria-pressed', 'true')
-    preview.locator('.payment-end').press('Space')
+    preview.locator('[data-design-module="footer"]').press('Space')
     expect(page.locator('#design-closing-note')).to_have_value(note)
-    preview.locator('#invoice-page-footer').press('Enter')
+    preview.locator('[data-design-module="page_footer"]').press('Enter')
     expect(page.locator('[data-options="page_footer"]')).to_be_visible()
     expect(page.locator('#design-page-footer')).to_be_checked()
     expect(page.locator('#design-page-footer-line')).not_to_be_checked()
     expect(page.locator('[data-property="page_footer_style"][data-value="compact"]')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('#design-closing-note')).not_to_be_visible()
     page.locator('#design-close').click()
+
+
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_designer_live_pages_switch_samples_and_select_later_pages(live_page, theme):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.emulate_media(color_scheme=theme, reduced_motion='reduce')
+    requests = []
+    page.on('request', lambda request: requests.append(request.url))
+    page.locator('#design-open').click()
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    expect(preview.locator('.designer-page')).to_have_count(1)
+    page.locator('[data-module="page_footer"]').click()
+    page.locator('#design-page-footer').check()
+    expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'page')
+    page.locator('#design-sample').select_option('long')
+    expect(preview.locator('.designer-page').nth(1)).to_be_attached()
+    expect(page.locator('#design-preview-status')).to_be_empty()
+    count = preview.locator('.designer-page').count()
+    assert count >= 2
+    expect(preview.locator('[data-design-module="page_footer"]')).to_have_count(count)
+    dimensions = preview.locator('.designer-page').evaluate_all('''nodes => nodes.map(node => {
+        const rect = node.getBoundingClientRect();
+        return [rect.width, rect.height, rect.top];
+    })''')
+    for index, (width, height, top) in enumerate(dimensions):
+        assert width / height == pytest.approx(210 / 297, abs=.001)
+        if index:
+            assert top - dimensions[index-1][2] - dimensions[index-1][1] == pytest.approx(24, abs=.02)
+    assert page.locator('#design-frame').evaluate('el => getComputedStyle(el).colorScheme') == 'normal'
+
+    table = preview.locator('.designer-page').nth(1).locator('[data-design-module="table"]')
+    table.click()
+    expect(page.locator('[data-options="table"]')).to_be_visible()
+    expect(preview.locator('.designer-page').nth(1)).to_have_attribute('data-rendered', 'true')
+    # Focus the clicked page's table, rather than jumping back to page one.
+    page.locator('#design-focus').click()
+    page.wait_for_function("document.getElementById('design-canvas').scrollTop > 1000")
+    expect(table).to_be_in_viewport()
+    page.locator('[data-property="table"][data-value="zebra"]').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-table', 'zebra')
+    expect(page.locator('#design-preview-status')).to_be_empty()
+    expect(table).to_be_in_viewport()
+    # Last-page canvas actually paints; the hit areas are not empty HTML pages.
+    preview.locator('[data-design-module="footer"]').last.click()
+    expect(preview.locator('.designer-page').last).to_have_attribute('data-rendered', 'true')
+    assert preview.locator('.designer-page canvas').last.evaluate('''canvas => {
+        const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        let ink = 0;
+        for (let i = 0; i < pixels.length; i += 4) if (pixels[i+3] && pixels[i] < 180) ink++;
+        return ink > 1000;
+    }''')
+    page.locator('#design-sample').select_option('short')
+    expect(preview.locator('.designer-page')).to_have_count(1)
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    expect(preview.locator('body')).to_have_attribute('data-design-table', 'zebra')
+    expect(preview.locator('[data-design-module="page_footer"]')).to_have_count(1)
+    assert not [url for url in requests if not url.startswith((live_page[1] + '/', 'blob:' + live_page[1] + '/'))]
+
+
+def test_designer_renderer_failure_keeps_native_pdf_available(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.route('**/vendor/pdfjs/pdf.mjs', lambda route: route.abort())
+    page.locator('#design-open').click()
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'error')
+    expect(page.locator('#design-preview-status')).not_to_be_empty()
+    with page.expect_response(lambda response: '/designs/preview' in response.url) as result:
+        page.locator('#design-pdf').click()
+    assert result.value.headers['content-type'] == 'application/pdf'
+    assert result.value.body().startswith(b'%PDF-')
+    expect(page.locator('#design-pdf-frame')).to_be_visible()
+    expect(page.locator('#design-preview-status')).to_be_empty()
 
 
 def test_designer_long_combination_previews_stay_inside_paper(live_page):
@@ -169,19 +246,16 @@ def test_designer_variant_switches_keep_gaps_and_use_full_preview_height(live_pa
     page.locator('#design-open').click()
     expect(page.locator('#design-save')).to_be_enabled()
     preview = page.frame_locator('#design-frame')
-    expect(preview.locator('.payment-end')).to_be_visible()
+    expect(preview.locator('[data-design-module="footer"]')).to_be_visible()
 
     def measure():
         preview.locator('body').evaluate('el => el.ownerDocument.fonts.ready')
         return preview.locator('body').evaluate('''() => {
-            const rect = selector => document.querySelector(selector).getBoundingClientRect();
-            const header = rect('[data-design-module="header"]'), details = rect('.invoice-line');
-            const intro = rect('.intro p'), table = rect('table.items'), total = rect('.totals');
-            const closing = rect('.payment-end'), first = rect('.payment-end > :first-child');
-            const title = rect('.no'), date = rect('.date');
+            const rect = module => document.querySelector(`[data-design-module="${module}"]`).getBoundingClientRect();
+            const header = rect('header'), details = rect('details'), table = rect('table');
+            const total = rect('total'), closing = rect('footer');
             return {header: [header.x, header.y, header.width, header.height],
-                gaps: [details.top-header.bottom, table.top-intro.bottom, total.top-table.bottom,
-                       closing.top-total.bottom, first.top-closing.top, date.top-title.bottom],
+                gaps: [details.top-header.bottom, total.top-table.bottom, closing.top-total.bottom],
                 tableHeight: table.height, totalHeight: total.height};
         }''')
 
@@ -195,7 +269,7 @@ def test_designer_variant_switches_keep_gaps_and_use_full_preview_height(live_pa
         return measure()
 
     def assert_gaps(boxes):
-        assert boxes['gaps'] == pytest.approx([10 * 96 / 25.4, 5 * 96 / 25.4, 0, 6 * 96 / 25.4, 0, 96 / 25.4], abs=.1)
+        assert boxes['gaps'] == pytest.approx([10 * 96 / 25.4, 0, 6 * 96 / 25.4], abs=.1)
         # Neither an empty status row nor loading feedback should resize the canvas.
         dimensions = page.evaluate('''() => {
             const canvas = document.querySelector('#design-canvas').getBoundingClientRect();
@@ -281,20 +355,15 @@ def test_designer_details_line_toggle_width_and_save(live_page):
         page.locator('#design-details-line').check()
         page.locator('#design-details-line-width').select_option('50')
         page.locator('#design-details-line-weight').select_option('2')
-        page.wait_for_function('''() => {
-            const doc = document.getElementById('design-frame').contentDocument;
-            const node = doc?.querySelector('.invoice-line');
-            if (!node) return false;
-            const line = doc.defaultView.getComputedStyle(node, '::before');
-            return line.content !== 'none' && line.borderTopWidth === '2px'
-                && Math.abs(parseFloat(line.width) / node.getBoundingClientRect().width - 0.5) < 0.01;
-        }''')
+        expect(preview.locator('body')).to_have_attribute('data-design-details-line', 'shown')
+        expect(preview.locator('body')).to_have_attribute('data-design-details-line-width', '50')
+        expect(preview.locator('body')).to_have_attribute('data-design-details-line-weight', '2')
+        expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+        with_line = preview.locator('[data-design-module="details"]').screenshot()
         page.locator('#design-details-line').uncheck()
-        page.wait_for_function('''() => {
-            const doc = document.getElementById('design-frame').contentDocument;
-            const node = doc?.querySelector('.invoice-line');
-            return node && doc.defaultView.getComputedStyle(node, '::before').content === 'none';
-        }''')
+        expect(preview.locator('body')).to_have_attribute('data-design-details-line', 'hidden')
+        expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+        assert preview.locator('[data-design-module="details"]').screenshot() != with_line
         expect(page.locator('#design-details-line-weight')).to_be_disabled()
     page.locator('#design-details-line').check()
     page.locator('#design-manage').click()

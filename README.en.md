@@ -335,8 +335,9 @@ a snapshot of the design and note; editing a template leaves existing documents
 unchanged. Templates are stored in `invoice_designs.json` and move with the data folder.
 
 Click invoice sections in the preview to edit them. Preview the current draft or
-short/long samples; **Check page breaks** shows the actual PDF pagination and
-repeating footer. The HTML preview is continuous. All fonts work offline.
+short/long samples on individual pages with the same page breaks, table headers
+and footers as the PDF. Sections remain clickable on every page. **Open PDF view**
+opens the normal PDF viewer. All fonts and the preview renderer work offline.
 PDFs reserve space for the actual footer height and keep totals, notes and payment
 details together where possible. When space is tight, bounded spacing adjustments,
 9 pt metadata and a standard-size logo prevent unnecessary pages on short invoices
