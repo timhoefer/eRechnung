@@ -56,8 +56,12 @@ table.items thead { display: table-header-group; }
 [data-design-header="line"] .contact td { padding: 0 !important; display: inline; }
 [data-design-header="line"] .contact .k:not(:empty)::after { content: ": "; }
 [data-design-details="right"] .invoice-line { text-align: right; }
-[data-design-details="row"] .invoice-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2mm 5mm; align-items: baseline; }
-[data-design-details="row"] .invoice-line .no { width: 100%; }
+.invoice-details-columns { display: flex; gap: 6mm; align-items: flex-start; margin-top: 2mm; }
+.invoice-details-columns > div { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.invoice-details-columns > .date, .invoice-details-columns .ref:first-child { margin-top: 0; }
+.invoice-details-columns .date > span { display: block; }
+.invoice-details-columns .date > .date-separator { display: none; }
+.invoice-details-columns .due-date { margin-top: .5mm; }
 [data-design-table="band"] table.items th { background: {{ design.accent }}; color: {{ design.on_accent }}; border-color: {{ design.accent }}; font-weight: 600; }
 [data-design-table="zebra"] table.items th { background: white; border-bottom: 2px solid {{ design.accent }}; }
 [data-design-table="zebra"] table.items tbody tr:nth-child(odd) td { background: {{ design.tint }}; }

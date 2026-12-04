@@ -59,8 +59,10 @@
 .design-mini-logo_size-standard i:first-child { width: 45%; height: 45%; }
 .design-mini-logo_size-large i:first-child { width: 70%; height: 70%; }
 .design-mini-details-right i { margin-left: auto; }
-.design-mini-details-row { flex-direction: row; align-items: center; }
-.design-mini-details-row i { width: 25%; height: 14px; }
+.design-mini-details-row { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 3px 1fr; gap: 5px; }
+.design-mini-details-row i { width: 100%; height: 14px; }
+.design-mini-details-row i:first-child { grid-column: 1 / -1; height: 3px; }
+.design-mini-details-row i:last-child { display: none; }
 .design-mini-table-classic i { width: 100%; height: 1px; margin: 2px 0; }
 .design-mini-table-band i { width: 100%; }
 .design-mini-table-band i:first-child { height: 9px; }

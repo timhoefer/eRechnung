@@ -147,6 +147,34 @@ def test_details_line_pdf_geometry_is_independent_of_alignment(layout, visible, 
         assert line.position_y + line.border_top_width < title.position_y
 
 
+@pytest.mark.parametrize('font,language', list(product(('sans', 'serif', 'mono'), ('de', 'en'))))
+def test_side_by_side_details_keep_columns_with_long_references(font, language):
+    buyer_ref, order_ref = 'BUYER-' + '1234567890' * 8, 'ORDER-' + 'ABCDEFGHIJ' * 8
+    inv = {'number': 'COLUMNS-1', 'issue_date': '2026-12-04', 'due_date': '2026-12-18',
+           'language': language, 'tax_treatment': 'de_19', 'order_reference': order_ref,
+           'ref_number': 'ORIGINAL-1', 'ref_date': '2026-11-30',
+           'design': design.DEFAULT | {'details': 'row', 'font': font}}
+    html, _ = render_invoice_preview(SELLER, BUYER | {'reference': buyer_ref}, inv, [])
+    document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
+    boxes = {}
+    for box in document.pages[0]._page_box.descendants():
+        if box.element is not None:
+            boxes.setdefault(box.element.get('class'), box)
+    columns, dates, refs = (boxes[key] for key in ('invoice-details-columns', 'date', 'invoice-references'))
+    assert dates.position_y == pytest.approx(refs.position_y, abs=.1)
+    assert dates.position_x + dates.width < refs.position_x
+    assert refs.position_x + refs.width <= columns.position_x + columns.width + .1
+    for column in (dates, refs):
+        for box in column.descendants():
+            if getattr(box, 'text', None):
+                assert box.position_x >= column.position_x - .1
+                assert box.position_x + box.width <= column.position_x + column.width + .1
+    pdf = PdfReader(io.BytesIO(document.write_pdf()))
+    text = ''.join(''.join(page.extract_text().split()) for page in pdf.pages)
+    for value in (buyer_ref, order_ref, 'ORIGINAL-1', '04.12.2026', '18.12.2026', '30.11.2026'):
+        assert value in text
+
+
 def logo_data(width, height, kind="svg"):
     if kind == "svg":
         # A viewBox without explicit pixel dimensions is common in vector logos.
