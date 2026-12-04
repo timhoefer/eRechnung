@@ -74,6 +74,8 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(page.locator('.design-template-controls')).not_to_be_visible()
     expect(page.locator('.design-modules')).not_to_be_visible()
     expect(page.locator('#design-back')).to_be_visible()
+    expect(page.locator('#design-header-line')).not_to_be_checked()
+    page.locator('#design-header-line').check()
     page.locator('#design-return-address').check()
     expect(preview.locator('.return-address')).to_be_visible()
     page.locator('#design-logo-preview').select_option('wide')
@@ -91,6 +93,7 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(page.locator('#design-focus')).to_be_disabled()
     expect(page.locator('[data-property="page_footer_style"]').first).to_be_disabled()
     page.locator('#design-page-footer').check()
+    page.locator('#design-page-footer-line').uncheck()
     for style in ('columns', 'two_columns', 'compact'):
         page.locator(f'[data-property="page_footer_style"][data-value="{style}"]').click()
         expect(preview.locator('#invoice-page-footer')).to_have_attribute('data-style', style)
@@ -116,15 +119,47 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(page.locator('#design-name')).to_have_value('Briefpapier-Test')
     preview.locator('[data-design-module="header"]').press('Enter')
     expect(page.locator('#design-return-address')).to_be_checked()
+    expect(page.locator('#design-header-line')).to_be_checked()
     expect(page.locator('[data-property="logo_align"][data-value="center"]')).to_have_attribute('aria-pressed', 'true')
     preview.locator('.payment-end').press('Space')
     expect(page.locator('#design-closing-note')).to_have_value(note)
     preview.locator('#invoice-page-footer').press('Enter')
     expect(page.locator('[data-options="page_footer"]')).to_be_visible()
     expect(page.locator('#design-page-footer')).to_be_checked()
+    expect(page.locator('#design-page-footer-line')).not_to_be_checked()
     expect(page.locator('[data-property="page_footer_style"][data-value="compact"]')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('#design-closing-note')).not_to_be_visible()
     page.locator('#design-close').click()
+
+
+def test_designer_long_combination_previews_stay_inside_paper(live_page):
+    from test_designer_layout_matrix import CASES, invoice_data
+
+    page, base = live_page
+    page.goto(base)
+    for case in CASES:
+        html, _ = m.render_invoice_preview(*invoice_data(case, count=8), mode='designer')
+        page.set_content(html)
+        page.evaluate('document.fonts.ready')
+        result = page.evaluate('''() => {
+            const body = document.body.getBoundingClientRect();
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            const errors = [];
+            while (walker.nextNode()) {
+                const node = walker.currentNode;
+                if (!node.textContent.trim()) continue;
+                const range = document.createRange(); range.selectNodeContents(node);
+                for (const rect of range.getClientRects()) {
+                    if (rect.left < body.left + 18 * 96 / 25.4 - 1 || rect.right > body.right - 18 * 96 / 25.4 + 1)
+                        errors.push(node.textContent.trim().slice(0, 60));
+                }
+            }
+            const footer = document.querySelector('.page-footer');
+            if (footer && footer.getBoundingClientRect().top < document.querySelector('.payment-end').getBoundingClientRect().bottom + 10)
+                errors.push('Footer overlaps the closing section');
+            return errors;
+        }''')
+        assert not result, (case, result)
 
 
 def test_designer_section_navigation_keeps_edits_and_reveals_required_settings(live_page):

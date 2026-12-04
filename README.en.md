@@ -309,13 +309,20 @@ current issuer. It offers modular header, invoice details, table, total and clos
 layouts, address alignment, proportional logo sizes, accent colors, spacing and
 bundled IBM Plex Sans, Serif and Mono fonts. Square, wide and tall preview logos
 are for testing only; exported invoices always use the saved issuer logo.
+Logo alignment can be left, centered or right independently of the header layout.
+The compact header fits a single line using a readable font size of at least 7 pt.
+If the content does not fit, the company name moves above the other details;
+very long details can wrap further without being clipped.
 
 The **Header** can show a return-address line above the customer address, using
-the issuer's saved name and address. In **Closing section**, company details,
-the selected payment account and contact details can move into a three-column
-**page footer**. It appears on every PDF page, including single-page invoices;
+the issuer's saved name and address. **Page footer** is a separate section with
+an enable checkbox and three-column, two-column and compact styles. Company
+details, the selected payment account and contact details appear on every PDF page,
+including single-page invoices;
 page numbers appear only on multi-page invoices. The payment account matches the
 XML, and a hidden tax number remains hidden.
+Header and page-footer dividers have separate on/off switches. There is no fixed
+divider under the logo.
 
 An optional **note below the invoice total** appears before the payment terms.
 It is saved with the template and included in both the PDF and XML of new exports.
@@ -330,6 +337,15 @@ unchanged. Templates are stored in `invoice_designs.json` and move with the data
 Click invoice sections in the preview to edit them. Preview the current draft or
 short/long samples; **Check page breaks** shows the actual PDF pagination and
 repeating footer. The HTML preview is continuous. All fonts work offline.
+PDFs reserve space for the actual footer height and keep totals, notes and payment
+details together where possible. When space is tight, bounded spacing adjustments,
+9 pt metadata and a standard-size logo prevent unnecessary pages on short invoices
+and help the first line items stay on the first page.
+
+Layout tests cover every pair of offered options, plus all combinations of font,
+spacing and header and of font, footer visibility and footer style. Short and long
+multi-page examples check margins, text collisions, large amounts, complete content
+and the closing section; browser tests check the same variants in the live preview.
 
 For an isolated test with fictional data, run:
 

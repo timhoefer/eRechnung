@@ -123,6 +123,12 @@
       {% if buyer.email %}<div class="email">{{ ti.email }}: {{ buyer.email }}</div>{% endif %}
     </div>
     <div class="sender">
+      {% if design.header == 'line' %}
+      <div class="compact-sender" data-inline="{{ 'true' if compact_header.inline else 'false' }}">
+        <div class="compact-name">{{ seller.name }}</div>
+        <div class="compact-facts">{% for fact in compact_facts %}<span>{{ fact }}</span>{% endfor %}</div>
+      </div>
+      {% else %}
       <div class="addr-label" aria-hidden="true" style="margin:0">&nbsp;</div>
       <table class="contact">
         <tr><td class="k"></td><td class="v name">{{ seller.name }}</td></tr>
@@ -138,6 +144,7 @@
         {% if seller.tax_number and seller.get('show_tax_number', True) %}<tr><td class="k{% if not seller.vat_id %} taxgap{% endif %}">{{ ti.tax_number }}</td><td class="v{% if not seller.vat_id %} taxgap{% endif %}">{{ seller.tax_number }}</td></tr>{% endif %}
         {% endif %}
       </table>
+      {% endif %}
     </div>
   </div>
 
@@ -184,6 +191,7 @@
     </tbody>
   </table>
 
+  <section class="invoice-end">
   <div class="totals" data-design-module="total">
     {% if discount and discount > 0 %}
     <div><span>{{ ti.pdf_subtotal }}</span><span class="amt">{{ inv.currency }} {{ line_total|money(inv.language) }}</span></div>
@@ -227,5 +235,6 @@
     <div class="name">{{ seller.name }}</div>
   </div>
   </div>
+  </section>
 </body>
 </html>

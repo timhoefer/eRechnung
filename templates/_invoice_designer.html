@@ -53,6 +53,7 @@
         </nav>
         <div class="design-options" data-options="header" hidden>
           <h3>{{ t.design_header }}</h3><p class="design-hint">{{ t.design_header_hint }}</p>{{ variants('header', [('right', 'right'), ('center', 'center'), ('line', 'line')]) }}
+          <label class="design-checkbox"><input type="checkbox" id="design-header-line">{{ t.design_header_line }}</label>
           <h3>{{ t.design_recipient_align }}</h3>
           {{ variants('recipient_align', [('top', 'top'), ('middle', 'middle'), ('bottom', 'bottom')]) }}
           <p id="design-alignment-hint" class="design-hint" hidden>{{ t.design_recipient_align_hint }}</p>
@@ -89,6 +90,7 @@
         <div class="design-options" data-options="total" hidden><h3>{{ t.design_total }}</h3><p class="design-hint">{{ t.design_total_hint }}</p>{{ variants('total', [('classic', 'highlight'), ('line', 'rule'), ('accent', 'accent_fill')]) }}</div>
         <div class="design-options" data-options="footer" hidden>
           <h3>{{ t.design_footer }}</h3><p class="design-hint">{{ t.design_footer_hint }}</p>{{ variants('footer', [('stacked', 'stacked'), ('columns', 'columns'), ('compact', 'compact')]) }}
+          <p id="design-closing-layout-hint" class="design-hint" hidden>{{ t.design_footer_page_hint }}</p>
           <label for="design-closing-note">{{ t.design_closing_note }}</label>
           <textarea id="design-closing-note" rows="4" maxlength="500" aria-describedby="design-closing-note-hint"></textarea>
           <p id="design-closing-note-hint" class="design-hint">{{ t.design_closing_note_hint }}</p>
@@ -99,6 +101,7 @@
           <p class="design-hint">{{ t.design_page_footer_hint }}</p>
           <h3>{{ t.design_page_footer_style }}</h3>
           {{ variants('page_footer_style', [('columns', 'three_columns'), ('two_columns', 'columns'), ('compact', 'compact')]) }}
+          <label class="design-checkbox"><input type="checkbox" id="design-page-footer-line">{{ t.design_page_footer_line }}</label>
         </div>
       </aside>
       <section class="design-stage" aria-label="{{ t.design_preview }}">

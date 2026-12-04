@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import secrets
+from functools import lru_cache
 from pathlib import Path
 
 FILE_NAME = "invoice_designs.json"
@@ -13,6 +14,7 @@ CHOICES = {
     "font": ("sans", "serif", "mono"),
     "density": ("standard", "compact", "airy"),
     "header": ("right", "center", "line"),
+    "header_line": ("hidden", "shown"),
     "recipient_align": ("top", "middle", "bottom"),
     "logo_size": ("standard", "small", "large"),
     "logo_align": ("right", "left", "center"),
@@ -26,10 +28,42 @@ CHOICES = {
     "return_address": ("hidden", "shown"),
     "footer_position": ("flow", "page"),
     "page_footer_style": ("columns", "two_columns", "compact"),
+    "page_footer_line": ("shown", "hidden"),
 }
 DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333333", "closing_note": ""}
 FONT_FAMILIES = {"sans": "IBM Plex Sans", "serif": "IBM Plex Serif", "mono": "IBM Plex Mono"}
 LOGO_PREVIEWS = {"square": (160, 160), "wide": (480, 120), "tall": (120, 240)}
+
+
+@lru_cache(maxsize=6)
+def _glyph_widths(font: str, bold: bool):
+    from fontTools.ttLib import TTFont
+
+    family = {"sans": "Sans", "serif": "Serif", "mono": "Mono"}[font]
+    weight = ("500" if font == "mono" else "600") if bold else "400"
+    extension = "ttf" if font == "serif" else "woff2"
+    with TTFont(Path(__file__).parent / "static" / "fonts" / f"IBMPlex{family}-{weight}.{extension}") as face:
+        units = face["head"].unitsPerEm
+        metrics = face["hmtx"].metrics
+        widths = {char: metrics[glyph][0] / units for char, glyph in face.getBestCmap().items()}
+    return widths
+
+
+def text_width(text: str, font: str, size: float, *, bold: bool = False) -> float:
+    """Conservative advance width in points, using the same bundled PDF fonts."""
+    widths = _glyph_widths(font, bold)
+    return sum(widths.get(ord(char), 1) for char in text) * size
+
+
+def compact_header_layout(name: str, facts: list[str], font: str) -> dict:
+    # Keep one shared choice for browser and PDF; never shrink below 7 pt.
+    available = 174 * 72 / 25.4 - 4
+    gaps = len(facts) * 3 * 72 / 25.4
+    for size in (8, 7.5, 7):
+        width = text_width(name, font, size, bold=True) + sum(text_width(s, font, size) for s in facts) + gaps
+        if width <= available:
+            return {"inline": True, "size": size}
+    return {"inline": False, "size": 8}
 
 
 class DesignError(ValueError):
@@ -74,7 +108,7 @@ def validate_settings(value) -> dict:
     result["closing_note"] = note
     if "details_line" not in value:
         # Older customized templates always drew a line; the original did not.
-        legacy_keys = DEFAULT.keys() - {"details_line", "details_line_width", "details_line_weight", "page_footer_style", "logo_align"}
+        legacy_keys = DEFAULT.keys() - {"details_line", "details_line_width", "details_line_weight", "page_footer_style", "logo_align", "header_line", "page_footer_line"}
         result["details_line"] = "shown" if any(result[key] != DEFAULT[key] for key in legacy_keys) else "hidden"
     return result
 
@@ -86,7 +120,7 @@ def render_style(value=None) -> dict:
     luminance = sum(a * b for a, b in zip(linear, (.2126, .7152, .0722), strict=True))
     return settings | {
         "family": FONT_FAMILIES[settings["font"]],
-        "on_accent": "#ffffff" if luminance < .179 else "#1a1a1a",
+        "on_accent": "#ffffff" if luminance < .179 else "#000000",
         "tint": "#" + "".join(f"{round(c * .10 + 255 * .90):02x}" for c in rgb),
         "enabled": settings != DEFAULT,
     }

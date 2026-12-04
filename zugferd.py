@@ -559,7 +559,7 @@ def _pdf_url_fetcher():
     return InvoiceURLFetcher(allowed_protocols={"data", "file"}, allow_redirects=False)
 
 
-def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
+def _render_pdf_document(html: str, *, pdf_a: bool = False):
     """HTML zu PDF rendern (WeasyPrint) – eine Stelle für beide Renderpfade, damit
     Seitenumbrüche/Fonts/base_url garantiert identisch sind.
     base_url = Projektordner, damit relative Schrift-/Asset-URLs (static/fonts/…)
@@ -573,10 +573,54 @@ def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
     kwargs = {"pdf_variant": "pdf/a-3b"} if pdf_a else {}
     source = weasyprint.HTML(string=html, base_url=base_url, url_fetcher=_pdf_url_fetcher())
     document = source.render(**kwargs)
+    stylesheets = []
+    if '<footer id="invoice-page-footer"' in html:
+        # Running footers do not reserve their own height. Measure the rendered
+        # footer (including wrapped bank details) before choosing the page margin.
+        margin = max(page._page_box.margin_bottom for page in document.pages)
+        needed = 24 * 96 / 25.4
+        for page in document.pages:
+            for box in page._page_box.descendants():
+                if box.element is not None and box.element.get("id") == "invoice-page-footer":
+                    needed = max(needed, page.height - box.border_box_y() + 6 * 96 / 25.4)
+        if abs(needed - margin) > .5:
+            stylesheets.append(weasyprint.CSS(string=f"@page {{ margin-bottom: {needed:.2f}px !important; }}"))
+            document = source.render(stylesheets=stylesheets, **kwargs)
+
+    def item_rows(page):
+        return {
+            row.element
+            for box in page._page_box.descendants()
+            if box.element is not None and box.element.get("class") == "items"
+            for row in box.descendants()
+            if row.element_tag == "tr" and row.children
+            and row.children[0].element_tag == "td"
+            and any(getattr(text, "text", "").strip() for text in row.children[0].descendants())
+        }
+
+    rows = [item_rows(page) for page in document.pages]
+    short_overflow = len(rows) == 2 and 0 < len(set.union(*rows)) <= 3
+    if len(rows) > 1 and (short_overflow or (not rows[0] and any(rows[1:]))):
+        # Long addresses/references can otherwise push even the start of the
+        # first item off the cover page. Tighter spacing, a standard-size logo
+        # and metadata at 9 pt also avoid an extra page for short invoices.
+        stylesheets.append(weasyprint.CSS(string="""
+            .invoice-line { margin-top: 4mm !important; }
+            .intro { margin-top: 4mm !important; font-size: 9pt !important; line-height: 1.35 !important; }
+            .sender { margin-bottom: 2mm !important; }
+            .sender .contact .gap, .sender .contact .taxgap { padding-top: 1mm !important; }
+            .sender .contact .block-end { padding-bottom: 1mm !important; }
+            .brand-mark { margin-bottom: 3mm !important; }
+            [data-design-logo-size="large"] .brand-mark img { max-height: 18mm !important; max-width: 45mm !important; }
+            .recipient { font-size: 9pt !important; line-height: 1.35 !important; }
+            .invoice-line .date, .invoice-line .ref { font-size: 9pt !important; line-height: 1.35 !important; }
+            table.items { margin-top: 3mm !important; }
+        """))
+        document = source.render(stylesheets=stylesheets, **kwargs)
     if len(document.pages) == 1 and '<footer id="invoice-page-footer"' in html:
         # Business details remain on a single page; only omit its page counter.
         no_counter = weasyprint.CSS(string=".page-footer::after { content: none !important; }")
-        document = source.render(stylesheets=[no_counter], **kwargs)
+        document = source.render(stylesheets=[*stylesheets, no_counter], **kwargs)
     elif len(document.pages) == 1:
         # Erst nach der Paginierung steht fest, ob ein Seitenfuß nötig ist.
         # Nur den Inhalt der Randbox ausblenden, die Druckränder bleiben gleich.
@@ -590,8 +634,13 @@ def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
                                       if not (isinstance(box, MarginBox) and box.at_keyword == "@bottom-center"))
         else:
             no_footer = weasyprint.CSS(string="@page { @bottom-center { content: none !important; } }")
-            document = source.render(stylesheets=[no_footer], **kwargs)
-    return document.write_pdf(**kwargs)
+            document = source.render(stylesheets=[*stylesheets, no_footer], **kwargs)
+    return document
+
+
+def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
+    document = _render_pdf_document(html, pdf_a=pdf_a)
+    return document.write_pdf(**({"pdf_variant": "pdf/a-3b"} if pdf_a else {}))
 
 
 def build_pdf(html: str, xml: bytes) -> bytes:

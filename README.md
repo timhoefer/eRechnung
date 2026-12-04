@@ -325,6 +325,10 @@ auch mit langen Angaben, allen angebotenen Schriften und auf Folgeseiten funktio
 Bei der Kopfzeile **Block rechts** lässt sich die Kundenadresse neben dem Absender
 vertikal **oben**, **mittig** oder **unten** ausrichten. In den gestapelten
 Kopfzeilen bleibt die Adresse im Dokumentfluss.
+Die **kompakte Zeile** verwendet eine kleinere, auf die verfügbare Breite
+abgestimmte Schrift (mindestens 7 pt). Passt der Inhalt nicht in eine Zeile,
+steht der Firmenname darüber; die übrigen Angaben folgen darunter und dürfen
+bei sehr langen Inhalten weiter umbrechen. Es werden keine Angaben abgeschnitten.
 
 Unter **Kopfzeile → Logo-Größe** stehen Klein, Standard und Groß zur Wahl.
 Logos behalten ihr Seitenverhältnis; sie werden weder gestreckt noch zugeschnitten.
@@ -338,6 +342,8 @@ Eigene Logos werden unter **Stammdaten** hochgeladen: PNG, JPG oder SVG, maximal
 
 Unter **Kopfzeile** lässt sich eine Absenderzeile über der Kundenadresse einblenden.
 Sie übernimmt den Namen und die Anschrift automatisch aus den Stammdaten.
+Die Trennlinien unter der Kopfzeile und über der Seitenfußzeile lassen sich
+jeweils separat ausschalten. Unter dem Logo gibt es keine feste Trennlinie.
 Die **Seitenfußzeile** ist ein eigener Bereich mit Ein-/Ausschalter und den Stilen
 **Drei Spalten**, **Zwei Spalten** und **Kompakt**. Firmenangaben, das gewählte
 Zahlungskonto und Kontaktdaten werden automatisch übernommen. Die Fußzeile
@@ -351,6 +357,11 @@ Zahlungsbedingungen. Sie gilt für die jeweilige Vorlage, wird bei jedem Export
 mit den Rechnungsdaten archiviert und auch als XML-Rechnungshinweis übernommen.
 Es sind bis zu 500 Zeichen und sechs Zeilen möglich; HTML wird als Text behandelt.
 Die HTML-Vorschau ist durchgehend, die PDF-Ansicht zeigt die Fußzeile auf jeder Seite.
+Der PDF-Export reserviert den Platz für die tatsächliche Höhe der Fußzeile.
+Rechnungsbetrag, Bemerkung und Zahlungsabschluss bleiben nach Möglichkeit zusammen.
+Bei Platzmangel werden Abstände und Metadaten behutsam verdichtet und ein großes
+Logo auf Standardgröße begrenzt, damit kurze Rechnungen keine unnötige Folgeseite
+bekommen und mehrseitige Rechnungen bereits auf der ersten Seite Positionen zeigen.
 
 Der **Rechnungsbetrag** kann mit dezenter Fläche, nur einer Linie oder einer
 Akzentfläche hervorgehoben werden. Die Schriftfarbe auf der Akzentfläche passt sich
@@ -392,3 +403,10 @@ Der Start aktiviert immer den Testmodus und verwendet einen frischen temporären
 Datenordner. Ein eigenes Logo wird weiterhin in den Stammdaten des Ausstellers
 hinterlegt. Frei verschiebbare Elemente, eigene CSS-Regeln und Schrift-Uploads
 sind nicht Teil des Designers.
+
+Die Layoutprüfung in `tests/test_designer_layout_matrix.py` deckt jedes Paar
+angebotener Optionen sowie die Kombinationen aus Schrift, Abständen und Kopfzeile
+und aus Schrift, Fußzeilenanzeige und Fußzeilenstil ab. Kurze und lange mehrseitige
+Beispiele prüfen Seitenränder, Textkollisionen, große Beträge, vollständige Inhalte
+und den Rechnungsabschluss; Browserprüfungen kontrollieren dieselben Varianten
+in der durchgehenden Vorschau.

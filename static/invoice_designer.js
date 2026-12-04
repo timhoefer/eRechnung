@@ -41,6 +41,9 @@
     });
     $('alignment-hint').hidden = draft.header === 'right';
     $('return-address').checked = draft.return_address === 'shown';
+    $('header-line').checked = draft.header_line === 'shown';
+    $('page-footer-line').checked = draft.page_footer_line === 'shown';
+    $('page-footer-line').disabled = draft.footer_position !== 'page';
     $('details-line').checked = draft.details_line === 'shown';
     for (const [id, key] of [['details-line-width', 'details_line_width'], ['details-line-weight', 'details_line_weight']]) {
       $(id).value = draft[key]; $(id).disabled = draft.details_line !== 'shown';
@@ -48,7 +51,10 @@
     $('page-footer').checked = draft.footer_position === 'page';
     dialog.querySelectorAll('[data-property="footer"]').forEach(button => {
       button.disabled = draft.footer_position === 'page';
+      if (button.disabled) button.setAttribute('aria-describedby', 'design-closing-layout-hint');
+      else button.removeAttribute('aria-describedby');
     });
+    $('closing-layout-hint').hidden = draft.footer_position !== 'page';
     dialog.querySelectorAll('[data-property="page_footer_style"]').forEach(button => {
       button.disabled = draft.footer_position !== 'page';
     });
@@ -131,6 +137,8 @@
   dialog.querySelectorAll('[data-color]').forEach(b => b.addEventListener('click', () => edit('accent', b.dataset.color.toLowerCase())));
   $('color').addEventListener('input', e => edit('accent', e.target.value));
   $('return-address').addEventListener('change', e => edit('return_address', e.target.checked ? 'shown' : 'hidden'));
+  $('header-line').addEventListener('change', e => edit('header_line', e.target.checked ? 'shown' : 'hidden'));
+  $('page-footer-line').addEventListener('change', e => edit('page_footer_line', e.target.checked ? 'shown' : 'hidden'));
   $('details-line').addEventListener('change', e => edit('details_line', e.target.checked ? 'shown' : 'hidden'));
   $('details-line-width').addEventListener('change', e => edit('details_line_width', e.target.value));
   $('details-line-weight').addEventListener('change', e => edit('details_line_weight', e.target.value));

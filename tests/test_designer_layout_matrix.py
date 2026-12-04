@@ -1,0 +1,209 @@
+"""Deterministic pair coverage and print geometry with deliberately long data."""
+import io
+import random
+from itertools import combinations, product
+from pathlib import Path
+
+import pytest
+from pypdf import PdfReader
+
+import invoice_design as design
+from invoice_core import render_invoice_preview
+from zugferd import _render_pdf_document
+
+ROOT = Path(__file__).resolve().parents[1]
+MM = 96 / 25.4
+
+
+def pairwise_cases():
+    choices = design.CHOICES | {
+        "accent": ("#333333", "#ffffff", "#777777", "#f6df82"),
+        "language": ("de", "en"), "logo": ("none", "square", "wide", "tall"),
+        "account": ("iban", "intl"),
+    }
+    keys, values = list(choices), list(choices.values())
+    pairs = list(combinations(range(len(keys)), 2))
+    uncovered = {(i, a, j, b) for i, j in pairs for a in values[i] for b in values[j]}
+    rng = random.Random(20261204)
+    rows = []
+    while uncovered:
+        target = min(uncovered)
+        candidates = []
+        for _ in range(100):
+            row = [rng.choice(v) for v in values]
+            row[target[0]], row[target[2]] = target[1], target[3]
+            covered = {(i, row[i], j, row[j]) for i, j in pairs} & uncovered
+            candidates.append((len(covered), row, covered))
+        _, row, covered = max(candidates, key=lambda x: x[0])
+        uncovered -= covered
+        rows.append(dict(zip(keys, row, strict=True)))
+    # These three-way interactions directly affect available width/height.
+    for group in (("font", "density", "header"), ("font", "footer_position", "page_footer_style")):
+        covered = {tuple(row[key] for key in group) for row in rows}
+        for combination in product(*(choices[key] for key in group)):
+            if combination not in covered:
+                rows.append({key: values[0] for key, values in choices.items()} | dict(zip(group, combination, strict=True)))
+    return rows
+
+
+CASES = pairwise_cases()
+
+
+def test_matrix_covers_every_pair_of_offered_choices():
+    keys = list(CASES[0])
+    for a, b in combinations(keys, 2):
+        expected_a = design.CHOICES.get(a, tuple({row[a] for row in CASES}))
+        expected_b = design.CHOICES.get(b, tuple({row[b] for row in CASES}))
+        assert {(row[a], row[b]) for row in CASES} == {(x, y) for x in expected_a for y in expected_b}
+    for group in (("font", "density", "header"), ("font", "footer_position", "page_footer_style")):
+        assert {tuple(row[key] for key in group) for row in CASES} == set(product(*(design.CHOICES[key] for key in group)))
+
+
+def invoice_data(case, count=36):
+    seller = {"name": "Beispielgesellschaft für Gestaltung und Kommunikation GmbH",
+              "subtitle": "Strategie, Markenentwicklung und digitale Anwendungen",
+              "address_line": "An der Alten Musterwerkstatt 123", "postcode": "10115", "city": "Berlin",
+              "country": "DE", "email": "rechnungen@beispielgesellschaft-gestaltung.example",
+              "web": "www.beispielgesellschaft-gestaltung.example", "phone": "+49 30 123456789-123",
+              "vat_id": "DE123456789", "tax_number": "123/456/78910",
+              "account_name": "Beispielgesellschaft für Gestaltung und Kommunikation GmbH",
+              "bank_name": "Beispielbank für Unternehmen und Selbstständige",
+              "iban": "DE02120300000000202051", "bic": "BYLADEM1001"}
+    if case["logo"] != "none":
+        seller["logo"] = design.preview_logo(case["logo"])
+    if case["account"] == "intl":
+        seller.update(bank_kind="intl", account_number="12345678901234567890", routing="123456789", swift="EXAMPLET0")
+    buyer = {"name": "Nordlicht Forschung und Entwicklung für nachhaltige Technologien GmbH",
+             "contact": "Projektkoordination / Abteilung für internationale Zusammenarbeit",
+             "address_line": "International Business and Technology Park 123", "postcode": "SW1A 1AA",
+             "city": "London", "country": "GB", "email": "projektkoordination@internationales-beispiel.example",
+             "reference": "BUYER-" + "1234567890" * 5}
+    inv = {"number": "2026-PROJEKT-INTERNATIONAL-123456", "issue_date": "2026-12-04", "due_date": "2026-12-18",
+           "currency": "EUR", "language": case["language"], "tax_treatment": "de_19",
+           "service_start": "2026-11-01", "service_end": "2026-11-30",
+           "order_reference": "ORDER-" + "ABCDEFGHIJ" * 5, "discount": "10", "discount_type": "pct",
+           "discount_reason": "Vereinbarter Projektnachlass für die langfristige Zusammenarbeit und gemeinsame Umsetzung",
+           "prepaid": "500", "prepaid_ref": "2026-ANZAHLUNG-PROJEKT-INTERNATIONAL-123456",
+           "note": "Vielen Dank für die Zusammenarbeit. Die folgenden Leistungen umfassen Konzeption, Gestaltung und technische Umsetzung.",
+           "closing_note": "Bitte nennen Sie bei Rückfragen die vollständige Rechnungsnummer.\nVielen Dank für Ihr Vertrauen.",
+           "payment_terms": "Bitte überweisen Sie den verbleibenden Zahlbetrag innerhalb von vierzehn Tagen unter Angabe der Rechnungsnummer auf das unten genannte Konto.",
+           "design": {k: case[k] for k in design.DEFAULT if k in case}}
+    items = [{"description": f"POSITION-{i:02} Konzeption und Gestaltung für die internationale Produkteinführung – Abstimmung, Dokumentation und Umsetzung. REF" + "1234567890" * 6,
+              "quantity": "12.5", "unit": "HUR", "unit_price": "123456.78",
+              "item_start": "2026-11-01", "item_end": "2026-11-30"} for i in range(count)]
+    return seller, buyer, inv, items
+
+
+def inspect_document(document, count):
+    errors = []
+    for index, page in enumerate(document.pages, 1):
+        children = page._page_box.children
+        body = next(b for b in children if b.element_tag == "html")
+        text_boxes = [b for b in body.descendants() if getattr(b, "text", "").strip()]
+        for b in text_boxes:
+            if b.position_x < 18 * MM - 1 or b.position_x + b.width > page.width - 18 * MM + 1:
+                errors.append(f"p{index} horizontal overflow: {b.text[:70]}")
+            if b.position_y < 22 * MM - 1 or b.position_y + b.height > body.position_y + body.height + 1:
+                errors.append(f"p{index} vertical overflow: {b.text[:70]}")
+        # Text boxes on the same line must not collide across adjacent columns.
+        for i, a in enumerate(text_boxes):
+            for b in text_boxes[i + 1:]:
+                if abs(a.position_y - b.position_y) < 1 and min(a.position_x + a.width, b.position_x + b.width) - max(a.position_x, b.position_x) > 1:
+                    errors.append(f"p{index} text collision: {a.text[:30]} / {b.text[:30]}")
+        footer = next((b for b in children if getattr(b, "at_keyword", "") == "@bottom-center"), None)
+        if footer:
+            for b in footer.descendants():
+                if not getattr(b, "text", "").strip():
+                    continue
+                if b.position_y < body.position_y + body.height + 2 * MM or b.position_y + b.height > page.height - 6 * MM:
+                    errors.append(f"p{index} footer outside reserved space: {b.text[:60]}")
+                if b.position_x < 18 * MM - 1 or b.position_x + b.width > page.width - 18 * MM + 1:
+                    errors.append(f"p{index} footer horizontal overflow: {b.text[:60]}")
+        # Every numeric price remains intact rather than breaking in the middle.
+        for b in body.descendants():
+            if b.element_tag == "td" and b.element is not None and b.element.get("class") == "r":
+                lines = [x for x in b.descendants() if type(x).__name__ == "LineBox"]
+                if 'EUR' in ''.join(b.element.itertext()) and len(lines) > 1:
+                    errors.append(f"p{index} price wraps onto {len(lines)} lines")
+    pdf = PdfReader(io.BytesIO(document.write_pdf()))
+    text = ''.join(''.join(p.extract_text().split()) for p in pdf.pages)
+    for i in range(count):
+        if text.count(f"POSITION-{i:02}") != 1:
+            errors.append(f"missing or repeated item {i}")
+    return sorted(set(errors))
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c['font']}-{c['header']}-{c['footer_position']}-{c['page_footer_style']}")
+def test_designer_pairwise_long_multipage_layout(case):
+    html, _ = render_invoice_preview(*invoice_data(case))
+    document = _render_pdf_document(html)
+    assert 2 <= len(document.pages) <= 16
+    assert not (errors := inspect_document(document, 36)), errors[:20]
+    first_page = ''.join(getattr(box, 'text', '') for box in document.pages[0]._page_box.descendants())
+    assert 'POSITION-00' in first_page
+    summary_pages = [index for index, page in enumerate(document.pages)
+                     if any(box.element is not None and box.element.get('class') == 'invoice-end'
+                            for box in page._page_box.descendants())]
+    assert len(summary_pages) == 1, 'Keep totals, payment terms and sign-off on the same page'
+    # Rendered text must include the complete data, even when it wraps.
+    seller, buyer, inv, _ = invoice_data(case)
+    page_texts = [''.join(p.extract_text().split()) for p in PdfReader(io.BytesIO(document.write_pdf())).pages]
+    all_text = ''.join(page_texts)
+    for value in (seller['name'], seller['email'], seller['bank_name'], buyer['name'], buyer['reference'], inv['order_reference'], inv['prepaid_ref']):
+        assert ''.join(value.split()) in all_text
+    if case['footer_position'] == 'page':
+        for text in page_texts:
+            for value in (seller['name'], seller['bank_name'], seller['email']):
+                assert ''.join(value.split()) in text, 'Page footer details must repeat on every page'
+
+
+@pytest.mark.parametrize("font", design.CHOICES["font"])
+@pytest.mark.parametrize("long", (False, True))
+def test_compact_header_prefers_one_line_and_keeps_name_above_long_details(font, long):
+    case = CASES[0] | {"font": font, "header": "line", "footer_position": "page", "logo": "none"}
+    seller, buyer, inv, _ = invoice_data(case)
+    if not long:
+        seller = {"name": "Designstudio · Beispiel", "address_line": "Musterstraße 12", "postcode": "10115", "city": "Berlin", "country": "DE", "phone": "+4930123456", "email": "studio@example.com"}
+        buyer = buyer | {"country": "DE"}
+    html, _ = render_invoice_preview(seller, buyer, inv, [])
+    document = _render_pdf_document(html)
+    blocks = {}
+    for box in document.pages[0]._page_box.descendants():
+        if box.element is not None:
+            blocks.setdefault(box.element.get('class'), box)
+    header, name, facts = (blocks[k] for k in ('compact-sender', 'compact-name', 'compact-facts'))
+    assert header.element.get('data-inline') == ('false' if long else 'true')
+    if long:
+        assert name.position_y + name.height < facts.position_y
+    else:
+        assert name.position_y == pytest.approx(facts.position_y, abs=.2)
+        assert name.position_x + name.width < facts.position_x
+        lines = [box for box in header.descendants() if getattr(box, 'text', '').strip()]
+        assert max(box.position_y for box in lines) - min(box.position_y for box in lines) < 1
+    assert not inspect_document(document, 0)
+
+
+def test_accent_foreground_remains_readable_for_every_gray_tone():
+    def luminance(rgb):
+        return sum(weight * (value / 12.92 if value <= .04045 else ((value + .055) / 1.055) ** 2.4)
+                   for weight, value in zip((.2126, .7152, .0722), rgb, strict=True))
+    for gray in range(256):
+        settings = design.render_style({"accent": f"#{gray:02x}{gray:02x}{gray:02x}"})
+        foreground = tuple(int(settings['on_accent'][i:i + 2], 16) / 255 for i in (1, 3, 5))
+        l1, l2 = sorted((luminance(foreground), luminance((gray / 255,) * 3)))
+        assert (l2 + .05) / (l1 + .05) >= 4.5
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c['font']}-{c['header']}-{c['footer_position']}")
+def test_designer_short_invoices_keep_the_same_layout_guards(case):
+    from test_invoice_design import BUYER, SELLER
+
+    seller, _, inv, _ = invoice_data(case)
+    seller = SELLER | {key: seller[key] for key in ('logo',) if key in seller}
+    inv.update(number='SHORT-1', note='', order_reference='', prepaid='50', prepaid_ref='', discount_reason='', closing_note='',
+               payment_terms='Zahlbar innerhalb von 14 Tagen.')
+    items = [{"description": "POSITION-00 Gestaltung und Umsetzung", "quantity": "2", "unit": "HUR", "unit_price": "95"}]
+    html, _ = render_invoice_preview(seller, BUYER, inv, items)
+    document = _render_pdf_document(html)
+    assert len(document.pages) == 1
+    assert not (errors := inspect_document(document, 1)), errors
