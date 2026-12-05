@@ -159,8 +159,9 @@ def test_designer_pairwise_long_multipage_layout(case):
 
 @pytest.mark.parametrize("font", design.CHOICES["font"])
 @pytest.mark.parametrize("long", (False, True))
-def test_compact_header_prefers_one_line_and_keeps_name_above_long_details(font, long):
-    case = CASES[0] | {"font": font, "header": "line", "footer_position": "page", "logo": "none"}
+@pytest.mark.parametrize("density", design.CHOICES["density"])
+def test_compact_header_prefers_one_line_and_keeps_name_above_long_details(font, long, density):
+    case = CASES[0] | {"font": font, "density": density, "header": "line", "footer_position": "page", "logo": "none"}
     seller, buyer, inv, _ = invoice_data(case)
     if not long:
         seller = {"name": "Designstudio · Beispiel", "address_line": "Musterstraße 12", "postcode": "10115", "city": "Berlin", "country": "DE", "phone": "+4930123456", "email": "studio@example.com"}
@@ -280,14 +281,47 @@ def test_variants_keep_section_boundaries_and_gaps(key, value):
         settings['details'] = 'right'
     boxes = spacing_boxes(settings)
     assert boxes['header'][:2] == pytest.approx((18 * MM, 22 * MM), abs=.1)
-    for before, after, gap in [('brand-mark', 'head', 5), ('header', 'details', 10),
-                               ('details', 'intro', 7 if settings['density'] == 'compact' else 12),
+    scale = {'compact': .75, 'standard': 1, 'airy': 1.25}[settings['density']]
+    for before, after, gap in [('brand-mark', 'head', 5), ('header', 'details', 10), ('details', 'intro', 12),
                                ('intro', 'table', 5), ('table', 'total', 0), ('total', 'footer', 6), ('no', 'date', 1)]:
         if settings['details'] == 'row' and (before, after) == ('no', 'date'):
             assert boxes['no'][1] == pytest.approx(boxes['date'][1], abs=.1)
             continue
         actual = boxes[after][1] - boxes[before][1] - boxes[before][3]
-        assert actual == pytest.approx(gap * MM, abs=.1), (key, value, before, after)
+        expected = 7 if settings['density'] == 'compact' and before == 'details' else gap * scale
+        assert actual == pytest.approx(expected * MM, abs=.1), (key, value, before, after)
+
+
+@pytest.mark.parametrize('font', design.CHOICES['font'])
+@pytest.mark.parametrize('footer_position', ('flow', 'page'))
+@pytest.mark.parametrize('count', (1, 32))
+def test_compact_arrangements_follow_global_spacing(font, footer_position, count):
+    measurements = []
+    for density in ('compact', 'standard', 'airy'):
+        case = design.DEFAULT | {'font': font, 'density': density, 'header': 'line', 'footer': 'compact',
+                                 'footer_position': footer_position, 'page_footer_style': 'compact',
+                                 'language': 'de', 'logo': 'none', 'account': 'iban'}
+        html, _ = render_invoice_preview(*invoice_data(case, count=count))
+        document = _render_pdf_document(html)
+        assert not (errors := inspect_document(document, count)), errors[:20]
+        if count == 32:
+            assert len(document.pages) > 1
+        boxes = {}
+        for page in document.pages:
+            for box in page._page_box.descendants():
+                if box.element is not None:
+                    boxes.setdefault(box.element.get('class'), box)
+        header, name, facts = (boxes[key] for key in ('compact-sender', 'compact-name', 'compact-facts'))
+        assert header.element.get('data-inline') == 'false'
+        metrics = [header.border_height(), facts.border_box_y() - name.border_box_y() - name.border_height()]
+        if footer_position == 'flow':
+            pay, signoff = boxes['pay'], boxes['signoff']
+            metrics += [pay.border_height(), signoff.border_box_y() - pay.border_box_y() - pay.border_height()]
+        else:
+            metrics += [boxes['page-footer'].border_height()]
+        measurements.append(metrics)
+    for compact, balanced, airy in zip(*measurements, strict=True):
+        assert compact < balanced < airy, measurements
 
 
 @pytest.mark.parametrize("footer", design.CHOICES["footer"])

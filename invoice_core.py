@@ -261,7 +261,9 @@ def render_invoice_preview(seller, buyer, inv, items, mode=""):
             compact_facts.append(f"{ti['vat_id']}: {seller['vat_id']}")
         if seller.get("tax_number") and seller.get("show_tax_number", True):
             compact_facts.append(f"{ti['tax_number']}: {seller['tax_number']}")
-    compact_header = compact_header_layout(str(seller.get("name") or ""), compact_facts, design["font"]) if design["header"] == "line" else {}
+    compact_header = compact_header_layout(
+        str(seller.get("name") or ""), compact_facts, design["font"], gap_mm=3 * design["spacing_scale"],
+    ) if design["header"] == "line" else {}
     # Keep room for descriptions on ordinary invoices; widen amount columns only
     # when their formatted values need it, using the actual bundled font metrics.
     amount_space = (174 * .16 - 4) * 72 / 25.4 - 2

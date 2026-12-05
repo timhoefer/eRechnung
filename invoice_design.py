@@ -60,10 +60,10 @@ def text_width(text: str, font: str, size: float, *, bold: bool = False) -> floa
     return sum(widths.get(ord(char), 1) for char in text) * size
 
 
-def compact_header_layout(name: str, facts: list[str], font: str) -> dict:
+def compact_header_layout(name: str, facts: list[str], font: str, *, gap_mm: float = 3) -> dict:
     # Keep one shared choice for browser and PDF; never shrink below 7 pt.
     available = 174 * 72 / 25.4 - 4
-    gaps = len(facts) * 3 * 72 / 25.4
+    gaps = len(facts) * gap_mm * 72 / 25.4
     for size in (8, 7.5, 7):
         width = text_width(name, font, size, bold=True) + sum(text_width(s, font, size) for s in facts) + gaps
         if width <= available:
@@ -149,6 +149,8 @@ def render_style(value=None) -> dict:
     luminance = sum(a * b for a, b in zip(linear, (.2126, .7152, .0722), strict=True))
     return settings | {
         "family": FONT_FAMILIES[settings["font"]],
+        "spacing_scale": {"compact": .75, "standard": 1, "airy": 1.25}[settings["density"]],
+        "leading_adjustment": {"compact": -.1, "standard": 0, "airy": .15}[settings["density"]],
         "on_accent": "#ffffff" if luminance < .179 else "#000000",
         "tint": "#" + "".join(f"{round(c * .10 + 255 * .90):02x}" for c in rgb),
         "enabled": settings != DEFAULT,
