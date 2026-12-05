@@ -82,7 +82,11 @@ table.items th:nth-child(4) { width: {{ 22 if wide_amounts else 16 }}%; }
 table.items td.r, table.items th.r { padding-left: 2mm; padding-right: 2mm; white-space: normal; }
 table.items td { overflow-wrap: anywhere; }
 table.items td:nth-child(3), table.items td:nth-child(4) { white-space: nowrap; font-size: {{ 9 if wide_amounts else 10 }}pt; }
-table.items tr { break-inside: auto; }
+/* Keep ordinary positions intact; oversized rows may still fragment when they
+   cannot fit on a whole page. Keep the table's tail beside its closing block. */
+table.items tr { break-inside: avoid; }
+table.items { break-after: avoid; }
+table.items tbody tr:nth-last-child(-n+2) { break-after: avoid; }
 table.items td { orphans: 2; widows: 2; }
 .line-period { break-inside: avoid; }
 table.items thead { display: table-header-group; }

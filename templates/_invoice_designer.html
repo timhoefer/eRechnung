@@ -65,6 +65,7 @@
         <div id="design-templates-panel" class="design-template-controls" role="tabpanel" aria-labelledby="design-manage" hidden>
           <h3 id="design-bundled-title" class="design-panel-title">{{ t.design_bundled_templates }}</h3>
           <div id="design-bundled-templates" class="design-template-list" role="group" aria-labelledby="design-bundled-title"></div>
+          <p id="design-template-description" class="design-hint" hidden></p>
           <h3 id="design-own-title">{{ t.design_own_templates }}</h3>
           <div id="design-own-templates" class="design-template-list" role="group" aria-labelledby="design-own-title"></div>
           <p id="design-empty-templates" class="design-hint">{{ t.design_empty_templates }}</p>
@@ -178,6 +179,11 @@
           <p class="design-hint">{{ t.design_page_footer_hint }}</p>
           {% endcall %}
           <div id="design-page-footer-settings" class="design-control-group" hidden>{{ lines('page_footer') }}</div>
+        </div>
+        <div class="design-control-group design-section-reset">
+          <button type="button" id="design-reset-section" class="btn-secondary" aria-describedby="design-reset-section-hint" disabled>{{ t.design_reset_section }}</button>
+          <p id="design-reset-section-hint" class="design-hint">{{ t.design_reset_section_hint }}</p>
+          <span id="design-section-reset-status" class="sr-only" role="status"></span>
         </div>
         </div>
         </div>

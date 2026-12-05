@@ -619,14 +619,15 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
         document = source.render(stylesheets=stylesheets, **kwargs)
         fitted_rows = [item_rows(page) for page in document.pages]
         if len(fitted_rows) > 1 and (short_overflow or (not fitted_rows[0] and any(fitted_rows[1:]))):
+            regular_stylesheets = list(stylesheets)
             # Stacked letterheads, long references and dividers can still leave
             # too little room for the first row. Keep the table consistent and
             # readable while avoiding an otherwise empty cover page.
             short_summary = """
                 [data-design-density="airy"] .invoice-end { line-height: 1.35 !important; }
                 [data-design-density="airy"] .payment-end { margin-top: 4mm !important; }
-                [data-design-density="airy"] .pay { line-height: 1.3 !important; }
-                [data-design-density="airy"] .signoff { margin-top: 3mm !important; }
+                [data-design-density="airy"]:not([data-design-footer="compact"]) .pay { line-height: 1.3 !important; }
+                [data-design-density="airy"]:not([data-design-footer="compact"]) .signoff { margin-top: 3mm !important; }
             """ if short_overflow else ""
             # Several totals plus a stacked closing can be the last few lines
             # pushing a short invoice onto another page. Keep readable type and
@@ -637,6 +638,18 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
                 table.items th { padding-top: 1.5mm !important; padding-bottom: 1.5mm !important; }
             """ + short_summary))
             document = source.render(stylesheets=stylesheets, **kwargs)
+            if not item_rows(document.pages[0]) and any(item_rows(page) for page in document.pages[1:]):
+                # Exception for an unusually tall letterhead: let only the
+                # first position continue on the next page rather than leave
+                # the cover empty. Restore normal row type and spacing for a
+                # readable continuation; subsequent positions stay together.
+                stylesheets = [*regular_stylesheets, weasyprint.CSS(string="""
+                    table.items tbody tr:first-child { break-inside: auto !important; }
+                    table.items tbody tr:first-child td {
+                        break-inside: auto !important; orphans: 1 !important; widows: 1 !important;
+                    }
+                """)]
+                document = source.render(stylesheets=stylesheets, **kwargs)
     if len(document.pages) == 1 and '<footer id="invoice-page-footer"' in html:
         # Business details remain on a single page; only omit its page counter.
         no_counter = weasyprint.CSS(string=".page-footer::after { content: none !important; }")

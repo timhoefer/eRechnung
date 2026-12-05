@@ -94,7 +94,30 @@ def test_preview_does_not_persist_and_assignment_is_per_issuer(client):
     assert copy != identity
     assert client.get("/designs", query_string={"issuer": OTHER}).json["assigned"] == identity
     assert save(client, action="assign", id="standard").status_code == 200
-    assert len(client.get("/designs").json["templates"]) == 3
+    assert len(client.get("/designs").json["templates"]) == len(design.BUNDLED) + 2
+
+
+@pytest.mark.parametrize('identity', design.BUNDLED)
+def test_bundled_templates_assign_without_mutation_and_copy_independently(client, identity):
+    settings = dict(design.BUNDLED[identity])
+    assert design.validate_settings(settings) == settings
+    offered = next(t for t in client.get('/designs').json['templates'] if t['id'] == identity)
+    assert offered['bundled'] and offered['description']
+    assert save(client, action='assign', id=identity).status_code == 200
+    state = design.read(m.SELLER_FILE.parent)
+    assert state['templates'] == {}
+    assert design.assigned_settings(state, 'default') == settings
+    assert design.assigned_settings(state, OTHER) == design.DEFAULT
+    before = (m.SELLER_FILE.parent / design.FILE_NAME).read_bytes()
+    assert save(client, action='update', id=identity).status_code == 400
+    assert (m.SELLER_FILE.parent / design.FILE_NAME).read_bytes() == before
+    changed = settings | {'signoff': 'Kind regards from our studio'}
+    result = save(client, id=identity, settings=changed)
+    assert result.status_code == 200 and result.json['assigned'] not in design.BUNDLED
+    assert design.BUNDLED[identity] == settings
+    assert design.assigned_settings(design.read(m.SELLER_FILE.parent), 'default') == changed
+    html = client.post('/preview-html', data=FORM).get_data(as_text=True)
+    assert 'Kind regards from our studio' in html
 
 
 def test_stale_editor_and_moved_data_folder_cannot_overwrite(client):
@@ -521,6 +544,20 @@ def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, prof
     assert save(client, action="update", id=identity, settings=design.DEFAULT | {"font": "mono"}).status_code == 200
     assert pdf_path.read_bytes() == pdf
     assert json.loads(pdf_path.with_suffix(".json").read_text())["invoice"]["design"]["font"] == "serif"
+
+
+@pytest.mark.parametrize('identity', ('clear-v1', 'editorial-v1', 'compact-v1'))
+@pytest.mark.parametrize('profile', ('en16931', 'xrechnung'))
+def test_bundled_assignment_is_snapshotted_in_export(client, identity, profile):
+    assert save(client, action='assign', id=identity).status_code == 200
+    assert export_invoice(client, data=FORM | {'profile': profile}).status_code == 200
+    pdf_path = m.OUTPUT_DIR / 'Rechnung_DESIGN-1.pdf'
+    archived = json.loads(pdf_path.with_suffix('.json').read_text())
+    assert archived['invoice']['design'] == design.BUNDLED[identity]
+    xml = pdf_path.with_suffix('.xml').read_bytes() if profile == 'xrechnung' else extract_xml_from_pdf(pdf_path.read_bytes())
+    assert validate_xml_bytes(xml)[0]
+    archived['invoice'].pop('design')
+    assert build_xml(archived) == xml
 
 
 @pytest.mark.parametrize("font,language", list(product(["sans", "serif", "mono"], ["de", "en"])))

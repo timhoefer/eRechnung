@@ -38,6 +38,20 @@ CHOICES = {
     "page_footer_line": ("top", "none", "bottom", "both"),
 } | LINE_APPEARANCE
 DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333333", "closing_note": "", "signoff": ""}
+# Versioned identities keep assigned built-ins stable when future collections grow.
+# Existing layouts and archived snapshots never inherit a new preset implicitly.
+BUNDLED = {
+    "standard": DEFAULT,
+    "clear-v1": DEFAULT | {"accent": "#315c85", "details": "row", "details_align": "left",
+                           "details_vertical_align": "middle", "total": "line", "footer": "columns"},
+    "editorial-v1": DEFAULT | {"font": "serif", "accent": "#635444", "header": "center",
+                               "logo_align": "center", "header_line": "bottom", "header_line_weight": "0.5",
+                               "total": "line", "footer": "compact"},
+    "compact-v1": DEFAULT | {"accent": "#365c50", "density": "compact", "header": "line",
+                             "compact_align": "justify", "logo_align": "left", "logo_size": "small",
+                             "details": "row", "table": "zebra", "total": "accent", "footer_position": "page",
+                             "page_footer_style": "two_columns", "page_footer_line_weight": "0.5"},
+}
 FONT_FAMILIES = {"sans": "IBM Plex Sans", "serif": "IBM Plex Serif", "mono": "IBM Plex Mono"}
 LOGO_PREVIEWS = {"square": (160, 160), "wide": (480, 120), "tall": (120, 240)}
 
@@ -184,7 +198,7 @@ def read(directory: Path) -> dict:
                 raise ValueError("template")
             validate_settings(template.get("settings"))
         for issuer, template in state["assignments"].items():
-            if (issuer != "default" and not re.fullmatch(r"[a-f0-9]{32}", issuer)) or template not in state["templates"]:
+            if (issuer != "default" and not re.fullmatch(r"[a-f0-9]{32}", issuer)) or (template not in state["templates"] and template not in BUNDLED):
                 raise ValueError("assignment")
     except (OSError, ValueError, TypeError) as exc:
         raise DesignError("design_unreadable", 409) from exc
@@ -193,6 +207,8 @@ def read(directory: Path) -> dict:
 
 def assigned_settings(state: dict, issuer: str) -> dict:
     identity = state["assignments"].get(issuer)
+    if identity in BUNDLED:
+        return dict(BUNDLED[identity])
     return validate_settings(state["templates"][identity]["settings"]) if identity else dict(DEFAULT)
 
 
@@ -207,7 +223,7 @@ def changed_state(state: dict, payload: dict, issuer: str) -> dict:
         if identity == "standard":
             result["assignments"].pop(issuer, None)
             return result
-        if not isinstance(identity, str) or identity not in result["templates"]:
+        if not isinstance(identity, str) or (identity not in result["templates"] and identity not in BUNDLED):
             raise DesignError()
     elif action in ("create", "update"):
         name = payload.get("name")

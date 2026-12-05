@@ -220,6 +220,61 @@ def spacing_invoice(settings):
     return SELLER | {"logo": design.preview_logo('wide')}, buyer, inv, items
 
 
+def curated_invoice(identity, scenario, language):
+    settings = design.BUNDLED[identity]
+    if scenario == 'long_details':
+        return invoice_data(settings | {'language': language, 'logo': 'tall', 'account': 'intl'}, count=12)
+    seller, buyer, inv, _ = spacing_invoice(settings)
+    inv.update(language=language, number='2026-001')
+    count = 3 if scenario == 'short' else 32
+    items = [{'description': f'POSITION-{i:02} ' + ('Design and implementation' if language == 'en' else 'Konzeption und Gestaltung'),
+              'quantity': '2', 'unit': 'HUR', 'unit_price': '95'} for i in range(count)]
+    return seller, buyer, inv, items
+
+
+@pytest.mark.parametrize('identity', design.BUNDLED)
+@pytest.mark.parametrize('scenario', ('short', 'long', 'long_details'))
+@pytest.mark.parametrize('language', ('de', 'en'))
+def test_curated_templates_keep_complete_readable_pages(identity, scenario, language):
+    data = curated_invoice(identity, scenario, language)
+    html, _ = render_invoice_preview(*data)
+    document = _render_pdf_document(html)
+    assert not (errors := inspect_document(document, len(data[3]))), errors[:20]
+    assert len(document.pages) == 1 if scenario == 'short' else len(document.pages) > 1
+    summary_pages = [i for i, page in enumerate(document.pages)
+                     if any(box.element is not None and box.element.get('class') == 'invoice-end'
+                            for box in page._page_box.descendants())]
+    assert summary_pages == [len(document.pages) - 1]
+    texts = [''.join(p.extract_text().split()) for p in PdfReader(io.BytesIO(document.write_pdf())).pages]
+    assert all('POSITION-' in text or i == len(texts) - 1 for i, text in enumerate(texts))
+    row_pages = {}
+    for i, page in enumerate(document.pages):
+        for box in page._page_box.descendants():
+            if box.element is not None and box.element.get('class') == 'items':
+                for row in box.descendants():
+                    if row.element_tag == 'tr' and row.children and row.children[0].element_tag == 'td':
+                        row_pages.setdefault(row.element, set()).add(i)
+    assert all(len(pages) == 1 for pages in row_pages.values()), 'Ordinary positions remain intact'
+    if scenario == 'long':
+        assert 'POSITION-30' in texts[-1] and 'POSITION-31' in texts[-1]
+    if data[2]['design']['footer_position'] == 'page':
+        for text in texts:
+            assert ''.join(data[0]['email'].split()) in text
+
+
+def test_oversized_position_can_still_continue_across_pages_without_losing_text():
+    seller, buyer, inv, items = curated_invoice('compact-v1', 'short', 'en')
+    description = 'POSITION-00 ' + ' '.join(f'DETAIL{i:04}' for i in range(400))
+    items = [items[0] | {'description': description}]
+    html, _ = render_invoice_preview(seller, buyer, inv, items)
+    document = _render_pdf_document(html)
+    assert 2 <= len(document.pages) <= 6
+    assert not (errors := inspect_document(document, 1)), errors
+    text = ''.join(''.join(p.extract_text().split()) for p in PdfReader(io.BytesIO(document.write_pdf())).pages)
+    for i in range(400):
+        assert text.count(f'DETAIL{i:04}') == 1
+
+
 def spacing_boxes(settings):
     html, _ = render_invoice_preview(*spacing_invoice(settings))
     document = _render_pdf_document(html)

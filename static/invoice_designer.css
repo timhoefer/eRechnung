@@ -81,6 +81,7 @@ html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow:
 .design-original { margin-top: 16px; }
 .design-original .design-hint { margin: 0 0 10px; }
 #design-reset { margin: 0; width: 100%; }
+.design-section-reset button { width: 100%; }
 .design-stage { min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--panel); }
 .design-preview-controls { flex-shrink: 0; max-height: 45%; overflow-y: auto; border-top: 1px solid var(--line); padding: 12px var(--design-sidebar-padding); background: var(--surface); }
 .design-preview-controls summary { font-size: 13px; font-weight: 600; cursor: pointer; }

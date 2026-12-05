@@ -1603,8 +1603,11 @@ def preview_html():
 
 def _design_response(state):
     profiles = issuer_profiles(include_deleted=True)
-    templates = [{"id": "standard", "name": translate(get_ui_lang(request))["design_standard"],
-                  "settings": invoice_design.DEFAULT, "used_by": []}]
+    ui = translate(get_ui_lang(request))
+    templates = [{"id": identity, "name": ui["design_" + identity.split("-")[0]],
+                  "description": ui["design_preset_" + identity.split("-")[0]],
+                  "settings": settings, "bundled": True, "used_by": []}
+                 for identity, settings in invoice_design.BUNDLED.items()]
     for identity, template in state["templates"].items():
         templates.append({**template, "settings": invoice_design.validate_settings(template["settings"]), "id": identity, "used_by": [
             {"id": profile["id"], "label": profile["label"]} for profile in profiles

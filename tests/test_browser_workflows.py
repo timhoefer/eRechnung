@@ -399,7 +399,7 @@ def test_designer_tabs_preserve_draft_and_select_included_or_saved_templates(liv
     page.locator('#design-signoff').fill('Warm regards')
     templates_tab.click()
     expect(page.locator('#design-editor-panel')).not_to_be_visible()
-    expect(page.locator('#design-bundled-templates button')).to_have_count(1)
+    expect(page.locator('#design-bundled-templates button')).to_have_count(len(design.BUNDLED))
     expect(page.locator('#design-own-templates .design-template-name')).to_have_text(name)
     expect(page.locator('#design-own-templates button')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('#design-empty-templates')).not_to_be_visible()
@@ -428,13 +428,13 @@ def test_designer_tabs_preserve_draft_and_select_included_or_saved_templates(liv
     expect(editor_tab).to_be_focused()
     templates_tab.click()
     # Only changing the selected template asks before replacing unsaved edits.
-    page.locator('#design-bundled-templates button').click()
+    page.locator('[data-template-id="standard"]').click()
     expect(page.locator('#design-discard')).to_be_visible()
     page.locator('#design-keep').click()
     expect(page.locator('#design-own-templates button')).to_have_attribute('aria-pressed', 'true')
-    page.locator('#design-bundled-templates button').click()
+    page.locator('[data-template-id="standard"]').click()
     page.locator('#design-discard-confirm').click()
-    expect(page.locator('#design-bundled-templates button')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('[data-template-id="standard"]')).to_have_attribute('aria-pressed', 'true')
     expect(preview.locator('body')).to_have_attribute('data-design-font', 'sans')
     page.locator('#design-own-templates button').click()
     expect(preview.locator('body')).to_have_attribute('data-design-font', 'serif')
@@ -444,7 +444,7 @@ def test_designer_tabs_preserve_draft_and_select_included_or_saved_templates(liv
     expect(editor_tab).to_have_attribute('aria-selected', 'true')
     expect(page.locator('[data-options="header"]')).to_be_visible()
     templates_tab.click()
-    page.locator('#design-bundled-templates button').click()
+    page.locator('[data-template-id="standard"]').click()
     page.locator('#design-save').click()
     expect(page.locator('#invoice-designer')).not_to_be_visible()
     saved = json.loads(path.read_text())
@@ -1365,3 +1365,89 @@ def test_designer_locks_background_scroll_until_closed(live_page, viewport):
     page.mouse.move(viewport[0] / 2, viewport[1] / 2)
     page.mouse.wheel(0, 500)
     page.wait_for_function('previous => window.scrollY > previous', arg=position)
+
+
+@pytest.mark.parametrize('language', ('de', 'en'))
+def test_designer_curated_template_and_section_reset_preserve_other_edits(live_page, language):
+    from playwright.sync_api import expect
+
+    import invoice_design as design
+
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    page.emulate_media(reduced_motion='reduce')
+    page.locator('#design-open').click()
+    page.locator('#design-manage').click()
+    page.locator('[data-template-id="clear-v1"]').click()
+    expect(page.locator('#design-template-description')).to_be_visible()
+    page.locator('#design-save').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    path = m.SELLER_FILE.parent / design.FILE_NAME
+    assert json.loads(path.read_text())['assignments']['default'] == 'clear-v1'
+    page.locator('#design-open').click()
+    page.locator('[data-module="footer"]').click()
+    page.locator('#design-signoff').fill('Warm regards')
+    page.locator('#design-back').click()
+    page.locator('[data-module="details"]').click()
+    page.locator('[data-property="details_align"][data-value="right"]').click()
+    page.locator('#design-back').click()
+    page.locator('[data-module="total"]').click()
+    page.locator('[data-property="total"][data-value="accent"]').click()
+    page.locator('#design-reset-section').click()
+    expect(page.locator('[data-property="total"][data-value="line"]')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#design-reset-section')).to_be_disabled()
+    page.locator('#design-back').click()
+    page.locator('[data-module="header"]').click()
+    page.locator('[data-property="header"][data-value="line"]').click()
+    page.locator('[data-property="compact_align"][data-value="justify"]').click()
+    page.locator('#design-header-line').select_option('both')
+    page.locator('#design-reset-section').click()
+    expect(page.locator('[data-property="header"][data-value="right"]')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#design-header-line')).to_have_value('none')
+    expect(page.locator('[data-property="compact_align"][data-value="left"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-back').click()
+    page.locator('[data-property="density"][data-value="airy"]').click()
+    page.locator('#design-reset-section').click()
+    expect(page.locator('[data-property="density"][data-value="standard"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-save').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    state = json.loads(path.read_text())
+    assert state['assignments']['default'] not in design.BUNDLED
+    saved = state['templates'][state['assignments']['default']]['settings']
+    assert saved == design.BUNDLED['clear-v1'] | {'signoff': 'Warm regards', 'details_align': 'right'}
+
+
+def test_designer_edits_preserve_scrolled_overview_and_section_zoom(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.emulate_media(reduced_motion='reduce')
+    page.locator('#design-open').click()
+    page.locator('#design-sample').select_option('long')
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('.designer-page').nth(1)).to_be_attached()
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    page.locator('#design-canvas').evaluate('el => el.scrollTo({top: 650, behavior: "instant"})')
+    page.wait_for_function("document.getElementById('design-canvas').scrollTop > 500")
+    before = page.locator('#design-canvas').evaluate('el => el.scrollTop')
+    page.locator('[data-color="#315C85"]').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-accent', '#315c85')
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    assert page.locator('#design-canvas').evaluate('el => el.scrollTop') == pytest.approx(before, abs=2)
+    page.locator('[data-module="footer"]').click()
+    target = preview.locator('[data-design-module="footer"]')
+    expect(target).to_be_in_viewport()
+    def geometry():
+        return page.evaluate('''() => {
+          const frame = document.getElementById('design-frame');
+          const ratio = new DOMMatrix(getComputedStyle(frame).transform).a;
+          const target = frame.contentDocument.querySelector('[data-design-module="footer"]');
+          return [ratio, document.getElementById('design-paper').getBoundingClientRect().top + target.getBoundingClientRect().top * ratio];
+        }''')
+    before = geometry()
+    page.locator('[data-property="footer"][data-value="compact"]').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-footer', 'compact')
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    assert geometry() == pytest.approx(before, abs=2)
+    assert page.locator('#design-canvas').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
