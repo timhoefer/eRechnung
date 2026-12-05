@@ -107,7 +107,7 @@
   {% set acct = bank if bank else {'iban': seller.iban, 'bic': seller.bic, 'bank_name': seller.bank_name, 'account_name': seller.account_name, 'account_number': seller.account_number, 'routing': seller.routing, 'swift': seller.swift, 'kind': seller.bank_kind} %}
   {% set akind = acct.kind or ('intl' if acct.account_number else 'iban') %}
   {% set has_payment_account = (akind == 'intl' and acct.account_number) or (akind != 'intl' and acct.iban) %}
-<body class="{{ body_class }}" data-design-font="{{ design.font }}" data-design-header="{{ design.header }}" data-design-recipient-align="{{ design.recipient_align }}" data-design-logo-size="{{ design.logo_size }}" data-design-details="{{ design.details }}" data-design-table="{{ design.table }}" data-design-total="{{ design.total }}" data-design-footer="{{ design.footer }}" data-design-density="{{ design.density }}" data-design-footer-position="{{ design.footer_position }}">
+<body class="{{ body_class }}" data-design-font="{{ design.font }}" data-design-header="{{ design.header }}" data-design-sender-align="{{ design.sender_align }}" data-design-recipient-align="{{ design.recipient_align }}" data-design-logo-size="{{ design.logo_size }}" data-design-details="{{ design.details }}" data-design-details-align="{{ design.details_align }}" data-design-table="{{ design.table }}" data-design-total="{{ design.total }}" data-design-footer="{{ design.footer }}" data-design-density="{{ design.density }}" data-design-footer-position="{{ design.footer_position }}">
   {% if design.footer_position == 'page' %}{% include "_invoice_page_footer.html" %}{% endif %}
   <section data-design-module="header">
   {% if seller.logo %}<div class="brand-mark" data-align="{{ design.logo_align }}"><img src="{{ seller.logo }}" alt=""></div>{% endif %}
@@ -149,22 +149,7 @@
   </div>
 
   </section>
-  {% set doc_title = ti.pdf_cancel if inv.doc_type == '381' else (ti.pdf_correction if inv.doc_type == '384' else (ti.pdf_prepayment if inv.doc_type == '386' else ti.pdf_invoice)) %}
-  <div class="invoice-line" data-design-module="details">
-    <div class="no">{{ doc_title }} {{ ti.pdf_no }} {{ inv.number }}</div>
-    {% if design.details == 'row' %}<div class="invoice-details-columns">{% endif %}
-    <div class="date"><span>{{ ti.pdf_date }}: {{ inv.issue_date|datefmt }}</span>{% if inv.due_date %}<span class="date-separator"> &middot; </span><span class="due-date">{{ ti.pdf_due }}: {{ inv.due_date|datefmt }}</span>{% endif %}</div>
-    {% if design.details == 'row' %}<div class="invoice-references">{% endif %}
-    {% if inv.ref_number %}<div class="ref">{{ ti.pdf_ref_to }}: {{ inv.ref_number }}{% if inv.ref_date %} ({{ inv.ref_date|datefmt }}){% endif %}</div>{% endif %}
-    {% set ns = namespace(line_periods=false) %}
-    {% for it in items %}{% if it.item_start and it.item_end %}{% set ns.line_periods = true %}{% endif %}{% endfor %}
-    {% if inv.service_start and inv.service_end %}<div class="ref">{{ ti.pdf_service_period }}: {{ inv.service_start|datefmt }} – {{ inv.service_end|datefmt }}</div>
-    {% elif inv.doc_type == '386' %}<div class="ref">{{ ti.pdf_prepayment_note }}</div>
-    {% elif not ns.line_periods %}<div class="ref">{{ ti.pdf_service_eq_issue }}</div>{% endif %}
-    {% if buyer.reference %}<div class="ref">{{ ti.pdf_reference }}: {{ buyer.reference }}</div>{% endif %}
-    {% if inv.order_reference %}<div class="ref">{{ ti.pdf_order_reference }}: {{ inv.order_reference }}</div>{% endif %}
-    {% if design.details == 'row' %}</div></div>{% endif %}
-  </div>
+  {% include "_invoice_details.html" %}
 
   <div class="intro">
     <p>{% if inv.note %}{{ inv.note }}{% else %}{{ ti.letter_intro }}{% endif %}</p>

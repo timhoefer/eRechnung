@@ -21,7 +21,8 @@ section[data-design-module="header"] { border-{{ edge }}: 1px solid {{ design.ac
 .sender .contact .v { white-space: normal; overflow-wrap: anywhere; }
 .head { gap: 8mm; }
 .sender { max-width: 83mm; min-width: 0; flex: 1; }
-.sender .contact { width: 100%; table-layout: fixed; }
+.sender .contact { width: 100%; table-layout: fixed; border-spacing: 2px; }
+[data-design-header="right"][data-design-sender-align="right"] .sender .contact .v { text-align: right; }
 .sender .contact .k { width: 22mm; white-space: normal; }
 .recipient { overflow-wrap: anywhere; min-width: 0; flex: 1; }
 .invoice-line, .intro, .closing, .signoff { overflow-wrap: anywhere; }
@@ -79,13 +80,23 @@ table.items thead { display: table-header-group; }
 .compact-sender[data-inline="false"] .compact-name { font-size: 9pt; margin-bottom: 1.5mm; }
 {% endif %}
 [data-design-details="right"] .invoice-line { text-align: right; }
-.invoice-details-columns { display: flex; gap: 6mm; align-items: flex-start; margin-top: 1mm; }
+[data-design-details="right"][data-design-details-align="left"] .invoice-details-block { width: 83mm; max-width: 100%; margin-left: auto; text-align: left; }
+/* Match the sender value column, including the contact table's outer/inner
+   2px cell spacing. The invoice title and references share this same edge. */
+[data-design-header="right"][data-design-details="right"][data-design-details-align="left"] .invoice-details-block { padding-left: 4px; padding-right: 2px; }
+[data-design-header="right"][data-design-details="right"][data-design-details-align="left"] .invoice-details-content { margin-left: 22mm; }
+[data-design-details-align="left"] .invoice-dates { text-align: left; }
+[data-design-header="right"][data-design-details-align="left"] .invoice-dates-content { margin-left: 22mm; padding-left: 4px; padding-right: 2px; }
+[data-design-details="right"][data-design-details-align="left"] .date > span,
+.invoice-dates .date > span { display: block; }
+[data-design-details="right"][data-design-details-align="left"] .date > .date-separator,
+.invoice-dates .date > .date-separator { display: none; }
+[data-design-details="right"][data-design-details-align="left"] .due-date,
+.invoice-dates .due-date { margin-top: .5mm; }
+.invoice-details-columns { display: flex; gap: 8mm; align-items: flex-start; }
 .invoice-details-columns > div { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
-.invoice-details-columns .invoice-references { text-align: right; }
-.invoice-details-columns > .date, .invoice-details-columns .ref:first-child { margin-top: 0; }
-.invoice-details-columns .date > span { display: block; }
-.invoice-details-columns .date > .date-separator { display: none; }
-.invoice-details-columns .due-date { margin-top: .5mm; }
+.invoice-dates { text-align: right; }
+.invoice-dates .date { margin-top: 0; }
 [data-design-table="band"] table.items th { background: {{ design.accent }}; color: {{ design.on_accent }}; border-color: {{ design.accent }}; font-weight: 600; }
 [data-design-table="zebra"] table.items th { background: white; border-bottom-color: {{ design.accent }}; }
 [data-design-table="zebra"] table.items tbody tr:nth-child(odd) td { background: {{ design.tint }}; }

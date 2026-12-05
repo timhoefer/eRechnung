@@ -872,3 +872,74 @@ def test_invoice_closing_note_form_restore_clear_and_validation(client, live_pag
     assert len(records) == 2
     new = next(r for r in records if r['invoice']['number'] != FORM['number'])
     assert new['invoice']['closing_note'] is None
+
+
+
+def test_designer_text_alignment_is_optional_saved_and_retained_when_switching_layouts(live_page):
+    from playwright.sync_api import expect
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    expect(page.locator('#design-save')).to_be_enabled()
+    preview = page.frame_locator('#design-frame')
+    page.locator('[data-module="header"]').click()
+    page.locator('[data-property="sender_align"][data-value="right"]').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-sender-align', 'right')
+    page.locator('[data-property="header"][data-value="center"]').click()
+    expect(page.locator('#design-sender-alignment')).to_be_hidden()
+    page.locator('[data-property="header"][data-value="right"]').click()
+    expect(page.locator('[data-property="sender_align"][data-value="right"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-back').click()
+    page.locator('[data-module="details"]').click()
+    expect(page.locator('#design-details-alignment')).to_be_hidden()
+    page.locator('[data-property="details"][data-value="right"]').click()
+    page.locator('[data-property="details_align"][data-value="left"]').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-details-align', 'left')
+    page.locator('[data-property="details"][data-value="row"]').click()
+    expect(page.locator('#design-details-alignment')).to_be_visible()
+    expect(page.locator('#design-details-alignment-title')).to_have_text('Datumsspalte · Textausrichtung')
+    expect(page.locator('[data-property="details_align"][data-value="left"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('[data-property="details_align"][data-value="right"]').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-details-align', 'right')
+    page.locator('[data-property="details_align"][data-value="left"]').click()
+    page.locator('[data-property="details"][data-value="right"]').click()
+    expect(page.locator('[data-property="details_align"][data-value="left"]')).to_have_attribute('aria-pressed', 'true')
+    with page.expect_response(lambda response: '/designs/save' in response.url) as saved:
+        page.locator('#design-save').click()
+    assert saved.value.status == 200
+    page.locator('#design-open').click()
+    expect(page.locator('#design-save')).to_be_enabled()
+    page.locator('[data-module="details"]').click()
+    expect(page.locator('[data-property="details"][data-value="right"]')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('[data-property="details_align"][data-value="left"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-back').click()
+    page.locator('[data-module="header"]').click()
+    expect(page.locator('[data-property="sender_align"][data-value="right"]')).to_have_attribute('aria-pressed', 'true')
+
+
+def test_designer_extra_sample_details_do_not_change_current_draft(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.locator('#add-order-reference').click()
+    page.locator('[name="order_reference"]').fill('MY-ORDER')
+    page.locator('#design-open').click()
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('.page-text')).not_to_contain_text('MY-ORDER')
+    page.locator('#design-sample-extra').check()
+    for value in ('PROJECT-2026-0042', 'ORDER-2026-0187', '2026-042', '01.11.2026', '30.11.2026'):
+        expect(preview.locator('.page-text').first).to_contain_text(value)
+    page.locator('#design-sample').select_option('long')
+    expect(preview.locator('.designer-page').nth(1)).to_be_attached()
+    expect(preview.locator('.page-text').first).to_contain_text('ORDER-2026-0187')
+    page.locator('#design-sample').select_option('current')
+    expect(page.locator('#design-sample-extra')).to_be_disabled()
+    expect(preview.locator('.page-text').first).to_contain_text('MY-ORDER')
+    expect(preview.locator('.page-text').first).not_to_contain_text('ORDER-2026-0187')
+    page.locator('#design-sample').select_option('short')
+    expect(page.locator('#design-sample-extra')).to_be_enabled()
+    expect(preview.locator('.page-text').first).to_contain_text('ORDER-2026-0187')
+    page.locator('#design-sample-extra').uncheck()
+    expect(preview.locator('.page-text').first).not_to_contain_text('ORDER-2026-0187')
+    page.locator('#design-close').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    expect(page.locator('[name="order_reference"]')).to_have_value('MY-ORDER')

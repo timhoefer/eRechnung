@@ -244,16 +244,21 @@ def test_decorative_choices_do_not_move_other_invoice_content(font):
             assert changed[region] == pytest.approx(geometry, abs=.1), (key, value, region)
 
 
-@pytest.mark.parametrize('key,value', [(key, value) for key in ('header', 'recipient_align', 'logo_align', 'logo_size', 'details', 'footer', 'page_footer_style', 'font', 'density') for value in design.CHOICES[key]])
+@pytest.mark.parametrize('key,value', [(key, value) for key in ('header', 'sender_align', 'recipient_align', 'logo_align', 'logo_size', 'details', 'details_align', 'footer', 'page_footer_style', 'font', 'density') for value in design.CHOICES[key]])
 def test_variants_keep_section_boundaries_and_gaps(key, value):
     settings = design.DEFAULT | {key: value}
     if key == 'page_footer_style':
         settings['footer_position'] = 'page'
+    if key == 'details_align':
+        settings['details'] = 'right'
     boxes = spacing_boxes(settings)
     assert boxes['header'][:2] == pytest.approx((18 * MM, 22 * MM), abs=.1)
     for before, after, gap in [('brand-mark', 'head', 5), ('header', 'details', 10),
                                ('details', 'intro', 7 if settings['density'] == 'compact' else 12),
                                ('intro', 'table', 5), ('table', 'total', 0), ('total', 'footer', 6), ('no', 'date', 1)]:
+        if settings['details'] == 'row' and (before, after) == ('no', 'date'):
+            assert boxes['no'][1] == pytest.approx(boxes['date'][1], abs=.1)
+            continue
         actual = boxes[after][1] - boxes[before][1] - boxes[before][3]
         assert actual == pytest.approx(gap * MM, abs=.1), (key, value, before, after)
 

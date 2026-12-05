@@ -327,6 +327,17 @@ Header, invoice details and page footer each offer **None**, **Line above**,
 width and thickness. Older templates retain their previous line placement.
 There is no fixed divider under the logo.
 
+In the **Right block** header, sender text can be left or right aligned independently
+of its placement. Right-placed invoice details offer both alignments too; left-aligned
+details start at the same column edge as the company name and address above.
+**Side by side** groups the invoice number, purchase order and references on the left,
+with the invoice date, due date and date of supply on the right. The date column
+can also be left aligned to the sender's details column or right aligned.
+
+**With extra details** adds sample purchase order, buyer reference, invoice reference
+and supply period to both the three-item and 32-item previews. **Current draft**
+always displays its own data. Sample choices do not change the invoice or template.
+
 The **Invoice closing** section offers a custom **sign-off** per template, such as
 “Kind regards”. Leave it empty for the default in the invoice language. The issuer
 name follows automatically. The limit is 120 characters; HTML is plain text.

@@ -348,6 +348,14 @@ Für **Kopfzeile**, **Rechnungsdetails** und **Seitenfußzeile** lässt sich jew
 Bei den Rechnungsdetails sind zusätzlich Breite und Strichstärke einstellbar.
 Ältere Vorlagen behalten ihre bisherige Linienposition. Unter dem Logo gibt es
 keine feste Trennlinie.
+Beim Kopfzeilenstil **Block rechts** lässt sich der Absendertext unabhängig
+von seiner Position links- oder rechtsbündig setzen. Auch rechts angeordnete
+Rechnungsdetails bieten beide Textausrichtungen. Linksbündig beginnen sie an
+derselben Spaltenkante wie Firmenname und Adresse darüber.
+**Nebeneinander** gruppiert Rechnungsnummer, Bestellnummer und Referenzen links;
+Rechnungsdatum, Fälligkeit und Leistungsdatum stehen rechts. Die Datumsspalte lässt
+sich ebenfalls links an der Stammdatenkante oder rechtsbündig ausrichten.
+
 Die **Seitenfußzeile** ist ein eigener Bereich mit Ein-/Ausschalter und den Stilen
 **Drei Spalten**, **Zwei Spalten** und **Kompakt**. Firmenangaben, das gewählte
 Zahlungskonto und Kontaktdaten werden automatisch übernommen. Die Fußzeile
@@ -382,7 +390,10 @@ für guten Kontrast automatisch an. Bei Anzahlungen gilt der Stil für den Restb
 Die Vorschau aktualisiert sich beim Ausprobieren. Ein Klick auf einen Bereich der
 Rechnung öffnet dessen Optionen; **Bereich fokussieren** vergrößert ihn. Als Inhalt
 lassen sich der aktuelle Entwurf oder Beispiele mit drei bzw. 32 Positionen
-verwenden. **PDF-Ansicht öffnen** öffnet zusätzlich die normale PDF-Ansicht.
+verwenden. **Mit Zusatzangaben** ergänzt beide Beispiele um Bestellnummer,
+Referenz, Rechnungsbezug und Leistungszeitraum. Beim aktuellen Entwurf werden
+stets dessen eigene Angaben angezeigt. **PDF-Ansicht öffnen** öffnet zusätzlich
+die normale PDF-Ansicht.
 Diese Vorschauen legen keine Rechnungen an und ändern keinen Nummernlauf.
 
 Erst **Speichern und verwenden** übernimmt die Änderungen. Eine benannte Vorlage

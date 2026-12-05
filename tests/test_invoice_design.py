@@ -210,22 +210,35 @@ def test_page_footer_lines_repeat_with_space_for_content_and_counter(position, s
 
 
 @pytest.mark.parametrize('font,language', list(product(('sans', 'serif', 'mono'), ('de', 'en'))))
-def test_side_by_side_details_keep_columns_with_long_references(font, language):
+@pytest.mark.parametrize('alignment', ['left', 'right'])
+def test_side_by_side_details_keep_columns_with_long_references(font, language, alignment):
     buyer_ref, order_ref = 'BUYER-' + '1234567890' * 8, 'ORDER-' + 'ABCDEFGHIJ' * 8
     inv = {'number': 'COLUMNS-1', 'issue_date': '2026-12-04', 'due_date': '2026-12-18',
            'language': language, 'tax_treatment': 'de_19', 'order_reference': order_ref,
            'ref_number': 'ORIGINAL-1', 'ref_date': '2026-11-30',
-           'design': design.DEFAULT | {'details': 'row', 'font': font}}
+           'design': design.DEFAULT | {'details': 'row', 'font': font, 'details_align': alignment}}
     html, _ = render_invoice_preview(SELLER, BUYER | {'reference': buyer_ref}, inv, [])
     document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
     boxes = {}
     for box in document.pages[0]._page_box.descendants():
         if box.element is not None:
             boxes.setdefault(box.element.get('class'), box)
-    columns, dates, refs = (boxes[key] for key in ('invoice-details-columns', 'date', 'invoice-references'))
+    columns, dates, refs = (boxes[key] for key in ('invoice-details-columns', 'invoice-dates', 'invoice-identifiers'))
     assert dates.position_y == pytest.approx(refs.position_y, abs=.1)
-    assert dates.position_x + dates.width < refs.position_x
-    assert refs.position_x + refs.width <= columns.position_x + columns.width + .1
+    assert refs.position_x + refs.width < dates.position_x
+    assert dates.position_x + dates.width <= columns.position_x + columns.width + .1
+    left_text = ''.join(getattr(box, 'text', '') for box in refs.descendants()).replace(' ', '')
+    right_text = ''.join(getattr(box, 'text', '') for box in dates.descendants()).replace(' ', '')
+    for value in (buyer_ref, order_ref, 'ORIGINAL-1', 'COLUMNS-1'):
+        assert value in left_text and value not in right_text
+    for value in ('04.12.2026', '18.12.2026'):
+        assert value in right_text and value not in left_text
+    date_content = boxes['invoice-dates-content']
+    for line in (box for box in date_content.descendants() if type(box).__name__ == 'LineBox'):
+        if alignment == 'right':
+            assert line.position_x + line.width == pytest.approx(date_content.content_box_x() + date_content.width, abs=.1)
+        else:
+            assert line.position_x == pytest.approx(date_content.content_box_x(), abs=.1)
     for column in (dates, refs):
         for box in column.descendants():
             if getattr(box, 'text', None):
@@ -648,3 +661,80 @@ def test_invoice_note_normalizes_line_endings_and_does_not_inherit_design(client
     assert export_invoice(client, data=FORM | {"number": "DESIGN-2", "closing_note": ""}).status_code == 200
     record = json.loads((m.OUTPUT_DIR / 'Rechnung_DESIGN-2.json').read_text())
     assert record['invoice']['closing_note'] is None
+
+
+@pytest.mark.parametrize('alignment', ['left', 'right'])
+@pytest.mark.parametrize('font', ['sans', 'serif'])
+@pytest.mark.parametrize('long', [False, True])
+def test_sender_alignment_changes_text_only(alignment, font, long):
+    seller = SELLER | ({'name': 'Gesellschaft für internationale Gestaltung und Kommunikation GmbH',
+                        'email': 'rechnungseingang@internationales-designbeispiel.example'} if long else {})
+    inv = {'number': 'ALIGN-1', 'issue_date': '2026-12-05', 'currency': 'EUR', 'language': 'en',
+           'tax_treatment': 'de_19', 'design': design.DEFAULT | {'font': font, 'sender_align': alignment}}
+    html, _ = render_invoice_preview(seller, BUYER, inv, [])
+    document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
+    sender = next(box for box in document.pages[0]._page_box.descendants()
+                  if box.element is not None and box.element.get('class') == 'sender')
+    cells = [box for box in sender.descendants()
+             if type(box).__name__ == 'TableCellBox' and box.element is not None
+             and 'v' in (box.element.get('class') or '').split()]
+    for cell in cells:
+        for line in (box for box in cell.descendants() if type(box).__name__ == 'LineBox'):
+            if alignment == 'right':
+                assert line.position_x + line.width == pytest.approx(cell.content_box_x() + cell.width, abs=.2)
+            else:
+                assert line.position_x == pytest.approx(cell.content_box_x(), abs=.2)
+
+
+@pytest.mark.parametrize('font', ['sans', 'serif'])
+@pytest.mark.parametrize('layout', ['right', 'row'])
+@pytest.mark.parametrize('language', ['de', 'en'])
+def test_right_placed_left_aligned_details_share_sender_value_edge(font, layout, language):
+    inv = {'number': '2026-001', 'issue_date': '2026-12-05', 'due_date': '2026-12-19',
+           'currency': 'EUR', 'language': language, 'tax_treatment': 'de_19', 'order_reference': 'ORDER-123',
+           'design': design.DEFAULT | {'font': font, 'details': layout, 'details_align': 'left'}}
+    html, _ = render_invoice_preview(SELLER, BUYER | {'reference': 'BUYER-123'}, inv, [])
+    doc = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
+    boxes = list(doc.pages[0]._page_box.descendants())
+    sender_name = next(box for box in boxes if type(box).__name__ == 'TableCellBox' and box.element.get('class') == 'v name')
+    content_class = 'invoice-dates-content' if layout == 'row' else 'invoice-details-content'
+    details = next(box for box in boxes if box.element is not None and box.element.get('class') == content_class)
+    assert details.content_box_x() == pytest.approx(sender_name.content_box_x(), abs=.1)
+    lines = [box for box in details.descendants() if type(box).__name__ == 'LineBox']
+    for line in lines:
+        assert line.position_x == pytest.approx(sender_name.content_box_x(), abs=.1)
+        assert line.position_x + line.width <= sender_name.content_box_x() + sender_name.width + .1
+
+
+def test_old_templates_keep_text_alignment_defaults_without_extra_rules(client):
+    for settings in ({}, {'sender_align': 'right'}, {'details_align': 'left'}):
+        normalized = design.validate_settings(settings)
+        assert normalized['details_line'] == 'none'
+    assert design.validate_settings({})['sender_align'] == 'left'
+    assert design.validate_settings({})['details_align'] == 'right'
+
+
+@pytest.mark.parametrize('sample', ['short', 'long'])
+def test_extra_preview_details_are_optional_and_do_not_change_invoice_data(client, sample):
+    from lxml import html as lhtml
+
+    state = client.get('/designs').json
+    form = FORM | {'order_reference': 'MY-ORDER', 'design_scope': state['scope'],
+                   'design': json.dumps(design.DEFAULT | {'details': 'row', 'details_align': 'left'}),
+                   'design_sample': sample, 'design_sample_extra': '1'}
+    response = client.post('/designs/preview', data=form)
+    assert response.status_code == 200
+    tree = lhtml.fromstring(response.data)
+    left = tree.xpath('//div[@class="invoice-identifiers"]')[0].text_content()
+    right = tree.xpath('//div[@class="invoice-dates"]')[0].text_content()
+    for value in ('PROJECT-2026-0042', 'ORDER-2026-0187', '2026-042'):
+        assert value in left and value not in right
+    for value in ('01.11.2026', '30.11.2026'):
+        assert value in right
+    assert 'MY-ORDER' not in left
+    basic = client.post('/designs/preview', data=form | {'design_sample_extra': '0'}).text
+    assert 'ORDER-2026-0187' not in basic and 'MY-ORDER' not in basic
+    current = client.post('/designs/preview', data=form | {'design_sample': 'current'}).text
+    assert 'MY-ORDER' in current and 'ORDER-2026-0187' not in current
+    assert client.get('/designs').json == state
+    assert not list(m.OUTPUT_DIR.iterdir())

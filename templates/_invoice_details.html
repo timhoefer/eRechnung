@@ -1,0 +1,32 @@
+{% set doc_title = ti.pdf_cancel if inv.doc_type == '381' else (ti.pdf_correction if inv.doc_type == '384' else (ti.pdf_prepayment if inv.doc_type == '386' else ti.pdf_invoice)) %}
+{% macro title() %}<div class="no">{{ doc_title }} {{ ti.pdf_no }} {{ inv.number }}</div>{% endmacro %}
+{% macro dates() %}
+<div class="date"><span>{{ ti.pdf_date }}: {{ inv.issue_date|datefmt }}</span>{% if inv.due_date %}<span class="date-separator"> &middot; </span><span class="due-date">{{ ti.pdf_due }}: {{ inv.due_date|datefmt }}</span>{% endif %}</div>
+{% endmacro %}
+{% macro supply() %}
+{% set ns = namespace(line_periods=false) %}
+{% for it in items %}{% if it.item_start and it.item_end %}{% set ns.line_periods = true %}{% endif %}{% endfor %}
+{% if inv.service_start and inv.service_end %}<div class="ref">{{ ti.pdf_service_period }}: {{ inv.service_start|datefmt }} – {{ inv.service_end|datefmt }}</div>
+{% elif inv.doc_type == '386' %}<div class="ref">{{ ti.pdf_prepayment_note }}</div>
+{% elif not ns.line_periods %}<div class="ref">{{ ti.pdf_service_eq_issue }}</div>{% endif %}
+{% endmacro %}
+{% macro original() %}
+{% if inv.ref_number %}<div class="ref">{{ ti.pdf_ref_to }}: {{ inv.ref_number }}{% if inv.ref_date %} ({{ inv.ref_date|datefmt }}){% endif %}</div>{% endif %}
+{% endmacro %}
+{% macro references(order_first=false) %}
+{% if order_first and inv.order_reference %}<div class="ref">{{ ti.pdf_order_reference }}: {{ inv.order_reference }}</div>{% endif %}
+{% if buyer.reference %}<div class="ref">{{ ti.pdf_reference }}: {{ buyer.reference }}</div>{% endif %}
+{% if not order_first and inv.order_reference %}<div class="ref">{{ ti.pdf_order_reference }}: {{ inv.order_reference }}</div>{% endif %}
+{% endmacro %}
+<div class="invoice-line" data-design-module="details">
+  {% if design.details == 'row' %}
+  <div class="invoice-details-columns">
+    <div class="invoice-identifiers">{{ title() }}{{ references(order_first=true) }}{{ original() }}</div>
+    <div class="invoice-dates"><div class="invoice-dates-content">{{ dates() }}{{ supply() }}</div></div>
+  </div>
+  {% else %}
+  <div class="invoice-details-block"><div class="invoice-details-content">
+    {{ title() }}{{ dates() }}{{ original() }}{{ supply() }}{{ references() }}
+  </div></div>
+  {% endif %}
+</div>

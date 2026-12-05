@@ -29,7 +29,7 @@
 .design-modules button[aria-pressed=true] { color: var(--accent); border-color: var(--accent); background: var(--tint); }
 .design-module-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .design-variants { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.design-variants-font { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.design-variants-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .design-variant { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; min-height: 112px; padding: 12px 5px; border: 1px solid var(--line); border-radius: 10px; font-size: 11px; font-weight: 400; background: var(--card); color: var(--ink); }
 .design-variant:hover { background: var(--surface-hi); }
 .design-variant:disabled { opacity: .5; cursor: default; }
@@ -62,10 +62,12 @@
 .design-mini-logo_align-center { align-items: center; }
 .design-mini-logo_align-right { align-items: flex-end; }
 .design-mini-details-right i { margin-left: auto; }
-.design-mini-details-row { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 3px 1fr; gap: 5px; }
-.design-mini-details-row i { width: 100%; height: 14px; }
-.design-mini-details-row i:first-child { grid-column: 1 / -1; height: 3px; }
-.design-mini-details-row i:last-child { display: none; }
+.design-mini-sender_align-right, .design-mini-details_align-right { align-items: flex-end; }
+.design-variant[data-property="sender_align"] .design-mini i:nth-child(even),
+.design-variant[data-property="details_align"] .design-mini i:nth-child(even) { width: 55%; }
+.design-mini-details-row { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(2, 3px); gap: 5px; }
+.design-mini-details-row i { width: 100%; height: 3px; }
+.design-mini-details-row i:nth-child(3) { width: 65%; }
 .design-mini-table-classic i { width: 100%; height: 1px; margin: 2px 0; }
 .design-mini-table-band i { width: 100%; }
 .design-mini-table-band i:first-child { height: 9px; }
@@ -100,7 +102,10 @@
 .design-stage { min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--panel); }
 .design-preview-toolbar { display: flex; gap: 10px; align-items: center; justify-content: flex-end; padding: 16px 20px 8px; flex-wrap: wrap; }
 .design-preview-toolbar button, .design-preview-toolbar select { font-size: 12px; padding: 8px 10px; margin: 0; width: auto; }
-.design-preview-toolbar select { margin-right: auto; max-width: 225px; }
+.design-preview-samples { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-right: auto; }
+.design-preview-toolbar select { max-width: 225px; }
+.design-preview-samples .design-checkbox { margin: 0; font-size: 12px; }
+.design-preview-samples .design-checkbox:has(input:disabled) { opacity: .45; }
 .design-preview-hint { font-size: 12px; line-height: 1.4; color: var(--muted); margin: 4px 20px 12px; text-align: center; }
 .design-logo-notice { font-size: 12px; line-height: 1.4; color: var(--ink); margin: 0 20px 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
 .design-canvas { flex: 1; min-height: 0; overflow: auto; padding: 22px; scroll-behavior: smooth; }

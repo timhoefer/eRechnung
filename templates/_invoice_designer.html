@@ -1,5 +1,5 @@
 {% macro variants(property, values) %}
-<div class="design-variants{% if property == 'font' %} design-variants-font{% endif %}" role="group" aria-label="{{ t['design_' + property] if property != 'density' else t.design_density }}">
+<div class="design-variants{% if values|length == 2 %} design-variants-two{% endif %}{% if property == 'font' %} design-variants-font{% endif %}" role="group" aria-label="{{ t['design_' + property] if property != 'density' else t.design_density }}">
   {% for value, label in values %}
   <button type="button" class="design-variant" data-property="{{ property }}" data-value="{{ value }}" aria-pressed="false">
     {% if property == 'font' %}<span class="design-font-sample design-font-{{ value }}" aria-hidden="true">Aa</span>
@@ -60,6 +60,10 @@
         </nav>
         <div class="design-options" data-options="header" hidden>
           <h3>{{ t.design_header }}</h3><p class="design-hint">{{ t.design_header_hint }}</p>{{ variants('header', [('right', 'right'), ('center', 'center'), ('line', 'line')]) }}
+          <div id="design-sender-alignment">
+            <h3>{{ t.design_sender_align }}</h3>
+            {{ variants('sender_align', [('left', 'text_left'), ('right', 'text_right')]) }}
+          </div>
           {{ lines('header') }}
           <h3>{{ t.design_recipient_align }}</h3>
           {{ variants('recipient_align', [('top', 'top'), ('middle', 'middle'), ('bottom', 'bottom')]) }}
@@ -83,6 +87,11 @@
         </div>
         <div class="design-options" data-options="details" hidden>
           <h3>{{ t.design_details }}</h3><p class="design-hint">{{ t.design_details_hint }}</p>{{ variants('details', [('left', 'left'), ('right', 'right'), ('row', 'row')]) }}
+          <div id="design-details-alignment" hidden>
+            <h3 id="design-details-alignment-title">{{ t.design_details_align }}</h3>
+            {{ variants('details_align', [('left', 'text_left'), ('right', 'text_right')]) }}
+            <p class="design-hint">{{ t.design_details_align_hint }}</p>
+          </div>
           {{ lines('details') }}
           <div class="design-line-controls">
             <div><label for="design-details-line-width">{{ t.design_details_line_width }}</label>
@@ -113,8 +122,11 @@
       </aside>
       <section class="design-stage" aria-label="{{ t.design_preview }}">
         <div class="design-preview-toolbar">
-          <label class="sr-only" for="design-sample">{{ t.design_sample }}</label>
-          <select id="design-sample"><option value="short">{{ t.design_short }}</option><option value="long">{{ t.design_long }}</option><option value="current">{{ t.design_current }}</option></select>
+          <div class="design-preview-samples">
+            <label class="sr-only" for="design-sample">{{ t.design_sample }}</label>
+            <select id="design-sample"><option value="short">{{ t.design_short }}</option><option value="long">{{ t.design_long }}</option><option value="current">{{ t.design_current }}</option></select>
+            <label class="design-checkbox" title="{{ t.design_sample_extra_hint }}"><input type="checkbox" id="design-sample-extra">{{ t.design_sample_extra }}</label>
+          </div>
           <button type="button" id="design-focus" class="btn-secondary" disabled>{{ t.design_focus }}</button>
           <button type="button" id="design-pdf" class="btn-secondary">{{ t.design_pdf }}</button>
         </div>

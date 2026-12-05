@@ -41,6 +41,9 @@
       else button.removeAttribute('aria-describedby');
     });
     $('alignment-hint').hidden = draft.header === 'right';
+    $('sender-alignment').hidden = draft.header !== 'right';
+    $('details-alignment').hidden = draft.details === 'left';
+    $('details-alignment-title').textContent = text(draft.details === 'row' ? 'dates_align' : 'details_align');
     $('return-address').checked = draft.return_address === 'shown';
     dialog.querySelectorAll('[data-line-property]').forEach(control => { control.value = draft[control.dataset.lineProperty]; });
     $('legacy-font').hidden = draft.font !== 'mono';
@@ -109,7 +112,7 @@
     state = null; baseline = null; clearDiscard(); dialog.close(); $('open').focus();
   }
   $('open').addEventListener('click', () => {
-    dialog.showModal(); selectSection('global'); focused = false; showHtml(); $('sample').value = 'short'; $('logo-preview').value = 'issuer'; $('logo-notice').hidden = true; clearDiscard(); load();
+    dialog.showModal(); selectSection('global'); focused = false; showHtml(); $('sample').value = 'short'; $('sample-extra').checked = false; $('sample-extra').disabled = false; $('logo-preview').value = 'issuer'; $('logo-notice').hidden = true; clearDiscard(); load();
     $('canvas').scrollTo({ top: 0, left: 0 }); dialog.querySelector('.design-controls').scrollTop = 0;
   });
   $('close').addEventListener('click', () => { if (!busy || loading) askDiscard(close); });
@@ -176,8 +179,9 @@
     });
   }
   function scale(center = false) {
+    if (!dialog.isConnected || !dialog.open || pdfVisible) return;
     const frame = $('frame'), doc = frame.contentDocument, canvas = $('canvas');
-    if (!doc || !doc.body || !dialog.open || pdfVisible) return;
+    if (!doc || !doc.body) return;
     const width = Math.max(240, canvas.clientWidth - 44);
     const ratio = focused ? Math.max(.75, Math.min(1.1, width / 650)) : Math.min(1, width / 794);
     const height = Math.max(1123, doc.body.scrollHeight);
@@ -207,7 +211,19 @@
     highlight(); scale(focused);
     if (doc.fonts) doc.fonts.ready.then(() => { if (doc === $('frame').contentDocument) scale(focused); });
   });
-  if (window.ResizeObserver) new ResizeObserver(() => scale()).observe($('canvas'));
+  if (window.ResizeObserver) {
+    let scalePending = false, stageWidth = 0;
+    new ResizeObserver(entries => {
+      const width = entries[0].contentRect.width;
+      if (width === stageWidth) return;
+      stageWidth = width;
+      if (scalePending) return;
+      scalePending = true;
+      // Observe the stable stage width, not the canvas whose scrollbar/height
+      // changes while scaling. Apply the fit after resize delivery completes.
+      requestAnimationFrame(() => { scalePending = false; scale(); });
+    }).observe(dialog.querySelector('.design-stage'));
+  }
   window.addEventListener('message', e => {
     const doc = $('frame').contentDocument;
     if (!dialog.open || pdfVisible || displayedGeneration !== generation
@@ -219,6 +235,7 @@
   function data(pdf = false) {
     const form = new FormData(document.getElementById('invoice-form'));
     form.set('design', JSON.stringify(draft)); form.set('design_scope', state.scope); form.set('design_sample', $('sample').value);
+    form.set('design_sample_extra', $('sample-extra').checked ? '1' : '0');
     form.set('design_logo', $('logo-preview').value);
     if (!pdf) form.set('design_pages', '1');
     if (pdf) form.set('design_pdf', '1');
@@ -254,7 +271,8 @@
       if (pdf) $('preview-status').textContent = '';
     } catch (e) { if (e.name !== 'AbortError' && serial === generation) $('preview-status').textContent = text('preview_failed'); }
   }
-  $('sample').addEventListener('change', () => { showHtml(); preview(); });
+  $('sample').addEventListener('change', () => { $('sample-extra').disabled = $('sample').value === 'current'; showHtml(); preview(); });
+  $('sample-extra').addEventListener('change', () => { showHtml(); preview(); });
   $('logo-preview').addEventListener('change', () => {
     $('logo-notice').hidden = $('logo-preview').value === 'issuer'; showHtml(); preview();
   });

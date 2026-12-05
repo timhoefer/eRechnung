@@ -14,11 +14,13 @@ CHOICES = {
     "font": ("sans", "serif"),
     "density": ("standard", "compact", "airy"),
     "header": ("right", "center", "line"),
+    "sender_align": ("left", "right"),
     "header_line": ("none", "top", "bottom", "both"),
     "recipient_align": ("top", "middle", "bottom"),
     "logo_size": ("standard", "small", "large"),
     "logo_align": ("right", "left", "center"),
     "details": ("left", "right", "row"),
+    "details_align": ("right", "left"),
     "details_line": ("none", "top", "bottom", "both"),
     "details_line_width": ("100", "75", "50", "25"),
     "details_line_weight": ("1", "0.5", "2"),
@@ -124,7 +126,7 @@ def validate_settings(value) -> dict:
     result["closing_note"] = note
     if "details_line" not in value:
         # Older customized templates always drew a line; the original did not.
-        legacy_keys = DEFAULT.keys() - {"details_line", "details_line_width", "details_line_weight", "page_footer_style", "logo_align", "header_line", "page_footer_line", "signoff"}
+        legacy_keys = DEFAULT.keys() - {"details_line", "details_line_width", "details_line_weight", "page_footer_style", "logo_align", "header_line", "page_footer_line", "signoff", "sender_align", "details_align"}
         result["details_line"] = "top" if any(result[key] != DEFAULT[key] for key in legacy_keys) else "none"
     return result
 

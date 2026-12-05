@@ -1658,9 +1658,17 @@ def design_preview():
             "buyer_address_line": "Musterstraße 12", "buyer_postcode": "10115", "buyer_city": "Berlin",
             "buyer_country": "DE", "buyer_contact": "", "buyer_vat_id": "", "buyer_reference": "",
             "doc_type": "380", "ref_number": "", "ref_date": "", "tax_treatment": "de_19",
+            "order_reference": "", "service_start": "", "service_end": "",
             "discount": "0", "prepaid": "0", "note": "", "closing_note": "", "currency": "EUR",
         }.items():
             form[key] = value
+        if form.get("design_sample_extra") == "1":
+            for key, value in {
+                "buyer_reference": "PROJECT-2026-0042", "order_reference": "ORDER-2026-0187",
+                "ref_number": "2026-042", "ref_date": "2026-11-02",
+                "service_start": "2026-11-01", "service_end": "2026-11-30",
+            }.items():
+                form[key] = value
         count = 32 if form.get("design_sample") == "long" else 3
         form.setlist("description", [("Design and implementation" if english else "Konzeption und Gestaltung") + f" · {i + 1}" for i in range(count)])
         for key, value in {"quantity": "2", "unit": "HUR", "unit_price": "95", "item_start": "", "item_end": "", "item_discount": "0"}.items():
