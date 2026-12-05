@@ -42,10 +42,30 @@ def save(client, *, issuer="default", action="create", **fields):
     return client.post("/designs/save", query_string={"issuer": issuer}, json=payload)
 
 
-@pytest.mark.parametrize("value", [None, [], {"font": "url(https://example.com)"}, {"accent": "red;display:none"}, {"accent": "#fff"}, {"css": "body{display:none}"}, {"table": None}, {"details_line": True}, {"details_line_width": "200"}, {"details_line_weight": "1px;display:none"}])
+@pytest.mark.parametrize("value", [None, [], {"font": "url(https://example.com)"}, {"accent": "red;display:none"}, {"accent": "#fff"}, {"css": "body{display:none}"}, {"table": None}, {"details_line": True}, {"details_line_width": "200"}, {"details_line_weight": "1px;display:none"}, {"return_address": "invalid"}])
 def test_rejects_arbitrary_style_input(value):
     with pytest.raises(design.DesignError):
         design.validate_settings(value)
+
+
+@pytest.mark.parametrize("previous", ["hidden", "shown"])
+def test_retired_return_address_remains_readable_without_rewriting_templates(client, previous):
+    identity = "c" * 32
+    path = m.SELLER_FILE.parent / design.FILE_NAME
+    settings = design.DEFAULT | {"header": "line", "return_address": previous}
+    m._write_json(path, {"version": 1, "templates": {identity: {"name": "Legacy", "settings": settings}},
+                        "assignments": {"default": identity}})
+    before = path.read_bytes()
+    response = client.get("/designs")
+    assert response.status_code == 200 and response.json["assigned"] == identity
+    template = next(t for t in response.json["templates"] if t["id"] == identity)
+    assert template["settings"] == design.DEFAULT | {"header": "line"}
+    preview = client.post("/preview-html", data=FORM)
+    assert preview.status_code == 200
+    assert b'class="return-address"' not in preview.data
+    assert path.read_bytes() == before
+    assert save(client, action="update", id=identity, settings=template["settings"]).status_code == 200
+    assert "return_address" not in json.loads(path.read_text())["templates"][identity]["settings"]
 
 
 def test_preview_does_not_persist_and_assignment_is_per_issuer(client):
@@ -263,9 +283,10 @@ def logo_data(width, height, kind="svg"):
 
 
 @pytest.mark.parametrize("header,alignment", list(product(design.CHOICES["header"], ("left", "center", "right"))))
-def test_logo_alignment_is_independent_of_header_and_keeps_proportions(header, alignment):
+@pytest.mark.parametrize("sender_alignment", ("left", "right"))
+def test_logo_alignment_follows_sender_column_and_keeps_proportions(header, alignment, sender_alignment):
     inv = {"number": "ALIGN-1", "issue_date": "2026-12-04", "language": "de", "tax_treatment": "de_19",
-           "design": design.DEFAULT | {"header": header, "logo_align": alignment}}
+           "design": design.DEFAULT | {"header": header, "logo_align": alignment, "sender_align": sender_alignment}}
     html, _ = render_invoice_preview(SELLER | {"logo": logo_data(480, 120)}, BUYER, inv, [])
     document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
     boxes = list(document.pages[0]._page_box.descendants())
@@ -273,6 +294,9 @@ def test_logo_alignment_is_independent_of_header_and_keeps_proportions(header, a
     logo = next(box for box in boxes if box.element_tag == "img")
     x = logo.position_x + logo.margin_left
     expected_x = brand.position_x + (brand.width - logo.width) * {"left": 0, "center": .5, "right": 1}[alignment]
+    if header == "right" and alignment == "right":
+        name = next(box for box in boxes if type(box).__name__ == 'TableCellBox' and box.element.get('class') == 'v name')
+        expected_x = name.content_box_x() + (name.width - logo.width if sender_alignment == 'right' else 0)
     assert x == pytest.approx(expected_x, abs=.1)
     assert logo.width / logo.height == pytest.approx(4)
     assert logo.width <= 45 * 96 / 25.4 + .1
@@ -293,6 +317,10 @@ def test_logo_shapes_keep_proportions_and_fit_pdf(kind, shape, size):
     assert 0 < image.width <= max_width * 96 / 25.4 + .1
     assert 0 < image.height <= max_height * 96 / 25.4 + .1
     assert image.width / image.height == pytest.approx(width / height, rel=.001)
+    name = next(box for box in document.pages[0]._page_box.descendants()
+                if type(box).__name__ == 'TableCellBox' and box.element.get('class') == 'v name')
+    assert image.position_x + image.margin_left == pytest.approx(name.content_box_x(), abs=.1)
+    assert image.position_x + image.margin_left + image.width <= name.content_box_x() + name.width + .1
     head = next(box for box in document.pages[0]._page_box.descendants() if box.element is not None and box.element.get("class") == "head")
     assert head.position_y >= image.position_y + image.height
     pdf = PdfReader(io.BytesIO(document.write_pdf()))
@@ -446,7 +474,8 @@ def test_footer_styles_fit_long_company_and_contact_details(font, style):
         if style == "columns":
             assert bank.position_x + bank.width < contact.position_x
         else:
-            assert contact.position_x == pytest.approx(bank.position_x, abs=.1)
+            assert contact.position_x == pytest.approx(company.content_box_x(), abs=.1)
+            assert contact.position_y > company.content_box_y()
     pdf = PdfReader(io.BytesIO(document.write_pdf()))
     text = ''.join(''.join(p.extract_text().split()) for p in pdf.pages)
     for key in ("name", "email", "web", "iban", "tax_number"):

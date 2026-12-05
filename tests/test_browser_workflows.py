@@ -76,8 +76,8 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(page.locator('#design-back')).to_be_visible()
     expect(page.locator('#design-header-line')).to_have_value('none')
     page.locator('#design-header-line').select_option('bottom')
-    page.locator('#design-return-address').check()
-    expect(preview.locator('body')).to_have_attribute('data-design-return-address', 'shown')
+    page.locator('[data-property="recipient_align"][data-value="bottom"]').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-recipient-align', 'bottom')
     page.locator('#design-logo-preview').select_option('wide')
     for alignment in ('left', 'center', 'right'):
         page.locator(f'[data-property="logo_align"][data-value="{alignment}"]').click()
@@ -129,7 +129,7 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(page.locator('#design-name')).to_have_value('Briefpapier-Test')
     expect(preview.locator('[data-design-module="header"]')).to_be_enabled()
     preview.locator('[data-design-module="header"]').press('Enter')
-    expect(page.locator('#design-return-address')).to_be_checked()
+    expect(page.locator('[data-property="recipient_align"][data-value="bottom"]')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('#design-header-line')).to_have_value('bottom')
     expect(page.locator('[data-property="logo_align"][data-value="center"]')).to_have_attribute('aria-pressed', 'true')
     preview.locator('[data-design-module="footer"]').press('Space')
@@ -331,19 +331,27 @@ def test_designer_section_navigation_keeps_edits_and_reveals_required_settings(l
     preview.locator('[data-design-module="header"]').click()
     expect(page.locator('[data-options="header"]')).to_be_visible()
     expect(page.locator('[data-options="global"]')).not_to_be_visible()
+    expect(page.locator('#design-back')).to_have_text('Zurück zu allgemeinen Einstellungen')
+    expect(page.locator('#design-preview-back')).to_be_visible()
     assert page.locator('.design-controls').evaluate('element => element.scrollTop') == 0
     expect(page.locator('[data-property="header"]').first).to_be_in_viewport()
-    page.locator('#design-return-address').check()
-    page.locator('#design-back').click()
+    page.locator('[data-property="recipient_align"][data-value="middle"]').click()
+    page.locator('#design-preview-back').click()
+    expect(page.locator('#design-preview-back')).to_be_hidden()
+    expect(page.locator('#design-overview')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('[data-property="font"][data-value="serif"]')).to_be_focused()
     expect(page.locator('[data-property="font"][data-value="serif"]')).to_have_attribute('aria-pressed', 'true')
     page.locator('[data-module="header"]').click()
-    expect(page.locator('#design-return-address')).to_be_checked()
+    expect(page.locator('[data-property="recipient_align"][data-value="middle"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-back').click()
+    expect(page.locator('[data-options="global"]')).to_be_visible()
+    page.locator('[data-module="header"]').click()
     page.locator('#design-save').click()
     expect(page.locator('#design-name')).to_be_focused()
     expect(page.locator('#design-name')).to_have_attribute('aria-invalid', 'true')
     expect(page.locator('#design-manage')).to_have_attribute('aria-selected', 'true')
     expect(page.locator('#design-back')).not_to_be_visible()
+    expect(page.locator('#design-preview-back')).not_to_be_visible()
     expect(page.locator('#design-error')).to_be_visible()
     expect(page.locator('#invoice-designer')).to_be_visible()
     page.locator('#design-close').click()
@@ -1116,6 +1124,7 @@ def test_designer_overview_centers_full_page_keeps_scrolling_and_zoom_fits_regio
         assert box['y'] >= canvas['y'] + 4
         assert box['x'] + box['width'] <= canvas['x'] + canvas['width'] - 4
         assert box['y'] + box['height'] <= canvas['y'] + canvas['height'] - 4
+        assert page.locator('#design-canvas').evaluate('el => el.scrollWidth <= el.clientWidth + 1 && el.scrollLeft === 0')
 
     def assert_overview():
         expect(page.locator('#design-overview')).to_have_attribute('aria-pressed', 'true')
@@ -1225,3 +1234,30 @@ def test_designer_zoom_animates_continuously_and_can_reverse(live_page):
     page.wait_for_function("document.getElementById('design-canvas').scrollTop > 100")
     assert page.locator('#design-paper').evaluate('el => el.getAnimations().length') == 0
     expect(preview.locator('[data-design-module="footer"]')).to_be_in_viewport()
+
+
+@pytest.mark.parametrize('viewport', [(1280, 720), (390, 844)])
+def test_designer_locks_background_scroll_until_closed(live_page, viewport):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.set_viewport_size({'width': viewport[0], 'height': viewport[1]})
+    page.locator('#design-open').click()
+    expect(page.frame_locator('#design-frame').locator('body')).to_have_attribute('data-render-state', 'ready')
+    position = page.evaluate('window.scrollY')
+    # Wheel input over the backdrop (desktop) or preview edge (mobile) must
+    # never reach the invoice form, including at a preview scroll boundary.
+    page.mouse.move(3, 3)
+    page.mouse.wheel(0, 600)
+    page.wait_for_timeout(150)
+    assert page.evaluate('window.scrollY') == position
+    page.locator('#design-canvas').hover()
+    page.mouse.wheel(0, -1000)
+    page.wait_for_timeout(150)
+    assert page.evaluate('window.scrollY') == position
+    page.locator('#design-close').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    assert page.evaluate('window.scrollY') == position
+    page.mouse.move(viewport[0] / 2, viewport[1] / 2)
+    page.mouse.wheel(0, 500)
+    page.wait_for_function('previous => window.scrollY > previous', arg=position)

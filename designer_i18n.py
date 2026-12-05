@@ -26,8 +26,6 @@ STRINGS = {
     "design_lines_top": ("Linie oben", "Line above"),
     "design_lines_bottom": ("Linie unten", "Line below"),
     "design_lines_both": ("Linie oben und unten", "Lines above and below"),
-    "design_return_address": ("Absenderzeile über der Kundenadresse", "Return address above the customer address"),
-    "design_return_address_hint": ("Name und Anschrift kommen automatisch aus den Stammdaten des Ausstellers.", "The issuer's name and address are filled in from their saved details."),
     "design_page_footer": ("Seitenfußzeile", "Page footer"),
     "design_page_footer_enabled": ("Seitenfußzeile anzeigen", "Show page footer"),
     "design_page_footer_style": ("Stil der Seitenfußzeile", "Page footer style"),

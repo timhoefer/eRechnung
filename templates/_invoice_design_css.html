@@ -18,6 +18,11 @@ section[data-design-module="header"] { border-{{ edge }}: 1px solid {{ design.ac
 .brand-mark[data-align="right"] img { margin-left: auto; margin-right: 0; }
 [data-design-logo-size="small"] .brand-mark img { max-width: 30mm; max-height: 12mm; }
 [data-design-logo-size="large"] .brand-mark img { max-width: 65mm; max-height: 26mm; }
+/* A logo placed over the right sender block shares its value column, not
+   the contact-label column. Include the same 2px table-cell spacing. */
+[data-design-header="right"] .brand-mark[data-align="right"] { width: 83mm; box-sizing: border-box; margin-left: auto; padding-left: {{ 22 + 4 * 25.4 / 96 }}mm; padding-right: 2px; }
+[data-design-header="right"][data-design-sender-align="left"] .brand-mark[data-align="right"] img { margin-left: 0; margin-right: auto; }
+[data-design-header="right"][data-design-logo-size="large"] .brand-mark[data-align="right"] img { max-width: {{ 61 - 6 * 25.4 / 96 }}mm; }
 .sender .contact .v { white-space: normal; overflow-wrap: anywhere; }
 .head { gap: 8mm; }
 .sender { max-width: 83mm; min-width: 0; flex: 1; }
@@ -117,7 +122,6 @@ table.items thead { display: table-header-group; }
 .pay { overflow-wrap: anywhere; min-width: 0; }
 .pay table { width: 100%; table-layout: fixed; }
 .pay .k { width: 25mm; white-space: normal; }
-.return-address { font-size: 7pt; font-weight: 400; color: #555; margin-bottom: 3mm !important; overflow-wrap: anywhere; }
 .closing-note { margin-top: 6mm; white-space: pre-wrap; overflow-wrap: anywhere; orphans: 2; widows: 2; }
 {% if design.footer_position == 'page' %}
 @page {
@@ -136,7 +140,7 @@ table.items thead { display: table-header-group; }
 .footer-bank .k { color: #666; padding-right: 2mm; }
 .footer-bank .v { font-variant-numeric: tabular-nums; }
 .page-footer[data-style="two_columns"] .footer-columns > tbody > tr > td { width: 50%; }
-.footer-bank .footer-contact { margin-top: 2mm; }
+.footer-company .footer-contact { margin-top: 2mm; }
 .page-footer[data-style="compact"] { text-align: center; }
 .page-footer[data-style="compact"] .footer-columns,
 .page-footer[data-style="compact"] .footer-columns > tbody,

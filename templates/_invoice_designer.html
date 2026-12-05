@@ -9,6 +9,9 @@
   {% endfor %}
 </div>
 {% endmacro %}
+{% macro back_icon() %}
+<svg class="design-back-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+{% endmacro %}
 {% macro group(title, id='') %}
 <section class="design-control-group" aria-label="{{ title }}"{% if id %} id="{{ id }}"{% endif %}>
   <h4>{{ title }}</h4>
@@ -54,7 +57,7 @@
         </div>
         <div id="design-editor-panel" role="tabpanel" aria-labelledby="design-editor-tab">
         <div id="design-section-navigation" class="design-section-navigation" hidden>
-          <button type="button" id="design-back" class="btn-secondary" aria-label="{{ t.design_back_settings }}"><span aria-hidden="true">←</span> {{ t.design_general }}</button>
+          <button type="button" id="design-back" class="btn-secondary">{{ back_icon() }}<span>{{ t.design_back_settings }}</span></button>
         </div>
         <div class="design-options" data-options="global">
           <h3 class="design-panel-title">{{ t.design_general }}</h3>
@@ -87,12 +90,9 @@
             {{ variants('sender_align', [('left', 'text_left'), ('right', 'text_right')]) }}
           </div>
           {% endcall %}
-          {% call group(t.design_recipient) %}
-          <div id="design-recipient-alignment">
+          {% call group(t.design_recipient, 'design-recipient-alignment') %}
           <h5>{{ t.design_recipient_align }}</h5>
           {{ variants('recipient_align', [('top', 'top'), ('middle', 'middle'), ('bottom', 'bottom')]) }}
-          </div>
-          <label class="design-checkbox"><input type="checkbox" id="design-return-address">{{ t.design_return_address }}</label>
           {% endcall %}
           {% call group(t.design_logo) %}
           <h5>{{ t.design_logo_align }}</h5>
@@ -177,6 +177,7 @@
         </details>
       </aside>
       <section class="design-stage" aria-label="{{ t.design_preview }}">
+        <button type="button" id="design-preview-back" class="btn-secondary" aria-label="{{ t.design_back_settings }}" title="{{ t.design_back_settings }}" hidden disabled>{{ back_icon() }}</button>
         <div id="design-canvas" class="design-canvas"><div id="design-paper"><iframe id="design-frame" title="{{ t.design_preview }}" scrolling="no"></iframe></div><iframe id="design-pdf-frame" title="{{ t.pdf_preview }}" hidden></iframe></div>
         <div id="design-preview-status" class="design-preview-status" role="status" aria-live="polite"></div>
       </section>

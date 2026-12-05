@@ -2,6 +2,8 @@
 .design-open { margin: 0 16px 14px; width: calc(100% - 32px); display: flex; justify-content: space-between; align-items: center; }
 #invoice-designer { --design-control-height: 34px; --design-control-radius: 7px; --design-control-gap: 6px; --design-sidebar-padding: 20px; width: min(1440px, 96vw); max-width: 96vw; height: 94vh; max-height: 94vh; border: 1px solid var(--line); border-radius: 18px; padding: 0; background: var(--bg); color: var(--ink); box-shadow: 0 20px 100px #0006; }
 #invoice-designer::backdrop { background: #080b10aa; backdrop-filter: blur(3px); }
+html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow: hidden; overscroll-behavior: none; }
+#invoice-designer, .design-controls, .design-preview-controls { overscroll-behavior: contain; }
 #invoice-designer [hidden] { display: none !important; }
 /* One compact size for actions, choices and fields throughout the inspector. */
 #invoice-designer :where(button, select, input:not([type=checkbox])) { box-sizing: border-box; min-height: var(--design-control-height); padding: 6px 8px; border-radius: var(--design-control-radius); font-size: 13px; line-height: 20px; }
@@ -29,6 +31,8 @@
 .design-controls { flex: 1; min-height: 0; overflow-y: auto; padding: var(--design-sidebar-padding); }
 .design-section-navigation { position: sticky; top: calc(-1 * var(--design-sidebar-padding)); z-index: 1; background: var(--card); margin: calc(-1 * var(--design-sidebar-padding)) calc(-1 * var(--design-sidebar-padding)) 16px; padding: 12px var(--design-sidebar-padding); border-bottom: 1px solid var(--line); }
 #design-back { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; }
+.design-back-icon { display: block; flex-shrink: 0; width: 18px; height: 18px; }
+#design-preview-back { position: absolute; top: 12px; left: 12px; z-index: 4; display: grid; place-items: center; width: var(--design-control-height); height: var(--design-control-height); padding: 0; box-shadow: 0 2px 8px #0002; }
 .design-controls .design-options > h3:first-child, .design-controls .design-panel-title { margin-top: 0; color: var(--ink); font-size: 18px; font-weight: 600; }
 .design-controls label:not(.design-checkbox), .design-controls h3, .design-controls h5 { display: block; margin: 16px 0 6px; color: var(--muted); font-size: 13px; font-weight: 500; }
 .design-controls label:first-child { margin-top: 0; }
@@ -132,7 +136,7 @@
 .design-zoom-options button[aria-pressed=true] { background: var(--tint); color: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .design-preview-hint { font-size: 11px; line-height: 1.4; color: var(--muted); margin: 10px 0 0; }
 .design-logo-notice { font-size: 12px; line-height: 1.4; color: var(--ink); margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
-.design-canvas { flex: 1; min-height: 0; overflow: auto; padding: 22px; scroll-behavior: smooth; overflow-anchor: none; }
+.design-canvas { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 22px; scroll-behavior: smooth; overflow-anchor: none; }
 #design-paper { margin: 0 auto; position: relative; overflow: hidden; transform-origin: top left; }
 #design-frame { width: 794px; border: 0; display: block; transform-origin: top left; background: transparent; color-scheme: normal; }
 #design-pdf-frame { width: 100%; height: 100%; min-height: 400px; border: 0; }

@@ -32,6 +32,7 @@
     dialog.querySelector('.design-controls').inert = value;
     dialog.querySelectorAll('[data-design-tab]').forEach(tab => { tab.disabled = value || !state; });
     $('save').disabled = value || !state; $('close').disabled = value && !loading;
+    $('preview-back').disabled = value || !state;
   }
   function sync() {
     if (!state) return;
@@ -44,7 +45,6 @@
     $('details-alignment').hidden = draft.details === 'left';
     $('details-alignment-title').textContent = text(draft.details === 'row' ? 'dates_align' : 'details_align');
     $('details-alignment-hint').hidden = draft.header !== 'right' || draft.sender_align !== 'left' || draft.details_align !== 'left';
-    $('return-address').checked = draft.return_address === 'shown';
     dialog.querySelectorAll('[data-line-property]').forEach(control => { control.value = draft[control.dataset.lineProperty]; });
     $('legacy-font').hidden = draft.font !== 'mono';
     $('page-footer-line').disabled = draft.footer_position !== 'page';
@@ -156,7 +156,6 @@
   dialog.querySelectorAll('[data-property]').forEach(b => b.addEventListener('click', () => edit(b.dataset.property, b.dataset.value)));
   dialog.querySelectorAll('[data-color]').forEach(b => b.addEventListener('click', () => edit('accent', b.dataset.color.toLowerCase())));
   $('color').addEventListener('input', e => edit('accent', e.target.value));
-  $('return-address').addEventListener('change', e => edit('return_address', e.target.checked ? 'shown' : 'hidden'));
   dialog.querySelectorAll('[data-line-property]').forEach(control => control.addEventListener('change', e => edit(control.dataset.lineProperty, e.target.value)));
   $('details-line-width').addEventListener('change', e => edit('details_line_width', e.target.value));
   $('details-line-weight').addEventListener('change', e => edit('details_line_weight', e.target.value));
@@ -191,7 +190,12 @@
     selectTab('editor');
     if (moveFocus) (general ? (dialog.querySelector('[data-property="font"][aria-pressed="true"]') || dialog.querySelector('[data-property="font"]')) : $('back')).focus({ preventScroll: true });
   }
-  $('back').addEventListener('click', () => selectSection('global', true));
+  function backToGeneral() {
+    if (pdfVisible) showHtml();
+    selectSection('global', true);
+  }
+  $('back').addEventListener('click', backToGeneral);
+  $('preview-back').addEventListener('click', backToGeneral);
   const tabs = [...dialog.querySelectorAll('[data-design-tab]')];
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => selectTab(tab.dataset.designTab));
@@ -214,6 +218,7 @@
     });
   }
   function syncZoom() {
+    $('preview-back').hidden = activeTab !== 'editor' || section === 'global';
     $('overview').disabled = pdfVisible;
     $('focus').disabled = !canFocusSection() || pdfVisible;
     $('overview').setAttribute('aria-pressed', String(!focused));
@@ -256,7 +261,9 @@
       const shouldAnimate = animate && previous.width && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const fromPrevious = next => `translate(${previous.left - next.left}px, ${previous.top - next.top}px) scale(${previous.width / next.width})`;
       const bounds = target?.getBoundingClientRect();
-      if (bounds) ratio = Math.min(width / (bounds.width + 32), height / (bounds.height + 32));
+      // Keep the entire page within the viewport, even when a narrow region
+      // is selected. Section focus only needs to pan vertically.
+      if (bounds) ratio = Math.min(width / pageWidth, width / (bounds.width + 32), height / (bounds.height + 32));
       frame.style.transform = 'scale(' + ratio + ')';
       paper.style.width = documentWidth * ratio + 'px'; paper.style.height = documentHeight * ratio + 'px';
       const inset = Math.max(0, (height - pageHeight * ratio) / 2);
@@ -276,7 +283,7 @@
         if (bounds) {
           canvas.scrollTo({
             top: Math.max(0, canvas.scrollTop + paperBox.top - canvasBox.top + (bounds.top + bounds.height / 2) * ratio - canvas.clientHeight / 2),
-            left: Math.max(0, canvas.scrollLeft + paperBox.left - canvasBox.left + (bounds.left + bounds.width / 2) * ratio - canvas.clientWidth / 2),
+            left: 0,
             behavior: 'instant'
           });
         } else canvas.scrollTo({ top: 0, left: 0, behavior: 'instant' });

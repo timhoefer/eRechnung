@@ -27,7 +27,6 @@ CHOICES = {
     "table": ("classic", "band", "zebra"),
     "total": ("classic", "line", "accent"),
     "footer": ("stacked", "columns", "compact"),
-    "return_address": ("hidden", "shown"),
     "footer_position": ("flow", "page"),
     "page_footer_style": ("columns", "two_columns", "compact"),
     "page_footer_line": ("top", "none", "bottom", "both"),
@@ -92,7 +91,15 @@ def preview_logo(choice="issuer") -> str | None:
 
 
 def validate_settings(value) -> dict:
-    if not isinstance(value, dict) or set(value) - set(DEFAULT):
+    if not isinstance(value, dict):
+        raise DesignError()
+    # Accept the removed postal return-address setting in pre-release templates
+    # and snapshots, but omit it from current designs without rewriting storage.
+    if "return_address" in value:
+        if value["return_address"] not in ("hidden", "shown"):
+            raise DesignError()
+        value = {key: setting for key, setting in value.items() if key != "return_address"}
+    if set(value) - set(DEFAULT):
         raise DesignError()
     result = DEFAULT | value
     # Read older snapshots without changing their line placement or rewriting

@@ -113,9 +113,7 @@
   {% if seller.logo %}<div class="brand-mark" data-align="{{ design.logo_align }}"><img src="{{ seller.logo }}" alt=""></div>{% endif %}
   <div class="head">
     <div class="recipient">
-      {% if design.return_address == 'shown' %}
-      <div class="return-address">{{ seller.name }} · {{ seller.address_line }} · {{ seller.postcode }} {{ seller.city }}</div>
-      {% else %}<div class="addr-label">{{ ti.pdf_bill_to }}</div>{% endif %}
+      <div class="addr-label">{{ ti.pdf_bill_to }}</div>
       <div class="name">{{ buyer.name }}</div>
       {% if buyer.contact %}<div>{{ buyer.contact }}</div>{% endif %}
       {% for line in buyer_address_lines %}<div>{{ line }}</div>{% endfor %}
