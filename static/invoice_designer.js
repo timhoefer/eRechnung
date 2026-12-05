@@ -38,21 +38,23 @@
     dialog.querySelectorAll('[data-property]').forEach(button => button.setAttribute('aria-pressed', String(draft[button.dataset.property] === button.dataset.value)));
     dialog.querySelectorAll('[data-property="recipient_align"]').forEach(button => {
       button.disabled = draft.header !== 'right';
-      if (button.disabled) button.setAttribute('aria-describedby', 'design-alignment-hint');
-      else button.removeAttribute('aria-describedby');
     });
-    $('alignment-hint').hidden = draft.header === 'right';
+    $('recipient-alignment').hidden = draft.header !== 'right';
     $('sender-alignment').hidden = draft.header !== 'right';
     $('details-alignment').hidden = draft.details === 'left';
     $('details-alignment-title').textContent = text(draft.details === 'row' ? 'dates_align' : 'details_align');
+    $('details-alignment-hint').hidden = draft.header !== 'right' || draft.sender_align !== 'left' || draft.details_align !== 'left';
     $('return-address').checked = draft.return_address === 'shown';
     dialog.querySelectorAll('[data-line-property]').forEach(control => { control.value = draft[control.dataset.lineProperty]; });
     $('legacy-font').hidden = draft.font !== 'mono';
     $('page-footer-line').disabled = draft.footer_position !== 'page';
+    $('details-line-controls').hidden = draft.details_line === 'none';
     for (const [id, key] of [['details-line-width', 'details_line_width'], ['details-line-weight', 'details_line_weight']]) {
       $(id).value = draft[key]; $(id).disabled = draft.details_line === 'none';
     }
     $('page-footer').checked = draft.footer_position === 'page';
+    $('page-footer-settings').hidden = draft.footer_position !== 'page';
+    $('closing-layout').hidden = draft.footer_position === 'page';
     dialog.querySelectorAll('[data-property="footer"]').forEach(button => {
       button.disabled = draft.footer_position === 'page';
       if (button.disabled) button.setAttribute('aria-describedby', 'design-closing-layout-hint');
