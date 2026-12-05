@@ -1157,3 +1157,53 @@ def test_designer_overview_centers_full_page_keeps_scrolling_and_zoom_fits_regio
     expect(preview.locator('.designer-page')).to_have_count(1)
     expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
     assert_overview()
+
+
+def test_designer_zoom_animates_continuously_and_can_reverse(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    page.wait_for_function("document.getElementById('design-frame').style.transform !== ''")
+    result = page.evaluate('''async () => {
+        const paper = document.getElementById('design-paper');
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const box = () => {
+            const r = paper.getBoundingClientRect();
+            return {x:r.x, y:r.y, width:r.width};
+        };
+        await frame(); await frame();
+        const before = box();
+        document.querySelector('[data-module="footer"]').click();
+        await frame(); await frame();
+        const start = box(), animation = paper.getAnimations()[0];
+        if (!animation) return {missingAnimation: true};
+        const timing = animation.effect.getTiming();
+        await new Promise(resolve => setTimeout(resolve, 85));
+        const middle = box();
+        document.getElementById('design-overview').click();
+        await frame(); await frame();
+        const reversed = box(), active = paper.getAnimations();
+        await Promise.all(active.map(a => a.finished.catch(() => {})));
+        await frame();
+        return {before, start, middle, reversed, after:box(), timing, count:active.length};
+    }''')
+    assert not result.get('missingAnimation')
+    assert result['timing']['duration'] <= 300
+    assert result['timing']['duration'] >= 150
+    assert result['timing']['easing'] != 'linear'
+    assert result['start']['width'] == pytest.approx(result['before']['width'], abs=10)
+    assert result['start']['y'] == pytest.approx(result['before']['y'], abs=10)
+    assert result['middle']['width'] > result['before']['width'] + 10
+    assert result['reversed']['width'] == pytest.approx(result['middle']['width'], abs=10)
+    assert result['reversed']['y'] == pytest.approx(result['middle']['y'], abs=10)
+    assert result['count'] == 1
+    for key in ('x', 'y', 'width'):
+        assert result['after'][key] == pytest.approx(result['before'][key], abs=1)
+    page.emulate_media(reduced_motion='reduce')
+    page.locator('#design-focus').click()
+    page.wait_for_function("document.getElementById('design-canvas').scrollTop > 100")
+    assert page.locator('#design-paper').evaluate('el => el.getAnimations().length') == 0
+    expect(preview.locator('[data-design-module="footer"]')).to_be_in_viewport()

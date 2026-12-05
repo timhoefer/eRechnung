@@ -16,7 +16,7 @@
   let state, selected, draft, baseline, busy = false, loading = false;
   let activeTab = 'editor', section = 'global', focused = false, pdfVisible = false, pendingDiscard = null;
   let selectedPage = 1;
-  let scaleGeneration = 0;
+  let scaleGeneration = 0, zoomAnimation;
   let previewAbort, loadAbort, previewTimer, generation = 0, displayedGeneration = 0, pdfUrl = null;
   const clone = value => JSON.parse(JSON.stringify(value));
   const current = () => state.templates.find(t => t.id === selected);
@@ -121,6 +121,7 @@
   }
   function clearDiscard() { pendingDiscard = null; $('discard').hidden = true; $('save').hidden = false; $('status').hidden = false; }
   function close() {
+    zoomAnimation?.cancel(); zoomAnimation = null; scaleGeneration++; $('paper').style.transform = '';
     clearTimeout(previewTimer); if (previewAbort) previewAbort.abort(); if (loadAbort) loadAbort.abort(); generation++;
     if (pdfUrl) URL.revokeObjectURL(pdfUrl); pdfUrl = null; $('pdf-frame').removeAttribute('src');
     $('frame').removeAttribute('srcdoc');
@@ -174,7 +175,7 @@
     });
     dialog.querySelector('.design-controls').scrollTop = 0;
     focused = canFocusSection();
-    syncZoom(); highlight(); scale();
+    syncZoom(); highlight(); scale(true);
   }
   function selectSection(value, moveFocus = false, pageNumber = 1) {
     section = value;
@@ -215,8 +216,13 @@
     $('overview').setAttribute('aria-pressed', String(!focused));
     $('focus').setAttribute('aria-pressed', String(focused));
   }
-  function scale() {
+  function scale(animate = false) {
     const serial = ++scaleGeneration;
+    if (animate && zoomAnimation?.playState === 'running') {
+      // Hold the current visual position immediately when reversing direction.
+      const time = zoomAnimation.currentTime;
+      zoomAnimation.pause(); zoomAnimation.currentTime = time;
+    }
     if (!dialog.isConnected || !dialog.open || pdfVisible) return;
     const frame = $('frame'), doc = frame.contentDocument, canvas = $('canvas'), paper = $('paper');
     const pages = [...(doc?.querySelectorAll('.designer-page') || [])];
@@ -242,6 +248,10 @@
     // Let the iframe settle before measuring the selected region.
     requestAnimationFrame(() => {
       if (!valid()) return;
+      const previous = paper.getBoundingClientRect();
+      zoomAnimation?.cancel(); zoomAnimation = null; paper.style.transform = '';
+      const shouldAnimate = animate && previous.width && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const fromPrevious = next => `translate(${previous.left - next.left}px, ${previous.top - next.top}px) scale(${previous.width / next.width})`;
       const bounds = target?.getBoundingClientRect();
       if (bounds) ratio = Math.min(width / (bounds.width + 32), height / (bounds.height + 32));
       frame.style.transform = 'scale(' + ratio + ')';
@@ -252,23 +262,37 @@
       const top = bounds ? Math.max(0, (height - bounds.height * ratio) / 2 - bounds.top * ratio) : inset;
       const bottom = bounds ? Math.max(0, (height - bounds.height * ratio) / 2 - (documentHeight - bounds.bottom) * ratio) : inset;
       paper.style.marginTop = top + 'px'; paper.style.marginBottom = bottom + 'px';
-      // Scrolling before the new paper dimensions have settled clamps to the
-      // previous view's scroll range in both Chromium and WebKit.
+      // Keep the old visual position while the browser updates its scroll
+      // range. Both Chromium and WebKit can clamp to the previous range if we
+      // scroll in the same frame as resizing, even after a layout read.
+      if (shouldAnimate) paper.style.transform = fromPrevious(paper.getBoundingClientRect());
       requestAnimationFrame(() => {
         if (!valid()) return;
+        paper.style.transform = '';
+        const paperBox = paper.getBoundingClientRect(), canvasBox = canvas.getBoundingClientRect();
         if (bounds) {
-          const paperBox = paper.getBoundingClientRect(), canvasBox = canvas.getBoundingClientRect();
           canvas.scrollTo({
             top: Math.max(0, canvas.scrollTop + paperBox.top - canvasBox.top + (bounds.top + bounds.height / 2) * ratio - canvas.clientHeight / 2),
             left: Math.max(0, canvas.scrollLeft + paperBox.left - canvasBox.left + (bounds.left + bounds.width / 2) * ratio - canvas.clientWidth / 2),
             behavior: 'instant'
           });
         } else canvas.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+        if (shouldAnimate) {
+          zoomAnimation = paper.animate([
+            { transform: fromPrevious(paper.getBoundingClientRect()) },
+            { transform: 'translate(0, 0) scale(1)' }
+          ], { duration: 240, easing: 'cubic-bezier(.4, 0, .2, 1)' });
+          const animation = zoomAnimation;
+          animation.onfinish = () => {
+            animation.cancel();
+            if (zoomAnimation === animation) zoomAnimation = null;
+          };
+        }
       });
     });
   }
-  $('overview').addEventListener('click', () => { focused = false; syncZoom(); scale(); });
-  $('focus').addEventListener('click', () => { focused = canFocusSection(); syncZoom(); scale(); });
+  $('overview').addEventListener('click', () => { focused = false; syncZoom(); scale(true); });
+  $('focus').addEventListener('click', () => { focused = canFocusSection(); syncZoom(); scale(true); });
   $('frame').addEventListener('load', () => {
     const doc = $('frame').contentDocument;
     if (!doc || !dialog.open) return;
@@ -338,6 +362,7 @@
       if (pdf) {
         if (pdfUrl) URL.revokeObjectURL(pdfUrl); pdfUrl = URL.createObjectURL(value);
         $('pdf-frame').src = pdfUrl; $('pdf-frame').hidden = false; $('paper').hidden = true;
+        zoomAnimation?.cancel(); zoomAnimation = null; $('paper').style.transform = '';
         pdfVisible = true; $('pdf').textContent = text('back_preview'); syncZoom();
       } else { displayedGeneration = serial; $('frame').srcdoc = value; }
       if (pdf) $('preview-status').textContent = '';
