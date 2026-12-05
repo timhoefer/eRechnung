@@ -84,16 +84,18 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
         expect(preview.locator('body')).to_have_attribute('data-design-logo-align', alignment)
     page.locator('[data-property="logo_align"][data-value="center"]').click()
     preview.locator('[data-design-module="footer"]').click()
-    expect(page.locator('#design-page-footer')).not_to_be_visible()
+    expect(page.locator('[data-options="page_footer"]')).not_to_be_visible()
     signoff = 'Kind regards and many thanks'
     page.locator('#design-signoff').fill(signoff)
     expect(preview.locator('.page-text')).to_contain_text(signoff)
     page.locator('#design-back').click()
     page.locator('[data-module="page_footer"]').click()
     expect(page.locator('#design-focus')).to_be_disabled()
-    expect(page.locator('[data-property="page_footer_style"]').first).to_be_disabled()
+    expect(page.locator('[data-property="page_footer_style"][data-value="off"]')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('[data-property="page_footer_style"]:disabled')).to_have_count(0)
+    expect(page.locator('#design-page-footer')).to_have_count(0)
     expect(page.locator('#design-page-footer-settings')).to_be_hidden()
-    page.locator('#design-page-footer').check()
+    page.locator('[data-property="page_footer_style"][data-value="columns"]').click()
     expect(page.locator('#design-page-footer-settings')).to_be_visible()
     page.locator('#design-page-footer-line').select_option('none')
     for style in ('columns', 'two_columns', 'compact'):
@@ -101,12 +103,12 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
         expect(preview.locator('body')).to_have_attribute('data-design-page-footer-style', style)
     page.locator('#design-focus').click()
     expect(preview.locator('[data-design-module="page_footer"]')).to_be_visible()
-    page.locator('#design-page-footer').uncheck()
+    page.locator('[data-property="page_footer_style"][data-value="off"]').click()
     expect(page.locator('#design-page-footer-settings')).to_be_hidden()
     expect(preview.locator('[data-design-module="page_footer"]')).to_have_count(0)
     expect(page.locator('#design-focus')).to_be_disabled()
     expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'flow')
-    page.locator('#design-page-footer').check()
+    page.locator('[data-property="page_footer_style"][data-value="compact"]').click()
     expect(preview.locator('body')).to_have_attribute('data-design-page-footer-style', 'compact')
     expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'page')
     page.locator('#design-back').click()
@@ -136,10 +138,23 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(page.locator('#design-signoff')).to_have_value(signoff)
     preview.locator('[data-design-module="page_footer"]').press('Enter')
     expect(page.locator('[data-options="page_footer"]')).to_be_visible()
-    expect(page.locator('#design-page-footer')).to_be_checked()
+    expect(page.locator('[data-property="page_footer_style"][data-value="off"]')).to_have_attribute('aria-pressed', 'false')
     expect(page.locator('#design-page-footer-line')).to_have_value('none')
     expect(page.locator('[data-property="page_footer_style"][data-value="compact"]')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('#design-signoff')).not_to_be_visible()
+    # Off is a regular, persistent choice. It does not erase the selected style.
+    page.locator('[data-property="page_footer_style"][data-value="off"]').click()
+    with page.expect_response(lambda response: '/designs/save' in response.url) as saved:
+        page.locator('#design-save').click()
+    assert saved.value.status == 200
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    page.locator('#design-open').click()
+    page.locator('[data-module="page_footer"]').click()
+    expect(page.locator('[data-property="page_footer_style"][aria-pressed="true"]')).to_have_count(1)
+    expect(page.locator('[data-property="page_footer_style"][data-value="off"]')).to_have_attribute('aria-pressed', 'true')
+    expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'flow')
+    expect(preview.locator('body')).to_have_attribute('data-design-page-footer-style', 'compact')
+    expect(page.locator('#design-page-footer-line')).to_have_value('none')
     page.locator('#design-close').click()
 
 
@@ -156,7 +171,7 @@ def test_designer_live_pages_switch_samples_and_select_later_pages(live_page, th
     expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
     expect(preview.locator('.designer-page')).to_have_count(1)
     page.locator('[data-module="page_footer"]').click()
-    page.locator('#design-page-footer').check()
+    page.locator('[data-property="page_footer_style"][data-value="columns"]').click()
     expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'page')
     page.locator('#design-sample').select_option('long')
     expect(preview.locator('.designer-page').nth(1)).to_be_attached()
@@ -309,10 +324,10 @@ def test_designer_variant_switches_keep_gaps_and_use_full_preview_height(live_pa
                 assert changed['totalHeight'] == pytest.approx(original['totalHeight'], abs=.1)
     page.locator('#design-back').click()
     page.locator('[data-module="page_footer"]').click()
-    assert_gaps(edit(page.locator('#design-page-footer').check))
+    assert_gaps(edit(page.locator('[data-property="page_footer_style"][data-value="columns"]').click))
     for value in ('two_columns', 'compact', 'columns'):
         assert_gaps(edit(page.locator(f'[data-property="page_footer_style"][data-value="{value}"]').click))
-    assert_gaps(edit(page.locator('#design-page-footer').uncheck))
+    assert_gaps(edit(page.locator('[data-property="page_footer_style"][data-value="off"]').click))
 
 
 def test_designer_section_navigation_keeps_edits_and_reveals_required_settings(live_page):
@@ -496,7 +511,7 @@ def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices
         control = page.locator('#design-' + block.replace('_', '-') + '-line')
         if block == 'page_footer':
             expect(control).to_be_disabled()
-            page.locator('#design-page-footer').check()
+            page.locator('[data-property="page_footer_style"][data-value="columns"]').click()
         for position in ('none', 'top', 'bottom', 'both'):
             control.select_option(position)
             expect(preview.locator('body')).to_have_attribute('data-design-' + block.replace('_', '-') + '-line', position)
@@ -519,6 +534,20 @@ def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices
                 });
             }''')
             assert min(ink) > 100
+        prefix = '#design-' + block.replace('_', '-') + '-line'
+        for style, weight in [('dotted', '0.5'), ('dashed', '1'), ('hatched', '2')]:
+            page.locator(prefix + '-style').select_option(style)
+            page.locator(prefix + '-weight').select_option(weight)
+            expect(preview.locator('body')).to_have_attribute('data-design-' + block.replace('_', '-') + '-line-style', style)
+            expect(preview.locator('body')).to_have_attribute('data-design-' + block.replace('_', '-') + '-line-weight', weight)
+            expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+        control.select_option('none')
+        expect(page.locator(prefix + '-controls')).to_be_hidden()
+        expect(page.locator(prefix + '-style')).to_be_disabled()
+        control.select_option('both')
+        expect(page.locator(prefix + '-controls')).to_be_visible()
+        expect(page.locator(prefix + '-style')).to_have_value('hatched')
+        expect(page.locator(prefix + '-weight')).to_have_value('2')
         page.locator('#design-back').click()
     page.locator('#design-manage').click()
     page.locator('#design-name').fill('Linienpositionen')
@@ -531,6 +560,8 @@ def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices
     for block in ('header', 'details', 'page_footer'):
         page.locator(f'[data-module="{block}"]').click()
         expect(page.locator('#design-' + block.replace('_', '-') + '-line')).to_have_value('both')
+        expect(page.locator('#design-' + block.replace('_', '-') + '-line-style')).to_have_value('hatched')
+        expect(page.locator('#design-' + block.replace('_', '-') + '-line-weight')).to_have_value('2')
         page.locator('#design-back').click()
     expect(preview.locator('[data-design-module="page_footer"]')).to_have_count(preview.locator('.designer-page').count())
 

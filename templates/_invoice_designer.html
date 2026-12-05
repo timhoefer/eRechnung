@@ -23,6 +23,23 @@
 <select id="design-{{ block|replace('_', '-') }}-line" data-line-property="{{ block }}_line" aria-label="{{ t['design_' + block] }}: {{ t.design_lines }}">
   {% for value in ['none', 'top', 'bottom', 'both'] %}<option value="{{ value }}">{{ t['design_lines_' + value] }}</option>{% endfor %}
 </select>
+<div id="design-{{ block|replace('_', '-') }}-line-controls" class="design-line-controls" data-line-controls="{{ block }}" hidden>
+  <div><label for="design-{{ block|replace('_', '-') }}-line-weight">{{ t.design_line_weight }}</label>
+    <select id="design-{{ block|replace('_', '-') }}-line-weight" data-line-property="{{ block }}_line_weight" disabled>
+      {% for value, label in [('0.5', 'thin'), ('1', 'normal'), ('2', 'bold')] %}<option value="{{ value }}">{{ t['design_line_' + label] }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label for="design-{{ block|replace('_', '-') }}-line-style">{{ t.design_line_style }}</label>
+    <select id="design-{{ block|replace('_', '-') }}-line-style" data-line-property="{{ block }}_line_style" disabled>
+      {% for value in ['solid', 'dashed', 'dotted', 'hatched'] %}<option value="{{ value }}">{{ t['design_line_' + value] }}</option>{% endfor %}
+    </select>
+  </div>
+  {% if block == 'details' %}
+  <div class="design-line-width"><label for="design-details-line-width">{{ t.design_details_line_width }}</label>
+    <select id="design-details-line-width" data-line-property="details_line_width" disabled>{% for width in ['25', '50', '75', '100'] %}<option value="{{ width }}">{{ width }} %</option>{% endfor %}</select>
+  </div>
+  {% endif %}
+</div>
 {% endmacro %}
 <dialog id="invoice-designer" aria-labelledby="design-title">
   <div class="design-shell">
@@ -123,14 +140,6 @@
           {% endcall %}
           <div class="design-control-group">
           {{ lines('details') }}
-          <div id="design-details-line-controls" class="design-line-controls" hidden>
-            <div><label for="design-details-line-width">{{ t.design_details_line_width }}</label>
-              <select id="design-details-line-width" disabled>{% for width in ['25', '50', '75', '100'] %}<option value="{{ width }}">{{ width }} %</option>{% endfor %}</select>
-            </div>
-            <div><label for="design-details-line-weight">{{ t.design_details_line_weight }}</label>
-              <select id="design-details-line-weight" disabled><option value="0.5">{{ t.design_line_thin }}</option><option value="1">{{ t.design_line_normal }}</option><option value="2">{{ t.design_line_bold }}</option></select>
-            </div>
-          </div>
           </div>
         </div>
         <div class="design-options" data-options="table" hidden><h3>{{ t.design_table }}</h3>{{ variants('table', [('classic', 'classic'), ('band', 'band'), ('zebra', 'zebra')]) }}<p class="design-hint">{{ t.design_table_hint }}</p></div>
@@ -149,14 +158,11 @@
         </div>
         <div class="design-options" data-options="page_footer" hidden>
           <h3>{{ t.design_page_footer }}</h3>
-          <label class="design-checkbox"><input type="checkbox" id="design-page-footer">{{ t.design_page_footer_enabled }}</label>
-          <p class="design-hint">{{ t.design_page_footer_hint }}</p>
-          <div id="design-page-footer-settings" hidden>
           {% call group(t.design_page_footer_style) %}
-          {{ variants('page_footer_style', [('columns', 'three_columns'), ('two_columns', 'columns'), ('compact', 'compact')]) }}
+          {{ variants('page_footer_style', [('off', 'off'), ('columns', 'three_columns'), ('two_columns', 'columns'), ('compact', 'compact')]) }}
+          <p class="design-hint">{{ t.design_page_footer_hint }}</p>
           {% endcall %}
-          <div class="design-control-group">{{ lines('page_footer') }}</div>
-          </div>
+          <div id="design-page-footer-settings" class="design-control-group" hidden>{{ lines('page_footer') }}</div>
         </div>
         </div>
         </div>

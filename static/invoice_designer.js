@@ -36,7 +36,11 @@
   }
   function sync() {
     if (!state) return;
-    dialog.querySelectorAll('[data-property]').forEach(button => button.setAttribute('aria-pressed', String(draft[button.dataset.property] === button.dataset.value)));
+    dialog.querySelectorAll('[data-property]').forEach(button => {
+      const property = button.dataset.property;
+      const value = property === 'page_footer_style' && draft.footer_position !== 'page' ? 'off' : draft[property];
+      button.setAttribute('aria-pressed', String(value === button.dataset.value));
+    });
     dialog.querySelectorAll('[data-property="recipient_align"]').forEach(button => {
       button.disabled = draft.header !== 'right';
     });
@@ -48,11 +52,12 @@
     dialog.querySelectorAll('[data-line-property]').forEach(control => { control.value = draft[control.dataset.lineProperty]; });
     $('legacy-font').hidden = draft.font !== 'mono';
     $('page-footer-line').disabled = draft.footer_position !== 'page';
-    $('details-line-controls').hidden = draft.details_line === 'none';
-    for (const [id, key] of [['details-line-width', 'details_line_width'], ['details-line-weight', 'details_line_weight']]) {
-      $(id).value = draft[key]; $(id).disabled = draft.details_line === 'none';
-    }
-    $('page-footer').checked = draft.footer_position === 'page';
+    dialog.querySelectorAll('[data-line-controls]').forEach(group => {
+      const block = group.dataset.lineControls;
+      const enabled = draft[block + '_line'] !== 'none' && (block !== 'page_footer' || draft.footer_position === 'page');
+      group.hidden = !enabled;
+      group.querySelectorAll('select').forEach(control => { control.disabled = !enabled; });
+    });
     $('page-footer-settings').hidden = draft.footer_position !== 'page';
     $('closing-layout').hidden = draft.footer_position === 'page';
     dialog.querySelectorAll('[data-property="footer"]').forEach(button => {
@@ -61,9 +66,6 @@
       else button.removeAttribute('aria-describedby');
     });
     $('closing-layout-hint').hidden = draft.footer_position !== 'page';
-    dialog.querySelectorAll('[data-property="page_footer_style"]').forEach(button => {
-      button.disabled = draft.footer_position !== 'page';
-    });
     if ($('signoff').value !== draft.signoff) $('signoff').value = draft.signoff;
     $('color').value = draft.accent; $('color-text').value = draft.accent;
     dialog.querySelectorAll('[data-color]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.color.toLowerCase() === draft.accent.toLowerCase())));
@@ -150,16 +152,17 @@
     sync();
   });
   function edit(key, value) {
-    draft[key] = value; $('shared').checked = false;
+    if (key === 'page_footer_style') {
+      draft.footer_position = value === 'off' ? 'flow' : 'page';
+      if (value !== 'off') draft.page_footer_style = value;
+    } else draft[key] = value;
+    $('shared').checked = false;
     $('color-text').removeAttribute('aria-invalid'); error(''); sync(); showHtml(); preview();
   }
   dialog.querySelectorAll('[data-property]').forEach(b => b.addEventListener('click', () => edit(b.dataset.property, b.dataset.value)));
   dialog.querySelectorAll('[data-color]').forEach(b => b.addEventListener('click', () => edit('accent', b.dataset.color.toLowerCase())));
   $('color').addEventListener('input', e => edit('accent', e.target.value));
   dialog.querySelectorAll('[data-line-property]').forEach(control => control.addEventListener('change', e => edit(control.dataset.lineProperty, e.target.value)));
-  $('details-line-width').addEventListener('change', e => edit('details_line_width', e.target.value));
-  $('details-line-weight').addEventListener('change', e => edit('details_line_weight', e.target.value));
-  $('page-footer').addEventListener('change', e => edit('footer_position', e.target.checked ? 'page' : 'flow'));
   $('signoff').addEventListener('input', e => edit('signoff', e.target.value));
   $('color-text').addEventListener('input', e => {
     if (/^#[0-9a-f]{6}$/i.test(e.target.value)) edit('accent', e.target.value.toLowerCase());

@@ -244,6 +244,33 @@ def test_decorative_choices_do_not_move_other_invoice_content(font):
             assert changed[region] == pytest.approx(geometry, abs=.1), (key, value, region)
 
 
+def test_line_patterns_and_weights_keep_content_and_page_breaks_stable():
+    settings = design.DEFAULT | {'footer_position': 'page', **{f'{block}_line': 'both' for block in design.LINE_BLOCKS}}
+
+    def render(settings):
+        seller, buyer, inv, items = spacing_invoice(settings)
+        html, _ = render_invoice_preview(seller, buyer, inv, items * 32)
+        return _render_pdf_document(html)
+
+    def text_geometry(doc):
+        return [[(box.text, box.position_x, box.position_y) for box in page._page_box.descendants()
+                 if getattr(box, 'text', '').strip()] for page in doc.pages]
+
+    original = text_geometry(render(settings))
+    assert len(original) > 1
+    for style, weight in product(design.CHOICES['header_line_style'], design.CHOICES['header_line_weight']):
+        changed = settings | {f'{block}_line_{key}': value for block in design.LINE_BLOCKS for key, value in [('style', style), ('weight', weight)]}
+        doc = render(changed)
+        actual = text_geometry(doc)
+        assert len(actual) == len(original), (style, weight)
+        for before, after in zip(original, actual, strict=True):
+            assert [b[0] for b in after] == [b[0] for b in before]
+            for a, b in zip(after, before, strict=True):
+                assert a[1:] == pytest.approx(b[1:], abs=.1), (style, weight, a[0])
+        # Exercise the PDF paint path as well as layout, including gradients.
+        assert len(doc.write_pdf()) > 1000
+
+
 @pytest.mark.parametrize('key,value', [(key, value) for key in ('header', 'sender_align', 'recipient_align', 'logo_align', 'logo_size', 'details', 'details_align', 'footer', 'page_footer_style', 'font', 'density') for value in design.CHOICES[key]])
 def test_variants_keep_section_boundaries_and_gaps(key, value):
     settings = design.DEFAULT | {key: value}

@@ -10,6 +10,11 @@ from functools import lru_cache
 from pathlib import Path
 
 FILE_NAME = "invoice_designs.json"
+LINE_BLOCKS = ("header", "details", "page_footer")
+LINE_APPEARANCE = {key: values for block in LINE_BLOCKS for key, values in (
+    (f"{block}_line_weight", ("1", "0.5", "2")),
+    (f"{block}_line_style", ("solid", "dashed", "dotted", "hatched")),
+)}
 CHOICES = {
     "font": ("sans", "serif"),
     "density": ("standard", "compact", "airy"),
@@ -23,14 +28,13 @@ CHOICES = {
     "details_align": ("right", "left"),
     "details_line": ("none", "top", "bottom", "both"),
     "details_line_width": ("100", "75", "50", "25"),
-    "details_line_weight": ("1", "0.5", "2"),
     "table": ("classic", "band", "zebra"),
     "total": ("classic", "line", "accent"),
     "footer": ("stacked", "columns", "compact"),
     "footer_position": ("flow", "page"),
     "page_footer_style": ("columns", "two_columns", "compact"),
     "page_footer_line": ("top", "none", "bottom", "both"),
-}
+} | LINE_APPEARANCE
 DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333333", "closing_note": "", "signoff": ""}
 FONT_FAMILIES = {"sans": "IBM Plex Sans", "serif": "IBM Plex Serif", "mono": "IBM Plex Mono"}
 LOGO_PREVIEWS = {"square": (160, 160), "wide": (480, 120), "tall": (120, 240)}
@@ -133,7 +137,7 @@ def validate_settings(value) -> dict:
     result["closing_note"] = note
     if "details_line" not in value:
         # Older customized templates always drew a line; the original did not.
-        legacy_keys = DEFAULT.keys() - {"details_line", "details_line_width", "details_line_weight", "page_footer_style", "logo_align", "header_line", "page_footer_line", "signoff", "sender_align", "details_align"}
+        legacy_keys = DEFAULT.keys() - LINE_APPEARANCE.keys() - {"details_line", "details_line_width", "page_footer_style", "logo_align", "header_line", "page_footer_line", "signoff", "sender_align", "details_align"}
         result["details_line"] = "top" if any(result[key] != DEFAULT[key] for key in legacy_keys) else "none"
     return result
 

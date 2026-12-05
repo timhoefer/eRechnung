@@ -109,10 +109,12 @@ html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow:
 .design-variant[data-property="page_footer_style"] .design-mini-page_footer_style-compact { flex-direction: column; gap: 2px; align-items: center; }
 .design-mini-page_footer_style-compact i:first-child { width: 60%; }
 .design-mini-page_footer_style-compact i:last-child { display: none; }
+.design-mini-page_footer_style-off i { display: none; }
 .design-mini-density-compact { gap: 1px; }
 .design-mini-density-airy { gap: 3px; }
 .design-color-row { display: flex; gap: 10px; align-items: center; }
-.design-line-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--design-control-gap); margin-top: 12px; }
+.design-line-controls { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: var(--design-control-gap); margin-top: 12px; }
+.design-line-width { grid-column: 1 / -1; }
 .design-controls select:disabled { opacity: .45; cursor: default; }
 #design-color { width: var(--design-control-height); padding: 3px; flex-shrink: 0; }
 .design-swatches { display: flex; gap: var(--design-control-gap); margin: 8px 0 0; }

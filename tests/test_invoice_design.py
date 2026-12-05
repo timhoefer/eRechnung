@@ -48,6 +48,13 @@ def test_rejects_arbitrary_style_input(value):
         design.validate_settings(value)
 
 
+@pytest.mark.parametrize('block', design.LINE_BLOCKS)
+@pytest.mark.parametrize('key,value', [('style', 'url(https://example.com)'), ('style', 'double'), ('weight', '8')])
+def test_rejects_unoffered_line_appearances(block, key, value):
+    with pytest.raises(design.DesignError):
+        design.validate_settings({f'{block}_line_{key}': value})
+
+
 @pytest.mark.parametrize("previous", ["hidden", "shown"])
 def test_retired_return_address_remains_readable_without_rewriting_templates(client, previous):
     identity = "c" * 32
@@ -139,6 +146,10 @@ def test_original_and_legacy_default_settings_keep_the_line_hidden():
     assert design.validate_settings(legacy_default) == design.DEFAULT
     assert design.render_style()['details_line'] == 'none'
     assert not design.render_style()['enabled']
+    # New decoration alone must not trigger the legacy separator migration.
+    assert design.validate_settings({'header_line_style': 'dashed', 'page_footer_line_weight': '2'})['details_line'] == 'none'
+    previous = {key: value for key, value in design.DEFAULT.items() if key not in design.LINE_APPEARANCE}
+    assert design.validate_settings(previous) == design.DEFAULT
 
 
 @pytest.mark.parametrize('layout', ['left', 'right', 'row'])
@@ -484,7 +495,9 @@ def test_footer_styles_fit_long_company_and_contact_details(font, style):
 
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
 def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, profile):
-    settings = design.DEFAULT | {'font': 'serif', 'details_line': 'top', 'details_line_width': '50', 'details_line_weight': '2'}
+    settings = design.DEFAULT | {'font': 'serif', 'details_line': 'top', 'details_line_width': '50', 'details_line_weight': '2',
+                                'header_line': 'bottom', 'header_line_style': 'dashed', 'header_line_weight': '0.5',
+                                'details_line_style': 'dotted', 'footer_position': 'page', 'page_footer_line_style': 'hatched', 'page_footer_line_weight': '2'}
     assert save(client, settings=settings).status_code == 200
     response = export_invoice(client, data=FORM | {"profile": profile})
     assert response.status_code == 200
