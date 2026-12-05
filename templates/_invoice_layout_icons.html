@@ -2,8 +2,7 @@
 <path d="M{{ x1 }} {{ y }}H{{ x2 }}"{% if primary %} class="design-icon-primary"{% endif %}/>
 {%- endmacro %}
 {% macro logo(x, y, size) -%}
-<rect x="{{ x }}" y="{{ y }}" width="{{ size }}" height="{{ size }}" rx="1" class="design-icon-primary"/>
-<path d="M{{ x + 2 }} {{ y + size - 3 }}l{{ (size - 4) / 3 }} {{ -(size - 4) / 3 }}L{{ x + size - 2 }} {{ y + size - 3 }}" class="design-icon-primary"/>
+<rect x="{{ x }}" y="{{ y }}" width="{{ size }}" height="{{ size }}" rx="1" class="design-icon-fill"/>
 {%- endmacro %}
 {% macro layout_icon(property, value) %}
 <svg class="design-layout-icon" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
