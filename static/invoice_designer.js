@@ -14,7 +14,7 @@
   const dialog = document.getElementById('invoice-designer');
   if (!dialog) return;
   let state, selected, draft, baseline, busy = false, loading = false;
-  let section = 'global', focused = false, pdfVisible = false, pendingDiscard = null;
+  let activeTab = 'editor', section = 'global', focused = false, pdfVisible = false, pendingDiscard = null;
   let selectedPage = 1;
   let previewAbort, loadAbort, previewTimer, generation = 0, displayedGeneration = 0, pdfUrl = null;
   const clone = value => JSON.parse(JSON.stringify(value));
@@ -29,7 +29,7 @@
   function setBusy(value) {
     busy = value;
     dialog.querySelector('.design-controls').inert = value;
-    $('manage').disabled = value || !state;
+    dialog.querySelectorAll('[data-design-tab]').forEach(tab => { tab.disabled = value || !state; });
     $('save').disabled = value || !state; $('close').disabled = value && !loading;
   }
   function sync() {
@@ -70,10 +70,24 @@
     $('status').textContent = text(dirty() ? 'pending' : 'clean');
     $('name').disabled = selected === 'standard' && action() === 'assign';
     $('reset').disabled = selected === 'standard' && action() === 'assign';
+    dialog.querySelectorAll('[data-template-id]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.templateId === selected)));
+  }
+  function renderTemplates() {
+    $('bundled-templates').replaceChildren(); $('own-templates').replaceChildren();
+    for (const template of state.templates) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'design-template-choice'; button.dataset.templateId = template.id;
+      const name = document.createElement('span'); name.className = 'design-template-name'; name.textContent = template.name;
+      const check = document.createElement('span'); check.className = 'design-template-check'; check.textContent = '✓'; check.setAttribute('aria-hidden', 'true');
+      button.append(name, check);
+      button.addEventListener('click', () => switchTemplate(template.id));
+      $(template.id === 'standard' ? 'bundled-templates' : 'own-templates').append(button);
+    }
+    $('empty-templates').hidden = state.templates.some(template => template.id !== 'standard');
   }
   function choose(identity) {
     selected = identity; const template = current();
-    draft = clone(template.settings); $('template').value = identity;
+    draft = clone(template.settings);
     $('name').value = identity === 'standard' ? text('new_name') : template.name;
     $('copy').checked = false; $('shared').checked = false;
     $('color-text').removeAttribute('aria-invalid'); $('name').removeAttribute('aria-invalid');
@@ -94,7 +108,7 @@
       if (ctrl.signal.aborted || !dialog.open) return;
       if (result.scope !== config.scope) throw Object.assign(new Error(text('conflict')), { conflict: true });
       state = result;
-      $('template').replaceChildren(...state.templates.map(t => { const option = document.createElement('option'); option.value = t.id; option.textContent = t.name; return option; }));
+      renderTemplates();
       choose(state.assigned); baseline = snapshot(); sync();
     } catch (e) { if (e.name !== 'AbortError') error(e.message, true); }
     finally { if (loadAbort === ctrl) { loading = false; setBusy(false); } }
@@ -121,13 +135,10 @@
   $('discard-confirm').addEventListener('click', () => { const callback = pendingDiscard; clearDiscard(); if (callback) callback(); });
   $('reload').addEventListener('click', () => askDiscard(load));
   function switchTemplate(identity) {
+    if (identity === selected) return;
     const altered = action() !== 'assign';
     if (altered) askDiscard(() => choose(identity)); else choose(identity);
   }
-  $('template').addEventListener('change', e => {
-    const identity = e.target.value; e.target.value = selected;
-    switchTemplate(identity);
-  });
   $('name').addEventListener('input', () => { $('name').removeAttribute('aria-invalid'); sync(); });
   $('copy').addEventListener('change', () => {
     if ($('copy').checked) { $('name').disabled = false; $('name').focus(); $('name').select(); }
@@ -150,32 +161,53 @@
     if (/^#[0-9a-f]{6}$/i.test(e.target.value)) edit('accent', e.target.value.toLowerCase());
     else e.target.setAttribute('aria-invalid', 'true');
   });
-  $('reset').addEventListener('click', () => switchTemplate('standard'));
-  const canFocusSection = () => section !== 'global' && section !== 'templates'
+  $('reset').addEventListener('click', () => askDiscard(() => choose('standard')));
+  const canFocusSection = () => activeTab === 'editor' && section !== 'global'
     && (section !== 'page_footer' || draft?.footer_position === 'page');
+  function selectTab(value) {
+    activeTab = value;
+    dialog.querySelectorAll('[data-design-tab]').forEach(tab => {
+      const active = tab.dataset.designTab === value;
+      tab.setAttribute('aria-selected', String(active)); tab.tabIndex = active ? 0 : -1;
+      document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+    });
+    dialog.querySelector('.design-controls').scrollTop = 0;
+    $('focus').disabled = !canFocusSection() || pdfVisible;
+    focused = canFocusSection();
+    highlight(); scale(focused); $('focus').textContent = text(focused ? 'whole' : 'focus');
+    if (value === 'templates') $('canvas').scrollTo({ top: 0, left: 0 });
+  }
   function selectSection(value, moveFocus = false, pageNumber = 1) {
     section = value;
     selectedPage = pageNumber;
     const general = value === 'global';
-    dialog.querySelector('.design-template-controls').hidden = value !== 'templates';
     dialog.querySelector('.design-modules').hidden = !general;
     $('section-navigation').hidden = general;
     dialog.querySelectorAll('[data-module]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.module === value)));
     dialog.querySelectorAll('[data-options]').forEach(p => p.hidden = p.dataset.options !== value);
-    dialog.querySelector('.design-controls').scrollTop = 0;
+    selectTab('editor');
     if (moveFocus) (general ? (dialog.querySelector('[data-property="font"][aria-pressed="true"]') || dialog.querySelector('[data-property="font"]')) : $('back')).focus({ preventScroll: true });
-    $('focus').disabled = !canFocusSection() || pdfVisible;
-    focused = canFocusSection();
-    highlight(); scale(focused); $('focus').textContent = text(focused ? 'whole' : 'focus');
   }
   $('back').addEventListener('click', () => selectSection('global', true));
-  $('manage').addEventListener('click', () => selectSection('templates', true));
+  const tabs = [...dialog.querySelectorAll('[data-design-tab]')];
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => selectTab(tab.dataset.designTab));
+    tab.addEventListener('keydown', e => {
+      let next;
+      if (e.key === 'ArrowRight') next = (index + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = tabs.length - 1;
+      else return;
+      e.preventDefault(); tabs[next].focus(); selectTab(tabs[next].dataset.designTab);
+    });
+  });
   dialog.querySelectorAll('[data-module]').forEach(b => b.addEventListener('click', () => { showHtml(); selectSection(b.dataset.module, true); }));
   function highlight() {
     const doc = $('frame').contentDocument;
     if (!doc) return;
     doc.querySelectorAll('[data-design-module]').forEach(node => {
-      if (node.dataset.designModule === section) node.setAttribute('data-selected', ''); else node.removeAttribute('data-selected');
+      if (activeTab === 'editor' && node.dataset.designModule === section) node.setAttribute('data-selected', ''); else node.removeAttribute('data-selected');
     });
   }
   function scale(center = false) {
@@ -284,8 +316,8 @@
     if (!state || busy) return;
     if ($('color-text').getAttribute('aria-invalid') === 'true') { error(text('invalid')); selectSection('global'); $('color-text').focus(); return; }
     const operation = action();
-    if (operation !== 'assign' && !$('name').value.trim()) { error(text('name_required')); selectSection('templates'); $('name').setAttribute('aria-invalid', 'true'); $('name').focus(); return; }
-    if (!$('shared-row').hidden && !$('shared').checked) { error(text('shared_confirm')); selectSection('templates'); $('shared').focus(); return; }
+    if (operation !== 'assign' && !$('name').value.trim()) { error(text('name_required')); selectTab('templates'); $('name').setAttribute('aria-invalid', 'true'); $('name').focus(); return; }
+    if (!$('shared-row').hidden && !$('shared').checked) { error(text('shared_confirm')); selectTab('templates'); $('shared').focus(); return; }
     setBusy(true); error('');
     try {
       const result = await readResponse(await fetch(config.saveUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({

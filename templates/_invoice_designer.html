@@ -21,19 +21,20 @@
     <div class="design-workspace">
       <aside class="design-sidebar" aria-label="{{ t.design_title }}">
         <header class="design-head">
-          <div class="design-head-top">
-            <h2 id="design-title">{{ t.design_title }}</h2>
-            <button type="button" id="design-manage" class="btn-secondary">{{ t.design_templates }}</button>
+          <h2 id="design-title" class="sr-only">{{ t.design_title }}</h2>
+          <div class="design-tabs" role="tablist" aria-label="{{ t.design_title }}">
+            <button type="button" id="design-editor-tab" role="tab" data-design-tab="editor" aria-selected="true" aria-controls="design-editor-panel">{{ t.design_title }}</button>
+            <button type="button" id="design-manage" role="tab" data-design-tab="templates" aria-selected="false" aria-controls="design-templates-panel" tabindex="-1">{{ t.design_templates }}</button>
           </div>
           <p title="{{ issuer_name }}">{{ t.design_for }} <strong>{{ issuer_name }}</strong></p>
         </header>
         <div class="design-controls">
-        <div id="design-section-navigation" class="design-section-navigation" hidden>
-          <button type="button" id="design-back" class="btn-secondary" aria-label="{{ t.design_back_settings }}"><span aria-hidden="true">←</span> {{ t.design_general }}</button>
-        </div>
-        <div class="design-template-controls" hidden>
-          <h3 class="design-panel-title">{{ t.design_templates }}</h3>
-          <label for="design-template">{{ t.design_template }}</label><select id="design-template"></select>
+        <div id="design-templates-panel" class="design-template-controls" role="tabpanel" aria-labelledby="design-manage" hidden>
+          <h3 id="design-bundled-title" class="design-panel-title">{{ t.design_bundled_templates }}</h3>
+          <div id="design-bundled-templates" class="design-template-list" role="group" aria-labelledby="design-bundled-title"></div>
+          <h3 id="design-own-title">{{ t.design_own_templates }}</h3>
+          <div id="design-own-templates" class="design-template-list" role="group" aria-labelledby="design-own-title"></div>
+          <p id="design-empty-templates" class="design-hint">{{ t.design_empty_templates }}</p>
           <div class="design-original">
             <p class="design-hint">{{ t.design_original_hint }}</p>
             <button type="button" id="design-reset" class="btn-secondary"><span aria-hidden="true">↶</span> {{ t.design_reset }}</button>
@@ -42,6 +43,10 @@
           <label class="design-checkbox"><input type="checkbox" id="design-copy">{{ t.design_copy }}</label>
           <p id="design-used-by" class="design-hint"></p>
           <label id="design-shared-row" class="design-checkbox design-shared" hidden><input type="checkbox" id="design-shared">{{ t.design_shared }}</label>
+        </div>
+        <div id="design-editor-panel" role="tabpanel" aria-labelledby="design-editor-tab">
+        <div id="design-section-navigation" class="design-section-navigation" hidden>
+          <button type="button" id="design-back" class="btn-secondary" aria-label="{{ t.design_back_settings }}"><span aria-hidden="true">←</span> {{ t.design_general }}</button>
         </div>
         <div class="design-options" data-options="global">
           <h3 class="design-panel-title">{{ t.design_general }}</h3>
@@ -120,6 +125,7 @@
           <h3>{{ t.design_page_footer_style }}</h3>
           {{ variants('page_footer_style', [('columns', 'three_columns'), ('two_columns', 'columns'), ('compact', 'compact')]) }}
           {{ lines('page_footer') }}
+        </div>
         </div>
         </div>
         <details class="design-preview-controls" open>

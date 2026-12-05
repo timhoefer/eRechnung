@@ -108,6 +108,7 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'page')
     page.locator('#design-manage').click()
     page.locator('#design-name').fill('Briefpapier-Test')
+    page.locator('#design-editor-tab').click()
     page.locator('#design-back').click()
     page.locator('[data-module="header"]').click()
     with page.expect_response(lambda response: '/designs/save' in response.url) as saved:
@@ -117,6 +118,7 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     page.locator('#design-open').click()
     page.locator('#design-manage').click()
     expect(page.locator('#design-name')).to_have_value('Briefpapier-Test')
+    expect(preview.locator('[data-design-module="header"]')).to_be_enabled()
     preview.locator('[data-design-module="header"]').press('Enter')
     expect(page.locator('#design-return-address')).to_be_checked()
     expect(page.locator('#design-header-line')).to_have_value('bottom')
@@ -311,11 +313,11 @@ def test_designer_section_navigation_keeps_edits_and_reveals_required_settings(l
     page.set_viewport_size({'width': 1280, 'height': 720})
     page.locator('#design-open').click()
     expect(page.locator('#design-save')).to_be_enabled()
-    expect(page.locator('#design-template')).not_to_be_visible()
+    expect(page.locator('#design-templates-panel')).not_to_be_visible()
     page.locator('[data-property="font"][data-value="serif"]').click()
     page.locator('#design-manage').click()
     page.locator('#design-name').fill('')
-    page.locator('#design-back').click()
+    page.locator('#design-editor-tab').click()
     preview = page.frame_locator('#design-frame')
     preview.locator('[data-design-module="header"]').click()
     expect(page.locator('[data-options="header"]')).to_be_visible()
@@ -331,11 +333,91 @@ def test_designer_section_navigation_keeps_edits_and_reveals_required_settings(l
     page.locator('#design-save').click()
     expect(page.locator('#design-name')).to_be_focused()
     expect(page.locator('#design-name')).to_have_attribute('aria-invalid', 'true')
-    expect(page.locator('#design-back')).to_be_visible()
+    expect(page.locator('#design-manage')).to_have_attribute('aria-selected', 'true')
+    expect(page.locator('#design-back')).not_to_be_visible()
     expect(page.locator('#design-error')).to_be_visible()
     expect(page.locator('#invoice-designer')).to_be_visible()
     page.locator('#design-close').click()
     page.locator('#design-discard-confirm').click()
+
+
+@pytest.mark.parametrize('language', ['de', 'en'])
+def test_designer_tabs_preserve_draft_and_select_included_or_saved_templates(live_page, language):
+    from playwright.sync_api import expect
+
+    import invoice_design as design
+
+    identity = 'd' * 32
+    name = 'Eigene Vorlage · Studio <Nordlicht> mit langem Vorlagennamen'
+    path = m.SELLER_FILE.parent / design.FILE_NAME
+    m._write_json(path, {'version': 1, 'templates': {
+        identity: {'name': name, 'settings': design.DEFAULT | {'font': 'serif'}},
+    }, 'assignments': {'default': identity}})
+    before = path.read_bytes()
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    page.emulate_media(reduced_motion='reduce')
+    page.locator('#design-open').click()
+    expect(page.locator('#design-save')).to_be_enabled()
+    editor_tab = page.get_by_role('tab', name='Rechnungsdesign' if language == 'de' else 'Invoice design', exact=True)
+    templates_tab = page.get_by_role('tab', name='Vorlagen' if language == 'de' else 'Templates', exact=True)
+    expect(editor_tab).to_have_attribute('aria-selected', 'true')
+    page.locator('[data-module="footer"]').click()
+    page.locator('#design-signoff').fill('Warm regards')
+    templates_tab.click()
+    expect(page.locator('#design-editor-panel')).not_to_be_visible()
+    expect(page.locator('#design-bundled-templates button')).to_have_count(1)
+    expect(page.locator('#design-own-templates .design-template-name')).to_have_text(name)
+    expect(page.locator('#design-own-templates button')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#design-empty-templates')).not_to_be_visible()
+    expect(page.locator('#design-back')).not_to_be_visible()
+    expect(page.locator('#design-focus')).to_be_disabled()
+    page.locator('#design-name').fill('Mein neuer Name')
+    page.locator('#design-copy').check()
+    # Merely revisiting either tab (or the selected template) keeps every draft field.
+    page.locator('#design-own-templates button').click()
+    expect(page.locator('#design-discard')).not_to_be_visible()
+    editor_tab.click()
+    expect(page.locator('[data-options="footer"]')).to_be_visible()
+    expect(page.locator('#design-signoff')).to_have_value('Warm regards')
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('[data-design-module="footer"]')).to_be_in_viewport()
+    editor_tab.press('ArrowRight')
+    expect(templates_tab).to_be_focused()
+    expect(templates_tab).to_have_attribute('aria-selected', 'true')
+    expect(page.locator('#design-name')).to_have_value('Mein neuer Name')
+    expect(page.locator('#design-copy')).to_be_checked()
+    templates_tab.press('Home')
+    expect(editor_tab).to_be_focused()
+    editor_tab.press('End')
+    expect(templates_tab).to_be_focused()
+    templates_tab.press('ArrowLeft')
+    expect(editor_tab).to_be_focused()
+    templates_tab.click()
+    # Only changing the selected template asks before replacing unsaved edits.
+    page.locator('#design-bundled-templates button').click()
+    expect(page.locator('#design-discard')).to_be_visible()
+    page.locator('#design-keep').click()
+    expect(page.locator('#design-own-templates button')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-bundled-templates button').click()
+    page.locator('#design-discard-confirm').click()
+    expect(page.locator('#design-bundled-templates button')).to_have_attribute('aria-pressed', 'true')
+    expect(preview.locator('body')).to_have_attribute('data-design-font', 'sans')
+    page.locator('#design-own-templates button').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-font', 'serif')
+    assert path.read_bytes() == before
+    # Selecting a preview section also returns from Templates to the designer.
+    preview.locator('[data-design-module="header"]').click()
+    expect(editor_tab).to_have_attribute('aria-selected', 'true')
+    expect(page.locator('[data-options="header"]')).to_be_visible()
+    templates_tab.click()
+    page.locator('#design-bundled-templates button').click()
+    page.locator('#design-save').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    saved = json.loads(path.read_text())
+    assert 'default' not in saved['assignments']
+    assert saved['templates'][identity]['name'] == name
 
 
 def test_designer_details_line_toggle_width_and_save(live_page):
