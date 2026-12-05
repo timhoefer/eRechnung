@@ -30,7 +30,7 @@ STRINGS = {
     "design_three_columns": ("Drei Spalten", "Three columns"),
     "design_page_footer_hint": ("Auf jeder Seite: Firmenangaben, das gewählte Zahlungskonto und Kontaktdaten. Die Angaben werden automatisch übernommen.", "On every page: company details, the selected payment account and contact details, filled in automatically."),
     "design_signoff": ("Grußformel", "Sign-off"),
-    "design_signoff_hint": ("Gilt für diese Vorlage. Leer lassen für die Standardformel in der Rechnungssprache. Der Ausstellername folgt automatisch.", "Used with this template. Leave empty for the default sign-off in the invoice language. The issuer name follows automatically."),
+    "design_signoff_hint": ("Eigener Text gilt für diese Vorlage und wird nicht automatisch übersetzt. Leer lassen für die Standardformel in der Rechnungssprache. Der Ausstellername folgt automatisch.", "Your text is used with this template and is not translated automatically. Leave empty for the default sign-off in the invoice language. The issuer name follows automatically."),
     "design_signoff_invalid": ("Bitte verwende eine Grußformel mit höchstens 120 Zeichen ohne Zeilenumbruch.", "Please use a sign-off of at most 120 characters without line breaks."),
     "design_closing_note_invalid": ("Bitte kürze die Bemerkung auf maximal 500 Zeichen und 6 Zeilen.", "Please shorten the note to at most 500 characters and 6 lines."),
     "design_recipient_align": ("Kundenadresse · vertikale Ausrichtung", "Customer address · vertical alignment"),
