@@ -687,6 +687,42 @@ def test_sender_alignment_changes_text_only(alignment, font, long):
 
 
 @pytest.mark.parametrize('font', ['sans', 'serif'])
+@pytest.mark.parametrize('language', ['de', 'en'])
+@pytest.mark.parametrize('long', [False, True])
+def test_right_aligned_sender_keeps_labels_beside_values(font, language, long):
+    seller = SELLER | {'web': 'www.example.com', 'tax_number': '123/456/78910'}
+    if long:
+        seller.update(name='Gesellschaft für internationale Gestaltung und Kommunikation GmbH',
+                      email='rechnungseingang@internationales-designbeispiel.example',
+                      web='www.internationales-designbeispiel.example/kommunikation')
+    inv = {'number': 'ALIGN-2', 'issue_date': '2026-12-05', 'currency': 'EUR', 'language': language,
+           'tax_treatment': 'de_19', 'design': design.DEFAULT | {'font': font, 'sender_align': 'right'}}
+    html, _ = render_invoice_preview(seller, BUYER, inv, [])
+    doc = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
+    boxes = list(doc.pages[0]._page_box.descendants())
+    facts = [box for box in boxes if type(box).__name__ == 'BlockBox'
+             and box.element.get('class') == 'sender-fact']
+    assert len(facts) == 5
+    name = next(box for box in boxes if type(box).__name__ == 'TableCellBox'
+                and box.element.get('class') == 'v name')
+    for fact in facts:
+        label = next(box for box in fact.descendants() if type(box).__name__ == 'TextBox'
+                     and box.element.get('class') == 'sender-fact-label')
+        value = next(box for box in fact.descendants() if type(box).__name__ == 'TextBox'
+                     and box.element.get('class') == 'sender-fact-value')
+        # Measure actual text, not its container: wrapped values must not leave
+        # the label stranded across an empty value column.
+        assert value.position_y == pytest.approx(label.position_y, abs=.2)
+        assert value.position_x - (label.position_x + label.width) == pytest.approx(2 * 96 / 25.4, abs=.2)
+        for line in (box for box in fact.descendants() if type(box).__name__ == 'LineBox'):
+            assert line.position_x + line.width == pytest.approx(name.content_box_x() + name.width, abs=.2)
+            assert line.position_x >= fact.content_box_x() - .2
+    pdf_text = ''.join(''.join(page.extract_text().split()) for page in PdfReader(io.BytesIO(doc.write_pdf())).pages)
+    for key in ('name', 'phone', 'email', 'web', 'vat_id', 'tax_number'):
+        assert ''.join(seller[key].split()) in pdf_text
+
+
+@pytest.mark.parametrize('font', ['sans', 'serif'])
 @pytest.mark.parametrize('layout', ['right', 'row'])
 @pytest.mark.parametrize('language', ['de', 'en'])
 def test_right_placed_left_aligned_details_share_sender_value_edge(font, layout, language):

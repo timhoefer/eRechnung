@@ -130,18 +130,25 @@
       </div>
       {% else %}
       <div class="addr-label" aria-hidden="true" style="margin:0">&nbsp;</div>
+      {% macro sender_fact(label, value, spacing='') %}
+      <tr>{% if design.header == 'right' and design.sender_align == 'right' %}
+        <td colspan="2" class="sender-fact-cell{% if spacing %} {{ spacing }}{% endif %}"><div class="sender-fact"><span class="sender-fact-label">{{ label }}</span><span class="sender-fact-value">{{ value }}</span></div></td>
+      {% else %}
+        <td class="k{% if spacing %} {{ spacing }}{% endif %}">{{ label }}</td><td class="v{% if spacing %} {{ spacing }}{% endif %}">{{ value }}</td>
+      {% endif %}</tr>
+      {% endmacro %}
       <table class="contact">
         <tr><td class="k"></td><td class="v name">{{ seller.name }}</td></tr>
         {% if seller.subtitle %}<tr><td class="k"></td><td class="v subtitle">{{ seller.subtitle }}</td></tr>{% endif %}
         <tr><td class="k"></td><td class="v gap">{{ seller.address_line }}</td></tr>
         <tr><td class="k"></td><td class="v{% if not seller_country %} block-end{% endif %}">{{ seller.postcode }} {{ seller.city }}</td></tr>
         {% if seller_country %}<tr><td class="k"></td><td class="v block-end">{{ seller_country }}</td></tr>{% endif %}
-        {% if seller.phone %}<tr><td class="k">{{ ti.phone }}</td><td class="v">{{ seller.phone }}</td></tr>{% endif %}
-        {% if seller.email %}<tr><td class="k">{{ ti.email }}</td><td class="v">{{ seller.email }}</td></tr>{% endif %}
-        {% if seller.web %}<tr><td class="k">{{ ti.web.split(' ')[0] }}</td><td class="v">{{ seller.web }}</td></tr>{% endif %}
+        {% if seller.phone %}{{ sender_fact(ti.phone, seller.phone) }}{% endif %}
+        {% if seller.email %}{{ sender_fact(ti.email, seller.email) }}{% endif %}
+        {% if seller.web %}{{ sender_fact(ti.web.split(' ')[0], seller.web) }}{% endif %}
         {% if design.footer_position != 'page' %}
-        {% if seller.vat_id %}<tr><td class="k taxgap">{{ ti.vat_id }}</td><td class="v taxgap">{{ seller.vat_id }}</td></tr>{% endif %}
-        {% if seller.tax_number and seller.get('show_tax_number', True) %}<tr><td class="k{% if not seller.vat_id %} taxgap{% endif %}">{{ ti.tax_number }}</td><td class="v{% if not seller.vat_id %} taxgap{% endif %}">{{ seller.tax_number }}</td></tr>{% endif %}
+        {% if seller.vat_id %}{{ sender_fact(ti.vat_id, seller.vat_id, 'taxgap') }}{% endif %}
+        {% if seller.tax_number and seller.get('show_tax_number', True) %}{{ sender_fact(ti.tax_number, seller.tax_number, 'taxgap' if not seller.vat_id else '') }}{% endif %}
         {% endif %}
       </table>
       {% endif %}
