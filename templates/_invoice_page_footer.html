@@ -1,8 +1,10 @@
 {% macro contact_details() %}
   <div class="footer-contact">
-    {% if seller.phone %}<div>{{ ti.phone }}: {{ seller.phone }}</div>{% endif %}
-    {% if seller.email %}<div>{{ seller.email }}</div>{% endif %}
-    {% if seller.web %}<div>{{ seller.web }}</div>{% endif %}
+    <table>
+      {% if seller.phone %}<tr><td class="k">{{ ti.phone }}</td><td class="v">{{ seller.phone }}</td></tr>{% endif %}
+      {% if seller.email %}<tr><td class="k">{{ ti.email }}</td><td class="v">{{ seller.email }}</td></tr>{% endif %}
+      {% if seller.web %}<tr><td class="k">{{ ti.web.split(' ')[0] }}</td><td class="v">{{ seller.web }}</td></tr>{% endif %}
+    </table>
   </div>
 {% endmacro %}
 <footer id="invoice-page-footer" class="page-footer" data-design-module="page_footer" data-style="{{ design.page_footer_style }}">

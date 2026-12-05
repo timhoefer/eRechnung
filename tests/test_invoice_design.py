@@ -516,6 +516,59 @@ def test_footer_styles_fit_long_company_and_contact_details(font, style):
         assert ''.join(seller[key].split()) in text
 
 
+@pytest.mark.parametrize('position,style', [('flow', 'stacked'), ('flow', 'columns'), ('page', 'columns'), ('page', 'two_columns')])
+@pytest.mark.parametrize('language', ['de', 'en'])
+@pytest.mark.parametrize('long', [False, True])
+@pytest.mark.parametrize('font', ['sans', 'serif'])
+def test_payment_and_footer_contact_labels_keep_section_alignment(position, style, language, long, font):
+    seller = SELLER | {'web': 'www.example.com', 'bic': 'BYLADEM1001'}
+    if long:
+        seller.update(account_name='Gesellschaft für internationale Gestaltung und Kommunikation GmbH',
+                      bank_name='Beispielbank für Unternehmen und Selbstständige',
+                      email='rechnungen@beispielgesellschaft-gestaltung.example',
+                      web='www.beispielgesellschaft-gestaltung.example/kommunikation',
+                      bank_kind='intl', account_number='12345678901234567890', routing='123456789', swift='EXAMPLET0')
+    settings = design.DEFAULT | {'footer_position': position, 'font': font,
+                                 'footer' if position == 'flow' else 'page_footer_style': style}
+    inv = {'number': 'LABELS-1', 'issue_date': '2026-12-05', 'currency': 'EUR', 'language': language,
+           'tax_treatment': 'de_19', 'design': settings}
+    html, _ = render_invoice_preview(seller, BUYER, inv, [])
+    document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
+    groups = [box for box in document.pages[0]._page_box.descendants()
+              if box.element is not None and
+              ((type(box).__name__ == 'BlockBox' and box.element.get('class') in ('pay', 'footer-contact'))
+               or (type(box).__name__ == 'TableCellBox' and box.element.get('class') == 'footer-bank'))]
+    assert len(groups) == (1 if position == 'flow' else 2)
+    for group in groups:
+        cells = [box for box in group.descendants() if type(box).__name__ == 'TableCellBox'
+                 and box.element.get('class') in ('k', 'v')]
+        assert cells
+        label_edges, value_edges = [], []
+        for cell in cells:
+            label = cell.element.get('class') == 'k'
+            lines = [box for box in cell.descendants() if type(box).__name__ == 'LineBox']
+            if label and position == 'page':
+                assert len(lines) == 1, 'Keep footer labels readable without mid-word wrapping'
+            for line in lines:
+                if label and position == 'page':
+                    edge = line.position_x + line.width
+                    assert edge == pytest.approx(cell.content_box_x() + cell.width, abs=.2)
+                    label_edges.append(edge)
+                else:
+                    assert line.position_x == pytest.approx(cell.content_box_x(), abs=.2)
+                    (label_edges if label else value_edges).append(line.position_x)
+        assert max(label_edges) - min(label_edges) < .2
+        assert max(value_edges) - min(value_edges) < .2
+        assert min(value_edges) - max(label_edges) > 4
+        if group.element.get('class') == 'footer-contact':
+            labels = [''.join(cell.element.itertext()) for cell in cells if cell.element.get('class') == 'k']
+            assert labels == (['Telefon', 'E-Mail', 'Web'] if language == 'de' else ['Phone', 'Email', 'Web'])
+    pdf_text = ''.join(''.join(page.extract_text().split()) for page in PdfReader(io.BytesIO(document.write_pdf())).pages)
+    account_keys = ('account_number', 'routing', 'swift') if long else ('iban', 'bic')
+    for key in ('phone', 'email', 'web', 'bank_name', *account_keys):
+        assert ''.join(seller[key].split()) in pdf_text
+
+
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
 def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, profile):
     settings = design.DEFAULT | {'font': 'serif', 'header': 'line', 'compact_align': 'justify', 'details': 'row', 'details_vertical_align': 'middle',
