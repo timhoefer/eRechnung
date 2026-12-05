@@ -56,7 +56,9 @@
       const block = group.dataset.lineControls;
       const enabled = draft[block + '_line'] !== 'none' && (block !== 'page_footer' || draft.footer_position === 'page');
       group.hidden = !enabled;
-      group.querySelectorAll('select').forEach(control => { control.disabled = !enabled; });
+      group.style.setProperty('--design-line-weight', draft[block + '_line_weight']);
+      group.querySelectorAll('.design-line-sample circle').forEach(dot => dot.setAttribute('r', Number(draft[block + '_line_weight']) / 2));
+      group.querySelectorAll('select, button').forEach(control => { control.disabled = !enabled; });
     });
     $('page-footer-settings').hidden = draft.footer_position !== 'page';
     $('closing-layout').hidden = draft.footer_position === 'page';

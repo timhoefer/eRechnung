@@ -1,3 +1,4 @@
+{% import '_invoice_line_samples.html' as line_samples %}
 {% macro variants(property, values) %}
 <div class="design-variants{% if values|length == 2 %} design-variants-two{% endif %}{% if property == 'font' %} design-variants-font{% endif %}" role="group" aria-label="{{ t['design_' + property] if property != 'density' else t.design_density }}">
   {% for value, label in values %}
@@ -24,14 +25,9 @@
   {% for value in ['none', 'top', 'bottom', 'both'] %}<option value="{{ value }}">{{ t['design_lines_' + value] }}</option>{% endfor %}
 </select>
 <div id="design-{{ block|replace('_', '-') }}-line-controls" class="design-line-controls" data-line-controls="{{ block }}" hidden>
-  <div><label for="design-{{ block|replace('_', '-') }}-line-weight">{{ t.design_line_weight }}</label>
+  <div class="design-line-weight{% if block != 'details' %} design-line-full{% endif %}"><label for="design-{{ block|replace('_', '-') }}-line-weight">{{ t.design_line_weight }}</label>
     <select id="design-{{ block|replace('_', '-') }}-line-weight" data-line-property="{{ block }}_line_weight" disabled>
       {% for value, label in [('0.5', 'thin'), ('1', 'normal'), ('2', 'bold')] %}<option value="{{ value }}">{{ t['design_line_' + label] }}</option>{% endfor %}
-    </select>
-  </div>
-  <div><label for="design-{{ block|replace('_', '-') }}-line-style">{{ t.design_line_style }}</label>
-    <select id="design-{{ block|replace('_', '-') }}-line-style" data-line-property="{{ block }}_line_style" disabled>
-      {% for value in ['solid', 'dashed', 'dotted', 'hatched'] %}<option value="{{ value }}">{{ t['design_line_' + value] }}</option>{% endfor %}
     </select>
   </div>
   {% if block == 'details' %}
@@ -39,6 +35,16 @@
     <select id="design-details-line-width" data-line-property="details_line_width" disabled>{% for width in ['25', '50', '75', '100'] %}<option value="{{ width }}">{{ width }} %</option>{% endfor %}</select>
   </div>
   {% endif %}
+  <div class="design-line-full">
+    <h5 id="design-{{ block|replace('_', '-') }}-line-style-label">{{ t.design_line_style }}</h5>
+    <div class="design-variants" id="design-{{ block|replace('_', '-') }}-line-style" role="group" aria-labelledby="design-{{ block|replace('_', '-') }}-line-style-label">
+      {% for value in ['solid', 'dashed', 'dotted', 'hatched'] %}
+      <button type="button" class="design-variant" data-property="{{ block }}_line_style" data-value="{{ value }}" aria-pressed="false" disabled>
+        {{ line_samples.sample(value, block) }}<span>{{ t['design_line_' + value] }}</span><span class="design-check" aria-hidden="true">✓</span>
+      </button>
+      {% endfor %}
+    </div>
+  </div>
 </div>
 {% endmacro %}
 <dialog id="invoice-designer" aria-labelledby="design-title">

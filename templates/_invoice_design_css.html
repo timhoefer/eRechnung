@@ -1,6 +1,7 @@
 /* All values come from invoice_design's allowlist, never from arbitrary CSS. */
+{% import '_invoice_line_samples.html' as line_samples %}
 {% macro hatch(weight) -%}
-repeating-linear-gradient(135deg, {{ design.accent }} 0, {{ design.accent }} {{ weight }}px, transparent {{ weight }}px, transparent 4px)
+url("data:image/svg+xml,{{ line_samples.hatch_tile(weight, design.accent)|urlencode }}")
 {%- endmacro %}
 {% macro block_rules(selector, block) %}
 {% set position = design[block + '_line'] %}
@@ -17,7 +18,7 @@ repeating-linear-gradient(135deg, {{ design.accent }} 0, {{ design.accent }} {{ 
   {% if style == 'hatched' %}
   background-image: {% for edge in edges %}{{ hatch(weight) }}{{ ', ' if not loop.last else ';' }}{% endfor %}
   background-position: {% for edge in edges %}left {{ edge }}{{ ', ' if not loop.last else ';' }}{% endfor %}
-  background-size: 100% 4px; background-repeat: no-repeat; background-origin: border-box;
+  background-size: 6px 4px; background-repeat: repeat-x; background-origin: border-box;
   {% endif %}
 }
 {% endif %}
@@ -63,7 +64,7 @@ body { font-family: "{{ design.family }}"; margin: 0; }
 {% for edge, pseudo in [('top', 'before'), ('bottom', 'after')] if design.details_line in [edge, 'both'] %}
 .invoice-line { position: relative; padding-{{ edge }}: 3mm; }
 .invoice-line::{{ pseudo }} { content: ""; position: absolute; {{ edge }}: 0; left: 0; width: {{ design.details_line_width }}%;
-  {% if design.details_line_style == 'hatched' %}height: 4px; background: {{ hatch(design.details_line_weight) }};
+  {% if design.details_line_style == 'hatched' %}height: 4px; background-image: {{ hatch(design.details_line_weight) }}; background-size: 6px 4px; background-repeat: repeat-x;
   {% else %}border-top: {{ design.details_line_weight }}px {{ design.details_line_style }} {{ design.accent }};{% endif %}
 }
 [data-design-details="right"] .invoice-line::{{ pseudo }} { left: auto; right: 0; }

@@ -535,18 +535,44 @@ def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices
             }''')
             assert min(ink) > 100
         prefix = '#design-' + block.replace('_', '-') + '-line'
+        styles = page.locator(prefix + '-style')
+        expect(styles.get_by_role('button')).to_have_count(4)
+        expect(styles.locator('svg')).to_have_count(4)
         for style, weight in [('dotted', '0.5'), ('dashed', '1'), ('hatched', '2')]:
-            page.locator(prefix + '-style').select_option(style)
+            styles.locator(f'[data-value="{style}"]').click()
             page.locator(prefix + '-weight').select_option(weight)
             expect(preview.locator('body')).to_have_attribute('data-design-' + block.replace('_', '-') + '-line-style', style)
             expect(preview.locator('body')).to_have_attribute('data-design-' + block.replace('_', '-') + '-line-weight', weight)
             expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+            expect(styles.locator('[aria-pressed="true"]')).to_have_count(1)
+            stroke = styles.locator(f'[data-value="{style}"] svg').evaluate('''el => el.querySelector('circle')
+                ? 2 * Number(el.querySelector('circle').getAttribute('r')) : parseFloat(getComputedStyle(el.querySelector('path')).strokeWidth)''')
+            assert stroke == float(weight)
+        # A fixed vector tile must repeat evenly across both rules, in each block.
+        # Compare canvas pixels one tile apart; a scaled repeating gradient drifts.
+        pattern = preview.locator(f'[data-design-module="{block}"]').first.evaluate('''el => {
+            const canvas = el.parentElement.querySelector('canvas'), scale = 2;
+            const x = parseFloat(el.style.left), y = parseFloat(el.style.top);
+            const w = parseFloat(el.style.width), h = parseFloat(el.style.height);
+            return [y, y+h-4].map(row => {
+                const width = Math.floor((w-24)*scale), height = 4*scale;
+                const pixels = canvas.getContext('2d').getImageData(Math.round((x+12)*scale), Math.round(row*scale), width, height).data;
+                let difference = 0, ink = 0;
+                for (let dy=0; dy<height; dy++) for (let dx=0; dx<width-12; dx++) {
+                    const i=(dy*width+dx)*4;
+                    difference += Math.abs(pixels[i]-pixels[i+12*4]);
+                    ink += 255-pixels[i];
+                }
+                return {difference:difference/((width-12)*height),ink:ink/((width-12)*height)};
+            });
+        }''')
+        assert all(p['ink'] > 20 and p['difference'] < 4 for p in pattern), (block, pattern)
         control.select_option('none')
         expect(page.locator(prefix + '-controls')).to_be_hidden()
-        expect(page.locator(prefix + '-style')).to_be_disabled()
+        expect(styles.locator('button').first).to_be_disabled()
         control.select_option('both')
         expect(page.locator(prefix + '-controls')).to_be_visible()
-        expect(page.locator(prefix + '-style')).to_have_value('hatched')
+        expect(styles.locator('[data-value="hatched"]')).to_have_attribute('aria-pressed', 'true')
         expect(page.locator(prefix + '-weight')).to_have_value('2')
         page.locator('#design-back').click()
     page.locator('#design-manage').click()
@@ -560,7 +586,7 @@ def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices
     for block in ('header', 'details', 'page_footer'):
         page.locator(f'[data-module="{block}"]').click()
         expect(page.locator('#design-' + block.replace('_', '-') + '-line')).to_have_value('both')
-        expect(page.locator('#design-' + block.replace('_', '-') + '-line-style')).to_have_value('hatched')
+        expect(page.locator(f'[data-property="{block}_line_style"][data-value="hatched"]')).to_have_attribute('aria-pressed', 'true')
         expect(page.locator('#design-' + block.replace('_', '-') + '-line-weight')).to_have_value('2')
         page.locator('#design-back').click()
     expect(preview.locator('[data-design-module="page_footer"]')).to_have_count(preview.locator('.designer-page').count())
