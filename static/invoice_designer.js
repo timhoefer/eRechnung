@@ -165,7 +165,7 @@
     dialog.querySelector('.design-controls').scrollTop = 0;
     if (moveFocus) (general ? (dialog.querySelector('[data-property="font"][aria-pressed="true"]') || dialog.querySelector('[data-property="font"]')) : $('back')).focus({ preventScroll: true });
     $('focus').disabled = !canFocusSection() || pdfVisible;
-    if (!canFocusSection()) focused = false;
+    focused = canFocusSection();
     highlight(); scale(focused); $('focus').textContent = text(focused ? 'whole' : 'focus');
   }
   $('back').addEventListener('click', () => selectSection('global', true));

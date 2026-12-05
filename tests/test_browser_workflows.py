@@ -168,7 +168,7 @@ def test_designer_live_pages_switch_samples_and_select_later_pages(live_page, th
     expect(page.locator('[data-options="table"]')).to_be_visible()
     expect(preview.locator('.designer-page').nth(1)).to_have_attribute('data-rendered', 'true')
     # Focus the clicked page's table, rather than jumping back to page one.
-    page.locator('#design-focus').click()
+    expect(page.locator('#design-focus')).to_have_text('Ganze Rechnung')
     page.wait_for_function("document.getElementById('design-canvas').scrollTop > 1000")
     expect(table).to_be_in_viewport()
     page.locator('[data-property="table"][data-value="zebra"]').click()
@@ -943,3 +943,46 @@ def test_designer_extra_sample_details_do_not_change_current_draft(live_page):
     page.locator('#design-close').click()
     expect(page.locator('#invoice-designer')).not_to_be_visible()
     expect(page.locator('[name="order_reference"]')).to_have_value('MY-ORDER')
+
+
+def test_designer_sidebar_leaves_full_height_preview_and_focuses_selected_section(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    for width, height in ((1440, 1000), (1100, 780), (900, 700)):
+        page.set_viewport_size({'width': width, 'height': height})
+        rects = page.evaluate('''() => Object.fromEntries(
+            ['.design-workspace', '.design-sidebar', '.design-stage', '#design-canvas',
+             '#design-close', '.design-bottom', '.design-preview-controls'].map(selector => {
+                const r = document.querySelector(selector).getBoundingClientRect();
+                return [selector, {x:r.x, y:r.y, right:r.right, bottom:r.bottom, height:r.height}];
+            }))''')
+        workspace, sidebar, stage, canvas = (rects[s] for s in ('.design-workspace', '.design-sidebar', '.design-stage', '#design-canvas'))
+        assert stage['y'] == pytest.approx(workspace['y'], abs=1)
+        assert canvas['height'] == pytest.approx(workspace['height'], abs=1)
+        assert stage['x'] == pytest.approx(sidebar['right'], abs=1)
+        assert rects['.design-preview-controls']['right'] <= sidebar['right']
+        assert rects['#design-close']['right'] <= stage['right']
+        assert rects['#design-close']['y'] < stage['y'] + 20
+        assert canvas['bottom'] == pytest.approx(rects['.design-bottom']['y'], abs=1)
+    page.set_viewport_size({'width': 1280, 'height': 1000})
+    page.locator('[data-module="footer"]').click()
+    expect(page.locator('[data-options="footer"]')).to_be_visible()
+    expect(page.locator('#design-focus')).to_have_text('Ganze Rechnung')
+    page.wait_for_function("document.getElementById('design-canvas').scrollTop > 100")
+    expect(preview.locator('[data-design-module="footer"]')).to_be_in_viewport()
+    page.locator('#design-focus').click()
+    expect(page.locator('#design-focus')).to_have_text('Bereich fokussieren')
+    page.wait_for_function("document.getElementById('design-canvas').scrollTop < 1")
+    preview.locator('[data-design-module="header"]').click()
+    expect(page.locator('[data-options="header"]')).to_be_visible()
+    expect(page.locator('#design-focus')).to_have_text('Ganze Rechnung')
+    page.locator('#design-close').click()
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.locator('#design-open').click()
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    expect(preview.locator('[data-design-module="header"]')).to_be_in_viewport()
+    assert page.locator('#invoice-designer').evaluate('el => el.scrollWidth <= el.clientWidth + 1')

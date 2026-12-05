@@ -310,6 +310,11 @@ layouts, address alignment, proportional logo sizes, accent colors, spacing and
 bundled IBM Plex Sans and Serif fonts. Existing Mono templates remain readable
 and can switch typefaces in the designer. Square, wide and tall preview logos
 are for testing only; exported invoices always use the saved issuer logo.
+The preview fills the right side down to the bottom action bar. Settings and a
+collapsible **Live preview** panel sit on the left. Selecting a section in the
+sidebar or on the invoice opens its options and automatically focuses it in the
+preview. **Full invoice** returns to the overall view. The close button remains
+in the top-right corner.
 Logo alignment can be left, centered or right independently of the header layout.
 The compact header fits a single line using a readable font size of at least 7 pt.
 If the content does not fit, the company name moves above the other details;
