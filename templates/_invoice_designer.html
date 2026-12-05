@@ -113,6 +113,10 @@
             <h5>{{ t.design_sender_align }}</h5>
             {{ variants('sender_align', [('left', 'text_left'), ('right', 'text_right')]) }}
           </div>
+          <div id="design-compact-alignment" hidden>
+            <h5>{{ t.design_compact_align }}</h5>
+            {{ variants('compact_align', [('left', 'text_left'), ('center', 'text_center'), ('right', 'text_right'), ('justify', 'text_justify')]) }}
+          </div>
           {% endcall %}
           {% call group(t.design_recipient, 'design-recipient-alignment') %}
           <h5>{{ t.design_recipient_align }}</h5>
@@ -143,6 +147,10 @@
             <h5 id="design-details-alignment-title">{{ t.design_details_align }}</h5>
             {{ variants('details_align', [('left', 'text_left'), ('right', 'text_right')]) }}
             <p id="design-details-alignment-hint" class="design-hint" hidden>{{ t.design_details_align_hint }}</p>
+          </div>
+          <div id="design-details-vertical-alignment" hidden>
+            <h5>{{ t.design_details_vertical_align }}</h5>
+            {{ variants('details_vertical_align', [('top', 'top'), ('middle', 'middle'), ('bottom', 'bottom')]) }}
           </div>
           {% endcall %}
           <div class="design-control-group">

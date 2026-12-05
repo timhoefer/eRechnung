@@ -113,14 +113,16 @@ table.items { margin-top: {{ space(5) }}; }
 [data-design-header="center"] .sender .contact .k:not(:empty)::after { content: ": "; }
 [data-design-header="line"] .sender { order: -1; max-width: none; width: 100%; margin-bottom: {{ space(6) }}; }
 {% if design.header == 'line' %}
-.compact-sender { font-size: {{ compact_header.size }}pt; overflow-wrap: anywhere; }
+.compact-sender { font-size: {{ compact_header.size }}pt; overflow-wrap: anywhere; text-align: {{ 'left' if design.compact_align == 'justify' else design.compact_align }}; }
 .compact-name { font-weight: 600; }
-.compact-facts { display: flex; flex-wrap: wrap; column-gap: {{ space(3) }}; row-gap: {{ space(1) }}; }
+.compact-facts { display: flex; flex-wrap: wrap; column-gap: {{ space(3) }}; row-gap: {{ space(1) }}; justify-content: {{ 'flex-end' if design.compact_align in ['right', 'justify'] else 'center' if design.compact_align == 'center' else 'flex-start' }}; text-align: {{ 'right' if design.compact_align == 'justify' else design.compact_align }}; }
 .compact-facts > span { max-width: 100%; }
-.compact-sender[data-inline="true"] { display: flex; align-items: baseline; gap: {{ space(3) }}; }
+.compact-sender[data-inline="true"] { display: flex; align-items: baseline; gap: {{ space(3) }}; justify-content: {{ {'left': 'flex-start', 'center': 'center', 'right': 'flex-end', 'justify': 'space-between'}[design.compact_align] }}; }
 .compact-sender[data-inline="true"] .compact-name { flex-shrink: 0; }
-.compact-sender[data-inline="true"] .compact-facts { flex: 1; min-width: 0; flex-wrap: nowrap; }
-.compact-sender[data-inline="true"] .compact-facts > span { flex-shrink: 0; white-space: nowrap; }
+/* A single inline group keeps its actual text width in both print renderers. */
+.compact-sender[data-inline="true"] .compact-facts { display: block; flex: 0 0 auto; min-width: 0; white-space: nowrap; }
+.compact-sender[data-inline="true"] .compact-facts > span { display: inline-block; white-space: nowrap; }
+.compact-sender[data-inline="true"] .compact-facts > span + span { margin-left: {{ space(3) }}; }
 .compact-sender[data-inline="false"] .compact-name { font-size: 9pt; margin-bottom: {{ space(1.5) }}; }
 {% endif %}
 [data-design-details="right"] .invoice-line { text-align: right; }
@@ -139,6 +141,9 @@ table.items { margin-top: {{ space(5) }}; }
 .invoice-dates .due-date { margin-top: {{ space(0.5) }}; }
 .invoice-details-columns { display: flex; gap: 8mm; align-items: flex-start; }
 .invoice-details-columns > div { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+{% if design.details_vertical_align != 'top' %}
+.invoice-details-columns > div:first-child { align-self: {{ 'center' if design.details_vertical_align == 'middle' else 'flex-end' }}; }
+{% endif %}
 .invoice-dates { text-align: right; }
 .invoice-dates .date { margin-top: 0; }
 [data-design-table="band"] table.items th { background: {{ design.accent }}; color: {{ design.on_accent }}; border-color: {{ design.accent }}; font-weight: 600; }

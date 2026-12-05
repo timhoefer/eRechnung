@@ -234,6 +234,82 @@ def spacing_boxes(settings):
     return result
 
 
+@pytest.mark.parametrize('alignment', design.CHOICES['compact_align'])
+@pytest.mark.parametrize('font', design.CHOICES['font'])
+@pytest.mark.parametrize('density', design.CHOICES['density'])
+@pytest.mark.parametrize('long', (False, True))
+def test_compact_header_alignment_uses_available_width_without_overflow(alignment, font, density, long):
+    settings = design.DEFAULT | {'header': 'line', 'compact_align': alignment, 'font': font, 'density': density}
+    seller, buyer, inv, items = spacing_invoice(settings)
+    seller.pop('logo')
+    if long:
+        seller.update(name='Beispielgesellschaft für Gestaltung und Kommunikation GmbH',
+                      address_line='An der Alten Musterwerkstatt 123',
+                      email='rechnungen@beispielgesellschaft-gestaltung.example',
+                      web='www.beispielgesellschaft-gestaltung.example')
+    html, _ = render_invoice_preview(seller, buyer, inv, items)
+    document = _render_pdf_document(html)
+    assert len(document.pages) == 1
+    blocks = {}
+    for box in document.pages[0]._page_box.descendants():
+        if box.element is not None:
+            blocks.setdefault(box.element.get('class'), box)
+    header, name, facts = (blocks[key] for key in ('compact-sender', 'compact-name', 'compact-facts'))
+    assert header.element.get('data-inline') == ('false' if long else 'true')
+    left, right = header.content_box_x(), header.content_box_x() + header.width
+
+    def edges(box):
+        texts = [b for b in box.descendants() if getattr(b, 'text', '').strip()]
+        return min(b.position_x for b in texts), max(b.position_x + b.width for b in texts)
+
+    start, end = edges(header)
+    assert start >= left - .2 and end <= right + .2
+    if alignment == 'left':
+        assert start == pytest.approx(left, abs=.2)
+    elif alignment == 'right':
+        assert end == pytest.approx(right, abs=.2)
+    elif alignment == 'center':
+        assert (start + end) / 2 == pytest.approx((left + right) / 2, abs=.2)
+    else:
+        assert edges(name)[0] == pytest.approx(left, abs=.2)
+        assert edges(facts)[1] == pytest.approx(right, abs=.2)
+    if long:
+        assert name.border_box_y() + name.border_height() < facts.border_box_y()
+    else:
+        assert name.position_y == pytest.approx(facts.position_y, abs=.2)
+        assert edges(name)[1] < edges(facts)[0]
+        texts = [b for b in header.descendants() if getattr(b, 'text', '').strip()]
+        assert max(b.position_y for b in texts) - min(b.position_y for b in texts) < 1
+
+
+@pytest.mark.parametrize('font', design.CHOICES['font'])
+@pytest.mark.parametrize('long', (False, True))
+def test_side_by_side_vertical_alignment_moves_identifier_block_without_moving_other_sections(font, long):
+    original = None
+    for alignment in design.CHOICES['details_vertical_align']:
+        settings = design.DEFAULT | {'details': 'row', 'details_vertical_align': alignment, 'font': font}
+        seller, buyer, inv, items = spacing_invoice(settings)
+        if long:
+            inv.update(number='2026-PROJECT-' + '1234567890' * 3, order_reference='ORDER-' + 'ABCDEFG' * 8)
+            buyer['reference'] = 'BUYER-' + '1234567890' * 5
+        html, _ = render_invoice_preview(seller, buyer, inv, items)
+        document = _render_pdf_document(html)
+        boxes = {}
+        for box in document.pages[0]._page_box.descendants():
+            if box.element is not None:
+                boxes.setdefault(box.element.get('class'), box)
+        row, identifiers, dates = (boxes[key] for key in ('invoice-details-columns', 'invoice-identifiers', 'invoice-dates'))
+        free = row.height - identifiers.height
+        expected = row.content_box_y() + free * {'top': 0, 'middle': .5, 'bottom': 1}[alignment]
+        assert identifiers.border_box_y() == pytest.approx(expected, abs=.1)
+        assert dates.border_box_y() == pytest.approx(row.content_box_y(), abs=.1)
+        geometry = [(boxes[k].border_box_y(), boxes[k].border_height()) for k in ('invoice-line', 'intro', 'items', 'totals', 'payment-end')]
+        if original is None:
+            original = geometry
+        for before, after in zip(original, geometry, strict=True):
+            assert after == pytest.approx(before, abs=.1)
+
+
 @pytest.mark.parametrize('font', design.CHOICES['font'])
 def test_decorative_choices_do_not_move_other_invoice_content(font):
     base = design.DEFAULT | {'font': font}

@@ -6,13 +6,17 @@
 {%- endmacro %}
 {% macro layout_icon(property, value) %}
 <svg class="design-layout-icon" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-  {% if property in ['sender_align', 'details_align'] %}
+  {% if property in ['sender_align', 'details_align', 'compact_align'] %}
     {% if value == 'left' %}
     <path d="M3 2V18" class="design-icon-guide"/>
     {{ rule(7, 4, 32, true) }}{{ rule(7, 10, 23) }}{{ rule(7, 16, 29) }}
-    {% else %}
+    {% elif value == 'right' %}
     <path d="M33 2V18" class="design-icon-guide"/>
     {{ rule(4, 4, 29, true) }}{{ rule(13, 10, 29) }}{{ rule(7, 16, 29) }}
+    {% elif value == 'center' %}
+    {{ rule(3, 4, 33, true) }}{{ rule(10, 10, 26) }}{{ rule(6, 16, 30) }}
+    {% else %}
+    {{ rule(3, 4, 33, true) }}{{ rule(3, 10, 33) }}{{ rule(3, 16, 33) }}
     {% endif %}
   {% elif property == 'details' %}
     {% if value == 'left' %}
@@ -35,7 +39,7 @@
     {% else %}
     {{ rule(3, 3, 33, true) }}{{ rule(3, 12, 16) }}{{ rule(3, 17, 11) }}
     {% endif %}
-  {% elif property == 'recipient_align' %}
+  {% elif property in ['recipient_align', 'details_vertical_align'] %}
     {% set y = {'top': 3, 'middle': 7, 'bottom': 11}[value] %}
     <path d="M2 {{ {'top': 3, 'middle': 10, 'bottom': 17}[value] }}H34" class="design-icon-guide"/>
     <rect x="23" y="3" width="10" height="14" rx="1"/>

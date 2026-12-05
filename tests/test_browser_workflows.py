@@ -1081,6 +1081,53 @@ def test_designer_text_alignment_is_optional_saved_and_retained_when_switching_l
     expect(page.locator('[data-property="sender_align"][data-value="right"]')).to_have_attribute('aria-pressed', 'true')
 
 
+@pytest.mark.parametrize('language', ('de', 'en'))
+def test_designer_compact_and_vertical_alignment_choices_save_and_reopen(live_page, language):
+    from playwright.sync_api import expect
+
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    preview = page.frame_locator('#design-frame')
+    page.locator('[data-module="header"]').click()
+    expect(page.locator('#design-compact-alignment')).to_be_hidden()
+    page.locator('[data-property="header"][data-value="line"]').click()
+    expect(page.locator('#design-compact-alignment')).to_be_visible()
+    for alignment in ('center', 'right', 'left', 'justify'):
+        button = page.locator(f'[data-property="compact_align"][data-value="{alignment}"]')
+        button.press('Enter')
+        expect(button).to_have_attribute('aria-pressed', 'true')
+        expect(preview.locator('body')).to_have_attribute('data-design-compact-align', alignment)
+    page.locator('[data-property="header"][data-value="right"]').click()
+    expect(page.locator('#design-compact-alignment')).to_be_hidden()
+    expect(page.locator('[data-property="compact_align"]:disabled')).to_have_count(4)
+    page.locator('[data-property="header"][data-value="line"]').click()
+    expect(page.locator('[data-property="compact_align"][data-value="justify"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-back').click()
+    page.locator('[data-module="details"]').click()
+    expect(page.locator('#design-details-vertical-alignment')).to_be_hidden()
+    page.locator('[data-property="details"][data-value="row"]').click()
+    for alignment in ('bottom', 'top', 'middle'):
+        page.locator(f'[data-property="details_vertical_align"][data-value="{alignment}"]').press('Space')
+        expect(preview.locator('body')).to_have_attribute('data-design-details-vertical-align', alignment)
+    page.locator('[data-property="details"][data-value="right"]').click()
+    expect(page.locator('#design-details-vertical-alignment')).to_be_hidden()
+    expect(page.locator('[data-property="details_vertical_align"]:disabled')).to_have_count(3)
+    page.locator('[data-property="details"][data-value="row"]').click()
+    expect(page.locator('[data-property="details_vertical_align"][data-value="middle"]')).to_have_attribute('aria-pressed', 'true')
+    with page.expect_response(lambda response: '/designs/save' in response.url) as saved:
+        page.locator('#design-save').click()
+    assert saved.value.status == 200
+    page.locator('#design-open').click()
+    page.locator('[data-module="header"]').click()
+    expect(page.locator('[data-property="compact_align"][data-value="justify"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-back').click()
+    page.locator('[data-module="details"]').click()
+    expect(page.locator('[data-property="details_vertical_align"][data-value="middle"]')).to_have_attribute('aria-pressed', 'true')
+    expect(preview.locator('body')).to_have_attribute('data-design-details-vertical-align', 'middle')
+
+
 def test_designer_extra_sample_details_do_not_change_current_draft(live_page):
     from playwright.sync_api import expect
 

@@ -622,11 +622,20 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
             # Stacked letterheads, long references and dividers can still leave
             # too little room for the first row. Keep the table consistent and
             # readable while avoiding an otherwise empty cover page.
+            short_summary = """
+                [data-design-density="airy"] .invoice-end { line-height: 1.35 !important; }
+                [data-design-density="airy"] .payment-end { margin-top: 4mm !important; }
+                [data-design-density="airy"] .pay { line-height: 1.3 !important; }
+                [data-design-density="airy"] .signoff { margin-top: 3mm !important; }
+            """ if short_overflow else ""
+            # Several totals plus a stacked closing can be the last few lines
+            # pushing a short invoice onto another page. Keep readable type and
+            # use bounded closing spacing only after the regular fit fails.
             stylesheets.append(weasyprint.CSS(string="""
                 table.items td { font-size: 9pt !important; line-height: 1.35 !important;
                                  padding-top: 2mm !important; padding-bottom: 2mm !important; }
                 table.items th { padding-top: 1.5mm !important; padding-bottom: 1.5mm !important; }
-            """))
+            """ + short_summary))
             document = source.render(stylesheets=stylesheets, **kwargs)
     if len(document.pages) == 1 and '<footer id="invoice-page-footer"' in html:
         # Business details remain on a single page; only omit its page counter.

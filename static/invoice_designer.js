@@ -46,7 +46,11 @@
     });
     $('recipient-alignment').hidden = draft.header !== 'right';
     $('sender-alignment').hidden = draft.header !== 'right';
+    $('compact-alignment').hidden = draft.header !== 'line';
+    dialog.querySelectorAll('[data-property="compact_align"]').forEach(button => { button.disabled = draft.header !== 'line'; });
     $('details-alignment').hidden = draft.details === 'left';
+    $('details-vertical-alignment').hidden = draft.details !== 'row';
+    dialog.querySelectorAll('[data-property="details_vertical_align"]').forEach(button => { button.disabled = draft.details !== 'row'; });
     $('details-alignment-title').textContent = text(draft.details === 'row' ? 'dates_align' : 'details_align');
     $('details-alignment-hint').hidden = draft.header !== 'right' || draft.sender_align !== 'left' || draft.details_align !== 'left';
     dialog.querySelectorAll('[data-line-property]').forEach(control => { control.value = draft[control.dataset.lineProperty]; });

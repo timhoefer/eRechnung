@@ -495,7 +495,8 @@ def test_footer_styles_fit_long_company_and_contact_details(font, style):
 
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
 def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, profile):
-    settings = design.DEFAULT | {'font': 'serif', 'details_line': 'top', 'details_line_width': '50', 'details_line_weight': '2',
+    settings = design.DEFAULT | {'font': 'serif', 'header': 'line', 'compact_align': 'justify', 'details': 'row', 'details_vertical_align': 'middle',
+                                'details_line': 'top', 'details_line_width': '50', 'details_line_weight': '2',
                                 'header_line': 'bottom', 'header_line_style': 'dashed', 'header_line_weight': '0.5',
                                 'details_line_style': 'dotted', 'footer_position': 'page', 'page_footer_line_style': 'hatched', 'page_footer_line_weight': '2'}
     assert save(client, settings=settings).status_code == 200
@@ -785,11 +786,13 @@ def test_right_placed_left_aligned_details_share_sender_value_edge(font, layout,
 
 
 def test_old_templates_keep_text_alignment_defaults_without_extra_rules(client):
-    for settings in ({}, {'sender_align': 'right'}, {'details_align': 'left'}):
+    for settings in ({}, {'sender_align': 'right'}, {'details_align': 'left'}, {'compact_align': 'justify'}, {'details_vertical_align': 'bottom'}):
         normalized = design.validate_settings(settings)
         assert normalized['details_line'] == 'none'
     assert design.validate_settings({})['sender_align'] == 'left'
     assert design.validate_settings({})['details_align'] == 'right'
+    assert design.validate_settings({})['compact_align'] == 'left'
+    assert design.validate_settings({})['details_vertical_align'] == 'top'
 
 
 @pytest.mark.parametrize('sample', ['short', 'long'])
