@@ -72,7 +72,7 @@ def test_retired_return_address_remains_readable_without_rewriting_templates(cli
     assert b'class="return-address"' not in preview.data
     assert path.read_bytes() == before
     assert save(client, action="update", id=identity, settings=template["settings"]).status_code == 200
-    assert "return_address" not in json.loads(path.read_text())["templates"][identity]["settings"]
+    assert "return_address" not in json.loads(path.read_text(encoding="utf-8"))["templates"][identity]["settings"]
 
 
 def test_preview_does_not_persist_and_assignment_is_per_issuer(client):
@@ -386,7 +386,7 @@ def test_logo_substitutions_are_preview_only(client, choice):
     assert logo in client.post("/preview-html", data=form).get_data(as_text=True)
     exported = export_invoice(client, data=form)
     assert exported.status_code == 200
-    archived = json.loads((m.OUTPUT_DIR / "Rechnung_DESIGN-1.json").read_text())
+    archived = json.loads((m.OUTPUT_DIR / "Rechnung_DESIGN-1.json").read_text(encoding="utf-8"))
     assert archived["seller"]["logo"] == logo
     assert archived["invoice"]["design"]["logo_size"] == "large"
     assert "design_logo" not in archived["invoice"]["design"]
@@ -527,7 +527,7 @@ def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, prof
     assert response.status_code == 200
     pdf_path = m.OUTPUT_DIR / "Rechnung_DESIGN-1.pdf"
     pdf = pdf_path.read_bytes()
-    archived = json.loads(pdf_path.with_suffix(".json").read_text())
+    archived = json.loads(pdf_path.with_suffix(".json").read_text(encoding="utf-8"))
     assert archived["invoice"]["design"]["font"] == "serif"
     assert archived["invoice"]["design"] == settings
     xml = pdf_path.with_suffix(".xml").read_bytes() if profile == "xrechnung" else extract_xml_from_pdf(pdf)
@@ -543,7 +543,7 @@ def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, prof
     identity = client.get("/designs").json["assigned"]
     assert save(client, action="update", id=identity, settings=design.DEFAULT | {"font": "mono"}).status_code == 200
     assert pdf_path.read_bytes() == pdf
-    assert json.loads(pdf_path.with_suffix(".json").read_text())["invoice"]["design"]["font"] == "serif"
+    assert json.loads(pdf_path.with_suffix(".json").read_text(encoding="utf-8"))["invoice"]["design"]["font"] == "serif"
 
 
 @pytest.mark.parametrize('identity', ('clear-v1', 'editorial-v1', 'compact-v1'))
@@ -552,7 +552,7 @@ def test_bundled_assignment_is_snapshotted_in_export(client, identity, profile):
     assert save(client, action='assign', id=identity).status_code == 200
     assert export_invoice(client, data=FORM | {'profile': profile}).status_code == 200
     pdf_path = m.OUTPUT_DIR / 'Rechnung_DESIGN-1.pdf'
-    archived = json.loads(pdf_path.with_suffix('.json').read_text())
+    archived = json.loads(pdf_path.with_suffix('.json').read_text(encoding="utf-8"))
     assert archived['invoice']['design'] == design.BUNDLED[identity]
     xml = pdf_path.with_suffix('.xml').read_bytes() if profile == 'xrechnung' else extract_xml_from_pdf(pdf_path.read_bytes())
     assert validate_xml_bytes(xml)[0]
@@ -642,7 +642,7 @@ def test_invoice_note_is_escaped_in_pdf_saved_in_xml_and_frozen_in_archive(clien
     assert response.status_code == 200
     pdf_path = m.OUTPUT_DIR / "Rechnung_DESIGN-1.pdf"
     pdf = pdf_path.read_bytes()
-    archived = json.loads(pdf_path.with_suffix(".json").read_text())
+    archived = json.loads(pdf_path.with_suffix(".json").read_text(encoding="utf-8"))
     assert archived["invoice"]["closing_note"] == note
     xml = pdf_path.with_suffix(".xml").read_bytes() if profile == "xrechnung" else extract_xml_from_pdf(pdf)
     assert validate_xml_bytes(xml)[0]
@@ -657,7 +657,7 @@ def test_invoice_note_is_escaped_in_pdf_saved_in_xml_and_frozen_in_archive(clien
     # A subsequent template edit cannot change the exported note or document.
     assert save(client, settings={"signoff": "Beste Grüße"}).status_code == 200
     assert pdf_path.read_bytes() == pdf
-    assert json.loads(pdf_path.with_suffix(".json").read_text())["invoice"]["closing_note"] == note
+    assert json.loads(pdf_path.with_suffix(".json").read_text(encoding="utf-8"))["invoice"]["closing_note"] == note
 
 
 @pytest.mark.parametrize("note", [None, [], "x" * 501, "a\nb\nc\nd\ne\nf\ng", "bad\x00text", "bad\ud800text"])
@@ -736,10 +736,10 @@ def test_invoice_note_normalizes_line_endings_and_does_not_inherit_design(client
     assert save(client, settings={"closing_note": "Legacy note"}).status_code == 200
     response = export_invoice(client, data=FORM | {"closing_note": "  First\r\nSecond  "})
     assert response.status_code == 200
-    record = json.loads((m.OUTPUT_DIR / 'Rechnung_DESIGN-1.json').read_text())
+    record = json.loads((m.OUTPUT_DIR / 'Rechnung_DESIGN-1.json').read_text(encoding="utf-8"))
     assert record['invoice']['closing_note'] == 'First\nSecond'
     assert export_invoice(client, data=FORM | {"number": "DESIGN-2", "closing_note": ""}).status_code == 200
-    record = json.loads((m.OUTPUT_DIR / 'Rechnung_DESIGN-2.json').read_text())
+    record = json.loads((m.OUTPUT_DIR / 'Rechnung_DESIGN-2.json').read_text(encoding="utf-8"))
     assert record['invoice']['closing_note'] is None
 
 
