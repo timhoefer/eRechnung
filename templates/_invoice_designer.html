@@ -1,10 +1,11 @@
 {% import '_invoice_line_samples.html' as line_samples %}
+{% import '_invoice_layout_icons.html' as layout_icons %}
 {% macro variants(property, values) %}
 <div class="design-variants{% if values|length == 2 %} design-variants-two{% endif %}{% if property == 'font' %} design-variants-font{% endif %}" role="group" aria-label="{{ t['design_' + property] if property != 'density' else t.design_density }}">
   {% for value, label in values %}
   <button type="button" class="design-variant" data-property="{{ property }}" data-value="{{ value }}" aria-pressed="false">
     {% if property == 'font' %}<span class="design-font-sample design-font-{{ value }}" aria-hidden="true">Aa</span>
-    {% else %}<span class="design-mini design-mini-{{ property }}-{{ value }}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>{% endif %}
+    {% else %}{{ layout_icons.layout_icon(property, value) }}{% endif %}
     <span>{{ t['design_' + label] }}</span><span class="design-check" aria-hidden="true">✓</span>
   </button>
   {% endfor %}
