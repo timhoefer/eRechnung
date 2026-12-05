@@ -64,6 +64,7 @@
     });
     if ($('signoff').value !== draft.signoff) $('signoff').value = draft.signoff;
     $('color').value = draft.accent; $('color-text').value = draft.accent;
+    dialog.querySelectorAll('[data-color]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.color.toLowerCase() === draft.accent.toLowerCase())));
     const others = current().used_by.filter(p => p.id !== config.issuer);
     $('used-by').textContent = current().used_by.length ? text('used_by') + ': ' + current().used_by.map(p => p.label).join(', ') : '';
     $('shared-row').hidden = !others.length || action() !== 'update';
@@ -77,7 +78,7 @@
     $('bundled-templates').replaceChildren(); $('own-templates').replaceChildren();
     for (const template of state.templates) {
       const button = document.createElement('button');
-      button.type = 'button'; button.className = 'design-template-choice'; button.dataset.templateId = template.id;
+      button.type = 'button'; button.className = 'design-template-choice'; button.dataset.templateId = template.id; button.title = template.name;
       const name = document.createElement('span'); name.className = 'design-template-name'; name.textContent = template.name;
       const check = document.createElement('span'); check.className = 'design-template-check'; check.textContent = '✓'; check.setAttribute('aria-hidden', 'true');
       button.append(name, check);
