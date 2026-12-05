@@ -12,8 +12,9 @@
     <p class="page-text">{{ page.text }}</p>
     {% for region in page.regions %}
     <button type="button" class="design-region" data-design-module="{{ region.module }}" disabled
-            aria-label="{{ t['design_' + region.module] }}"
-            style="left:{{ region.x }}px;top:{{ region.y }}px;width:{{ region.width }}px;height:{{ region.height }}px"></button>
+            {% if region.placeholder %}data-placeholder="true"{% endif %}
+            aria-label="{{ t['design_' + region.module] }}{% if region.placeholder %} · {{ t.design_off }}{% endif %}"
+            style="left:{{ region.x }}px;top:{{ region.y }}px;width:{{ region.width }}px;height:{{ region.height }}px">{% if region.placeholder %}<span>{{ t.design_page_footer }} · {{ t.design_off }}</span>{% endif %}</button>
     {% endfor %}
   </section>
   {% endfor %}

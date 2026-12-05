@@ -31,8 +31,11 @@ def test_preview_pages_match_pdf_and_repeat_table_and_footer(footer, font):
         if 'POSITION-' in page['text']:
             assert 'table' in modules
             assert 'Beschreibung' in page['text'] or 'Description' in page['text']
-        if footer == 'page':
-            assert 'page_footer' in modules
+        assert 'page_footer' in modules
+        footer_region = next(r for r in page['regions'] if r['module'] == 'page_footer')
+        assert bool(footer_region.get('placeholder')) == (footer == 'flow')
+        if footer == 'flow':
+            assert all(r['y'] + r['height'] < footer_region['y'] for r in page['regions'] if r['module'] != 'page_footer')
         if index:
             assert 'header' not in modules
         for region in page['regions']:
@@ -43,7 +46,9 @@ def test_preview_pages_match_pdf_and_repeat_table_and_footer(footer, font):
     assert {'total', 'footer'} <= {r['module'] for r in result['pages'][-1]['regions']}
 
 
-def test_paginated_route_is_local_read_only_and_escapes_invoice_text(client):
+@pytest.mark.parametrize('language,label', [('de', 'Seitenfußzeile · Aus'), ('en', 'Page footer · Off')])
+def test_paginated_route_is_local_read_only_and_escapes_invoice_text(client, language, label):
+    client.set_cookie('lang', language)
     scope = client.get('/designs').json['scope']
     payload = FORM | {'design_scope': scope, 'design': json.dumps(invoice_design.DEFAULT | {'signoff': '</script><script>alert(1)</script>'}),
                       'design_pages': '1', 'design_sample': 'long'}
@@ -54,7 +59,15 @@ def test_paginated_route_is_local_read_only_and_escapes_invoice_text(client):
     pages = tree.xpath('//section[@class="designer-page"]')
     assert len(pages) >= 2
     pdf_data = json.loads(tree.get_element_by_id('designer-page-data').text)['pdf']
-    assert len(PdfReader(io.BytesIO(base64.b64decode(pdf_data))).pages) == len(pages)
+    pdf = PdfReader(io.BytesIO(base64.b64decode(pdf_data)))
+    assert len(pdf.pages) == len(pages)
+    placeholders = tree.xpath('//button[@data-placeholder="true"]')
+    assert len(placeholders) == len(pages)
+    assert all(button.get('aria-label') == label and button.text_content() == label for button in placeholders)
+    assert all(label not in page.extract_text() for page in pdf.pages)
+    # Preview-only controls never alter the downloadable PDF or pagination.
+    plain_pdf = PdfReader(io.BytesIO(client.post('/designs/preview', data=payload | {'design_pdf': '1'}).data))
+    assert [page.extract_text() for page in pdf.pages] == [page.extract_text() for page in plain_pdf.pages]
     assert not tree.xpath('//script[not(@src) and not(@type="application/json")]')
     assert tree.xpath('//script[@src]/@src') == ['/static/designer_pages.js']
     assert client.get('/designs').json['assigned'] == 'standard'

@@ -31,7 +31,15 @@ def paginated_preview(html: str) -> dict:
                 old = regions[module]
                 bounds = (min(old[0], bounds[0]), min(old[1], bounds[1]), max(old[2], bounds[2]), max(old[3], bounds[3]))
             regions[module] = bounds
-        pages.append({'width': page.width, 'height': page.height, 'text': ' '.join(text),
-                      'regions': [{'module': key, 'x': x, 'y': y, 'width': right - x, 'height': bottom - y}
-                                  for key, (x, y, right, bottom) in regions.items()]})
+        hit_areas = [{'module': key, 'x': x, 'y': y, 'width': right - x, 'height': bottom - y}
+                     for key, (x, y, right, bottom) in regions.items()]
+        if 'page_footer' not in regions:
+            # An off footer remains reachable in the designer. Use the existing
+            # bottom margin; this overlay never enters the PDF's layout or text.
+            page_box = page._page_box
+            top = page_box.content_box_y() + page_box.height + 6
+            hit_areas.append({'module': 'page_footer', 'placeholder': True,
+                              'x': page_box.content_box_x(), 'y': top,
+                              'width': page_box.width, 'height': page.height - top - 12})
+        pages.append({'width': page.width, 'height': page.height, 'text': ' '.join(text), 'regions': hit_areas})
     return {'pdf': base64.b64encode(document.write_pdf()).decode('ascii'), 'pages': pages}

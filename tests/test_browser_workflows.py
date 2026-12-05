@@ -90,7 +90,7 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(preview.locator('.page-text')).to_contain_text(signoff)
     page.locator('#design-back').click()
     page.locator('[data-module="page_footer"]').click()
-    expect(page.locator('#design-focus')).to_be_disabled()
+    expect(page.locator('#design-focus')).to_be_enabled()
     expect(page.locator('[data-property="page_footer_style"][data-value="off"]')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('[data-property="page_footer_style"]:disabled')).to_have_count(0)
     expect(page.locator('#design-page-footer')).to_have_count(0)
@@ -105,8 +105,8 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(preview.locator('[data-design-module="page_footer"]')).to_be_visible()
     page.locator('[data-property="page_footer_style"][data-value="off"]').click()
     expect(page.locator('#design-page-footer-settings')).to_be_hidden()
-    expect(preview.locator('[data-design-module="page_footer"]')).to_have_count(0)
-    expect(page.locator('#design-focus')).to_be_disabled()
+    expect(preview.locator('[data-design-module="page_footer"]')).to_have_attribute('data-placeholder', 'true')
+    expect(page.locator('#design-focus')).to_be_enabled()
     expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'flow')
     page.locator('[data-property="page_footer_style"][data-value="compact"]').click()
     expect(preview.locator('body')).to_have_attribute('data-design-page-footer-style', 'compact')
@@ -216,6 +216,51 @@ def test_designer_live_pages_switch_samples_and_select_later_pages(live_page, th
     expect(preview.locator('body')).to_have_attribute('data-design-table', 'zebra')
     expect(preview.locator('[data-design-module="page_footer"]')).to_have_count(1)
     assert not [url for url in requests if not url.startswith((live_page[1] + '/', 'blob:' + live_page[1] + '/'))]
+
+
+@pytest.mark.parametrize('language,label', [('de', 'Seitenfußzeile · Aus'), ('en', 'Page footer · Off')])
+@pytest.mark.parametrize('sample', ['short', 'long'])
+def test_designer_off_page_footer_is_selectable_without_enabling_it(live_page, language, label, sample):
+    from playwright.sync_api import expect
+
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    page.emulate_media(reduced_motion='reduce')
+    page.locator('#design-open').click()
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    status = page.locator('#design-status').inner_text()
+    page.locator('#design-sample').select_option(sample)
+    if sample == 'long':
+        expect(preview.locator('.designer-page').nth(1)).to_be_attached()
+    expect(page.locator('#design-preview-status')).to_be_empty()
+    count = preview.locator('.designer-page').count()
+    placeholders = preview.locator('[data-design-module="page_footer"][data-placeholder="true"]')
+    expect(placeholders).to_have_count(count)
+    target = placeholders.last
+    expect(target).to_have_accessible_name(label)
+    target.click()
+    expect(page.locator('[data-options="page_footer"]')).to_be_visible()
+    expect(page.locator('[data-property="page_footer_style"][data-value="off"]')).to_have_attribute('aria-pressed', 'true')
+    expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'flow')
+    expect(page.locator('#design-status')).to_have_text(status)
+    expect(page.locator('#design-reset-section')).to_be_disabled()
+    expect(page.locator('#design-focus')).to_be_enabled()
+    expect(page.locator('#design-focus')).to_have_attribute('aria-pressed', 'true')
+    expect(target).to_be_in_viewport()
+    page.locator('#design-back').click()
+    target.press('Enter')
+    expect(page.locator('[data-options="page_footer"]')).to_be_visible()
+    expect(target).to_be_in_viewport()
+    page.locator('[data-property="page_footer_style"][data-value="compact"]').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'page')
+    expect(placeholders).to_have_count(0)
+    page.locator('[data-property="page_footer_style"][data-value="off"]').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'flow')
+    expect(placeholders).to_have_count(count)
+    expect(target).to_be_in_viewport()
+    assert page.locator('#design-canvas').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
 
 
 def test_designer_renderer_failure_keeps_native_pdf_available(live_page):

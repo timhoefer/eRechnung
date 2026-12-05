@@ -197,8 +197,7 @@
     error(''); sync(); showHtml(); preview();
     $('section-reset-status').textContent = text('section_restored');
   });
-  const canFocusSection = () => activeTab === 'editor' && section !== 'global'
-    && (section !== 'page_footer' || draft?.footer_position === 'page');
+  const canFocusSection = () => activeTab === 'editor' && section !== 'global';
   function selectTab(value) {
     activeTab = value;
     dialog.querySelectorAll('[data-design-tab]').forEach(tab => {
@@ -360,7 +359,8 @@
     const doc = $('frame').contentDocument;
     if (!doc || !dialog.open) return;
     doc.querySelectorAll('[data-design-module]').forEach(node => {
-      node.tabIndex = 0; node.setAttribute('role', 'button'); node.setAttribute('aria-label', text(node.dataset.designModule));
+      node.tabIndex = 0; node.setAttribute('role', 'button');
+      if (!node.hasAttribute('aria-label')) node.setAttribute('aria-label', text(node.dataset.designModule));
       const select = () => selectSection(node.dataset.designModule, true, Number(node.closest('[data-page]')?.dataset.page || 1));
       node.addEventListener('click', select);
       node.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } });
