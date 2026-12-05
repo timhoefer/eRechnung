@@ -85,9 +85,9 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     page.locator('[data-property="logo_align"][data-value="center"]').click()
     preview.locator('[data-design-module="footer"]').click()
     expect(page.locator('#design-page-footer')).not_to_be_visible()
-    note = 'Danke für das gemeinsame Projekt.\nIhr Beispiel-Team'
-    page.locator('#design-closing-note').fill(note)
-    expect(preview.locator('.page-text')).to_contain_text('Danke für das gemeinsame Projekt.')
+    signoff = 'Kind regards and many thanks'
+    page.locator('#design-signoff').fill(signoff)
+    expect(preview.locator('.page-text')).to_contain_text(signoff)
     page.locator('#design-back').click()
     page.locator('[data-module="page_footer"]').click()
     expect(page.locator('#design-focus')).to_be_disabled()
@@ -122,13 +122,13 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(page.locator('#design-header-line')).to_have_value('bottom')
     expect(page.locator('[data-property="logo_align"][data-value="center"]')).to_have_attribute('aria-pressed', 'true')
     preview.locator('[data-design-module="footer"]').press('Space')
-    expect(page.locator('#design-closing-note')).to_have_value(note)
+    expect(page.locator('#design-signoff')).to_have_value(signoff)
     preview.locator('[data-design-module="page_footer"]').press('Enter')
     expect(page.locator('[data-options="page_footer"]')).to_be_visible()
     expect(page.locator('#design-page-footer')).to_be_checked()
     expect(page.locator('#design-page-footer-line')).to_have_value('none')
     expect(page.locator('[data-property="page_footer_style"][data-value="compact"]')).to_have_attribute('aria-pressed', 'true')
-    expect(page.locator('#design-closing-note')).not_to_be_visible()
+    expect(page.locator('#design-signoff')).not_to_be_visible()
     page.locator('#design-close').click()
 
 
@@ -721,7 +721,7 @@ def test_customer_name_collision_keeps_editor_and_allows_corrected_export(live_p
 def test_revision_actions_are_explicit_and_edit_requires_acknowledgement(client, live_page, language, inplace, action):
     from playwright.sync_api import expect
 
-    assert export_invoice(client, data=FORM).status_code == 200
+    assert export_invoice(client, data=FORM | {"closing_note": "Archived invoice note"}).status_code == 200
     page, base = live_page
     page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
     page = open_editor(live_page, '/' if inplace else '/validate')
@@ -749,6 +749,7 @@ def test_revision_actions_are_explicit_and_edit_requires_acknowledgement(client,
     with page.expect_navigation():
         (edit if action == 'edit' else correction).click()
     expect(page.locator('#invoice-number')).to_have_value(FORM['number'] if action == 'edit' else f'{m.date.today().year}-012')
+    expect(page.locator('[name="closing_note"]')).to_have_value('Archived invoice note')
     assert ('revision_ticket=' if action == 'edit' else 'correction_source=') in page.url
     assert len(list(m.OUTPUT_DIR.glob('*.pdf'))) == 1
 
@@ -839,3 +840,35 @@ def test_dropdown_keyboard_focus_and_position(live_page, client, kind):
     expect(menu).to_have_count(1)
     page.locator('h1').click()
     expect(menu).to_have_count(0)
+
+
+
+def test_invoice_closing_note_form_restore_clear_and_validation(client, live_page):
+    from playwright.sync_api import expect
+
+    note = "Vielen Dank für das Projekt.\nIhre Referenz: TEST-123"
+    assert export_invoice(client, data=FORM | {"closing_note": note}).status_code == 200
+    page = open_editor(live_page, f'/?from=Rechnung_{FORM["number"]}.pdf')
+    field = page.locator('#invoice-form [name="closing_note"]')
+    expect(field).to_have_value(note)
+    preview = page.frame_locator('#preview-frame')
+    expect(preview.locator('.closing-note')).to_have_text(note)
+    with page.expect_navigation():
+        page.locator('.langswitch a').filter(has_text='EN').click()
+    expect(field).to_have_value(note)
+    expect(preview.locator('.closing-note')).to_have_text(note)
+    expect(page.locator('#invoice-designer [name="closing_note"]')).to_have_count(0)
+    invalid = "one\ntwo\nthree\nfour\nfive\nsix\nseven"
+    field.fill(invalid)
+    assert submit_invoice(page) == 422
+    expect(field).to_have_value(invalid)
+    expect(field).to_have_attribute('aria-invalid', 'true')
+    expect(page.locator('#invoice-input-error-closing_note-0')).to_be_visible()
+    field.fill('')
+    expect(field).not_to_have_attribute('aria-invalid', 'true')
+    expect(preview.locator('.closing-note')).to_have_count(0)
+    assert submit_invoice(page) == 200
+    records = [json.loads(p.read_text()) for p in m.OUTPUT_DIR.glob('*.json')]
+    assert len(records) == 2
+    new = next(r for r in records if r['invoice']['number'] != FORM['number'])
+    assert new['invoice']['closing_note'] is None

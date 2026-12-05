@@ -98,9 +98,9 @@
         <div class="design-options" data-options="footer" hidden>
           <h3>{{ t.design_footer }}</h3><p class="design-hint">{{ t.design_footer_hint }}</p>{{ variants('footer', [('stacked', 'stacked'), ('columns', 'columns'), ('compact', 'compact')]) }}
           <p id="design-closing-layout-hint" class="design-hint" hidden>{{ t.design_footer_page_hint }}</p>
-          <label for="design-closing-note">{{ t.design_closing_note }}</label>
-          <textarea id="design-closing-note" rows="4" maxlength="500" aria-describedby="design-closing-note-hint"></textarea>
-          <p id="design-closing-note-hint" class="design-hint">{{ t.design_closing_note_hint }}</p>
+          <label for="design-signoff">{{ t.design_signoff }}</label>
+          <input id="design-signoff" maxlength="120" placeholder="{{ t.letter_greeting }}" aria-describedby="design-signoff-hint">
+          <p id="design-signoff-hint" class="design-hint">{{ t.design_signoff_hint }}</p>
         </div>
         <div class="design-options" data-options="page_footer" hidden>
           <h3>{{ t.design_page_footer }}</h3>

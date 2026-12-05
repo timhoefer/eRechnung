@@ -355,11 +355,15 @@ erscheint auf jeder PDF-Seite, auch bei einer einseitigen Rechnung; Seitenzahlen
 werden nur bei mehreren Seiten angezeigt. Das gewählte Konto bleibt identisch
 mit dem Zahlungskonto der XML. Eine ausgeblendete Steuernummer bleibt ausgeblendet.
 
-Der **Rechnungsabschluss** bleibt ein separater Bereich. Seine optionale
-**Bemerkung unter dem Rechnungsbetrag** steht vor den
-Zahlungsbedingungen. Sie gilt für die jeweilige Vorlage, wird bei jedem Export
-mit den Rechnungsdaten archiviert und auch als XML-Rechnungshinweis übernommen.
-Es sind bis zu 500 Zeichen und sechs Zeilen möglich; HTML wird als Text behandelt.
+Im Bereich **Rechnungsabschluss** lässt sich die **Grußformel** pro Vorlage
+anpassen, etwa auf „Kind regards“. Ohne eigene Eingabe gilt die Standardformel
+in der Rechnungssprache; der Ausstellername folgt automatisch. Bis zu 120 Zeichen
+sind möglich, HTML wird als Text behandelt.
+Die optionale **Bemerkung unter dem Rechnungsbetrag** steht im Rechnungsformular
+unter **Anmerkungen**. Sie gehört zur einzelnen Rechnung und erscheint vor den
+Zahlungsbedingungen in PDF und XML. Es sind bis zu 500 Zeichen und sechs Zeilen
+möglich. Alte Vorlagenbemerkungen werden im Formular sichtbar vorbelegt und
+können dort geändert oder gelöscht werden.
 Die Live-Vorschau im Designer zeigt einzelne Seiten mit denselben Umbrüchen,
 Tabellenköpfen und Fußzeilen wie das PDF. Die Bereiche bleiben auf jeder Seite anklickbar.
 Der Vorschaurenderer wird mitgeliefert und funktioniert vollständig offline.

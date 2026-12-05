@@ -413,7 +413,11 @@
 
   <div class="card">
     <h2>{{ t.note_section }}</h2>
-    <label class="wide">{{ t.extra_note }}<input name="note" placeholder="{{ t.extra_note_ph }}"></label>
+    <div class="grid">
+      <label class="wide">{{ t.extra_note }}<input name="note" placeholder="{{ t.extra_note_ph }}"></label>
+      <label class="wide">{{ t.closing_note }}<textarea name="closing_note" rows="3" maxlength="500" aria-describedby="closing-note-hint">{{ defaults.closing_note }}</textarea></label>
+    </div>
+    <p id="closing-note-hint" class="hint">{{ t.closing_note_hint }}</p>
   </div>
 
   <div class="card">

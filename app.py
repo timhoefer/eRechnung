@@ -1320,6 +1320,7 @@ def _assemble(form, *, design_override=None, logo_override=None):
         "language": inv_lang,
         "profile": profile,
         "note": form.get("note", "").strip() or None,
+        "closing_note": form.get("closing_note", "").replace("\r\n", "\n").replace("\r", "\n").strip() or None,
         # Zahlungsbedingung aus dem Fälligkeitsdatum ableiten und in der
         # Rechnungssprache formulieren (erscheint im PDF-Schluss + BT-20).
         "payment_terms": (
@@ -1340,8 +1341,6 @@ def _assemble(form, *, design_override=None, logo_override=None):
               invoice_design.assigned_settings(invoice_design.read(SELLER_FILE.parent), current_issuer()))
     if design != invoice_design.DEFAULT:
         inv["design"] = design
-    if design["closing_note"]:
-        inv["closing_note"] = design["closing_note"]
     buyer = buyer_from_form(form)
     if g.get("correction_original"):
         original = g.correction_original["invoice"]
@@ -1466,6 +1465,19 @@ def index(submitted_form=None, master_conflict=False, form_errors=None):
     # export. Submitted values take precedence so removing a reference stays removed.
     defaults["order_reference"] = (submitted_form.get("order_reference", "") if submitted_form is not None
                                    else (draft or {}).get("invoice", {}).get("order_reference")) or ""
+    # Keep old template notes visible and editable when starting a fresh invoice.
+    # Explicitly cleared/submitted and archived values always take precedence.
+    if submitted_form is not None:
+        defaults["closing_note"] = submitted_form.get("closing_note", "")
+    elif draft is not None:
+        defaults["closing_note"] = draft.get("invoice", {}).get("closing_note") or ""
+    else:
+        try:
+            defaults["closing_note"] = invoice_design.assigned_settings(
+                invoice_design.read(SELLER_FILE.parent), current_issuer())["closing_note"]
+        except invoice_design.DesignError:
+            # A damaged design file must not prevent opening the invoice form.
+            defaults["closing_note"] = ""
     # Erststart: noch kein Datenordner gewählt UND keine Stammdaten -> beim ersten
     # Öffnen aktiv nach dem Speicherort fragen (Vorschlag: sichtbarer Dokumente-Ordner
     # statt des versteckten Application-Support-Standards).
@@ -1646,7 +1658,7 @@ def design_preview():
             "buyer_address_line": "Musterstraße 12", "buyer_postcode": "10115", "buyer_city": "Berlin",
             "buyer_country": "DE", "buyer_contact": "", "buyer_vat_id": "", "buyer_reference": "",
             "doc_type": "380", "ref_number": "", "ref_date": "", "tax_treatment": "de_19",
-            "discount": "0", "prepaid": "0", "note": "", "currency": "EUR",
+            "discount": "0", "prepaid": "0", "note": "", "closing_note": "", "currency": "EUR",
         }.items():
             form[key] = value
         count = 32 if form.get("design_sample") == "long" else 3

@@ -539,12 +539,13 @@ def test_business_footer_survives_single_page_and_repeats_on_every_page(language
 
 
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
-def test_template_note_is_escaped_in_pdf_saved_in_xml_and_frozen_in_archive(client, profile):
+def test_invoice_note_is_escaped_in_pdf_saved_in_xml_and_frozen_in_archive(client, profile):
     note = 'Danke & bis bald! <script>alert("test")</script>\nIhr Team'
-    assert save(client, settings={"closing_note": note, "footer_position": "page"}).status_code == 200
-    preview = client.post("/preview-html", data=FORM).get_data(as_text=True)
+    assert save(client, settings={"signoff": "Kind regards", "footer_position": "page"}).status_code == 200
+    form = FORM | {"closing_note": note}
+    preview = client.post("/preview-html", data=form).get_data(as_text=True)
     assert "&lt;script&gt;" in preview and '<script>alert("test")</script>' not in preview
-    response = export_invoice(client, data=FORM | {"profile": profile})
+    response = export_invoice(client, data=form | {"profile": profile})
     assert response.status_code == 200
     pdf_path = m.OUTPUT_DIR / "Rechnung_DESIGN-1.pdf"
     pdf = pdf_path.read_bytes()
@@ -557,14 +558,17 @@ def test_template_note_is_escaped_in_pdf_saved_in_xml_and_frozen_in_archive(clie
     assert note in tree.xpath('//*[local-name()="IncludedNote"]/*[local-name()="Content"]/text()')
     text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf)).pages)
     assert "Danke & bis bald!" in text and 'alert("test")' in text
+    assert "Kind regards" in text and "Mit freundlichen Grüßen" not in text
+    assert archived["invoice"]["design"]["signoff"] == "Kind regards"
+    assert not tree.xpath('//*[local-name()="IncludedNote"]/*[local-name()="Content"][text()="Kind regards"]')
     # A subsequent template edit cannot change the exported note or document.
-    assert save(client, settings={"closing_note": "Neue Bemerkung"}).status_code == 200
+    assert save(client, settings={"signoff": "Beste Grüße"}).status_code == 200
     assert pdf_path.read_bytes() == pdf
     assert json.loads(pdf_path.with_suffix(".json").read_text())["invoice"]["closing_note"] == note
 
 
 @pytest.mark.parametrize("note", [None, [], "x" * 501, "a\nb\nc\nd\ne\nf\ng", "bad\x00text", "bad\ud800text"])
-def test_invalid_template_note_cannot_be_saved(client, note):
+def test_invalid_legacy_template_note_cannot_be_saved(client, note):
     response = save(client, settings={"closing_note": note})
     assert response.status_code == 400
     assert not (m.SELLER_FILE.parent / design.FILE_NAME).exists()
@@ -583,3 +587,64 @@ def test_footer_uses_selected_payment_account_and_respects_hidden_tax_number(sty
         assert value in text
     assert SELLER["iban"] not in text
     assert "HIDDEN-TAX-NUMBER" not in text
+
+
+@pytest.mark.parametrize("signoff", [None, [], "x" * 121, "a\nb", "a\rb", "bad\x00text", "bad\ud800text", "a\u2028b"])
+def test_invalid_signoff_cannot_be_saved(client, signoff):
+    assert save(client, settings={"signoff": signoff}).status_code == 400
+    assert not (m.SELLER_FILE.parent / design.FILE_NAME).exists()
+
+
+@pytest.mark.parametrize("language, greeting", [("de", "Mit freundlichen Grüßen"), ("en", "Kind regards")])
+def test_signoff_default_language_and_plain_text_override(client, language, greeting):
+    from lxml import html as lhtml
+    assert save(client, settings={"signoff": "  "}).status_code == 200
+    form = FORM | {"language": language}
+    tree = lhtml.fromstring(client.post("/preview-html", data=form).data)
+    assert tree.xpath('//div[@class="signoff"]/div[1]/text()') == [greeting]
+    custom = '<b>Best wishes & thanks</b>'
+    assert save(client, settings={"signoff": "  " + custom + "  "}).status_code == 200
+    tree = lhtml.fromstring(client.post("/preview-html", data=form).data)
+    assert tree.xpath('//div[@class="signoff"]/div[1]/text()') == [custom]
+    assert not tree.xpath('//div[@class="signoff"]//b')
+    assert tree.xpath('//div[@class="signoff"]/div[@class="name"]/text()') == [SELLER["name"]]
+    assert design.validate_settings({"signoff": custom})["details_line"] == "none"
+
+
+def test_legacy_template_note_is_visible_in_form_but_never_overrides_invoice(client):
+    from lxml import html as lhtml
+    assert save(client, settings={"closing_note": "Legacy note"}).status_code == 200
+    tree = lhtml.fromstring(client.get('/').data)
+    assert tree.xpath('//textarea[@name="closing_note"]/text()') == ["Legacy note"]
+    assert not tree.xpath('//*[@id="design-closing-note"]')
+    assert tree.xpath('//*[@id="design-signoff"]')
+    for value in ("", "Invoice-specific note"):
+        form = FORM | {"closing_note": value}
+        tree = lhtml.fromstring(client.post('/preview-html', data=form).data)
+        assert tree.xpath('//div[@class="closing-note"]/text()') == ([value] if value else [])
+    # An archived invoice's empty note must not acquire the template's old note.
+    (m.OUTPUT_DIR / 'old.json').write_text(json.dumps({"invoice": {"closing_note": None}}))
+    tree = lhtml.fromstring(client.get('/?from=old.pdf').data)
+    assert not tree.xpath('//textarea[@name="closing_note"]/text()')
+
+
+@pytest.mark.parametrize("note", ["x" * 501, "a\nb\nc\nd\ne\nf\ng", "bad\x00text"])
+def test_invalid_invoice_note_blocks_export_and_preserves_input(client, note):
+    from lxml import html as lhtml
+    response = export_invoice(client, data=FORM | {"closing_note": note})
+    assert response.status_code == 422
+    assert b'closing_note' in response.data
+    tree = lhtml.fromstring(response.data)
+    assert tree.xpath('//textarea[@name="closing_note"]')
+    assert not list(m.OUTPUT_DIR.iterdir())
+
+
+def test_invoice_note_normalizes_line_endings_and_does_not_inherit_design(client):
+    assert save(client, settings={"closing_note": "Legacy note"}).status_code == 200
+    response = export_invoice(client, data=FORM | {"closing_note": "  First\r\nSecond  "})
+    assert response.status_code == 200
+    record = json.loads((m.OUTPUT_DIR / 'Rechnung_DESIGN-1.json').read_text())
+    assert record['invoice']['closing_note'] == 'First\nSecond'
+    assert export_invoice(client, data=FORM | {"number": "DESIGN-2", "closing_note": ""}).status_code == 200
+    record = json.loads((m.OUTPUT_DIR / 'Rechnung_DESIGN-2.json').read_text())
+    assert record['invoice']['closing_note'] is None

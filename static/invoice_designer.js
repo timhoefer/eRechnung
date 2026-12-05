@@ -58,7 +58,7 @@
     dialog.querySelectorAll('[data-property="page_footer_style"]').forEach(button => {
       button.disabled = draft.footer_position !== 'page';
     });
-    if ($('closing-note').value !== draft.closing_note) $('closing-note').value = draft.closing_note;
+    if ($('signoff').value !== draft.signoff) $('signoff').value = draft.signoff;
     $('color').value = draft.accent; $('color-text').value = draft.accent;
     const others = current().used_by.filter(p => p.id !== config.issuer);
     $('used-by').textContent = current().used_by.length ? text('used_by') + ': ' + current().used_by.map(p => p.label).join(', ') : '';
@@ -142,7 +142,7 @@
   $('details-line-width').addEventListener('change', e => edit('details_line_width', e.target.value));
   $('details-line-weight').addEventListener('change', e => edit('details_line_weight', e.target.value));
   $('page-footer').addEventListener('change', e => edit('footer_position', e.target.checked ? 'page' : 'flow'));
-  $('closing-note').addEventListener('input', e => edit('closing_note', e.target.value));
+  $('signoff').addEventListener('input', e => edit('signoff', e.target.value));
   $('color-text').addEventListener('input', e => {
     if (/^#[0-9a-f]{6}$/i.test(e.target.value)) edit('accent', e.target.value.toLowerCase());
     else e.target.setAttribute('aria-invalid', 'true');

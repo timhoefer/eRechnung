@@ -327,9 +327,13 @@ Header, invoice details and page footer each offer **None**, **Line above**,
 width and thickness. Older templates retain their previous line placement.
 There is no fixed divider under the logo.
 
-An optional **note below the invoice total** appears before the payment terms.
-It is saved with the template and included in both the PDF and XML of new exports.
-The limit is 500 characters and six lines; HTML is treated as plain text.
+The **Invoice closing** section offers a custom **sign-off** per template, such as
+“Kind regards”. Leave it empty for the default in the invoice language. The issuer
+name follows automatically. The limit is 120 characters; HTML is plain text.
+The optional **note below the invoice total** belongs to the individual invoice
+and is entered under **Notes** in the invoice form. It appears before the payment
+terms in PDF and XML, with a limit of 500 characters and six lines. Notes in older
+templates are prefilled visibly in the form and can be edited or cleared there.
 
 Edits remain local until **Save and use**. Templates can be shared between issuers,
 copied or edited; changing a shared template requires confirmation for the listed

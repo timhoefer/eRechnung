@@ -30,7 +30,7 @@ CHOICES = {
     "page_footer_style": ("columns", "two_columns", "compact"),
     "page_footer_line": ("top", "none", "bottom", "both"),
 }
-DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333333", "closing_note": ""}
+DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333333", "closing_note": "", "signoff": ""}
 FONT_FAMILIES = {"sans": "IBM Plex Sans", "serif": "IBM Plex Serif", "mono": "IBM Plex Mono"}
 LOGO_PREVIEWS = {"square": (160, 160), "wide": (480, 120), "tall": (120, 240)}
 
@@ -109,6 +109,12 @@ def validate_settings(value) -> dict:
     if not isinstance(result["accent"], str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", result["accent"]):
         raise DesignError()
     result["accent"] = result["accent"].lower()
+    signoff = result["signoff"]
+    if not isinstance(signoff, str) or len(signoff.strip()) > 120 or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff\ufffe\uffff]", signoff):
+        raise DesignError("design_signoff_invalid")
+    result["signoff"] = signoff.strip()
+    # Read pre-release templates without discarding their note. The form offers
+    # it as an editable initial value; exports use the invoice field exclusively.
     note = result["closing_note"]
     if not isinstance(note, str):
         raise DesignError("design_closing_note_invalid")
@@ -118,7 +124,7 @@ def validate_settings(value) -> dict:
     result["closing_note"] = note
     if "details_line" not in value:
         # Older customized templates always drew a line; the original did not.
-        legacy_keys = DEFAULT.keys() - {"details_line", "details_line_width", "details_line_weight", "page_footer_style", "logo_align", "header_line", "page_footer_line"}
+        legacy_keys = DEFAULT.keys() - {"details_line", "details_line_width", "details_line_weight", "page_footer_style", "logo_align", "header_line", "page_footer_line", "signoff"}
         result["details_line"] = "top" if any(result[key] != DEFAULT[key] for key in legacy_keys) else "none"
     return result
 

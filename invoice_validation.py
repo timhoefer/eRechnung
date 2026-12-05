@@ -71,6 +71,10 @@ def invoice_input_errors(form) -> list[dict]:
         if first > last:
             error(end_field, "input_period_order", index)
 
+    note = form.get("closing_note", "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if len(note) > 500 or len(note.splitlines()) > 6 or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", note):
+        error("closing_note", "input_closing_note_invalid")
+
     for field in ("discount", "prepaid"):
         number(field, form.get(field, "0"))
     period("service_start", "service_end", form.get("service_start"), form.get("service_end"))

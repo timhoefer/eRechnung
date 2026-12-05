@@ -256,3 +256,17 @@ def test_variants_keep_section_boundaries_and_gaps(key, value):
                                ('intro', 'table', 5), ('table', 'total', 0), ('total', 'footer', 6), ('no', 'date', 1)]:
         actual = boxes[after][1] - boxes[before][1] - boxes[before][3]
         assert actual == pytest.approx(gap * MM, abs=.1), (key, value, before, after)
+
+
+@pytest.mark.parametrize("footer", design.CHOICES["footer"])
+@pytest.mark.parametrize("font", design.CHOICES["font"])
+@pytest.mark.parametrize("count", [1, 32])
+def test_long_custom_signoff_wraps_without_collisions(footer, font, count):
+    signoff = "Mit herzlichen Grüßen und bestem Dank für die vertrauensvolle Zusammenarbeit und Ihr Interesse an unseren Leistungen"
+    case = CASES[0] | {"font": font, "footer": footer, "footer_position": "flow", "logo": "none", "signoff": signoff}
+    html, _ = render_invoice_preview(*invoice_data(case, count=count))
+    document = _render_pdf_document(html)
+    assert not (errors := inspect_document(document, count)), errors[:20]
+    texts = [''.join(p.extract_text().split()) for p in PdfReader(io.BytesIO(document.write_pdf())).pages]
+    assert ''.join(signoff.split()) in texts[-1]
+    assert ''.join(invoice_data(case)[0]['name'].split()) in texts[-1]

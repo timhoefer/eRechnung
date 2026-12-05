@@ -45,7 +45,7 @@ def test_preview_pages_match_pdf_and_repeat_table_and_footer(footer, font):
 
 def test_paginated_route_is_local_read_only_and_escapes_invoice_text(client):
     scope = client.get('/designs').json['scope']
-    payload = FORM | {'design_scope': scope, 'design': json.dumps(invoice_design.DEFAULT | {'closing_note': '</script><script>alert(1)</script>'}),
+    payload = FORM | {'design_scope': scope, 'design': json.dumps(invoice_design.DEFAULT | {'signoff': '</script><script>alert(1)</script>'}),
                       'design_pages': '1', 'design_sample': 'long'}
     response = client.post('/designs/preview', data=payload)
     assert response.status_code == 200

@@ -573,6 +573,8 @@ function applyDraft() {
   };
   set("currency", inv.currency);
   set("note", inv.note);
+  const closingNote = form.querySelector('[name="closing_note"]');
+  if (closingNote) closingNote.value = inv.closing_note || "";
   set("language", inv.language);
   set("tax_treatment", inv.tax_treatment);
   set("profile", inv.profile);
