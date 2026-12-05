@@ -1,0 +1,232 @@
+/* All values come from invoice_design's allowlist, never from arbitrary CSS. */
+{% import '_invoice_line_samples.html' as line_samples %}
+{# Compact is an arrangement; every arrangement shares the chosen spacing. #}
+{% macro space(mm) -%}{{ mm * design.spacing_scale }}mm{%- endmacro %}
+{% macro hatch(weight) -%}
+url("data:image/svg+xml,{{ line_samples.hatch_tile(weight, design.accent)|urlencode }}")
+{%- endmacro %}
+{% macro block_rules(selector, block) %}
+{% set position = design[block + '_line'] %}
+{% set style = design[block + '_line_style'] %}
+{% set weight = design[block + '_line_weight'] %}
+{% set edges = ['top', 'bottom'] if position == 'both' else [position] if position != 'none' else [] %}
+{% if edges %}
+{{ selector }} {
+  {% for edge in edges %}
+  border-{{ edge }}: {{ '4' if style == 'hatched' else weight }}px {{ 'solid' if style == 'hatched' else style }} {{ 'transparent' if style == 'hatched' else design.accent }};
+  /* The rule and its inset share a fixed height across weights and patterns. */
+  padding-{{ edge }}: {{ 3 * 96 / 25.4 + 1 - (4 if style == 'hatched' else weight|float) }}px;
+  {% endfor %}
+  {% if style == 'hatched' %}
+  background-image: {% for edge in edges %}{{ hatch(weight) }}{{ ', ' if not loop.last else ';' }}{% endfor %}
+  background-position: {% for edge in edges %}left {{ edge }}{{ ', ' if not loop.last else ';' }}{% endfor %}
+  background-size: 6px 4px; background-repeat: repeat-x; background-origin: border-box;
+  {% endif %}
+}
+{% endif %}
+{% endmacro %}
+@font-face { font-family: "IBM Plex Serif"; font-weight: 400; src: url("static/fonts/IBMPlexSerif-400.ttf"); }
+@font-face { font-family: "IBM Plex Serif"; font-weight: 600; src: url("static/fonts/IBMPlexSerif-600.ttf"); }
+@font-face { font-family: "IBM Plex Serif"; font-weight: 700; src: url("static/fonts/IBMPlexSerif-600.ttf"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; src: url("static/fonts/IBMPlexMono-400.woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 600; src: url("static/fonts/IBMPlexMono-500.woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 700; src: url("static/fonts/IBMPlexMono-500.woff2"); }
+/* Shared geometry also applies to the original style: changing one option must
+   not activate different widths, page margins or wrapping in other sections. */
+body { font-family: "{{ design.family }}"; margin: 0; }
+@page { @bottom-center { font-family: "{{ design.family }}"; } }
+.intro > :last-child { margin-bottom: 0; }
+{{ block_rules('section[data-design-module=header]', 'header') }}
+.brand-mark[data-align="left"] img { margin-left: 0; margin-right: auto; }
+.brand-mark[data-align="center"] img { margin-left: auto; margin-right: auto; }
+.brand-mark[data-align="right"] img { margin-left: auto; margin-right: 0; }
+[data-design-logo-size="small"] .brand-mark img { max-width: 30mm; max-height: 12mm; }
+[data-design-logo-size="large"] .brand-mark img { max-width: 65mm; max-height: 26mm; }
+/* A logo placed over the right sender block shares its value column, not
+   the contact-label column. Include the same 2px table-cell spacing. */
+[data-design-header="right"] .brand-mark[data-align="right"] { width: 83mm; box-sizing: border-box; margin-left: auto; padding-left: {{ 22 + 4 * 25.4 / 96 }}mm; padding-right: 2px; }
+[data-design-header="right"][data-design-sender-align="left"] .brand-mark[data-align="right"] img { margin-left: 0; margin-right: auto; }
+[data-design-header="right"][data-design-logo-size="large"] .brand-mark[data-align="right"] img { max-width: {{ 61 - 6 * 25.4 / 96 }}mm; }
+.sender .contact .v { white-space: normal; overflow-wrap: anywhere; }
+.head { gap: 8mm; }
+.sender { max-width: 83mm; min-width: 0; flex: 1; line-height: {{ 1.4 + design.leading_adjustment }}; }
+.sender .contact { width: 100%; table-layout: fixed; border-spacing: 2px; }
+[data-design-header="right"][data-design-sender-align="right"] .sender .contact .v { text-align: right; }
+.sender-fact { text-align: right; overflow-wrap: anywhere; }
+.sender-fact-label { white-space: nowrap; margin-right: 2mm; color: #666; }
+.sender .contact .k { width: 22mm; white-space: normal; }
+.recipient { overflow-wrap: anywhere; min-width: 0; flex: 1; }
+.invoice-line, .intro, .closing, .signoff { overflow-wrap: anywhere; }
+.invoice-line { break-inside: avoid; }
+.totals > div { gap: 5mm; break-inside: avoid; }
+.totals > div > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.totals .amt { flex-shrink: 0; }
+.invoice-end { break-inside: avoid; }
+.totals { break-inside: avoid; }
+{% for edge, pseudo in [('top', 'before'), ('bottom', 'after')] if design.details_line in [edge, 'both'] %}
+.invoice-line { position: relative; padding-{{ edge }}: 3mm; }
+.invoice-line::{{ pseudo }} { content: ""; position: absolute; {{ edge }}: 0; left: 0; width: {{ design.details_line_width }}%;
+  {% if design.details_line_style == 'hatched' %}height: 4px; background-image: {{ hatch(design.details_line_weight) }}; background-size: 6px 4px; background-repeat: repeat-x;
+  {% else %}border-top: {{ design.details_line_weight }}px {{ design.details_line_style }} {{ design.accent }};{% endif %}
+}
+[data-design-details="right"] .invoice-line::{{ pseudo }} { left: auto; right: 0; }
+{% endfor %}
+.totals .grand { background: {{ design.tint }}; border-color: {{ design.accent }}; }
+[data-design-total="line"] .totals .grand { background: transparent; }
+[data-design-total="accent"] .totals .grand { background: {{ design.accent }}; color: {{ design.on_accent }}; }
+table.items { table-layout: fixed; }
+table.items th:first-child { width: {{ 38 if wide_amounts else 46 }}%; }
+table.items th:nth-child(2) { width: {{ 18 if wide_amounts else 22 }}%; }
+table.items th:nth-child(3) { width: {{ 22 if wide_amounts else 16 }}%; }
+table.items th:nth-child(4) { width: {{ 22 if wide_amounts else 16 }}%; }
+table.items td.r, table.items th.r { padding-left: 2mm; padding-right: 2mm; white-space: normal; }
+table.items td { overflow-wrap: anywhere; }
+table.items td:nth-child(3), table.items td:nth-child(4) { white-space: nowrap; font-size: {{ 9 if wide_amounts else 10 }}pt; }
+/* Keep ordinary positions intact; oversized rows may still fragment when they
+   cannot fit on a whole page. Keep the table's tail beside its closing block. */
+table.items tr { break-inside: avoid; }
+table.items { break-after: avoid; }
+table.items tbody tr:nth-last-child(-n+2) { break-after: avoid; }
+table.items td { orphans: 2; widows: 2; }
+.line-period { break-inside: avoid; }
+table.items thead { display: table-header-group; }
+[data-design-density="compact"] { font-size: 9pt; line-height: 1.3; }
+[data-design-density="compact"] .intro { margin-top: 7mm; }
+[data-design-density="compact"] table.items td { padding-top: 2mm; padding-bottom: 2mm; }
+[data-design-density="airy"] { line-height: 1.6; }
+[data-design-density="airy"] table.items td { padding-top: 4.5mm; padding-bottom: 4.5mm; }
+.brand-mark { margin-bottom: {{ space(5) }}; }
+.sender .contact tr td { padding-top: {{ space(0.2) }}; padding-bottom: {{ space(0.2) }}; }
+.sender .contact .gap { padding-top: {{ space(2) }}; }
+.sender .contact .block-end { padding-bottom: {{ space(2.5) }}; }
+.sender .contact .taxgap { padding-top: {{ space(2.5) }}; }
+.invoice-line { margin-top: {{ space(10) }}; }
+.intro { margin-top: {{ space(12) }}; }
+table.items { margin-top: {{ space(5) }}; }
+.invoice-line .date { margin-top: {{ space(1) }}; }
+.invoice-line .ref { margin-top: {{ space(0.5) }}; }
+[data-design-header="right"][data-design-recipient-align="middle"] .recipient { align-self: center; }
+[data-design-header="right"][data-design-recipient-align="bottom"] .recipient { align-self: flex-end; }
+[data-design-header="center"] .head, [data-design-header="line"] .head { flex-direction: column; gap: 0; }
+[data-design-header="center"] .sender { order: -1; width: 100%; max-width: none; text-align: center; margin-bottom: {{ space(6) }}; }
+[data-design-header="center"] .sender .contact { margin: auto; }
+[data-design-header="center"] .sender .addr-label { display: none; }
+[data-design-header="center"] .sender .contact, [data-design-header="center"] .sender .contact tbody, [data-design-header="center"] .sender .contact tr { display: block; text-align: center; }
+[data-design-header="center"] .sender .contact td { display: inline; padding: 0; }
+[data-design-header="center"] .sender .contact .k:empty { display: none; }
+[data-design-header="center"] .sender .contact .k:not(:empty)::after { content: ": "; }
+[data-design-header="line"] .sender { order: -1; max-width: none; width: 100%; margin-bottom: {{ space(6) }}; }
+{% if design.header == 'line' %}
+.compact-sender { font-size: {{ compact_header.size }}pt; overflow-wrap: anywhere; text-align: {{ 'left' if design.compact_align == 'justify' else design.compact_align }}; }
+.compact-name { font-weight: 600; }
+.compact-facts { display: flex; flex-wrap: wrap; column-gap: {{ space(3) }}; row-gap: {{ space(1) }}; justify-content: {{ 'flex-end' if design.compact_align in ['right', 'justify'] else 'center' if design.compact_align == 'center' else 'flex-start' }}; text-align: {{ 'right' if design.compact_align == 'justify' else design.compact_align }}; }
+.compact-facts > span { max-width: 100%; }
+.compact-sender[data-inline="true"] { display: flex; align-items: baseline; gap: {{ space(3) }}; justify-content: {{ {'left': 'flex-start', 'center': 'center', 'right': 'flex-end', 'justify': 'space-between'}[design.compact_align] }}; }
+.compact-sender[data-inline="true"] .compact-name { flex-shrink: 0; }
+/* A single inline group keeps its actual text width in both print renderers. */
+.compact-sender[data-inline="true"] .compact-facts { display: block; flex: 0 0 auto; min-width: 0; white-space: nowrap; }
+.compact-sender[data-inline="true"] .compact-facts > span { display: inline-block; white-space: nowrap; }
+.compact-sender[data-inline="true"] .compact-facts > span + span { margin-left: {{ space(3) }}; }
+.compact-sender[data-inline="false"] .compact-name { font-size: 9pt; margin-bottom: {{ space(1.5) }}; }
+{% endif %}
+[data-design-details="right"] .invoice-line { text-align: right; }
+[data-design-details="right"][data-design-details-align="left"] .invoice-details-block { width: 83mm; max-width: 100%; margin-left: auto; text-align: left; }
+/* Match the sender value column, including the contact table's outer/inner
+   2px cell spacing. The invoice title and references share this same edge. */
+[data-design-header="right"][data-design-details="right"][data-design-details-align="left"] .invoice-details-block { padding-left: 4px; padding-right: 2px; }
+[data-design-header="right"][data-design-details="right"][data-design-details-align="left"] .invoice-details-content { margin-left: 22mm; }
+[data-design-details-align="left"] .invoice-dates { text-align: left; }
+[data-design-header="right"][data-design-details-align="left"] .invoice-dates-content { margin-left: 22mm; padding-left: 4px; padding-right: 2px; }
+[data-design-details="right"][data-design-details-align="left"] .date > span,
+.invoice-dates .date > span { display: block; }
+[data-design-details="right"][data-design-details-align="left"] .date > .date-separator,
+.invoice-dates .date > .date-separator { display: none; }
+[data-design-details="right"][data-design-details-align="left"] .due-date,
+.invoice-dates .due-date { margin-top: {{ space(0.5) }}; }
+.invoice-details-columns { display: flex; gap: 8mm; align-items: flex-start; }
+.invoice-details-columns > div { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+{% if design.details_vertical_align != 'top' %}
+.invoice-details-columns > div:first-child { align-self: {{ 'center' if design.details_vertical_align == 'middle' else 'flex-end' }}; }
+{% endif %}
+.invoice-dates { text-align: right; }
+.invoice-dates .date { margin-top: 0; }
+[data-design-table="band"] table.items th { background: {{ design.accent }}; color: {{ design.on_accent }}; border-color: {{ design.accent }}; font-weight: 600; }
+[data-design-table="zebra"] table.items th { background: white; border-bottom-color: {{ design.accent }}; }
+[data-design-table="zebra"] table.items tbody tr:nth-child(odd) td { background: {{ design.tint }}; }
+[data-design-table="zebra"] table.items td { border-bottom-color: transparent; }
+[data-design-footer="columns"][data-design-footer-position="flow"] .payment-end { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: {{ space(4) }} {{ space(3) }}; }
+[data-design-footer="columns"][data-design-footer-position="flow"] .payment-end > * { margin-top: 0; }
+[data-design-footer="columns"][data-design-footer-position="flow"] .closing { width: 100%; }
+[data-design-footer="columns"][data-design-footer-position="flow"] .pay { width: 65%; }
+[data-design-footer="columns"][data-design-footer-position="flow"] .signoff { width: 30%; text-align: right; }
+[data-design-footer="compact"] .pay { font-size: 8pt; margin-top: {{ space(2) }}; }
+[data-design-footer="compact"] .pay table, [data-design-footer="compact"] .pay tbody { display: block; }
+[data-design-footer="compact"] .pay tr { display: inline-block; margin-right: {{ space(4) }}; }
+[data-design-footer="compact"] .pay td { display: inline; }
+[data-design-footer="compact"] .pay .k { padding-right: {{ space(1) }}; }
+[data-design-footer="compact"] .signoff { margin-top: {{ space(3) }}; }
+.pay { overflow-wrap: anywhere; min-width: 0; margin-top: {{ space(4) }}; line-height: {{ 1.3 + design.leading_adjustment }}; }
+.pay table td { padding-top: {{ space(0.2) }}; padding-bottom: {{ space(0.2) }}; }
+.signoff { margin-top: {{ space(6) }}; }
+.signoff .name { margin-top: {{ space(1) }}; }
+.pay table { width: 100%; table-layout: fixed; }
+.pay .k { width: 25mm; white-space: normal; }
+.closing-note { margin-top: {{ space(6) }}; white-space: pre-wrap; overflow-wrap: anywhere; orphans: 2; widows: 2; }
+{% if design.footer_position == 'page' %}
+@page {
+  margin-bottom: 55mm;
+  @bottom-center { content: element(invoice-footer); width: 100%; vertical-align: bottom; padding-bottom: 12mm; }
+}
+.page-footer { position: running(invoice-footer); width: 100%; font-family: "{{ design.family }}"; font-size: 7.5pt; line-height: {{ 1.35 + design.leading_adjustment }}; color: #444; text-align: left; }
+{{ block_rules('.page-footer', 'page_footer') }}
+.page-footer::after { content: "{{ ti.pdf_page }} " counter(page) " {{ ti.pdf_of }} " counter(pages); display: block; margin-top: {{ space(3) }}; font-size: 7pt; color: #666; text-align: right; white-space: nowrap; }
+.footer-columns { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.footer-columns > tbody > tr > td { width: 33.333%; vertical-align: top; overflow-wrap: anywhere; padding: 0 {{ space(4) }} 0 0; }
+.footer-columns > tbody > tr > td:last-child { padding-right: 0; }
+.footer-bank table, .footer-contact table { border-collapse: collapse; width: 100%; }
+.footer-bank td, .footer-contact td { vertical-align: top; padding: 0; overflow-wrap: anywhere; }
+.footer-bank .k, .footer-contact .k { color: #666; padding-right: {{ space(2) }}; text-align: right; white-space: nowrap; }
+.footer-bank .v, .footer-contact .v { font-variant-numeric: tabular-nums; text-align: left; }
+.page-footer[data-style="two_columns"] .footer-columns > tbody > tr > td { width: 50%; }
+.footer-company .footer-contact { margin-top: {{ space(2) }}; }
+.page-footer[data-style="compact"] { text-align: center; }
+.page-footer[data-style="compact"] .footer-columns,
+.page-footer[data-style="compact"] .footer-columns > tbody,
+.page-footer[data-style="compact"] .footer-columns > tbody > tr,
+.page-footer[data-style="compact"] .footer-columns > tbody > tr > td { display: block; width: auto; padding: 0; }
+.page-footer[data-style="compact"] .footer-company > strong { display: block; margin-bottom: {{ space(1) }}; }
+.page-footer[data-style="compact"] .footer-company > div { display: inline-block; max-width: 100%; margin: 0 {{ space(1.5) }}; }
+.page-footer[data-style="compact"] .footer-bank { margin-top: {{ space(1) }}; margin-bottom: {{ space(1) }}; }
+.page-footer[data-style="compact"] .footer-bank table,
+.page-footer[data-style="compact"] .footer-bank tbody,
+.page-footer[data-style="compact"] .footer-contact table,
+.page-footer[data-style="compact"] .footer-contact tbody { display: block; }
+.page-footer[data-style="compact"] .footer-bank tr,
+.page-footer[data-style="compact"] .footer-contact tr { display: inline-block; max-width: 100%; margin: 0 {{ space(1.5) }}; }
+.page-footer[data-style="compact"] .footer-bank td,
+.page-footer[data-style="compact"] .footer-contact td { display: inline; }
+.page-footer[data-style="compact"] .footer-bank .k,
+.page-footer[data-style="compact"] .footer-contact .k { padding-right: {{ space(1) }}; }
+[data-design-footer-position="page"] .payment-end { display: block; }
+[data-design-footer-position="page"] .signoff { width: auto; text-align: left; }
+@media screen {
+  body { position: relative; padding-bottom: 55mm !important; }
+  body.mini::after { height: 55mm; }
+  .page-footer { position: absolute; width: auto; left: 18mm; right: 18mm; bottom: 12mm; z-index: 3; background-color: white; }
+  .page-footer::after { content: none; }
+  body.designer, body.page { display: flex; flex-direction: column; padding-bottom: 12mm !important; }
+  body.designer > *, body.page > * { flex-shrink: 0; }
+  body.designer .payment-end, body.page .payment-end { margin-bottom: 12mm; }
+  body.designer .page-footer, body.page .page-footer { position: static; order: 1; margin-top: auto; }
+}
+{% endif %}
+/* Keep the section boundary stable across block/flex layouts and optional content. */
+.payment-end { margin-top: {{ space(6) }}; }
+.payment-end > :first-child { margin-top: 0; }
+@media screen {
+  html.designer { background: transparent; }
+  body.designer { width: 210mm; min-height: 297mm; margin: 0; padding: 22mm 18mm 24mm; background: white; }
+  body.designer [data-design-module] { cursor: pointer; outline-offset: 8px; }
+  body.designer [data-design-module]:hover { outline: 1px dashed #517fd3; }
+  body.designer [data-design-module][data-selected], body.designer [data-design-module]:focus-visible { outline: 2px solid #517fd3; }
+}

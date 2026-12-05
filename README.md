@@ -311,3 +311,128 @@ deiner Steuerberatung klären.
 
 Die App ist ein Rechnungs-Generator, **kein revisionssicheres Archiv**.
 Hinweise zur Aufbewahrung stehen in der [Bedienungsanleitung](docs/user-guide.de.md#hinweise).
+
+## Rechnungsdesign und Layoutvorlagen
+
+**Design anpassen** unter der Live-Vorschau öffnet den Rechnungsdesigner für den
+aktuellen Aussteller. Für Kopfzeile, Rechnungsdetails, Positionstabelle, Rechnungsbetrag und
+Rechnungsabschluss stehen jeweils drei Anordnungen bereit. Dazu kommen Akzentfarbe,
+Abstände und die mitgelieferten Open-Source-Schriften IBM Plex Sans und Serif.
+Die Schriften funktionieren offline und werden im PDF eingebettet. Bestehende
+Mono-Vorlagen bleiben lesbar; im Designer lässt sich ihre Schrift wechseln.
+Das Gestaltungsprinzip ist eine Auswahl abgestimmter Varianten: Größen,
+Proportionen und Abstände bleiben in einem festen Rahmen. Neue Varianten müssen
+auch mit langen Angaben, allen angebotenen Schriften und auf Folgeseiten funktionieren.
+Bei der Kopfzeile **Block rechts** lässt sich die Kundenadresse neben dem Absender
+vertikal **oben**, **mittig** oder **unten** ausrichten. In den gestapelten
+Kopfzeilen bleibt die Adresse im Dokumentfluss.
+Die **kompakte Zeile** verwendet eine kleinere, auf die verfügbare Breite
+abgestimmte Schrift (mindestens 7 pt). Passt der Inhalt nicht in eine Zeile,
+steht der Firmenname darüber; die übrigen Angaben folgen darunter und dürfen
+bei sehr langen Inhalten weiter umbrechen. Es werden keine Angaben abgeschnitten.
+
+Unter **Kopfzeile → Logo-Größe** stehen Klein, Standard und Groß zur Wahl.
+Logos behalten ihr Seitenverhältnis; sie werden weder gestreckt noch zugeschnitten.
+**Logo-Ausrichtung** platziert das Logo unabhängig von der Kopfzeilen-Anordnung
+**links**, **mittig** oder **rechts** innerhalb derselben Seitenränder.
+**Logo in der Vorschau** bietet quadratische, breite und hohe Platzhalter zum
+Ausprobieren (1:1, 4:1 und 1:2). Diese gelten nur für die Designer-Vorschau samt
+PDF-Seitenprüfung und werden weder als Ausstellerlogo noch in der Vorlage gespeichert.
+Eigene Logos werden unter **Stammdaten** hochgeladen: PNG, JPG oder SVG, maximal
+512 KB. SVGs werden im PDF als Vektoren gerendert.
+
+Unter **Kopfzeile** lässt sich eine Absenderzeile über der Kundenadresse einblenden.
+Sie übernimmt den Namen und die Anschrift automatisch aus den Stammdaten.
+Für **Kopfzeile**, **Rechnungsdetails** und **Seitenfußzeile** lässt sich jeweils
+**Keine**, **Linie oben**, **Linie unten** oder **Linie oben und unten** wählen.
+Bei den Rechnungsdetails sind zusätzlich Breite und Strichstärke einstellbar.
+Ältere Vorlagen behalten ihre bisherige Linienposition. Unter dem Logo gibt es
+keine feste Trennlinie.
+Beim Kopfzeilenstil **Block rechts** lässt sich der Absendertext unabhängig
+von seiner Position links- oder rechtsbündig setzen. Auch rechts angeordnete
+Rechnungsdetails bieten beide Textausrichtungen. Linksbündig beginnen sie an
+derselben Spaltenkante wie Firmenname und Adresse darüber.
+**Nebeneinander** gruppiert Rechnungsnummer, Bestellnummer und Referenzen links;
+Rechnungsdatum, Fälligkeit und Leistungsdatum stehen rechts. Die Datumsspalte lässt
+sich ebenfalls links an der Stammdatenkante oder rechtsbündig ausrichten.
+
+Die **Seitenfußzeile** ist ein eigener Bereich mit Ein-/Ausschalter und den Stilen
+**Drei Spalten**, **Zwei Spalten** und **Kompakt**. Firmenangaben, das gewählte
+Zahlungskonto und Kontaktdaten werden automatisch übernommen. Die Fußzeile
+erscheint auf jeder PDF-Seite, auch bei einer einseitigen Rechnung; Seitenzahlen
+werden nur bei mehreren Seiten angezeigt. Das gewählte Konto bleibt identisch
+mit dem Zahlungskonto der XML. Eine ausgeblendete Steuernummer bleibt ausgeblendet.
+
+Im Bereich **Rechnungsabschluss** lässt sich die **Grußformel** pro Vorlage
+anpassen, etwa auf „Kind regards“. Ohne eigene Eingabe gilt die Standardformel
+in der Rechnungssprache; der Ausstellername folgt automatisch. Bis zu 120 Zeichen
+sind möglich, HTML wird als Text behandelt.
+Die optionale **Bemerkung unter dem Rechnungsbetrag** steht im Rechnungsformular
+unter **Anmerkungen**. Sie gehört zur einzelnen Rechnung und erscheint vor den
+Zahlungsbedingungen in PDF und XML. Es sind bis zu 500 Zeichen und sechs Zeilen
+möglich. Alte Vorlagenbemerkungen werden im Formular sichtbar vorbelegt und
+können dort geändert oder gelöscht werden.
+Die Live-Vorschau im Designer zeigt einzelne Seiten mit denselben Umbrüchen,
+Tabellenköpfen und Fußzeilen wie das PDF. Die Bereiche bleiben auf jeder Seite anklickbar.
+Der Vorschaurenderer wird mitgeliefert und funktioniert vollständig offline.
+Der PDF-Export reserviert den Platz für die tatsächliche Höhe der Fußzeile.
+Rechnungsbetrag, Bemerkung und Zahlungsabschluss bleiben nach Möglichkeit zusammen.
+Bei Platzmangel werden Abstände und Metadaten behutsam verdichtet und ein großes
+Logo auf Standardgröße begrenzt, damit kurze Rechnungen keine unnötige Folgeseite
+bekommen und mehrseitige Rechnungen bereits auf der ersten Seite Positionen zeigen.
+Reicht das bei langen Kopfzeilen und zusätzlichen Linien noch nicht aus, wird die
+Positionstabelle einheitlich auf 9 pt und engere Zeilenabstände angepasst.
+
+Der **Rechnungsbetrag** kann mit dezenter Fläche, nur einer Linie oder einer
+Akzentfläche hervorgehoben werden. Die Schriftfarbe auf der Akzentfläche passt sich
+für guten Kontrast automatisch an. Bei Anzahlungen gilt der Stil für den Restbetrag.
+
+Die Vorschau nutzt rechts die volle Höhe bis zur unteren Aktionsleiste. Links
+stehen die Einstellungen und ein einklappbarer Bereich **Live-Vorschau** mit
+Vorschauinhalt, Fokus und PDF-Ansicht. Ein Klick auf einen Rechnungsbereich oder
+seine Auswahl in der Seitenleiste öffnet dessen Optionen und fokussiert ihn
+automatisch. **Ganze Rechnung** wechselt zurück zur Gesamtansicht. Als Inhalt
+lassen sich der aktuelle Entwurf oder Beispiele mit drei bzw. 32 Positionen
+verwenden. **Mit Zusatzangaben** ergänzt beide Beispiele um Bestellnummer,
+Referenz, Rechnungsbezug und Leistungszeitraum. Beim aktuellen Entwurf werden
+stets dessen eigene Angaben angezeigt. **PDF-Ansicht öffnen** öffnet zusätzlich
+die normale PDF-Ansicht.
+Diese Vorschauen legen keine Rechnungen an und ändern keinen Nummernlauf.
+
+Erst **Speichern und verwenden** übernimmt die Änderungen. Eine benannte Vorlage
+kann von mehreren Ausstellern verwendet werden. Bei Änderungen an einer gemeinsam
+genutzten Vorlage werden die betroffenen Aussteller angezeigt und eine Bestätigung
+verlangt. **Als neue Vorlage speichern** erstellt eine unabhängige Kopie. Über
+**Zum Original-Layout** lässt sich jederzeit das unveränderliche ursprüngliche
+Layout auswählen und mit **Für diesen Aussteller verwenden** wieder zuordnen.
+Eigene gespeicherte Vorlagen bleiben dabei erhalten. Änderungen am Original
+werden immer als eigene Vorlage gespeichert; das Original ist nicht überschreibbar.
+Schließen oder Escape bietet bei ungespeicherten Änderungen das Verwerfen an.
+
+Das zugeordnete Design gilt für künftig erzeugte Rechnungen. Bereits archivierte
+PDFs bleiben unverändert; neue Belege speichern ihre Designwerte zusätzlich in den
+Buchungsdaten. Layoutvorlagen liegen in `invoice_designs.json` im Datenordner und
+ziehen mit diesem um. Gleichzeitige Änderungen aus einem veralteten Designer werden
+abgewiesen, statt neuere Werte zu überschreiben. Die Gestaltung verändert keine
+Rechnungsbeträge. Ein zusätzlicher Bemerkungstext wird auch als Rechnungshinweis
+in der XML gespeichert.
+
+Für einen isolierten lokalen Test mit zwei fiktiven Ausstellern:
+
+```sh
+.venv/bin/python scripts/preview_designer.py
+# Alternativ als lokaler Server für einen Browser:
+.venv/bin/python scripts/preview_designer.py --browser
+```
+
+Der Start aktiviert immer den Testmodus und verwendet einen frischen temporären
+Datenordner. Ein eigenes Logo wird weiterhin in den Stammdaten des Ausstellers
+hinterlegt. Frei verschiebbare Elemente, eigene CSS-Regeln und Schrift-Uploads
+sind nicht Teil des Designers.
+
+Die Layoutprüfung in `tests/test_designer_layout_matrix.py` deckt jedes Paar
+angebotener Optionen sowie die Kombinationen aus Schrift, Abständen und Kopfzeile
+und aus Schrift, Fußzeilenanzeige und Fußzeilenstil ab. Kurze und lange mehrseitige
+Beispiele prüfen Seitenränder, Textkollisionen, große Beträge, vollständige Inhalte
+und den Rechnungsabschluss; Browserprüfungen kontrollieren dieselben Varianten
+in der durchgehenden Vorschau.

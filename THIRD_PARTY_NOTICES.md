@@ -30,12 +30,18 @@ Notes:
 
 ## Bundled data artefacts
 
+The interactive, paginated designer preview uses Mozilla PDF.js 6.5.438
+(legacy build), bundled unmodified in `static/vendor/pdfjs/` under the
+Apache License 2.0. Source: https://github.com/mozilla/pdf.js/tree/v6.5.438.
+Its license is included in `static/vendor/pdfjs/LICENSE`; the bundled scripts
+retain the upstream notices. No CDN is contacted when displaying invoices.
+
 | File | License | Source / Copyright |
 |---|---|---|
 | `schematron/EN16931-CII-validation.xslt` | **EUPL-1.2** | ConnectingEurope/eInvoicing-EN16931 — © European Union |
 | `schematron/XRechnung-CII-validation.xsl` | Apache-2.0 | itplr-kosit/validator-configuration-xrechnung — © KoSIT |
 | Factur-X EN16931 XSD (loaded from the `drafthorse` package) | per FNFE-MPE Factur-X specification | © FNFE-MPE |
-| `static/fonts/IBMPlexSans-*.woff2`, `static/fonts/IBMPlexMono-*.woff2` | **SIL Open Font License 1.1** | © IBM Corp., Reserved Font Name "IBM Plex" |
+| `static/fonts/IBMPlexSans-*.woff2`, `static/fonts/IBMPlexMono-*.woff2`, `static/fonts/IBMPlexSerif-*.ttf` | **SIL Open Font License 1.1** | © IBM Corp., Reserved Font Name "IBM Plex" |
 
 Notes:
 - **EN16931 XSLT (EUPL-1.2):** the EUPL copyleft applies to this file and its
@@ -46,3 +52,7 @@ Notes:
   commercially) but may not be sold on their own; the Reserved Font Name
   "IBM Plex" may not be used for modified versions. The full OFL text must
   accompany the font files.
+
+IBM Plex Serif regular and semibold are bundled unmodified from
+https://github.com/google/fonts/tree/main/ofl/ibmplexserif.
+Their OFL license is included in `static/fonts/OFL-Serif.txt`.

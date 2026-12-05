@@ -31,7 +31,9 @@ from flask import (
 )
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
+import designer_preview
 import document_validation
+import invoice_design
 import invoice_revisions
 import issuer_store
 import validation_status
@@ -207,6 +209,7 @@ def _drop_identical(src_dir: Path, ref_dir: Path) -> None:
 
     rm(src_dir / "customers.json", ref_dir / "customers.json")
     rm(src_dir / "issuer_preferences.json", ref_dir / "issuer_preferences.json")
+    rm(src_dir / invoice_design.FILE_NAME, ref_dir / invoice_design.FILE_NAME)
     if not (ref_dir / "exports").is_symlink():
         for relative in _shared_export_files(src_dir):
             if not (ref_dir / relative).is_symlink():
@@ -342,10 +345,10 @@ def _set_data_dir(raw: str):
         import filecmp
 
         try:
-            if (old / "exports").is_symlink():
+            if (old / "exports").is_symlink() or (old / invoice_design.FILE_NAME).is_symlink():
                 return False, "data_dir_err_write"
             exports = _shared_export_files(old)
-            files = [*_issuer_data_files(old), *exports, Path("issuer_preferences.json")]
+            files = [*_issuer_data_files(old), *exports, Path("issuer_preferences.json"), Path(invoice_design.FILE_NAME)]
             archive_dirs = {Path("output"), *(p.parent / "output" for p in files
                                              if p.name == "seller.json" and p.parent.name != "output")}
             if exports:
@@ -412,7 +415,7 @@ def data_conflicts() -> list:
 
     out = []
     if DATA_DIR.resolve() != BASE.resolve():
-        for name in ("seller.json", "customers.json", "issuer_preferences.json"):
+        for name in ("seller.json", "customers.json", "issuer_preferences.json", invoice_design.FILE_NAME):
             s, r = BASE / name, DATA_DIR / name
             if s.is_file() and r.is_file():
                 try:
@@ -619,7 +622,7 @@ def _lock_data_changes():
         "settings", "settings_autosave", "customers_autosave",
         "customers_items_save", "customers_save", "customers_delete",
         "generate", "archive_delete", "archive_revise", "data_dir_set", "whats_new_seen", "issuer_create", "issuer_delete",
-        "issuer_set_default", "issuer_restore",
+        "issuer_set_default", "issuer_restore", "design_save",
         "validate", "settings_panel",
     }) or (request.method in {"GET", "HEAD", "POST"} and request.endpoint in ARCHIVE_READ_ENDPOINTS):
         DATA_LOCK.acquire()
@@ -1283,13 +1286,15 @@ def invoice_seller() -> dict:
     return seller
 
 
-def _assemble(form):
+def _assemble(form, *, design_override=None, logo_override=None):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
-    if request.endpoint in {"preview", "preview_html", "preview_pdf"}:
+    if request.endpoint in {"preview", "preview_html", "preview_pdf", "design_preview"}:
         form = form.copy()
         for field in ("quantity", "unit_price", "item_discount", "discount", "prepaid"):
             form.setlist(field, [value if input_number(value) is not None else "0" for value in form.getlist(field)])
     seller = invoice_seller()
+    if logo_override is not None:
+        seller = {**seller, "logo": logo_override}
     items = parse_items(form)
     inv_lang = form.get("language", "") or get_ui_lang(request)
     _pay_days = payment_days(form)
@@ -1315,6 +1320,7 @@ def _assemble(form):
         "language": inv_lang,
         "profile": profile,
         "note": form.get("note", "").strip() or None,
+        "closing_note": form.get("closing_note", "").replace("\r\n", "\n").replace("\r", "\n").strip() or None,
         # Zahlungsbedingung aus dem Fälligkeitsdatum ableiten und in der
         # Rechnungssprache formulieren (erscheint im PDF-Schluss + BT-20).
         "payment_terms": (
@@ -1331,6 +1337,10 @@ def _assemble(form):
         "prepaid_ref": form.get("prepaid_ref", "").strip() or None,
         "bank_account": form.get("bank_account", "0"),  # gewähltes Konto (0 = Hauptkonto)
     }
+    design = (invoice_design.validate_settings(design_override) if design_override is not None else
+              invoice_design.assigned_settings(invoice_design.read(SELLER_FILE.parent), current_issuer()))
+    if design != invoice_design.DEFAULT:
+        inv["design"] = design
     buyer = buyer_from_form(form)
     if g.get("correction_original"):
         original = g.correction_original["invoice"]
@@ -1455,6 +1465,19 @@ def index(submitted_form=None, master_conflict=False, form_errors=None):
     # export. Submitted values take precedence so removing a reference stays removed.
     defaults["order_reference"] = (submitted_form.get("order_reference", "") if submitted_form is not None
                                    else (draft or {}).get("invoice", {}).get("order_reference")) or ""
+    # Keep old template notes visible and editable when starting a fresh invoice.
+    # Explicitly cleared/submitted and archived values always take precedence.
+    if submitted_form is not None:
+        defaults["closing_note"] = submitted_form.get("closing_note", "")
+    elif draft is not None:
+        defaults["closing_note"] = draft.get("invoice", {}).get("closing_note") or ""
+    else:
+        try:
+            defaults["closing_note"] = invoice_design.assigned_settings(
+                invoice_design.read(SELLER_FILE.parent), current_issuer())["closing_note"]
+        except invoice_design.DesignError:
+            # A damaged design file must not prevent opening the invoice form.
+            defaults["closing_note"] = ""
     # Erststart: noch kein Datenordner gewählt UND keine Stammdaten -> beim ersten
     # Öffnen aktiv nach dem Speicherort fragen (Vorschlag: sichtbarer Dokumente-Ordner
     # statt des versteckten Application-Support-Standards).
@@ -1575,6 +1598,97 @@ def customers_delete():
 def preview_html():
     """Live-HTML-Vorschau (gleiches Layout wie das PDF), für das Panel rechts."""
     _, html, _ = _assemble(request.form)
+    return html
+
+
+def _design_response(state):
+    profiles = issuer_profiles(include_deleted=True)
+    ui = translate(get_ui_lang(request))
+    templates = [{"id": identity, "name": ui["design_" + identity.split("-")[0]],
+                  "description": ui["design_preset_" + identity.split("-")[0]],
+                  "settings": settings, "bundled": True, "used_by": []}
+                 for identity, settings in invoice_design.BUNDLED.items()]
+    for identity, template in state["templates"].items():
+        templates.append({**template, "settings": invoice_design.validate_settings(template["settings"]), "id": identity, "used_by": [
+            {"id": profile["id"], "label": profile["label"]} for profile in profiles
+            if state["assignments"].get(profile["id"]) == identity
+        ]})
+    return {"templates": templates, "assigned": state["assignments"].get(current_issuer(), "standard"),
+            "revision": invoice_design.revision(state), "scope": issuer_scope()}
+
+
+@app.errorhandler(invoice_design.DesignError)
+def _design_error(error):
+    return {"error": translate(get_ui_lang(request))[error.code]}, error.status
+
+
+@app.route("/designs")
+def design_state():
+    response = app.json.response(_design_response(invoice_design.read(SELLER_FILE.parent)))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/designs/save", methods=["POST"])
+def design_save():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        raise invoice_design.DesignError()
+    if payload.get("scope") != issuer_scope():
+        raise invoice_design.DesignError("design_conflict", 409)
+    state = invoice_design.read(SELLER_FILE.parent)
+    updated = invoice_design.changed_state(state, payload, current_issuer())
+    try:
+        _write_json(SELLER_FILE.parent / invoice_design.FILE_NAME, updated)
+    except OSError as exc:
+        raise invoice_design.DesignError("design_save_failed", 500) from exc
+    return _design_response(updated)
+
+
+@app.route("/designs/preview", methods=["POST"])
+def design_preview():
+    if request.form.get("design_scope") != issuer_scope():
+        raise invoice_design.DesignError("design_conflict", 409)
+    try:
+        settings = invoice_design.validate_settings(json.loads(request.form.get("design", "")))
+    except (ValueError, TypeError) as exc:
+        raise invoice_design.DesignError() from exc
+    form = request.form.copy()
+    if form.get("design_sample") in {"short", "long"}:
+        english = form.get("language") == "en"
+        for key, value in {
+            "number": "2026-001", "buyer_name": "Nordlicht Studio · " + ("Example" if english else "Beispiel"),
+            "buyer_address_line": "Musterstraße 12", "buyer_postcode": "10115", "buyer_city": "Berlin",
+            "buyer_country": "DE", "buyer_contact": "", "buyer_vat_id": "", "buyer_reference": "",
+            "doc_type": "380", "ref_number": "", "ref_date": "", "tax_treatment": "de_19",
+            "order_reference": "", "service_start": "", "service_end": "",
+            "discount": "0", "prepaid": "0", "note": "", "closing_note": "", "currency": "EUR",
+        }.items():
+            form[key] = value
+        if form.get("design_sample_extra") == "1":
+            for key, value in {
+                "buyer_reference": "PROJECT-2026-0042", "order_reference": "ORDER-2026-0187",
+                "ref_number": "2026-042", "ref_date": "2026-11-02",
+                "service_start": "2026-11-01", "service_end": "2026-11-30",
+            }.items():
+                form[key] = value
+        count = 32 if form.get("design_sample") == "long" else 3
+        form.setlist("description", [("Design and implementation" if english else "Konzeption und Gestaltung") + f" · {i + 1}" for i in range(count)])
+        for key, value in {"quantity": "2", "unit": "HUR", "unit_price": "95", "item_start": "", "item_end": "", "item_discount": "0"}.items():
+            form.setlist(key, [value] * count)
+    form["_full"] = "designer"
+    _, html, _ = _assemble(
+        form, design_override=settings,
+        logo_override=invoice_design.preview_logo(request.form.get("design_logo", "issuer")),
+    )
+    if request.form.get("design_pdf") == "1":
+        return Response(render_html_pdf(html), mimetype="application/pdf")
+    if request.form.get("design_pages") == "1":
+        response = Response(render_template('designer_pages.html', preview=designer_preview.paginated_preview(html),
+                            settings=settings, preview_id=secrets.token_urlsafe(12), language=form.get('language', 'de'),
+                            t=translate(get_ui_lang(request))), mimetype='text/html')
+        response.headers['Cache-Control'] = 'no-store'
+        return response
     return html
 
 

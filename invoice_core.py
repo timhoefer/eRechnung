@@ -11,6 +11,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from countries import COUNTRIES
 from i18n import t as translate
+from invoice_design import compact_header_layout, render_style, text_width
 from zugferd import TAX_TREATMENTS, _dec, compute_totals, fmt_money, loc, payment_amounts
 
 
@@ -245,13 +246,40 @@ def render_invoice_preview(seller, buyer, inv, items, mode=""):
     prepaid, due_amount = payment_amounts(grand_total, inv.get("prepaid"))
     unit_labels = {code: loc(sg, inv_lang) for code, sg, pl in UNITS}
     unit_labels_pl = {code: loc(pl, inv_lang) for code, sg, pl in UNITS}
-    body_class = "mini" if mode == "mini" else ("page" if mode else "")
+    body_class = "designer" if mode == "designer" else ("mini" if mode == "mini" else ("page" if mode else ""))
     bank = select_account(seller, inv.get("bank_account"))
+    design = render_style(inv.get("design"))
+    ti = translate(inv_lang)
+    seller_country = format_seller_country(seller, buyer, inv_lang)
+    compact_facts = [str(value) for value in (seller.get("subtitle"), seller.get("address_line"),
+                     " ".join(str(seller.get(k) or "") for k in ("postcode", "city")).strip(), seller_country) if value]
+    for key, label in (("phone", ti["phone"]), ("email", ti["email"]), ("web", ti["web"].split(" ")[0])):
+        if seller.get(key):
+            compact_facts.append(f"{label}: {seller[key]}")
+    if design["footer_position"] != "page":
+        if seller.get("vat_id"):
+            compact_facts.append(f"{ti['vat_id']}: {seller['vat_id']}")
+        if seller.get("tax_number") and seller.get("show_tax_number", True):
+            compact_facts.append(f"{ti['tax_number']}: {seller['tax_number']}")
+    compact_header = compact_header_layout(
+        str(seller.get("name") or ""), compact_facts, design["font"], gap_mm=3 * design["spacing_scale"],
+    ) if design["header"] == "line" else {}
+    # Keep room for descriptions on ordinary invoices; widen amount columns only
+    # when their formatted values need it, using the actual bundled font metrics.
+    amount_space = (174 * .16 - 4) * 72 / 25.4 - 2
+    wide_amounts = any(
+        text_width(f"{inv.get('currency', 'EUR')} {value}", design["font"], 10) > amount_space
+        for item in computed for value in (price_filter(item["unit_price"], inv_lang), money_filter(item["net"], inv_lang))
+    )
     html = _templates.get_template("invoice_pdf.html").render(
-        ti=translate(inv_lang),
+        ti=ti,
+        design=design,
+        compact_facts=compact_facts,
+        compact_header=compact_header,
+        wide_amounts=wide_amounts,
         body_class=body_class,
         seller=seller,
-        seller_country=format_seller_country(seller, buyer, inv_lang),
+        seller_country=seller_country,
         bank=bank,
         buyer=buyer,
         buyer_address_lines=format_buyer_address(buyer, inv_lang),

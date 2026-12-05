@@ -301,3 +301,82 @@ every invoice yourself and consult your tax adviser about tax treatment when nee
 
 The app is an invoice generator, **not an audit-proof archive**.
 See the [user guide](docs/user-guide.en.md#usage-and-retention-notes) for retention notes.
+
+## Invoice designer and reusable templates
+
+**Customize design**, below the live preview, opens the invoice designer for the
+current issuer. It offers modular header, invoice details, table, total and closing
+layouts, address alignment, proportional logo sizes, accent colors, spacing and
+bundled IBM Plex Sans and Serif fonts. Existing Mono templates remain readable
+and can switch typefaces in the designer. Square, wide and tall preview logos
+are for testing only; exported invoices always use the saved issuer logo.
+The preview fills the right side down to the bottom action bar. Settings and a
+collapsible **Live preview** panel sit on the left. Selecting a section in the
+sidebar or on the invoice opens its options and automatically focuses it in the
+preview. **Full invoice** returns to the overall view. The close button remains
+in the top-right corner.
+Logo alignment can be left, centered or right independently of the header layout.
+The compact header fits a single line using a readable font size of at least 7 pt.
+If the content does not fit, the company name moves above the other details;
+very long details can wrap further without being clipped.
+
+The **Header** can show a return-address line above the customer address, using
+the issuer's saved name and address. **Page footer** is a separate section with
+an enable checkbox and three-column, two-column and compact styles. Company
+details, the selected payment account and contact details appear on every PDF page,
+including single-page invoices;
+page numbers appear only on multi-page invoices. The payment account matches the
+XML, and a hidden tax number remains hidden.
+Header, invoice details and page footer each offer **None**, **Line above**,
+**Line below** and **Lines above and below**. Invoice details also offer line
+width and thickness. Older templates retain their previous line placement.
+There is no fixed divider under the logo.
+
+In the **Right block** header, sender text can be left or right aligned independently
+of its placement. Right-placed invoice details offer both alignments too; left-aligned
+details start at the same column edge as the company name and address above.
+**Side by side** groups the invoice number, purchase order and references on the left,
+with the invoice date, due date and date of supply on the right. The date column
+can also be left aligned to the sender's details column or right aligned.
+
+**With extra details** adds sample purchase order, buyer reference, invoice reference
+and supply period to both the three-item and 32-item previews. **Current draft**
+always displays its own data. Sample choices do not change the invoice or template.
+
+The **Invoice closing** section offers a custom **sign-off** per template, such as
+“Kind regards”. Leave it empty for the default in the invoice language. The issuer
+name follows automatically. The limit is 120 characters; HTML is plain text.
+The optional **note below the invoice total** belongs to the individual invoice
+and is entered under **Notes** in the invoice form. It appears before the payment
+terms in PDF and XML, with a limit of 500 characters and six lines. Notes in older
+templates are prefilled visibly in the form and can be edited or cleared there.
+
+Edits remain local until **Save and use**. Templates can be shared between issuers,
+copied or edited; changing a shared template requires confirmation for the listed
+issuers. The immutable original layout is always available. New exports archive
+a snapshot of the design and note; editing a template leaves existing documents
+unchanged. Templates are stored in `invoice_designs.json` and move with the data folder.
+
+Click invoice sections in the preview to edit them. Preview the current draft or
+short/long samples on individual pages with the same page breaks, table headers
+and footers as the PDF. Sections remain clickable on every page. **Open PDF view**
+opens the normal PDF viewer. All fonts and the preview renderer work offline.
+PDFs reserve space for the actual footer height and keep totals, notes and payment
+details together where possible. When space is tight, bounded spacing adjustments,
+9 pt metadata and a standard-size logo prevent unnecessary pages on short invoices
+and help the first line items stay on the first page.
+If long letterheads and added dividers still leave too little room, the entire
+item table uses a consistent 9 pt size and tighter row spacing.
+
+Layout tests cover every pair of offered options, plus all combinations of font,
+spacing and header and of font, footer visibility and footer style. Short and long
+multi-page examples check margins, text collisions, large amounts, complete content
+and the closing section; browser tests check the same variants in the live preview.
+
+For an isolated test with fictional data, run:
+
+```sh
+.venv/bin/python scripts/preview_designer.py
+# Or run a local browser preview:
+.venv/bin/python scripts/preview_designer.py --browser
+```

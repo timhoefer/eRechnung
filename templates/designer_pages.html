@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="{{ language }}">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="{{ url_for('static', filename='designer_pages.css') }}">
+</head>
+<body data-paged="true" data-preview-id="{{ preview_id }}" data-render-state="loading"
+      {% for key, value in settings.items() %}data-design-{{ key|replace('_', '-') }}="{{ value }}" {% endfor %}>
+  {% for page in preview.pages %}
+  <section class="designer-page" data-page="{{ loop.index }}" style="width:{{ page.width }}px;height:{{ page.height }}px" aria-label="{{ t.pdf_page }} {{ loop.index }} {{ t.pdf_of }} {{ preview.pages|length }}">
+    <canvas aria-hidden="true"></canvas>
+    <p class="page-text">{{ page.text }}</p>
+    {% for region in page.regions %}
+    <button type="button" class="design-region" data-design-module="{{ region.module }}" disabled
+            {% if region.placeholder %}data-placeholder="true"{% endif %}
+            aria-label="{{ t['design_' + region.module] }}{% if region.placeholder %} · {{ t.design_off }}{% endif %}"
+            style="left:{{ region.x }}px;top:{{ region.y }}px;width:{{ region.width }}px;height:{{ region.height }}px">{% if region.placeholder %}<span>{{ t.design_page_footer }} · {{ t.design_off }}</span>{% endif %}</button>
+    {% endfor %}
+  </section>
+  {% endfor %}
+  <script id="designer-page-data" type="application/json">{{ {'pdf': preview.pdf}|tojson }}</script>
+  <script src="{{ url_for('static', filename='designer_pages.js') }}"></script>
+</body>
+</html>
