@@ -134,10 +134,11 @@
             <label for="design-sample">{{ t.design_sample }}</label>
             <select id="design-sample"><option value="short">{{ t.design_short }}</option><option value="long">{{ t.design_long }}</option><option value="current">{{ t.design_current }}</option></select>
             <label class="design-checkbox" title="{{ t.design_sample_extra_hint }}"><input type="checkbox" id="design-sample-extra">{{ t.design_sample_extra }}</label>
-            <div class="design-preview-actions">
-              <button type="button" id="design-focus" class="btn-secondary" disabled>{{ t.design_focus }}</button>
-              <button type="button" id="design-pdf" class="btn-secondary">{{ t.design_pdf }}</button>
+            <div class="design-zoom-options" role="group" aria-label="{{ t.design_view }}">
+              <button type="button" id="design-overview" aria-pressed="true">{{ t.design_whole }}</button>
+              <button type="button" id="design-focus" aria-pressed="false" disabled>{{ t.design_focus }}</button>
             </div>
+            <button type="button" id="design-pdf" class="btn-secondary">{{ t.design_pdf }}</button>
             <p class="design-preview-hint">{{ t.design_preview_hint }}</p>
             <p id="design-logo-notice" class="design-logo-notice" role="status" hidden>{{ t.design_logo_notice }}</p>
           </div>

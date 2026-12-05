@@ -170,8 +170,8 @@ def test_designer_live_pages_switch_samples_and_select_later_pages(live_page, th
     expect(page.locator('[data-options="table"]')).to_be_visible()
     expect(preview.locator('.designer-page').nth(1)).to_have_attribute('data-rendered', 'true')
     # Focus the clicked page's table, rather than jumping back to page one.
-    expect(page.locator('#design-focus')).to_have_text('Ganze Rechnung')
-    page.wait_for_function("document.getElementById('design-canvas').scrollTop > 1000")
+    expect(page.locator('#design-focus')).to_have_attribute('aria-pressed', 'true')
+    page.wait_for_function("document.getElementById('design-canvas').scrollTop > 0")
     expect(table).to_be_in_viewport()
     page.locator('[data-property="table"][data-value="zebra"]').click()
     expect(preview.locator('body')).to_have_attribute('data-design-table', 'zebra')
@@ -1053,18 +1053,107 @@ def test_designer_sidebar_leaves_full_height_preview_and_focuses_selected_sectio
     page.set_viewport_size({'width': 1280, 'height': 1000})
     page.locator('[data-module="footer"]').click()
     expect(page.locator('[data-options="footer"]')).to_be_visible()
-    expect(page.locator('#design-focus')).to_have_text('Ganze Rechnung')
+    expect(page.locator('#design-focus')).to_have_attribute('aria-pressed', 'true')
     page.wait_for_function("document.getElementById('design-canvas').scrollTop > 100")
     expect(preview.locator('[data-design-module="footer"]')).to_be_in_viewport()
-    page.locator('#design-focus').click()
-    expect(page.locator('#design-focus')).to_have_text('Bereich fokussieren')
+    page.locator('#design-overview').click()
+    expect(page.locator('#design-overview')).to_have_attribute('aria-pressed', 'true')
     page.wait_for_function("document.getElementById('design-canvas').scrollTop < 1")
     preview.locator('[data-design-module="header"]').click()
     expect(page.locator('[data-options="header"]')).to_be_visible()
-    expect(page.locator('#design-focus')).to_have_text('Ganze Rechnung')
+    expect(page.locator('#design-focus')).to_have_attribute('aria-pressed', 'true')
     page.locator('#design-close').click()
     page.set_viewport_size({'width': 390, 'height': 844})
     page.locator('#design-open').click()
     expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
     expect(preview.locator('[data-design-module="header"]')).to_be_in_viewport()
     assert page.locator('#invoice-designer').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+
+
+@pytest.mark.parametrize('viewport', [(1440, 1000), (900, 700), (390, 844)])
+def test_designer_overview_centers_full_page_keeps_scrolling_and_zoom_fits_region(live_page, viewport):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.set_viewport_size({'width': viewport[0], 'height': viewport[1]})
+    page.emulate_media(reduced_motion='reduce')
+    page.locator('#design-open').click()
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+
+    def assert_fits(locator):
+        page.wait_for_function('''node => {
+            const f = document.getElementById('design-frame');
+            const frame = f.getBoundingClientRect();
+            const canvas = document.getElementById('design-canvas').getBoundingClientRect();
+            const box = node.getBoundingClientRect(), ratio = frame.width / parseFloat(f.style.width);
+            const left = frame.left + box.left * ratio, top = frame.top + box.top * ratio;
+            return left >= canvas.left + 4 && top >= canvas.top + 4
+                && left + box.width * ratio <= canvas.right - 4
+                && top + box.height * ratio <= canvas.bottom - 4;
+        }''', arg=locator.element_handle())
+        canvas = page.locator('#design-canvas').bounding_box()
+        box = locator.bounding_box()
+        assert box['x'] >= canvas['x'] + 4
+        assert box['y'] >= canvas['y'] + 4
+        assert box['x'] + box['width'] <= canvas['x'] + canvas['width'] - 4
+        assert box['y'] + box['height'] <= canvas['y'] + canvas['height'] - 4
+
+    def assert_overview():
+        expect(page.locator('#design-overview')).to_have_attribute('aria-pressed', 'true')
+        expect(page.locator('#design-focus')).to_have_attribute('aria-pressed', 'false')
+        sheet = preview.locator('.designer-page').first
+        expect(sheet).to_have_attribute('data-rendered', 'true')
+        assert_fits(sheet)
+        page.wait_for_function("document.getElementById('design-canvas').scrollTop < 1")
+        canvas = page.locator('#design-canvas').bounding_box()
+        paper = sheet.bounding_box()
+        assert paper['x'] + paper['width'] / 2 == pytest.approx(canvas['x'] + canvas['width'] / 2, abs=1)
+        assert paper['y'] + paper['height'] / 2 == pytest.approx(canvas['y'] + canvas['height'] / 2, abs=1)
+        # The sheet uses the available height unless its width is limiting.
+        padding = 12 if viewport[0] <= 900 else 22
+        assert min(canvas['width'] - paper['width'], canvas['height'] - paper['height']) == pytest.approx(2 * padding, abs=2)
+        assert page.locator('#design-canvas').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+
+    assert_overview()
+    expect(page.locator('#design-focus')).to_be_disabled()
+    page.locator('#design-sample').select_option('long')
+    expect(preview.locator('.designer-page').nth(1)).to_be_attached()
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    assert_overview()
+    assert page.locator('#design-canvas').evaluate('el => el.scrollHeight > el.clientHeight * 1.5')
+    page.locator('#design-canvas').hover()
+    page.mouse.wheel(0, 500)
+    page.wait_for_function("document.getElementById('design-canvas').scrollTop > 100")
+    expect(page.locator('#design-overview')).to_have_attribute('aria-pressed', 'true')
+    table = preview.locator('.designer-page').nth(1).locator('[data-design-module="table"]')
+    overview_width = table.bounding_box()['width']
+    table.click()
+    expect(page.locator('#design-focus')).to_have_attribute('aria-pressed', 'true')
+    page.wait_for_function('''({node, previous}) => {
+        const f = document.getElementById('design-frame');
+        return node.getBoundingClientRect().width * f.getBoundingClientRect().width / parseFloat(f.style.width) > previous + 1;
+    }''', arg={'node': table.element_handle(), 'previous': overview_width})
+    assert_fits(table)
+    assert table.bounding_box()['width'] > overview_width
+    page.locator('#design-overview').click()
+    assert_overview()
+    page.locator('#design-focus').click()
+    assert_fits(table)
+    page.locator('[data-property="table"][data-value="zebra"]').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-table', 'zebra')
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    assert_fits(table)
+    page.locator('#design-back').click()
+    assert_overview()
+    page.locator('[data-module="footer"]').click()
+    closing = preview.locator('[data-design-module="footer"]').last
+    assert_fits(closing)
+    page.locator('#design-overview').click()
+    # Changing just the height also recalculates the fit, including mobile.
+    page.set_viewport_size({'width': viewport[0], 'height': viewport[1] - 100})
+    assert_overview()
+    page.locator('#design-sample').select_option('short')
+    expect(preview.locator('.designer-page')).to_have_count(1)
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    assert_overview()

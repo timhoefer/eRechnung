@@ -16,6 +16,7 @@
   let state, selected, draft, baseline, busy = false, loading = false;
   let activeTab = 'editor', section = 'global', focused = false, pdfVisible = false, pendingDiscard = null;
   let selectedPage = 1;
+  let scaleGeneration = 0;
   let previewAbort, loadAbort, previewTimer, generation = 0, displayedGeneration = 0, pdfUrl = null;
   const clone = value => JSON.parse(JSON.stringify(value));
   const current = () => state.templates.find(t => t.id === selected);
@@ -172,10 +173,8 @@
       document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
     });
     dialog.querySelector('.design-controls').scrollTop = 0;
-    $('focus').disabled = !canFocusSection() || pdfVisible;
     focused = canFocusSection();
-    highlight(); scale(focused); $('focus').textContent = text(focused ? 'whole' : 'focus');
-    if (value === 'templates') $('canvas').scrollTo({ top: 0, left: 0 });
+    syncZoom(); highlight(); scale();
   }
   function selectSection(value, moveFocus = false, pageNumber = 1) {
     section = value;
@@ -210,26 +209,66 @@
       if (activeTab === 'editor' && node.dataset.designModule === section) node.setAttribute('data-selected', ''); else node.removeAttribute('data-selected');
     });
   }
-  function scale(center = false) {
+  function syncZoom() {
+    $('overview').disabled = pdfVisible;
+    $('focus').disabled = !canFocusSection() || pdfVisible;
+    $('overview').setAttribute('aria-pressed', String(!focused));
+    $('focus').setAttribute('aria-pressed', String(focused));
+  }
+  function scale() {
+    const serial = ++scaleGeneration;
     if (!dialog.isConnected || !dialog.open || pdfVisible) return;
-    const frame = $('frame'), doc = frame.contentDocument, canvas = $('canvas');
-    if (!doc || !doc.body) return;
-    const width = Math.max(240, canvas.clientWidth - 44);
-    const ratio = focused ? Math.max(.75, Math.min(1.1, width / 650)) : Math.min(1, width / 794);
-    const height = Math.max(1123, doc.body.scrollHeight);
-    frame.style.height = height + 'px'; frame.style.transform = 'scale(' + ratio + ')';
-    $('paper').style.width = 794 * ratio + 'px'; $('paper').style.height = height * ratio + 'px';
-    if (center) {
+    const frame = $('frame'), doc = frame.contentDocument, canvas = $('canvas'), paper = $('paper');
+    const pages = [...(doc?.querySelectorAll('.designer-page') || [])];
+    if (!pages.length) return;
+    const padding = getComputedStyle(canvas);
+    const width = Math.max(1, canvas.clientWidth - parseFloat(padding.paddingLeft) - parseFloat(padding.paddingRight));
+    const height = Math.max(1, canvas.clientHeight - parseFloat(padding.paddingTop) - parseFloat(padding.paddingBottom));
+    const pageWidth = pages[0].getBoundingClientRect().width;
+    const pageHeight = Math.max(...pages.map(page => page.getBoundingClientRect().height));
+    const gap = 24;
+    let ratio = Math.min(width / pageWidth, height / pageHeight), target;
+    if (focused) {
       const nodes = [...doc.querySelectorAll('[data-selected]')];
       const distance = node => Math.abs(Number(node.closest('[data-page]')?.dataset.page || 1) - selectedPage);
-      const node = nodes.reduce((nearest, item) => !nearest || distance(item) < distance(nearest) ? item : nearest, null);
-      if (node) canvas.scrollTo({ top: Math.max(0, node.getBoundingClientRect().top * ratio - 70), left: Math.max(0, (794 * ratio - canvas.clientWidth) / 2) });
+      target = nodes.reduce((nearest, node) => !nearest || distance(node) < distance(nearest) ? node : nearest, null);
     }
+    // Fit one complete page; keep subsequent pages below it for scrolling.
+    const documentWidth = pageWidth;
+    const documentHeight = pages.length * pageHeight + (pages.length - 1) * gap;
+    doc.body.style.width = documentWidth + 'px';
+    frame.style.width = documentWidth + 'px'; frame.style.height = documentHeight + 'px';
+    const valid = () => serial === scaleGeneration && dialog.open && dialog.isConnected && !pdfVisible && doc === frame.contentDocument;
+    // Let the iframe settle before measuring the selected region.
+    requestAnimationFrame(() => {
+      if (!valid()) return;
+      const bounds = target?.getBoundingClientRect();
+      if (bounds) ratio = Math.min(width / (bounds.width + 32), height / (bounds.height + 32));
+      frame.style.transform = 'scale(' + ratio + ')';
+      paper.style.width = documentWidth * ratio + 'px'; paper.style.height = documentHeight * ratio + 'px';
+      const inset = Math.max(0, (height - pageHeight * ratio) / 2);
+      // Include breathing room at the ends so even the first header or last
+      // footer can be centered instead of hitting the scroll limit.
+      const top = bounds ? Math.max(0, (height - bounds.height * ratio) / 2 - bounds.top * ratio) : inset;
+      const bottom = bounds ? Math.max(0, (height - bounds.height * ratio) / 2 - (documentHeight - bounds.bottom) * ratio) : inset;
+      paper.style.marginTop = top + 'px'; paper.style.marginBottom = bottom + 'px';
+      // Scrolling before the new paper dimensions have settled clamps to the
+      // previous view's scroll range in both Chromium and WebKit.
+      requestAnimationFrame(() => {
+        if (!valid()) return;
+        if (bounds) {
+          const paperBox = paper.getBoundingClientRect(), canvasBox = canvas.getBoundingClientRect();
+          canvas.scrollTo({
+            top: Math.max(0, canvas.scrollTop + paperBox.top - canvasBox.top + (bounds.top + bounds.height / 2) * ratio - canvas.clientHeight / 2),
+            left: Math.max(0, canvas.scrollLeft + paperBox.left - canvasBox.left + (bounds.left + bounds.width / 2) * ratio - canvas.clientWidth / 2),
+            behavior: 'instant'
+          });
+        } else canvas.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+      });
+    });
   }
-  $('focus').addEventListener('click', () => {
-    focused = !focused; scale(focused); $('focus').textContent = text(focused ? 'whole' : 'focus');
-    if (!focused) $('canvas').scrollTo({ top: 0, left: 0 });
-  });
+  $('overview').addEventListener('click', () => { focused = false; syncZoom(); scale(); });
+  $('focus').addEventListener('click', () => { focused = canFocusSection(); syncZoom(); scale(); });
   $('frame').addEventListener('load', () => {
     const doc = $('frame').contentDocument;
     if (!doc || !dialog.open) return;
@@ -240,18 +279,19 @@
       node.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } });
     });
     doc.addEventListener('keydown', e => { if (e.key === 'Escape' && !busy) { e.preventDefault(); askDiscard(close); } });
-    highlight(); scale(focused);
-    if (doc.fonts) doc.fonts.ready.then(() => { if (doc === $('frame').contentDocument) scale(focused); });
+    highlight(); scale();
+    if (doc.fonts) doc.fonts.ready.then(() => { if (doc === $('frame').contentDocument) scale(); });
   });
   if (window.ResizeObserver) {
-    let scalePending = false, stageWidth = 0;
+    let scalePending = false, stageSize = '';
     new ResizeObserver(entries => {
-      const width = entries[0].contentRect.width;
-      if (width === stageWidth) return;
-      stageWidth = width;
+      const { width, height } = entries[0].contentRect;
+      const size = `${width}:${height}`;
+      if (size === stageSize) return;
+      stageSize = size;
       if (scalePending) return;
       scalePending = true;
-      // Observe the stable stage width, not the canvas whose scrollbar/height
+      // Observe the stable stage size, not the canvas whose scrollbar/height
       // changes while scaling. Apply the fit after resize delivery completes.
       requestAnimationFrame(() => { scalePending = false; scale(); });
     }).observe(dialog.querySelector('.design-stage'));
@@ -262,7 +302,7 @@
         || e.source !== $('frame').contentWindow || e.origin !== location.origin
         || e.data?.type !== 'designer-pages' || e.data.identity !== doc?.body?.dataset.previewId) return;
     $('preview-status').textContent = e.data.state === 'ready' ? '' : text('preview_failed');
-    scale(focused);
+    scale();
   });
   function data(pdf = false) {
     const form = new FormData(document.getElementById('invoice-form'));
@@ -275,9 +315,9 @@
   }
   function showHtml() {
     pdfVisible = false; $('pdf-frame').hidden = true; $('paper').hidden = false;
-    $('pdf').textContent = text('pdf'); $('focus').disabled = !canFocusSection();
+    $('pdf').textContent = text('pdf');
     if (!canFocusSection()) focused = false;
-    $('focus').textContent = text(focused ? 'whole' : 'focus'); scale();
+    syncZoom(); scale();
   }
   function preview() {
     clearTimeout(previewTimer); if (previewAbort) previewAbort.abort();
@@ -298,7 +338,7 @@
       if (pdf) {
         if (pdfUrl) URL.revokeObjectURL(pdfUrl); pdfUrl = URL.createObjectURL(value);
         $('pdf-frame').src = pdfUrl; $('pdf-frame').hidden = false; $('paper').hidden = true;
-        pdfVisible = true; $('pdf').textContent = text('back_preview'); $('focus').disabled = true;
+        pdfVisible = true; $('pdf').textContent = text('back_preview'); syncZoom();
       } else { displayedGeneration = serial; $('frame').srcdoc = value; }
       if (pdf) $('preview-status').textContent = '';
     } catch (e) { if (e.name !== 'AbortError' && serial === generation) $('preview-status').textContent = text('preview_failed'); }
