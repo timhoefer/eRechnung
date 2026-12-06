@@ -195,20 +195,22 @@ table.items { margin-top: {{ space(5) }}; }
 .page-footer[data-style="two_columns"] .footer-columns > tbody > tr > td { width: 50%; }
 .page-footer[data-style="two_columns"] .footer-contact .k { text-align: left; }
 .footer-company .footer-contact { margin-top: {{ space(2) }}; }
+{# Keep the aligned outer edge flush, including when inline entries wrap. #}
+{% set compact_margins = {'left': (0, 3), 'center': (1.5, 1.5), 'right': (3, 0)}[design.page_footer_align] %}
 .page-footer[data-style="compact"] { text-align: {{ design.page_footer_align }}; }
 .page-footer[data-style="compact"] .footer-columns,
 .page-footer[data-style="compact"] .footer-columns > tbody,
 .page-footer[data-style="compact"] .footer-columns > tbody > tr,
 .page-footer[data-style="compact"] .footer-columns > tbody > tr > td { display: block; width: auto; padding: 0; }
 .page-footer[data-style="compact"] .footer-company > strong { display: block; margin-bottom: {{ space(1) }}; }
-.page-footer[data-style="compact"] .footer-company > div { display: inline-block; max-width: 100%; margin: 0 {{ space(1.5) }}; }
+.page-footer[data-style="compact"] .footer-company > div { display: inline-block; max-width: 100%; margin: 0 {{ space(compact_margins[1]) }} 0 {{ space(compact_margins[0]) }}; }
 .page-footer[data-style="compact"] .footer-bank { margin-top: {{ space(1) }}; margin-bottom: {{ space(1) }}; }
 .page-footer[data-style="compact"] .footer-bank table,
 .page-footer[data-style="compact"] .footer-bank tbody,
 .page-footer[data-style="compact"] .footer-contact table,
 .page-footer[data-style="compact"] .footer-contact tbody { display: block; }
 .page-footer[data-style="compact"] .footer-bank tr,
-.page-footer[data-style="compact"] .footer-contact tr { display: inline-block; max-width: 100%; margin: 0 {{ space(1.5) }}; }
+.page-footer[data-style="compact"] .footer-contact tr { display: inline-block; max-width: 100%; margin: 0 {{ space(compact_margins[1]) }} 0 {{ space(compact_margins[0]) }}; }
 .page-footer[data-style="compact"] .footer-bank td,
 .page-footer[data-style="compact"] .footer-contact td { display: inline; }
 .page-footer[data-style="compact"] .footer-bank .k,

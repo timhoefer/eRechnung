@@ -521,6 +521,11 @@ def test_footer_styles_fit_long_company_and_contact_details(font, style, alignme
                         free = block.width - line.width
                         expected = block.content_box_x() + free * {'left': 0, 'center': .5, 'right': 1}[alignment]
                         assert line.position_x == pytest.approx(expected, abs=.2)
+                        texts = [b for b in line.descendants() if getattr(b, 'text', '').strip()]
+                        if texts and alignment == 'left':
+                            assert min(b.position_x for b in texts) == pytest.approx(block.content_box_x(), abs=.2)
+                        elif texts and alignment == 'right':
+                            assert max(b.position_x + b.width for b in texts) == pytest.approx(block.content_box_x() + block.width, abs=.2)
                         lines_checked += 1
         assert lines_checked >= 4  # Company heading, address, bank and contact rows.
     else:
