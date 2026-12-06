@@ -7,14 +7,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="6" height="4" viewBox="0 0 6 4">{{ hatch_path(weight, color) }}</svg>
 {%- endmacro %}
 {% macro sample(style, block) %}
-<svg class="design-line-sample" width="48" height="8" viewBox="0 0 48 8" aria-hidden="true" focusable="false">
+<svg class="design-line-sample" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
   {% if style == 'hatched' %}
-  <defs><pattern id="design-{{ block }}-hatch" y="2" width="6" height="4" patternUnits="userSpaceOnUse">{{ hatch_path() }}</pattern></defs>
-  <rect x="0" y="2" width="48" height="4" fill="url(#design-{{ block }}-hatch)"/>
+  <defs><pattern id="design-{{ block }}-hatch" x="3" y="10" width="6" height="4" patternUnits="userSpaceOnUse">{{ hatch_path() }}</pattern></defs>
+  <rect x="3" y="10" width="18" height="4" fill="url(#design-{{ block }}-hatch)"/>
   {% elif style == 'dotted' %}
-  {% for x in range(1, 48, 3) %}<circle cx="{{ x }}" cy="4" r=".5" fill="currentColor"/>{% endfor %}
+  {% for x in range(3, 22, 3) %}<circle cx="{{ x }}" cy="12" r=".5" fill="currentColor"/>{% endfor %}
   {% else %}
-  <path d="M0 4H48" fill="none" stroke="currentColor" stroke-width="1"{% if style == 'dashed' %} stroke-dasharray="4 3"{% endif %}/>
+  <path d="M3 12H21" fill="none" stroke="currentColor" stroke-width="1"{% if style == 'dashed' %} stroke-dasharray="4 3"{% endif %}/>
   {% endif %}
 </svg>
 {% endmacro %}

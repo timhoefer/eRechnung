@@ -32,8 +32,8 @@ html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow:
 .design-workspace { display: grid; grid-template-columns: 350px minmax(0, 1fr); flex: 1; min-height: 0; }
 .design-controls { flex: 1; min-height: 0; overflow-y: auto; padding: var(--design-sidebar-padding); }
 .design-section-navigation { position: sticky; top: calc(-1 * var(--design-sidebar-padding)); z-index: 1; background: var(--card); margin: calc(-1 * var(--design-sidebar-padding)) calc(-1 * var(--design-sidebar-padding)) 16px; padding: 12px var(--design-sidebar-padding); border-bottom: 1px solid var(--line); }
-#design-back { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; }
-.design-back-icon { display: block; flex-shrink: 0; width: 18px; height: 18px; }
+#design-back { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding-block: 4px; }
+.design-back-icon { display: block; flex-shrink: 0; width: 24px; height: 24px; }
 #design-preview-back { position: absolute; top: 12px; left: 12px; z-index: 4; display: grid; place-items: center; width: var(--design-control-height); height: var(--design-control-height); padding: 0; box-shadow: 0 2px 8px #0002; }
 .design-controls .design-options > h3:first-child, .design-controls .design-panel-title { margin-top: 0; color: var(--ink); font-size: 18px; font-weight: 600; }
 .design-controls label:not(.design-checkbox), .design-controls h3, .design-controls h5 { display: block; margin: 16px 0 6px; color: var(--muted); font-size: 13px; font-weight: 500; }
@@ -56,22 +56,23 @@ html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow:
 .design-module-dot { display: none; }
 .design-variants { display: grid; gap: var(--design-control-gap); }
 .design-variant { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; text-align: left; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+#invoice-designer .design-variant { padding-block: 4px; }
 .design-variant:hover { background: var(--surface-hi); }
 .design-variant[aria-pressed=true] { border-color: var(--accent); background: var(--tint); box-shadow: inset 0 0 0 1px var(--accent); }
 .design-check { flex: none; margin-left: auto; width: 14px; text-align: center; color: var(--accent); visibility: hidden; }
 .design-variant[aria-pressed=true] .design-check { visibility: visible; }
-.design-font-sample { flex: none; width: 36px; height: 20px; font-size: 23px; line-height: 20px; text-align: center; }
+.design-font-sample { flex: none; display: grid; place-items: center; width: 24px; height: 24px; font-size: 20px; line-height: 24px; }
 .design-font-serif { font-family: 'IBM Plex Serif'; }
-.design-layout-icon { flex: none; width: 36px; height: 20px; color: var(--muted); }
+.design-layout-icon { flex: none; width: 24px; height: 24px; color: var(--muted); }
 .design-icon-primary { stroke: var(--accent); }
-.design-icon-guide { stroke: var(--muted); stroke-width: 1; }
+.design-icon-guide { stroke: var(--muted); }
 .design-icon-fill { fill: var(--accent); stroke: none; }
-.design-icon-tint { fill: var(--tint); stroke: var(--accent); stroke-width: 1; }
+.design-icon-tint { fill: var(--tint); stroke: var(--accent); }
 .design-icon-reverse { stroke: var(--card); }
 .design-color-row { display: flex; gap: 10px; align-items: center; }
 .design-line-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--design-control-gap); margin-top: 12px; }
 .design-line-full { grid-column: 1 / -1; }
-.design-line-sample { flex: none; width: 48px; height: 8px; overflow: hidden; color: var(--ink); }
+.design-line-sample { flex: none; width: 24px; height: 24px; overflow: hidden; color: var(--ink); }
 .design-line-sample path { stroke-width: var(--design-line-weight, 1); }
 .design-variant[aria-pressed=true] .design-line-sample { color: var(--accent); }
 .design-controls select:disabled { opacity: .45; cursor: default; }
