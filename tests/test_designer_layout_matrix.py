@@ -467,3 +467,26 @@ def test_long_custom_signoff_wraps_without_collisions(footer, font, count):
     texts = [''.join(p.extract_text().split()) for p in PdfReader(io.BytesIO(document.write_pdf())).pages]
     assert ''.join(signoff.split()) in texts[-1]
     assert ''.join(invoice_data(case)[0]['name'].split()) in texts[-1]
+
+
+@pytest.mark.parametrize('payment_terms', ('', 'Zahlbar innerhalb von 14 Tagen.'))
+def test_two_column_signoff_keeps_right_edge_without_bank_details(payment_terms):
+    edges = []
+    for with_bank in (True, False):
+        seller, buyer, inv, items = curated_invoice('clear-v1', 'short', 'de')
+        inv = inv | {'payment_terms': payment_terms}
+        if not with_bank:
+            seller = {key: value for key, value in seller.items()
+                      if key not in ('iban', 'bic', 'bank_name', 'account_name')}
+        html, _ = render_invoice_preview(seller, buyer, inv, items)
+        document = _render_pdf_document(html)
+        assert len(document.pages) == 1
+        boxes = list(document.pages[0]._page_box.descendants())
+        closing = next(b for b in boxes if b.element is not None and b.element.get('class') == 'payment-end')
+        signoff = next(b for b in boxes if b.element is not None and b.element.get('class') == 'signoff')
+        # Auto margins are outside position_x in the print layout engine.
+        edge = signoff.border_box_x() + signoff.border_width()
+        assert edge == pytest.approx(closing.content_box_x() + closing.width, abs=.2)
+        edges.append(edge)
+        assert not inspect_document(document, len(items))
+    assert edges[0] == pytest.approx(edges[1], abs=.2)

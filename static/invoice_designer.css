@@ -50,6 +50,7 @@ html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow:
 .design-modules { margin: 16px calc(-1 * var(--design-sidebar-padding)) 0; padding: 12px var(--design-sidebar-padding); display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: var(--design-control-gap); border-block: 1px solid var(--line); background: var(--surface); }
 .design-modules button { min-width: 0; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
 .design-modules button[aria-pressed=true] { color: var(--accent); border-color: var(--accent); background: var(--tint); }
+.design-modules button:is(:hover, :focus-visible, [data-hover]) { color: var(--accent); border-color: var(--accent); background: var(--tint); }
 .design-module-dot { display: none; }
 .design-variants { display: grid; gap: var(--design-control-gap); }
 .design-variant { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; text-align: left; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
@@ -90,9 +91,6 @@ html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow:
 .design-preview-tools button, .design-preview-tools select { width: 100%; margin: 0; }
 .design-preview-tools .design-checkbox { margin: 10px 0 12px; font-size: 12px; }
 .design-preview-tools .design-checkbox:has(input:disabled) { opacity: .45; }
-.design-zoom-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--design-control-gap); padding: 0; margin-bottom: var(--design-control-gap); }
-.design-zoom-options button { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
-.design-zoom-options button[aria-pressed=true] { background: var(--tint); color: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .design-preview-hint { font-size: 11px; line-height: 1.4; color: var(--muted); margin: 10px 0 0; }
 .design-logo-notice { font-size: 12px; line-height: 1.4; color: var(--ink); margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
 .design-canvas { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 22px; scroll-behavior: smooth; overflow-anchor: none; }
@@ -102,8 +100,10 @@ html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow:
 .design-preview-status { position: absolute; bottom: 8px; left: 22px; right: 22px; width: fit-content; max-width: calc(100% - 44px); margin: 0 auto; z-index: 2; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; text-align: center; font-size: 12px; padding: 4px 10px; }
 .design-preview-status:empty { border: 0; padding: 0; }
 .design-bottom { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; background: var(--card); border-top: 1px solid var(--line); flex-shrink: 0; }
-#design-status { color: var(--muted); font-size: 13px; }
-#design-save { padding-inline: 16px; }
+.design-history { display: flex; gap: var(--design-control-gap); flex-shrink: 0; }
+#invoice-designer .design-history button { display: grid; place-items: center; padding: 0; width: var(--design-control-height); height: var(--design-control-height); }
+#design-status { color: var(--muted); font-size: 13px; margin-right: auto; }
+#design-save { padding-inline: 16px; margin-left: auto; }
 #design-discard { display: flex; gap: 10px; align-items: center; font-size: 13px; }
 .design-error { display: flex; gap: 10px; align-items: center; margin: 10px 20px; padding: 12px 16px; border: 1px solid var(--err); color: var(--err); background: var(--err-bg); border-radius: 10px; font-size: 13px; }
 .design-error button { margin-left: auto; flex-shrink: 0; }

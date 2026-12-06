@@ -63,6 +63,141 @@ def open_editor(live_page, path='/'):
     return page
 
 
+@pytest.mark.parametrize('language', ('de', 'en'))
+def test_designer_history_undo_redo_inputs_resets_and_template_boundary(live_page, language):
+    from playwright.sync_api import expect
+
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    page.emulate_media(reduced_motion='reduce')
+    page.locator('#design-open').click()
+    expect(page.locator('#design-save')).to_be_enabled()
+    undo, redo = page.locator('#design-undo'), page.locator('#design-redo')
+    expect(undo).to_have_accessible_name('Rückgängig' if language == 'de' else 'Undo')
+    expect(redo).to_have_accessible_name('Wiederholen' if language == 'de' else 'Redo')
+    expect(undo).to_be_disabled()
+    expect(redo).to_be_disabled()
+    clean = page.locator('#design-status').inner_text()
+    serif = page.locator('[data-property="font"][data-value="serif"]')
+    serif.click()
+    undo.click()
+    expect(page.locator('#design-status')).to_have_text(clean)
+    expect(undo).to_be_disabled()
+    redo.click()
+    expect(serif).to_have_attribute('aria-pressed', 'true')
+    accent = page.locator('#design-color-text').input_value()
+    page.locator('#design-color-text').fill('#123456')
+    undo.click()
+    expect(page.locator('#design-color-text')).to_have_value(accent)
+    expect(serif).to_have_attribute('aria-pressed', 'true')
+    # Native text undo must edit the field, not undo the preceding design choice.
+    page.locator('[data-module="footer"]').click()
+    signoff = page.locator('#design-signoff')
+    signoff.press_sequentially('Many thanks')
+    signoff.press('ControlOrMeta+z')
+    expect(signoff).not_to_have_value('Many thanks')
+    assert 'Many thanks'.startswith(signoff.input_value())
+    expect(serif).to_have_attribute('aria-pressed', 'true')
+    signoff.fill('')
+    signoff.press_sequentially('Warm regards')
+    undo.click()
+    expect(signoff).to_have_value('')
+    redo.click()
+    expect(signoff).to_have_value('Warm regards')
+    compact = page.locator('[data-property="footer"][data-value="compact"]')
+    compact.click()
+    page.locator('#design-reset-section').click()
+    expect(signoff).to_have_value('')
+    undo.click()
+    expect(signoff).to_have_value('Warm regards')
+    expect(compact).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('[data-options="footer"]')).to_be_visible()
+    # A new edit after undo drops only the redo branch.
+    page.locator('[data-property="footer"][data-value="columns"]').click()
+    expect(redo).to_be_disabled()
+    page.locator('#design-preview-back').click()
+    page.locator('[data-module="page_footer"]').click()
+    page.locator('[data-property="page_footer_style"][data-value="compact"]').click()
+    undo.press('ControlOrMeta+z')
+    expect(page.locator('[data-property="page_footer_style"][data-value="off"]')).to_have_attribute('aria-pressed', 'true')
+    redo.press('ControlOrMeta+Shift+z')
+    expect(page.locator('[data-property="page_footer_style"][data-value="compact"]')).to_have_attribute('aria-pressed', 'true')
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'page')
+    # Shortcuts also work while the preview frame has keyboard focus.
+    preview.locator('[data-design-module="page_footer"]').press('ControlOrMeta+z')
+    expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'flow')
+    page.locator('#design-manage').click()
+    page.locator('[data-template-id="compact-v1"]').click()
+    expect(page.locator('#design-discard')).to_be_visible()
+    expect(undo).to_be_disabled()
+    page.locator('#design-keep').click()
+    expect(undo).to_be_enabled()
+    page.locator('[data-template-id="compact-v1"]').click()
+    page.locator('#design-discard-confirm').click()
+    expect(undo).to_be_disabled()
+    expect(redo).to_be_disabled()
+    # The save uses the restored settings, not the most recent discarded edit.
+    page.locator('#design-editor-tab').click()
+    page.locator('#design-preview-back').click()
+    page.locator('[data-property="font"][data-value="serif"]').click()
+    undo.click()
+    with page.expect_response(lambda response: '/designs/save' in response.url) as saved:
+        page.locator('#design-save').click()
+    assert saved.value.request.post_data_json['settings']['font'] == 'sans'
+    page.locator('#design-open').click()
+    expect(undo).to_be_disabled()
+    expect(redo).to_be_disabled()
+
+
+@pytest.mark.parametrize('sample', ('short', 'long'))
+def test_designer_hover_links_sidebar_and_preview_without_selecting(live_page, sample):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.emulate_media(reduced_motion='reduce')
+    page.locator('#design-open').click()
+    page.locator('#design-sample').select_option(sample)
+    preview = page.frame_locator('#design-frame')
+    if sample == 'long':
+        expect(preview.locator('.designer-page').nth(1)).to_be_attached()
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    expect(page.locator('#design-preview-status')).to_be_empty()
+    clean = page.locator('#design-status').inner_text()
+    for module in ('header', 'details', 'table', 'total', 'footer', 'page_footer'):
+        button = page.locator(f'[data-module="{module}"]')
+        regions = preview.locator(f'[data-design-module="{module}"]')
+        button.hover()
+        expect(button).to_have_attribute('data-hover', '')
+        for region in regions.all():
+            expect(region).to_have_attribute('data-hover', '')
+            assert region.evaluate('el => getComputedStyle(el).outlineStyle') == 'dashed'
+        expect(preview.locator('[data-selected]')).to_have_count(0)
+        expect(page.locator('#design-preview-back')).to_be_hidden()
+        regions.last.hover()
+        expect(button).to_have_attribute('data-hover', '')
+        page.locator('#design-editor-tab').hover()
+        expect(button).not_to_have_attribute('data-hover', '')
+        expect(preview.locator('[data-hover]')).to_have_count(0)
+    # Keyboard focus provides the same association, including a disabled footer.
+    page.keyboard.press('Tab')
+    page.locator('[data-module="page_footer"]').focus()
+    expect(preview.locator('[data-design-module="page_footer"]').first).to_have_attribute('data-hover', '')
+    page.locator('#design-editor-tab').focus()
+    expect(preview.locator('[data-hover]')).to_have_count(0)
+    expect(page.locator('#design-status')).to_have_text(clean)
+    expect(page.locator('#design-undo')).to_be_disabled()
+    expect(page.locator('#design-preview-back')).to_be_hidden()
+    # A pending render must not drop an active sidebar association.
+    page.locator('[data-property="font"][data-value="serif"]').click()
+    page.locator('[data-module="header"]').hover()
+    expect(preview.locator('body')).to_have_attribute('data-design-font', 'serif')
+    expect(page.locator('#design-preview-status')).to_be_empty()
+    expect(page.locator('[data-module="header"]')).to_have_attribute('data-hover', '')
+    expect(preview.locator('[data-design-module="header"]')).to_have_attribute('data-hover', '')
+
+
 def test_designer_letterhead_options_preview_save_and_reload(live_page):
     from playwright.sync_api import expect
 
@@ -90,7 +225,7 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     expect(preview.locator('.page-text')).to_contain_text(signoff)
     page.locator('#design-back').click()
     page.locator('[data-module="page_footer"]').click()
-    expect(page.locator('#design-focus')).to_be_enabled()
+    expect(page.locator('#design-preview-back')).to_be_visible()
     expect(page.locator('[data-property="page_footer_style"][data-value="off"]')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('[data-property="page_footer_style"]:disabled')).to_have_count(0)
     expect(page.locator('#design-page-footer')).to_have_count(0)
@@ -101,12 +236,11 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     for style in ('columns', 'two_columns', 'compact'):
         page.locator(f'[data-property="page_footer_style"][data-value="{style}"]').click()
         expect(preview.locator('body')).to_have_attribute('data-design-page-footer-style', style)
-    page.locator('#design-focus').click()
-    expect(preview.locator('[data-design-module="page_footer"]')).to_be_visible()
+    expect(preview.locator('[data-design-module="page_footer"]')).to_be_in_viewport()
     page.locator('[data-property="page_footer_style"][data-value="off"]').click()
     expect(page.locator('#design-page-footer-settings')).to_be_hidden()
     expect(preview.locator('[data-design-module="page_footer"]')).to_have_attribute('data-placeholder', 'true')
-    expect(page.locator('#design-focus')).to_be_enabled()
+    expect(page.locator('#design-preview-back')).to_be_visible()
     expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'flow')
     page.locator('[data-property="page_footer_style"][data-value="compact"]').click()
     expect(preview.locator('body')).to_have_attribute('data-design-page-footer-style', 'compact')
@@ -194,7 +328,7 @@ def test_designer_live_pages_switch_samples_and_select_later_pages(live_page, th
     expect(page.locator('[data-options="table"]')).to_be_visible()
     expect(preview.locator('.designer-page').nth(1)).to_have_attribute('data-rendered', 'true')
     # Focus the clicked page's table, rather than jumping back to page one.
-    expect(page.locator('#design-focus')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#design-preview-back')).to_be_visible()
     page.wait_for_function("document.getElementById('design-canvas').scrollTop > 0")
     expect(table).to_be_in_viewport()
     page.locator('[data-property="table"][data-value="zebra"]').click()
@@ -246,8 +380,7 @@ def test_designer_off_page_footer_is_selectable_without_enabling_it(live_page, l
     expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'flow')
     expect(page.locator('#design-status')).to_have_text(status)
     expect(page.locator('#design-reset-section')).to_be_disabled()
-    expect(page.locator('#design-focus')).to_be_enabled()
-    expect(page.locator('#design-focus')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#design-preview-back')).to_be_visible()
     expect(target).to_be_in_viewport()
     page.locator('#design-back').click()
     target.press('Enter')
@@ -398,7 +531,6 @@ def test_designer_section_navigation_keeps_edits_and_reveals_required_settings(l
     page.locator('[data-property="recipient_align"][data-value="middle"]').click()
     page.locator('#design-preview-back').click()
     expect(page.locator('#design-preview-back')).to_be_hidden()
-    expect(page.locator('#design-overview')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('[data-property="font"][data-value="serif"]')).to_be_focused()
     expect(page.locator('[data-property="font"][data-value="serif"]')).to_have_attribute('aria-pressed', 'true')
     page.locator('[data-module="header"]').click()
@@ -449,7 +581,7 @@ def test_designer_tabs_preserve_draft_and_select_included_or_saved_templates(liv
     expect(page.locator('#design-own-templates button')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('#design-empty-templates')).not_to_be_visible()
     expect(page.locator('#design-back')).not_to_be_visible()
-    expect(page.locator('#design-focus')).to_be_disabled()
+    expect(page.locator('#design-preview-back')).to_be_hidden()
     page.locator('#design-name').fill('Mein neuer Name')
     page.locator('#design-copy').check()
     # Merely revisiting either tab (or the selected template) keeps every draft field.
@@ -1228,15 +1360,16 @@ def test_designer_sidebar_leaves_full_height_preview_and_focuses_selected_sectio
     page.set_viewport_size({'width': 1280, 'height': 1000})
     page.locator('[data-module="footer"]').click()
     expect(page.locator('[data-options="footer"]')).to_be_visible()
-    expect(page.locator('#design-focus')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#design-preview-back')).to_be_visible()
     page.wait_for_function("document.getElementById('design-canvas').scrollTop > 100")
     expect(preview.locator('[data-design-module="footer"]')).to_be_in_viewport()
-    page.locator('#design-overview').click()
-    expect(page.locator('#design-overview')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-preview-back').click()
+    expect(page.locator('#design-preview-back')).to_be_hidden()
     page.wait_for_function("document.getElementById('design-canvas').scrollTop < 1")
+    page.wait_for_function("document.getElementById('design-paper').getAnimations().length === 0")
     preview.locator('[data-design-module="header"]').click()
     expect(page.locator('[data-options="header"]')).to_be_visible()
-    expect(page.locator('#design-focus')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#design-preview-back')).to_be_visible()
     page.locator('#design-close').click()
     page.set_viewport_size({'width': 390, 'height': 844})
     page.locator('#design-open').click()
@@ -1276,8 +1409,8 @@ def test_designer_overview_centers_full_page_keeps_scrolling_and_zoom_fits_regio
         assert page.locator('#design-canvas').evaluate('el => el.scrollWidth <= el.clientWidth + 1 && el.scrollLeft === 0')
 
     def assert_overview():
-        expect(page.locator('#design-overview')).to_have_attribute('aria-pressed', 'true')
-        expect(page.locator('#design-focus')).to_have_attribute('aria-pressed', 'false')
+        expect(page.locator('#design-preview-back')).to_be_hidden()
+        expect(page.locator('#design-focus, #design-overview')).to_have_count(0)
         sheet = preview.locator('.designer-page').first
         expect(sheet).to_have_attribute('data-rendered', 'true')
         assert_fits(sheet)
@@ -1292,7 +1425,7 @@ def test_designer_overview_centers_full_page_keeps_scrolling_and_zoom_fits_regio
         assert page.locator('#design-canvas').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
 
     assert_overview()
-    expect(page.locator('#design-focus')).to_be_disabled()
+    expect(page.locator('#design-preview-back')).to_be_hidden()
     page.locator('#design-sample').select_option('long')
     expect(preview.locator('.designer-page').nth(1)).to_be_attached()
     expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
@@ -1301,20 +1434,20 @@ def test_designer_overview_centers_full_page_keeps_scrolling_and_zoom_fits_regio
     page.locator('#design-canvas').hover()
     page.mouse.wheel(0, 500)
     page.wait_for_function("document.getElementById('design-canvas').scrollTop > 100")
-    expect(page.locator('#design-overview')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#design-preview-back')).to_be_hidden()
     table = preview.locator('.designer-page').nth(1).locator('[data-design-module="table"]')
     overview_width = table.bounding_box()['width']
     table.click()
-    expect(page.locator('#design-focus')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#design-preview-back')).to_be_visible()
     page.wait_for_function('''({node, previous}) => {
         const f = document.getElementById('design-frame');
         return node.getBoundingClientRect().width * f.getBoundingClientRect().width / parseFloat(f.style.width) > previous + 1;
     }''', arg={'node': table.element_handle(), 'previous': overview_width})
     assert_fits(table)
     assert table.bounding_box()['width'] > overview_width
-    page.locator('#design-overview').click()
+    page.locator('#design-preview-back').click()
     assert_overview()
-    page.locator('#design-focus').click()
+    table.click()
     assert_fits(table)
     page.locator('[data-property="table"][data-value="zebra"]').click()
     expect(preview.locator('body')).to_have_attribute('data-design-table', 'zebra')
@@ -1325,7 +1458,7 @@ def test_designer_overview_centers_full_page_keeps_scrolling_and_zoom_fits_regio
     page.locator('[data-module="footer"]').click()
     closing = preview.locator('[data-design-module="footer"]').last
     assert_fits(closing)
-    page.locator('#design-overview').click()
+    page.locator('#design-preview-back').click()
     # Changing just the height also recalculates the fit, including mobile.
     page.set_viewport_size({'width': viewport[0], 'height': viewport[1] - 100})
     assert_overview()
@@ -1359,7 +1492,7 @@ def test_designer_zoom_animates_continuously_and_can_reverse(live_page):
         const timing = animation.effect.getTiming();
         await new Promise(resolve => setTimeout(resolve, 85));
         const middle = box();
-        document.getElementById('design-overview').click();
+        document.getElementById('design-preview-back').click();
         await frame(); await frame();
         const reversed = box(), active = paper.getAnimations();
         await Promise.all(active.map(a => a.finished.catch(() => {})));
@@ -1379,7 +1512,7 @@ def test_designer_zoom_animates_continuously_and_can_reverse(live_page):
     for key in ('x', 'y', 'width'):
         assert result['after'][key] == pytest.approx(result['before'][key], abs=1)
     page.emulate_media(reduced_motion='reduce')
-    page.locator('#design-focus').click()
+    page.locator('[data-module="footer"]').click()
     page.wait_for_function("document.getElementById('design-canvas').scrollTop > 100")
     assert page.locator('#design-paper').evaluate('el => el.getAnimations().length') == 0
     expect(preview.locator('[data-design-module="footer"]')).to_be_in_viewport()

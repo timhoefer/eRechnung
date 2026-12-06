@@ -8,7 +8,39 @@
     if (equal(settings, template.settings) && (bundled || name.trim() === template.name)) return 'assign';
     return bundled ? 'create' : 'update';
   }
-  if (typeof module !== 'undefined' && module.exports) module.exports = { equal, saveAction };
+  // Settings are flat scalar values. Keep independent snapshots, bounded to
+  // this editing session; consecutive input events can form one undo step.
+  function createHistory(limit = 100) {
+    let past = [], future = [], present = {}, group = null;
+    return {
+      get canUndo() { return past.length > 0; },
+      get canRedo() { return future.length > 0; },
+      reset(value) { past = []; future = []; present = { ...value }; group = null; },
+      breakGroup() { group = null; },
+      push(value, inputGroup = null) {
+        if (equal(value, present)) return;
+        if (!inputGroup || inputGroup !== group) {
+          past.push(present);
+          if (past.length > limit) past.shift();
+        } else if (past.length && equal(value, past[past.length - 1])) {
+          // Typing and then using native text undo can cancel the whole edit.
+          past.pop(); inputGroup = null;
+        }
+        present = { ...value }; future = []; group = inputGroup;
+      },
+      undo() {
+        if (!past.length) return null;
+        future.push(present); present = past.pop(); group = null;
+        return { ...present };
+      },
+      redo() {
+        if (!future.length) return null;
+        past.push(present); present = future.pop(); group = null;
+        return { ...present };
+      }
+    };
+  }
+  if (typeof module !== 'undefined' && module.exports) module.exports = { equal, saveAction, createHistory };
   if (typeof document === 'undefined' || !window.INVOICE_DESIGNER) return;
   const config = window.INVOICE_DESIGNER, text = key => config.text['design_' + key];
   const $ = id => document.getElementById('design-' + id);
@@ -17,6 +49,8 @@
   let state, selected, draft, baseline, busy = false, loading = false;
   let activeTab = 'editor', section = 'global', focused = false, pdfVisible = false, pendingDiscard = null;
   let selectedPage = 1;
+  const history = createHistory();
+  let hoveredModule = null, keyboardModule = null;
   let retainedView = null, preservePreview = false;
   let scaleGeneration = 0, zoomAnimation;
   let previewAbort, loadAbort, previewTimer, generation = 0, displayedGeneration = 0, pdfUrl = null;
@@ -35,6 +69,11 @@
     dialog.querySelectorAll('[data-design-tab]').forEach(tab => { tab.disabled = value || !state; });
     $('save').disabled = value || !state; $('close').disabled = value && !loading;
     $('preview-back').disabled = value || !state;
+    syncHistory();
+  }
+  function syncHistory() {
+    $('undo').disabled = busy || !state || !!pendingDiscard || !history.canUndo;
+    $('redo').disabled = busy || !state || !!pendingDiscard || !history.canRedo;
   }
   function sync() {
     if (!state) return;
@@ -88,6 +127,7 @@
     $('template-description').textContent = current().description || '';
     $('template-description').hidden = !current().description;
     dialog.querySelectorAll('[data-template-id]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.templateId === selected)));
+    syncHistory();
   }
   function renderTemplates() {
     $('bundled-templates').replaceChildren(); $('own-templates').replaceChildren();
@@ -106,6 +146,7 @@
   function choose(identity) {
     selected = identity; const template = current();
     draft = clone(template.settings);
+    history.reset(draft); $('history-status').textContent = '';
     $('name').value = identity === 'standard' ? text('new_name') : template.name;
     $('copy').checked = false; $('shared').checked = false;
     $('color-text').removeAttribute('aria-invalid'); $('name').removeAttribute('aria-invalid');
@@ -134,9 +175,10 @@
   function askDiscard(callback) {
     if (!dirty()) return callback();
     pendingDiscard = callback; $('discard').hidden = false; $('save').hidden = true; $('status').hidden = true;
+    syncHistory();
     $('keep').focus();
   }
-  function clearDiscard() { pendingDiscard = null; $('discard').hidden = true; $('save').hidden = false; $('status').hidden = false; }
+  function clearDiscard() { pendingDiscard = null; $('discard').hidden = true; $('save').hidden = false; $('status').hidden = false; syncHistory(); }
   function close() {
     zoomAnimation?.cancel(); zoomAnimation = null; scaleGeneration++; $('paper').style.transform = '';
     clearTimeout(previewTimer); if (previewAbort) previewAbort.abort(); if (loadAbort) loadAbort.abort(); generation++;
@@ -163,24 +205,50 @@
     if ($('copy').checked) { $('name').disabled = false; $('name').focus(); $('name').select(); }
     sync();
   });
-  function edit(key, value) {
+  function draftChanged() {
+    $('shared').checked = false;
+    $('section-reset-status').textContent = ''; $('history-status').textContent = '';
+    $('color-text').removeAttribute('aria-invalid'); error(''); sync(); showHtml(); preview();
+  }
+  function edit(key, value, inputGroup = null) {
     if (key === 'page_footer_style') {
       draft.footer_position = value === 'off' ? 'flow' : 'page';
       if (value !== 'off') draft.page_footer_style = value;
     } else draft[key] = value;
-    $('shared').checked = false;
-    $('section-reset-status').textContent = '';
-    $('color-text').removeAttribute('aria-invalid'); error(''); sync(); showHtml(); preview();
+    history.push(draft, inputGroup);
+    draftChanged();
   }
   dialog.querySelectorAll('[data-property]').forEach(b => b.addEventListener('click', () => edit(b.dataset.property, b.dataset.value)));
   dialog.querySelectorAll('[data-color]').forEach(b => b.addEventListener('click', () => edit('accent', b.dataset.color.toLowerCase())));
-  $('color').addEventListener('input', e => edit('accent', e.target.value));
+  $('color').addEventListener('input', e => edit('accent', e.target.value, 'color'));
   dialog.querySelectorAll('[data-line-property]').forEach(control => control.addEventListener('change', e => edit(control.dataset.lineProperty, e.target.value)));
-  $('signoff').addEventListener('input', e => edit('signoff', e.target.value));
+  $('signoff').addEventListener('input', e => edit('signoff', e.target.value, 'signoff'));
   $('color-text').addEventListener('input', e => {
-    if (/^#[0-9a-f]{6}$/i.test(e.target.value)) edit('accent', e.target.value.toLowerCase());
+    if (/^#[0-9a-f]{6}$/i.test(e.target.value)) edit('accent', e.target.value.toLowerCase(), 'color-text');
     else e.target.setAttribute('aria-invalid', 'true');
   });
+  for (const id of ['color', 'color-text', 'signoff']) {
+    $(id).addEventListener('blur', () => history.breakGroup());
+    $(id).addEventListener('change', () => history.breakGroup());
+  }
+  function travelHistory(direction) {
+    if (busy || !state || pendingDiscard) return;
+    const restored = history[direction]();
+    if (!restored) return;
+    draft = restored; draftChanged();
+    $('history-status').textContent = text(direction === 'undo' ? 'undone' : 'redone');
+  }
+  $('undo').addEventListener('click', () => travelHistory('undo'));
+  $('redo').addEventListener('click', () => travelHistory('redo'));
+  function historyShortcut(e) {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing || busy || pendingDiscard) return;
+    // Text fields keep the browser's own caret/selection-aware undo behavior.
+    if (e.target.closest('input:not([type=checkbox]):not([type=color]), textarea, [contenteditable]:not([contenteditable=false])')) return;
+    const key = e.key.toLowerCase();
+    const direction = key === 'z' ? (e.shiftKey ? 'redo' : 'undo') : key === 'y' && e.ctrlKey && !e.shiftKey ? 'redo' : null;
+    if (direction) { e.preventDefault(); travelHistory(direction); }
+  }
+  dialog.addEventListener('keydown', historyShortcut);
   $('reset').addEventListener('click', () => askDiscard(() => choose('standard')));
   function sectionProperties() {
     const panel = dialog.querySelector(`[data-options="${section}"]`);
@@ -193,12 +261,12 @@
   }
   $('reset-section').addEventListener('click', () => {
     for (const key of sectionProperties()) draft[key] = current().settings[key];
-    $('shared').checked = false; $('color-text').removeAttribute('aria-invalid');
-    error(''); sync(); showHtml(); preview();
+    history.push(draft); draftChanged();
     $('section-reset-status').textContent = text('section_restored');
   });
   const canFocusSection = () => activeTab === 'editor' && section !== 'global';
   function selectTab(value) {
+    history.breakGroup(); clearHover();
     activeTab = value;
     dialog.querySelectorAll('[data-design-tab]').forEach(tab => {
       const active = tab.dataset.designTab === value;
@@ -207,7 +275,7 @@
     });
     dialog.querySelector('.design-controls').scrollTop = 0;
     focused = canFocusSection();
-    syncZoom(); highlight(); scale(true);
+    syncNavigation(); highlight(); scale(true);
   }
   function selectSection(value, moveFocus = false, pageNumber = 1) {
     section = value;
@@ -243,6 +311,19 @@
     });
   });
   dialog.querySelectorAll('[data-module]').forEach(b => b.addEventListener('click', () => { showHtml(); selectSection(b.dataset.module, true); }));
+  function syncHover() {
+    const module = activeTab === 'editor' && !pdfVisible ? hoveredModule || keyboardModule : null;
+    dialog.querySelectorAll('[data-module]').forEach(node => node.toggleAttribute('data-hover', node.dataset.module === module));
+    $('frame').contentDocument?.querySelectorAll('[data-design-module]').forEach(node => node.toggleAttribute('data-hover', node.dataset.designModule === module));
+  }
+  function clearHover() { hoveredModule = keyboardModule = null; syncHover(); }
+  function linkHover(node, module) {
+    node.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') { hoveredModule = module; syncHover(); } });
+    node.addEventListener('pointerleave', () => { if (hoveredModule === module) hoveredModule = null; syncHover(); });
+    node.addEventListener('focus', () => { if (node.matches(':focus-visible')) { keyboardModule = module; syncHover(); } });
+    node.addEventListener('blur', () => { if (keyboardModule === module) keyboardModule = null; syncHover(); });
+  }
+  dialog.querySelectorAll('[data-module]').forEach(node => linkHover(node, node.dataset.module));
   function highlight() {
     const doc = $('frame').contentDocument;
     if (!doc) return;
@@ -250,12 +331,8 @@
       if (activeTab === 'editor' && node.dataset.designModule === section) node.setAttribute('data-selected', ''); else node.removeAttribute('data-selected');
     });
   }
-  function syncZoom() {
+  function syncNavigation() {
     $('preview-back').hidden = activeTab !== 'editor' || section === 'global';
-    $('overview').disabled = pdfVisible;
-    $('focus').disabled = !canFocusSection() || pdfVisible;
-    $('overview').setAttribute('aria-pressed', String(!focused));
-    $('focus').setAttribute('aria-pressed', String(focused));
   }
   function captureView() {
     const frame = $('frame'), doc = frame.contentDocument, canvas = $('canvas');
@@ -353,21 +430,21 @@
       });
     });
   }
-  $('overview').addEventListener('click', () => { focused = false; syncZoom(); scale(true); });
-  $('focus').addEventListener('click', () => { focused = canFocusSection(); syncZoom(); scale(true); });
   $('frame').addEventListener('load', () => {
     const doc = $('frame').contentDocument;
     if (!doc || !dialog.open) return;
     doc.querySelectorAll('[data-design-module]').forEach(node => {
       node.tabIndex = 0; node.setAttribute('role', 'button');
       if (!node.hasAttribute('aria-label')) node.setAttribute('aria-label', text(node.dataset.designModule));
+      linkHover(node, node.dataset.designModule);
       const select = () => selectSection(node.dataset.designModule, true, Number(node.closest('[data-page]')?.dataset.page || 1));
       node.addEventListener('click', select);
       node.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } });
     });
+    doc.addEventListener('keydown', historyShortcut);
     doc.addEventListener('keydown', e => { if (e.key === 'Escape' && !busy) { e.preventDefault(); askDiscard(close); } });
     const retained = retainedView; retainedView = null;
-    highlight(); scale(false, retained);
+    highlight(); syncHover(); scale(false, retained);
   });
   if (window.ResizeObserver) {
     let scalePending = false, stageSize = '';
@@ -406,7 +483,7 @@
     pdfVisible = false; $('pdf-frame').hidden = true; $('paper').hidden = false;
     $('pdf').textContent = text('pdf');
     if (!canFocusSection()) focused = false;
-    syncZoom(); if (returningFromPdf) scale();
+    syncNavigation(); if (returningFromPdf) scale();
   }
   function preview(preserve = true) {
     preservePreview = preserve;
@@ -429,9 +506,14 @@
         if (pdfUrl) URL.revokeObjectURL(pdfUrl); pdfUrl = URL.createObjectURL(value);
         $('pdf-frame').src = pdfUrl; $('pdf-frame').hidden = false; $('paper').hidden = true;
         zoomAnimation?.cancel(); zoomAnimation = null; $('paper').style.transform = '';
-        pdfVisible = true; $('pdf').textContent = text('back_preview'); syncZoom();
+        pdfVisible = true; clearHover(); $('pdf').textContent = text('back_preview'); syncNavigation();
       } else {
         retainedView = preservePreview ? captureView() : null;
+        // The iframe is being replaced, but a hovered/focused sidebar button
+        // can still point at its corresponding regions in the new preview.
+        hoveredModule = dialog.querySelector('[data-module]:hover')?.dataset.module || null;
+        keyboardModule = dialog.querySelector('[data-module]:focus-visible')?.dataset.module || null;
+        syncHover();
         displayedGeneration = serial; $('frame').srcdoc = value;
       }
       if (pdf) $('preview-status').textContent = '';
