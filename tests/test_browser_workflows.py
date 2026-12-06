@@ -721,7 +721,7 @@ def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices
             expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
         styles = page.locator(prefix + '-style')
         expect(styles.get_by_role('button')).to_have_count(4)
-        expect(styles.locator('svg')).to_have_count(4)
+        expect(styles.locator('svg.design-line-sample')).to_have_count(4)
         for style, weight in [('dotted', '0.5'), ('dashed', '1'), ('hatched', '2')]:
             styles.locator(f'[data-value="{style}"]').click()
             page.locator(prefix + '-weight').select_option(weight)
@@ -729,7 +729,7 @@ def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices
             expect(preview.locator('body')).to_have_attribute('data-design-' + block.replace('_', '-') + '-line-weight', weight)
             expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
             expect(styles.locator('[aria-pressed="true"]')).to_have_count(1)
-            stroke = styles.locator(f'[data-value="{style}"] svg').evaluate('''el => el.querySelector('circle')
+            stroke = styles.locator(f'[data-value="{style}"] svg.design-line-sample').evaluate('''el => el.querySelector('circle')
                 ? 2 * Number(el.querySelector('circle').getAttribute('r')) : parseFloat(getComputedStyle(el.querySelector('path')).strokeWidth)''')
             assert stroke == float(weight)
         # A fixed vector tile must repeat evenly across both rules, in each block.

@@ -1,18 +1,16 @@
 {% import '_invoice_line_samples.html' as line_samples %}
 {% import '_invoice_layout_icons.html' as layout_icons %}
+{% from '_invoice_control_icons.html' import icon as control_icon %}
 {% macro variants(property, values) %}
 <div class="design-variants{% if values|length == 2 %} design-variants-two{% endif %}{% if property == 'font' %} design-variants-font{% endif %}" role="group" aria-label="{{ t['design_' + property] if property != 'density' else t.design_density }}">
   {% for value, label in values %}
   <button type="button" class="design-variant" data-property="{{ property }}" data-value="{{ value }}" aria-pressed="false">
     {% if property == 'font' %}<span class="design-font-sample design-font-{{ value }}" aria-hidden="true">Aa</span>
     {% else %}{{ layout_icons.layout_icon(property, value) }}{% endif %}
-    <span>{{ t['design_' + label] }}</span><span class="design-check" aria-hidden="true">✓</span>
+    <span>{{ t['design_' + label] }}</span><span class="design-check">{{ control_icon('check') }}</span>
   </button>
   {% endfor %}
 </div>
-{% endmacro %}
-{% macro back_icon() %}
-<svg class="design-back-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
 {% endmacro %}
 {% macro group(title, id='') %}
 <section class="design-control-group" aria-label="{{ title }}"{% if id %} id="{{ id }}"{% endif %}>
@@ -51,7 +49,7 @@
     <div class="design-variants" id="design-{{ block|replace('_', '-') }}-line-style" role="group" aria-labelledby="design-{{ block|replace('_', '-') }}-line-style-label">
       {% for value in ['solid', 'dashed', 'dotted', 'hatched'] %}
       <button type="button" class="design-variant" data-property="{{ block }}_line_style" data-value="{{ value }}" aria-pressed="false" disabled>
-        {{ line_samples.sample(value, block) }}<span>{{ t['design_line_' + value] }}</span><span class="design-check" aria-hidden="true">✓</span>
+        {{ line_samples.sample(value, block) }}<span>{{ t['design_line_' + value] }}</span><span class="design-check">{{ control_icon('check') }}</span>
       </button>
       {% endfor %}
     </div>
@@ -59,8 +57,9 @@
 </div>
 {% endmacro %}
 <dialog id="invoice-designer" aria-labelledby="design-title">
+  <template id="design-check-icon">{{ control_icon('check') }}</template>
   <div class="design-shell">
-    <button type="button" id="design-close" class="btn-secondary" aria-label="{{ t.close }}">×</button>
+    <button type="button" id="design-close" class="btn-secondary" aria-label="{{ t.close }}">{{ control_icon('close') }}</button>
     <div class="design-workspace">
       <aside class="design-sidebar" aria-label="{{ t.design_title }}">
         <header class="design-head">
@@ -93,13 +92,13 @@
           <label id="design-shared-row" class="design-checkbox design-shared" hidden><input type="checkbox" id="design-shared">{{ t.design_shared }}</label>
           <div class="design-original">
             <p class="design-hint">{{ t.design_original_hint }}</p>
-            <button type="button" id="design-reset" class="btn-secondary"><span aria-hidden="true">↶</span> {{ t.design_reset }}</button>
+            <button type="button" id="design-reset" class="btn-secondary">{{ control_icon('undo') }}<span>{{ t.design_reset }}</span></button>
           </div>
           {% endcall %}
         </div>
         <div id="design-editor-panel" role="tabpanel" aria-labelledby="design-editor-tab">
         <div id="design-section-navigation" class="design-section-navigation" hidden>
-          <button type="button" id="design-back" class="btn-secondary">{{ back_icon() }}<span>{{ t.design_back_settings }}</span></button>
+          <button type="button" id="design-back" class="btn-secondary">{{ control_icon('back') }}<span>{{ t.design_back_settings }}</span></button>
         </div>
         <div class="design-options" data-options="global">
           <h3 class="design-panel-title">{{ t.design_general }}</h3>
@@ -224,7 +223,7 @@
         </div>
         </div>
         <details class="design-preview-controls" open>
-          <summary>{{ t.design_preview }}</summary>
+          <summary>{{ control_icon('chevron') }}<span>{{ t.design_preview }}</span></summary>
           <div class="design-preview-tools">
             <label for="design-sample">{{ t.design_sample }}</label>
             <select id="design-sample"><option value="short">{{ t.design_short }}</option><option value="long">{{ t.design_long }}</option><option value="current">{{ t.design_current }}</option></select>
@@ -237,17 +236,17 @@
         </details>
       </aside>
       <section class="design-stage" aria-label="{{ t.design_preview }}">
-        <button type="button" id="design-preview-back" class="btn-secondary" aria-label="{{ t.design_back_settings }}" title="{{ t.design_back_settings }}" hidden disabled>{{ back_icon() }}</button>
+        <button type="button" id="design-preview-back" class="btn-secondary" aria-label="{{ t.design_back_settings }}" title="{{ t.design_back_settings }}" hidden disabled>{{ control_icon('back') }}</button>
         <div id="design-canvas" class="design-canvas"><div id="design-paper"><iframe id="design-frame" title="{{ t.design_preview }}" scrolling="no"></iframe></div><iframe id="design-pdf-frame" title="{{ t.pdf_preview }}" hidden></iframe></div>
         <div id="design-preview-status" class="design-preview-status" role="status" aria-live="polite"></div>
       </section>
     </div>
-    <div id="design-error" class="design-error" role="alert" hidden><span aria-hidden="true">⚠</span><span id="design-error-text"></span><button type="button" id="design-reload" class="btn-secondary" hidden>{{ t.design_reload }}</button></div>
+    <div id="design-error" class="design-error" role="alert" hidden>{{ control_icon('warning') }}<span id="design-error-text"></span><button type="button" id="design-reload" class="btn-secondary" hidden>{{ t.design_reload }}</button></div>
     <footer class="design-bottom">
       <div class="design-history" role="group" aria-label="{{ t.design_history }}">
         {% for direction in ('undo', 'redo') %}
         <button type="button" id="design-{{ direction }}" class="btn-secondary" aria-label="{{ t['design_' ~ direction] }}" title="{{ t['design_' ~ direction] }}" aria-keyshortcuts="{{ 'Control+z Meta+z' if direction == 'undo' else 'Control+Shift+z Meta+Shift+z Control+y' }}" disabled>
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><g{{ ' transform="translate(24 0) scale(-1 1)"'|safe if direction == 'redo' else '' }}><path d="M9 4 4 9l5 5M4 9h10a6 6 0 0 1 0 12"/></g></svg>
+          {{ control_icon(direction) }}
         </button>
         {% endfor %}
         <span id="design-history-status" class="sr-only" role="status" aria-live="polite"></span>

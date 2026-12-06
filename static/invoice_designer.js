@@ -168,7 +168,7 @@
       const button = document.createElement('button');
       button.type = 'button'; button.className = 'design-template-choice'; button.dataset.templateId = template.id; button.title = template.name;
       const name = document.createElement('span'); name.className = 'design-template-name'; name.textContent = template.name;
-      const check = document.createElement('span'); check.className = 'design-template-check'; check.textContent = '✓'; check.setAttribute('aria-hidden', 'true');
+      const check = document.createElement('span'); check.className = 'design-template-check'; check.append($('check-icon').content.cloneNode(true));
       button.append(name, check);
       button.addEventListener('click', () => switchTemplate(template.id));
       if (template.description) button.setAttribute('aria-description', template.description);
