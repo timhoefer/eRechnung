@@ -337,7 +337,8 @@
     $('section-navigation').hidden = general;
     dialog.querySelectorAll('[data-module]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.module === value)));
     dialog.querySelectorAll('[data-options]').forEach(p => p.hidden = p.dataset.options !== value);
-    dialog.querySelector(`[data-options="${value}"]`).append(dialog.querySelector('.design-section-reset'));
+    dialog.querySelector(`[data-options="${value}"]`).insertBefore(
+      dialog.querySelector('.design-section-reset'), general ? dialog.querySelector('.design-modules') : null);
     $('section-reset-status').textContent = '';
     if (state) sync();
     selectTab('editor');

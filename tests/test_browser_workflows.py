@@ -308,6 +308,7 @@ def test_designer_live_pages_switch_samples_and_select_later_pages(live_page, th
     page.locator('[data-module="page_footer"]').click()
     page.locator('[data-property="page_footer_style"][data-value="columns"]').click()
     expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'page')
+    page.locator('#design-back').click()
     page.locator('#design-sample').select_option('long')
     expect(preview.locator('.designer-page').nth(1)).to_be_attached()
     expect(page.locator('#design-preview-status')).to_be_empty()
@@ -345,6 +346,7 @@ def test_designer_live_pages_switch_samples_and_select_later_pages(live_page, th
         for (let i = 0; i < pixels.length; i += 4) if (pixels[i+3] && pixels[i] < 180) ink++;
         return ink > 1000;
     }''')
+    page.locator('#design-back').click()
     page.locator('#design-sample').select_option('short')
     expect(preview.locator('.designer-page')).to_have_count(1)
     expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
@@ -1480,7 +1482,9 @@ def test_designer_compact_and_vertical_alignment_choices_save_and_reopen(live_pa
     page.locator('[data-property="details"][data-value="row"]').click()
     expect(page.locator('#design-details-vertical-alignment h5')).to_have_text(
         'Spalten · vertikale Ausrichtung' if language == 'de' else 'Columns · vertical alignment')
+    page.locator('#design-back').click()
     page.locator('#design-sample-extra').check()
+    page.locator('[data-module="details"]').click()
     page.locator('[data-property="details_align"][data-value="left"]').click()
     for alignment in ('bottom', 'top', 'middle'):
         page.locator(f'[data-property="details_vertical_align"][data-value="{alignment}"]').press('Space')
@@ -1689,14 +1693,26 @@ def test_designer_sidebar_leaves_full_height_preview_and_focuses_selected_sectio
         assert rects['#design-close']['right'] <= stage['right']
         assert rects['#design-close']['y'] < stage['y'] + 20
         assert canvas['bottom'] == pytest.approx(rects['.design-bottom']['y'], abs=1)
+    # Preview settings belong to the scrolling general settings, not a fixed tray.
+    controls = page.locator('.design-preview-controls')
+    controls.scroll_into_view_if_needed()
+    before = controls.bounding_box()['y']
+    page.locator('.design-controls').evaluate('el => el.scrollTop -= 80')
+    assert controls.bounding_box()['y'] == pytest.approx(before + 80, abs=1)
+    page.locator('#design-manage').click()
+    expect(controls).to_be_hidden()
+    page.locator('#design-editor-tab').click()
+    expect(controls).to_be_visible()
     page.set_viewport_size({'width': 1280, 'height': 1000})
     page.locator('[data-module="footer"]').click()
+    expect(controls).to_be_hidden()
     expect(page.locator('[data-options="footer"]')).to_be_visible()
     expect(page.locator('#design-preview-back')).to_be_visible()
     page.wait_for_function("document.getElementById('design-canvas').scrollTop > 100")
     expect(preview.locator('[data-design-module="footer"]')).to_be_in_viewport()
     page.locator('#design-preview-back').click()
     expect(page.locator('#design-preview-back')).to_be_hidden()
+    expect(controls).to_be_visible()
     page.wait_for_function("document.getElementById('design-canvas').scrollTop < 1")
     page.wait_for_function("document.getElementById('design-paper').getAnimations().length === 0")
     preview.locator('[data-design-module="header"]').click()

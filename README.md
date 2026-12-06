@@ -407,11 +407,12 @@ Der **Rechnungsbetrag** kann mit dezenter Fläche, nur einer Linie oder einer
 Akzentfläche hervorgehoben werden. Die Schriftfarbe auf der Akzentfläche passt sich
 für guten Kontrast automatisch an. Bei Anzahlungen gilt der Stil für den Restbetrag.
 
-Die Vorschau nutzt rechts die volle Höhe bis zur unteren Aktionsleiste. Links
-stehen die Einstellungen und ein einklappbarer Bereich **Live-Vorschau** mit
-Vorschauinhalt, Fokus und PDF-Ansicht. Ein Klick auf einen Rechnungsbereich oder
+Die Vorschau nutzt rechts die volle Höhe bis zur unteren Aktionsleiste. Der
+einklappbare Bereich **Live-Vorschau** gehört zu den **Allgemeinen Einstellungen**
+links und scrollt mit ihnen. Er enthält Vorschauinhalt, Zusatzangaben und PDF-Ansicht
+und ist beim Bearbeiten eines einzelnen Bereichs ausgeblendet. Ein Klick auf einen Rechnungsbereich oder
 seine Auswahl in der Seitenleiste öffnet dessen Optionen und fokussiert ihn
-automatisch. **Ganze Rechnung** wechselt zurück zur Gesamtansicht. Als Inhalt
+automatisch. Der Zurück-Pfeil wechselt zurück zur Gesamtansicht. Als Inhalt
 lassen sich der aktuelle Entwurf oder Beispiele mit drei bzw. 32 Positionen
 verwenden. **Mit Zusatzangaben** ergänzt beide Beispiele um Bestellnummer,
 Referenz, Rechnungsbezug und Leistungszeitraum. Beim aktuellen Entwurf werden
