@@ -1,7 +1,7 @@
 {% set doc_title = ti.pdf_cancel if inv.doc_type == '381' else (ti.pdf_correction if inv.doc_type == '384' else (ti.pdf_prepayment if inv.doc_type == '386' else ti.pdf_invoice)) %}
 {% macro title() %}<div class="no">{{ doc_title }} {{ ti.pdf_no }} {{ inv.number }}</div>{% endmacro %}
 {% macro dates() %}
-<div class="date"><span>{{ ti.pdf_date }}: {{ inv.issue_date|datefmt }}</span>{% if inv.due_date %}<span class="date-separator"> &middot; </span><span class="due-date">{{ ti.pdf_due }}: {{ inv.due_date|datefmt }}</span>{% endif %}</div>
+<div class="date"><span>{{ ti.pdf_date }}: {{ inv.issue_date|datefmt }}</span>{% if inv.due_date %}<span class="due-date">{{ ti.pdf_due }}: {{ inv.due_date|datefmt }}</span>{% endif %}</div>
 {% endmacro %}
 {% macro supply() %}
 {% set ns = namespace(line_periods=false) %}
