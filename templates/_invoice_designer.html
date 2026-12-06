@@ -163,7 +163,7 @@
         <div class="design-options" data-options="details" hidden>
           <h3>{{ t.design_details }}</h3>
           {% call group(t.design_layout) %}
-          {{ variants('details', [('left', 'left'), ('right', 'narrow_block'), ('row', 'row')]) }}
+          {{ variants('details', [('left', 'left'), ('right', 'text_right'), ('row', 'row')]) }}
           <div id="design-details-position" hidden>
             <h5>{{ t.design_details_position }}</h5>
             {{ variants('details_position', [('left', 'align_left'), ('center', 'align_center'), ('right', 'align_right')]) }}

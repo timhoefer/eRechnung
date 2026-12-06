@@ -60,7 +60,6 @@ STRINGS = {
     "design_text_center": ("Zentriert", "Centered"),
     "design_text_justify": ("Verteilt", "Justified"),
     "design_details_align": ("Textausrichtung im Block", "Text alignment in the block"),
-    "design_narrow_block": ("Schmaler Block", "Narrow block"),
     "design_dates_align": ("Datumsspalte · Textausrichtung", "Date column · text alignment"),
     "design_details_vertical_align": ("Spalten · vertikale Ausrichtung", "Columns · vertical alignment"),
     "design_text_left": ("Linksbündig", "Left aligned"),
