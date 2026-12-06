@@ -57,6 +57,18 @@
 </div>
 {% endmacro %}
 <dialog id="invoice-designer" aria-labelledby="design-title">
+  <dialog id="design-delete-dialog" class="modal" aria-labelledby="design-delete-title" aria-describedby="design-delete-hint">
+    <h3 id="design-delete-title">{{ t.design_delete_title }}</h3>
+    <p><strong id="design-delete-name"></strong></p>
+    <p id="design-delete-usage"></p>
+    <ul id="design-delete-users"></ul>
+    <p id="design-delete-unsaved" hidden>{{ t.design_delete_unsaved }}</p>
+    <p id="design-delete-hint">{{ t.design_delete_hint }}</p>
+    <div class="modal-actions">
+      <button type="button" id="design-delete-cancel" class="btn-secondary" autofocus>{{ t.cancel }}</button>
+      <button type="button" id="design-delete-confirm" class="danger">{{ t.design_delete }}</button>
+    </div>
+  </dialog>
   <template id="design-check-icon">{{ control_icon('check') }}</template>
   <div class="design-shell">
     <button type="button" id="design-close" class="btn-secondary" aria-label="{{ t.close }}">{{ control_icon('close') }}</button>
@@ -85,6 +97,9 @@
           <h3 id="design-own-title">{{ t.design_own_templates }}</h3>
           <div id="design-own-templates" class="design-template-list" role="group" aria-labelledby="design-own-title"></div>
           <p id="design-empty-templates" class="design-hint">{{ t.design_empty_templates }}</p>
+          <div id="design-delete-row" class="design-template-delete" hidden>
+            <button type="button" id="design-delete" class="secondary danger" aria-haspopup="dialog" aria-controls="design-delete-dialog">{{ t.design_delete }}</button>
+          </div>
           {% call group(t.design_template_settings) %}
           <label for="design-name">{{ t.design_name }}</label><input id="design-name" maxlength="80" autocomplete="off">
           <label class="design-checkbox"><input type="checkbox" id="design-copy">{{ t.design_copy }}</label>

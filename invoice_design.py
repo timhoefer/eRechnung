@@ -231,7 +231,16 @@ def changed_state(state: dict, payload: dict, issuer: str) -> dict:
     result = json.loads(json.dumps(state))
     action = payload.get("action")
     identity = payload.get("id")
-    if action == "assign":
+    if action == "delete":
+        if not isinstance(identity, str) or identity not in result["templates"]:
+            raise DesignError()
+        if payload.get("confirm_delete") is not True:
+            raise DesignError("design_delete_confirmation")
+        del result["templates"][identity]
+        result["assignments"] = {owner: selected for owner, selected in result["assignments"].items()
+                                 if selected != identity}
+        return result
+    elif action == "assign":
         if identity == "standard":
             result["assignments"].pop(issuer, None)
             return result

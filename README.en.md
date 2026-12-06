@@ -358,6 +358,10 @@ copied or edited; changing a shared template requires confirmation for the liste
 issuers. The immutable original layout is always available. New exports archive
 a snapshot of the design and note; editing a template leaves existing documents
 unchanged. Templates are stored in `invoice_designs.json` and move with the data folder.
+To remove a custom template, select it under **Templates** and choose **Delete template**.
+The confirmation lists the affected issuers, who will use the original layout afterwards.
+Deletion takes effect immediately and cannot be undone. Included templates cannot be
+deleted, and archived invoices remain unchanged.
 
 Click invoice sections in the preview to edit them. Preview the current draft or
 short/long samples on individual pages with the same page breaks, table headers

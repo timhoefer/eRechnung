@@ -632,6 +632,116 @@ def test_designer_tabs_preserve_draft_and_select_included_or_saved_templates(liv
     assert saved['templates'][identity]['name'] == name
 
 
+@pytest.mark.parametrize('language', ['de', 'en'])
+def test_designer_deletes_only_custom_templates_after_confirmation(live_page, language):
+    from playwright.sync_api import expect
+
+    import invoice_design as design
+
+    identity, unused, other = 'd' * 32, 'e' * 32, 'b' * 32
+    name = 'Studio <Nordlicht> · Straße'
+    root = m.SELLER_FILE.parent
+    other_dir = root / 'issuers' / other
+    other_dir.mkdir(parents=True)
+    seller = json.loads(m.SELLER_FILE.read_text(encoding='utf-8'))
+    m._write_json(other_dir / 'seller.json', seller | {'name': 'Second Example Studio'})
+    store = root / design.FILE_NAME
+    m._write_json(store, {'version': 1, 'templates': {
+        identity: {'name': name, 'settings': design.DEFAULT | {'font': 'serif'}},
+        unused: {'name': 'Unused design', 'settings': design.DEFAULT},
+    }, 'assignments': {'default': identity, other: identity}})
+    before = store.read_bytes()
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    page.locator('[name="description"]').fill('Keep this unfinished invoice')
+    page.locator('#design-open').click()
+    page.locator('#design-manage').click()
+    delete = page.locator('#design-delete')
+    expect(delete).to_have_text('Vorlage löschen' if language == 'de' else 'Delete template')
+    page.locator('#design-name').fill('Unsaved rename')
+    delete.click()
+    confirmation = page.locator('#design-delete-dialog')
+    expect(confirmation).to_be_visible()
+    expect(page.locator('#design-delete-name')).to_have_text(name)
+    expect(page.locator('#design-delete-users li')).to_have_text([seller['name'], 'Second Example Studio'])
+    expect(page.locator('#design-delete-unsaved')).to_be_visible()
+    expect(page.locator('#design-delete-cancel')).to_be_focused()
+    page.locator('#design-delete-cancel').click()
+    expect(confirmation).to_be_hidden()
+    expect(delete).to_be_focused()
+    expect(page.locator('#design-name')).to_have_value('Unsaved rename')
+    assert store.read_bytes() == before
+    delete.click()
+    page.keyboard.press('Escape')
+    expect(confirmation).to_be_hidden()
+    expect(page.locator('#invoice-designer')).to_be_visible()
+    expect(page.locator('#design-discard')).to_be_hidden()
+    assert store.read_bytes() == before
+    delete.click()
+    page.locator('#design-delete-confirm').click()
+    expect(confirmation).to_be_hidden()
+    expect(page.locator(f'[data-template-id="{identity}"]')).to_have_count(0)
+    expect(page.locator('[data-template-id="standard"]')).to_be_focused()
+    expect(page.locator('#design-undo')).to_be_disabled()
+    expect(page.locator('#design-redo')).to_be_disabled()
+    expect(page.locator('#design-status')).to_have_text('Vorlage gelöscht.' if language == 'de' else 'Template deleted.')
+    after = design.read(root)
+    assert set(after['templates']) == {unused}
+    assert after['assignments'] == {}
+    expect(delete).to_be_hidden()
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('body')).to_have_attribute('data-design-font', 'sans')
+    for bundled in design.BUNDLED:
+        page.locator(f'[data-template-id="{bundled}"]').click()
+        expect(delete).to_be_hidden()
+    page.locator(f'[data-template-id="{unused}"]').click()
+    delete.click()
+    expect(page.locator('#design-delete-users')).to_be_hidden()
+    expect(page.locator('#design-delete-unsaved')).to_be_hidden()
+    expect(page.locator('#design-delete-usage')).to_have_text(
+        'Diese Vorlage wird von keinem Aussteller verwendet.' if language == 'de' else 'No issuer is using this template.')
+    page.locator('#design-delete-confirm').click()
+    expect(page.locator('#design-empty-templates')).to_be_visible()
+    expect(delete).to_be_hidden()
+    page.locator('#design-close').click()
+    expect(page.locator('#invoice-designer')).to_be_hidden()
+    expect(page.locator('[name="description"]')).to_have_value('Keep this unfinished invoice')
+    page.locator('#design-open').click()
+    page.locator('#design-manage').click()
+    expect(page.locator('#design-own-templates button')).to_have_count(0)
+    expect(page.locator('[data-template-id="standard"]')).to_have_attribute('aria-pressed', 'true')
+
+
+def test_designer_failed_delete_preserves_template_and_unsaved_edits(live_page):
+    from playwright.sync_api import expect
+
+    import invoice_design as design
+
+    identity = 'd' * 32
+    store = m.SELLER_FILE.parent / design.FILE_NAME
+    m._write_json(store, {'version': 1, 'templates': {
+        identity: {'name': 'Saved design', 'settings': design.DEFAULT},
+    }, 'assignments': {'default': identity}})
+    before = store.read_bytes()
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    page.locator('[data-property="font"][data-value="serif"]').click()
+    page.locator('#design-manage').click()
+    page.locator('#design-name').fill('Keep this rename')
+    page.route('**/designs/save?*', lambda route: route.fulfill(status=500, json={'error': 'Delete failed'}))
+    page.locator('#design-delete').click()
+    page.locator('#design-delete-confirm').click()
+    expect(page.locator('#design-delete-dialog')).to_be_hidden()
+    expect(page.locator('#design-error')).to_contain_text('Delete failed')
+    expect(page.locator('#design-name')).to_have_value('Keep this rename')
+    expect(page.locator(f'[data-template-id="{identity}"]')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#design-undo')).to_be_enabled()
+    assert store.read_bytes() == before
+    page.locator('#design-editor-tab').click()
+    expect(page.locator('[data-property="font"][data-value="serif"]')).to_have_attribute('aria-pressed', 'true')
+
+
 def test_designer_details_line_toggle_width_and_save(live_page):
     from playwright.sync_api import expect
 

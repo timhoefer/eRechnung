@@ -428,6 +428,10 @@ verlangt. **Als neue Vorlage speichern** erstellt eine unabhängige Kopie. Über
 Layout auswählen und mit **Für diesen Aussteller verwenden** wieder zuordnen.
 Eigene gespeicherte Vorlagen bleiben dabei erhalten. Änderungen am Original
 werden immer als eigene Vorlage gespeichert; das Original ist nicht überschreibbar.
+Eine eigene Vorlage lässt sich unter **Vorlagen** auswählen und über **Vorlage löschen**
+entfernen. Vor der Bestätigung werden die betroffenen Aussteller genannt; sie verwenden
+danach das Original-Layout. Das Löschen erfolgt sofort und ist nicht rückgängig zu machen.
+Mitgelieferte Vorlagen lassen sich nicht löschen. Archivierte Rechnungen bleiben unverändert.
 Schließen oder Escape bietet bei ungespeicherten Änderungen das Verwerfen an.
 
 Das zugeordnete Design gilt für künftig erzeugte Rechnungen. Bereits archivierte

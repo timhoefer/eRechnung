@@ -1,4 +1,4 @@
-/* The designer keeps a local draft. Only the explicit save action writes data. */
+/* Edits stay local until saved; deleting a template requires explicit confirmation. */
 (function () {
   'use strict';
   const equal = (a, b) => JSON.stringify(Object.keys(a).sort().map(k => [k, a[k]])) === JSON.stringify(Object.keys(b).sort().map(k => [k, b[k]]));
@@ -48,6 +48,7 @@
   if (!dialog) return;
   let state, selected, draft, baseline, busy = false, loading = false;
   let activeTab = 'editor', section = 'global', focused = false, pdfVisible = false, pendingDiscard = null;
+  let pendingDelete = null;
   let selectedPage = 1;
   let designIssuer = config.issuer;
   const previewCache = new Map();
@@ -159,6 +160,7 @@
     $('reset-section').disabled = !sectionProperties().some(key => draft[key] !== current().settings[key]);
     $('template-description').textContent = current().description || '';
     $('template-description').hidden = !current().description;
+    $('delete-row').hidden = !!current().bundled;
     dialog.querySelectorAll('[data-template-id]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.templateId === selected)));
     syncHistory();
   }
@@ -185,12 +187,57 @@
     $('color-text').removeAttribute('aria-invalid'); $('name').removeAttribute('aria-invalid');
     error(''); sync(); showHtml(); preview(false);
   }
-  async function readResponse(response) {
+  async function readResponse(response, fallback = 'save_failed') {
     let result;
-    try { result = await response.json(); } catch (_) { throw new Error(text('save_failed')); }
-    if (!response.ok) { const e = new Error(result.error || text('save_failed')); e.conflict = response.status === 409; throw e; }
+    try { result = await response.json(); } catch (_) { throw new Error(text(fallback)); }
+    if (!response.ok) { const e = new Error(result.error || text(fallback)); e.conflict = response.status === 409; throw e; }
     return result;
   }
+  function cancelDelete() {
+    if (busy) return;
+    pendingDelete = null; $('delete-dialog').close();
+  }
+  $('delete').addEventListener('click', () => {
+    if (busy || !state || pendingDiscard || current().bundled) return;
+    const template = current();
+    pendingDelete = { id: template.id, revision: state.revision, scope: state.scope };
+    $('delete-name').textContent = template.name;
+    $('delete-usage').textContent = text(template.used_by.length ? 'delete_used' : 'delete_unused');
+    $('delete-users').replaceChildren(...template.used_by.map(issuer => {
+      const item = document.createElement('li'); item.textContent = issuer.label; return item;
+    }));
+    $('delete-users').hidden = !template.used_by.length;
+    $('delete-unsaved').hidden = action() === 'assign';
+    $('delete-dialog').showModal(); $('delete-cancel').focus();
+  });
+  $('delete-cancel').addEventListener('click', cancelDelete);
+  $('delete-dialog').addEventListener('cancel', e => {
+    e.preventDefault(); e.stopPropagation(); cancelDelete();
+  });
+  $('delete-confirm').addEventListener('click', async () => {
+    if (busy || !pendingDelete) return;
+    setBusy(true); error('');
+    $('delete-cancel').disabled = true; $('delete-confirm').disabled = true;
+    try {
+      const result = await readResponse(await fetch(issuerUrl(config.saveUrl), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...pendingDelete, action: 'delete', confirm_delete: true })
+      }), 'delete_failed');
+      state = result; pendingDelete = null; $('delete-dialog').close();
+      previewCache.clear(); renderTemplates(); choose(state.assigned);
+      baseline = snapshot(); selectSection('global'); selectTab('templates'); sync();
+      $('status').textContent = text('deleted');
+      if (typeof window.updatePreview === 'function') window.updatePreview(true);
+    } catch (e) {
+      pendingDelete = null; $('delete-dialog').close();
+      error(e instanceof TypeError ? text('delete_failed') : e.message, e.conflict);
+    } finally {
+      setBusy(false);
+      $('delete-cancel').disabled = false; $('delete-confirm').disabled = false;
+      // The deleted button is no longer available as the modal's focus return.
+      dialog.querySelector('[data-template-id][aria-pressed="true"]')?.focus();
+    }
+  });
   async function load() {
     loading = true; setBusy(true); state = null; error('');
     if (loadAbort) loadAbort.abort();

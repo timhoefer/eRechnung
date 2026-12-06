@@ -1645,7 +1645,8 @@ def design_save():
     try:
         _write_json(SELLER_FILE.parent / invoice_design.FILE_NAME, updated)
     except OSError as exc:
-        raise invoice_design.DesignError("design_save_failed", 500) from exc
+        code = "design_delete_failed" if payload.get("action") == "delete" else "design_save_failed"
+        raise invoice_design.DesignError(code, 500) from exc
     return _design_response(updated)
 
 

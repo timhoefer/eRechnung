@@ -129,6 +129,65 @@ def test_stale_editor_and_moved_data_folder_cannot_overwrite(client):
     assert (m.SELLER_FILE.parent / design.FILE_NAME).read_bytes() == before
 
 
+@pytest.mark.parametrize('assigned', [False, True])
+def test_delete_custom_template_removes_only_its_assignments(client, assigned):
+    identity = save(client).json['assigned']
+    if assigned:
+        assert save(client, issuer=OTHER, action='assign', id=identity).status_code == 200
+    kept = save(client, name='Keep me').json['assigned']
+    before = design.read(m.SELLER_FILE.parent)
+    result = save(client, action='delete', id=identity, confirm_delete=True)
+    assert result.status_code == 200
+    assert result.json['assigned'] == kept
+    after = design.read(m.SELLER_FILE.parent)
+    assert after['templates'] == {kept: before['templates'][kept]}
+    assert after['assignments'] == {'default': kept}
+    assert design.assigned_settings(after, OTHER) == design.DEFAULT
+    assert all(t['id'] != identity for t in result.json['templates'])
+    # Deleting the active issuer's assigned template also restores the original.
+    result = save(client, action='delete', id=kept, confirm_delete=True)
+    assert result.status_code == 200 and result.json['assigned'] == 'standard'
+    assert design.read(m.SELLER_FILE.parent) == {'version': 1, 'templates': {}, 'assignments': {}}
+
+
+@pytest.mark.parametrize('identity', [*design.BUNDLED, 'f' * 32, None, [], {}])
+def test_delete_rejects_bundled_missing_and_malformed_templates(client, identity):
+    assert save(client).status_code == 200
+    path = m.SELLER_FILE.parent / design.FILE_NAME
+    before = path.read_bytes()
+    assert save(client, action='delete', id=identity, confirm_delete=True).status_code == 400
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize('confirmation', [None, False, 'true', 1])
+def test_delete_requires_explicit_confirmation(client, confirmation):
+    identity = save(client).json['assigned']
+    path = m.SELLER_FILE.parent / design.FILE_NAME
+    before = path.read_bytes()
+    assert save(client, action='delete', id=identity, confirm_delete=confirmation).status_code == 400
+    assert path.read_bytes() == before
+
+
+def test_delete_rechecks_revision_and_data_folder_and_preserves_store_on_write_failure(client, monkeypatch):
+    created = save(client).json
+    identity = created['assigned']
+    assert save(client, issuer=OTHER, action='assign', id=identity).status_code == 200
+    path = m.SELLER_FILE.parent / design.FILE_NAME
+    before = path.read_bytes()
+    assert save(client, action='delete', id=identity, confirm_delete=True, revision=created['revision']).status_code == 409
+    assert save(client, action='delete', id=identity, confirm_delete=True, scope='old-folder').status_code == 409
+    assert path.read_bytes() == before
+
+    def fail_write(*args):
+        raise OSError('disk full')
+
+    monkeypatch.setattr(m, '_write_json', fail_write)
+    result = save(client, action='delete', id=identity, confirm_delete=True)
+    assert result.status_code == 500
+    assert 'gelöscht' in result.json['error']
+    assert path.read_bytes() == before
+
+
 def test_original_cannot_be_overwritten_and_restores_initial_rendering(client):
     original_html = client.post("/preview-html", data=FORM).data
     created = save(client, settings=design.DEFAULT | {"recipient_align": "bottom", "table": "band"}).json
@@ -647,6 +706,10 @@ def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, prof
     assert save(client, action="update", id=identity, settings=design.DEFAULT | {"font": "mono"}).status_code == 200
     assert pdf_path.read_bytes() == pdf
     assert json.loads(pdf_path.with_suffix(".json").read_text(encoding="utf-8"))["invoice"]["design"]["font"] == font
+    archive_files = {path: path.read_bytes() for path in m.OUTPUT_DIR.iterdir() if path.is_file()}
+    assert save(client, action='delete', id=identity, confirm_delete=True).status_code == 200
+    assert all(path.read_bytes() == content for path, content in archive_files.items())
+    assert json.loads(pdf_path.with_suffix('.json').read_text(encoding='utf-8')) == archived
 
 
 @pytest.mark.parametrize('identity', ('clear-v1', 'editorial-v1', 'compact-v1'))
