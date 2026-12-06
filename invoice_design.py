@@ -14,6 +14,7 @@ LINE_BLOCKS = ("header", "details", "page_footer")
 LINE_APPEARANCE = {key: values for block in LINE_BLOCKS for key, values in (
     (f"{block}_line_weight", ("1", "0.5", "2")),
     (f"{block}_line_style", ("solid", "dashed", "dotted", "hatched")),
+    (f"{block}_line_gap", ("balanced", "near", "far")),
 )}
 CHOICES = {
     "font": ("sans", "serif"),
@@ -23,18 +24,23 @@ CHOICES = {
     "compact_align": ("left", "center", "right", "justify"),
     "header_line": ("none", "top", "bottom", "both"),
     "recipient_align": ("top", "middle", "bottom"),
+    "recipient_position": ("left", "center", "right"),
     "logo_size": ("standard", "small", "large"),
     "logo_align": ("right", "left", "center"),
     "details": ("left", "right", "row"),
     "details_align": ("right", "left"),
+    "details_position": ("right", "center", "left"),
     "details_vertical_align": ("top", "middle", "bottom"),
     "details_line": ("none", "top", "bottom", "both"),
     "details_line_width": ("100", "75", "50", "25"),
+    "details_line_align": ("left", "center", "right"),
     "table": ("classic", "band", "zebra"),
     "total": ("classic", "line", "accent"),
     "footer": ("stacked", "columns", "compact"),
     "footer_position": ("flow", "page"),
+    "signoff_position": ("left", "center", "right"),
     "page_footer_style": ("columns", "two_columns", "compact"),
+    "page_footer_align": ("center", "left", "right"),
     "page_footer_line": ("top", "none", "bottom", "both"),
 } | LINE_APPEARANCE
 DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333333", "closing_note": "", "signoff": ""}
@@ -151,9 +157,11 @@ def validate_settings(value) -> dict:
     if len(note) > 500 or len(note.splitlines()) > 6 or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", note):
         raise DesignError("design_closing_note_invalid")
     result["closing_note"] = note
+    if 'details_line_align' not in value:
+        result['details_line_align'] = 'right' if result['details'] == 'right' else 'left'
     if "details_line" not in value:
         # Older customized templates always drew a line; the original did not.
-        legacy_keys = DEFAULT.keys() - LINE_APPEARANCE.keys() - {"details_line", "details_line_width", "page_footer_style", "logo_align", "header_line", "page_footer_line", "signoff", "sender_align", "details_align", "compact_align", "details_vertical_align"}
+        legacy_keys = DEFAULT.keys() - LINE_APPEARANCE.keys() - {"details_line", "details_line_width", "page_footer_style", "page_footer_align", "logo_align", "header_line", "page_footer_line", "signoff", "sender_align", "details_align", "compact_align", "details_vertical_align", "recipient_position", "details_position", "details_line_align", "signoff_position"}
         result["details_line"] = "top" if any(result[key] != DEFAULT[key] for key in legacy_keys) else "none"
     return result
 

@@ -42,14 +42,14 @@ def save(client, *, issuer="default", action="create", **fields):
     return client.post("/designs/save", query_string={"issuer": issuer}, json=payload)
 
 
-@pytest.mark.parametrize("value", [None, [], {"font": "url(https://example.com)"}, {"accent": "red;display:none"}, {"accent": "#fff"}, {"css": "body{display:none}"}, {"table": None}, {"details_line": True}, {"details_line_width": "200"}, {"details_line_weight": "1px;display:none"}, {"return_address": "invalid"}])
+@pytest.mark.parametrize("value", [None, [], {"font": "url(https://example.com)"}, {"accent": "red;display:none"}, {"accent": "#fff"}, {"css": "body{display:none}"}, {"table": None}, {"details_line": True}, {"details_line_width": "200"}, {"details_line_weight": "1px;display:none"}, {"return_address": "invalid"}, {"page_footer_align": "justify"}])
 def test_rejects_arbitrary_style_input(value):
     with pytest.raises(design.DesignError):
         design.validate_settings(value)
 
 
 @pytest.mark.parametrize('block', design.LINE_BLOCKS)
-@pytest.mark.parametrize('key,value', [('style', 'url(https://example.com)'), ('style', 'double'), ('weight', '8')])
+@pytest.mark.parametrize('key,value', [('style', 'url(https://example.com)'), ('style', 'double'), ('weight', '8'), ('gap', '100')])
 def test_rejects_unoffered_line_appearances(block, key, value):
     with pytest.raises(design.DesignError):
         design.validate_settings({f'{block}_line_{key}': value})
@@ -171,14 +171,22 @@ def test_original_and_legacy_default_settings_keep_the_line_hidden():
     assert not design.render_style()['enabled']
     # New decoration alone must not trigger the legacy separator migration.
     assert design.validate_settings({'header_line_style': 'dashed', 'page_footer_line_weight': '2'})['details_line'] == 'none'
+    assert design.validate_settings({'page_footer_align': 'right'})['details_line'] == 'none'
+    assert design.validate_settings({'details_line_gap': 'far', 'recipient_position': 'right'})['details_line'] == 'none'
+    assert design.validate_settings({'details': 'right', 'details_line': 'top'})['details_line_align'] == 'right'
+    previous_footer = {key: value for key, value in design.DEFAULT.items() if key != 'page_footer_align'}
+    previous_footer.update(footer_position='page', page_footer_style='compact')
+    assert design.validate_settings(previous_footer) == previous_footer | {'page_footer_align': 'center'}
     previous = {key: value for key, value in design.DEFAULT.items() if key not in design.LINE_APPEARANCE}
     assert design.validate_settings(previous) == design.DEFAULT
 
 
 @pytest.mark.parametrize('layout', ['left', 'right', 'row'])
+@pytest.mark.parametrize('alignment', ['left', 'center', 'right'])
 @pytest.mark.parametrize('position,width,weight', [('none', '50', '2'), ('top', '100', '1'), ('bottom', '25', '0.5'), ('both', '50', '2')])
-def test_details_line_pdf_geometry_is_independent_of_alignment(layout, position, width, weight):
-    settings = design.DEFAULT | {'details': layout, 'details_line': position, 'details_line_width': width, 'details_line_weight': weight}
+def test_details_line_pdf_geometry_is_independent_of_alignment(layout, alignment, position, width, weight):
+    settings = design.DEFAULT | {'details': layout, 'details_line': position, 'details_line_width': width, 'details_line_weight': weight,
+                                 'details_line_align': alignment}
     inv = {'number': 'LINE-1', 'issue_date': '2026-12-04', 'language': 'de', 'tax_treatment': 'de_19', 'design': settings}
     html, _ = render_invoice_preview(SELLER, BUYER, inv, [])
     document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
@@ -189,10 +197,8 @@ def test_details_line_pdf_geometry_is_independent_of_alignment(layout, position,
     for line in lines:
         assert line.border_top_width == float(weight)
         assert line.width == pytest.approx(details.width * int(width) / 100, abs=.1)
-        if layout == 'right':
-            assert line.position_x + line.width == pytest.approx(details.position_x + details.width, abs=.1)
-        else:
-            assert line.position_x == pytest.approx(details.position_x, abs=.1)
+        expected = details.position_x + (details.width - line.width) * {'left': 0, 'center': .5, 'right': 1}[alignment]
+        assert line.position_x == pytest.approx(expected, abs=.1)
         content = [box for box in details.descendants() if getattr(box, 'text', '')]
         if line.element_tag.endswith('::before'):
             assert position in ('top', 'both')
@@ -475,14 +481,17 @@ def test_retired_issuer_cannot_change_design(client):
     assert (m.SELLER_FILE.parent / design.FILE_NAME).read_bytes() == before
 
 
-@pytest.mark.parametrize("font,style", list(product(design.CHOICES["font"], design.CHOICES["page_footer_style"])))
-def test_footer_styles_fit_long_company_and_contact_details(font, style):
+@pytest.mark.parametrize('language', ['de', 'en'])
+@pytest.mark.parametrize('font', design.CHOICES['font'])
+@pytest.mark.parametrize('style,alignment', [('columns', 'center'), ('two_columns', 'center'),
+                                           *[('compact', a) for a in design.CHOICES['page_footer_align']]])
+def test_footer_styles_fit_long_company_and_contact_details(font, style, alignment, language):
     seller = SELLER | {"name": "Beispielgesellschaft für Gestaltung und Kommunikation GmbH",
                        "subtitle": "Strategie und Design", "address_line": "An der Alten Musterwerkstatt 123",
                        "email": "rechnungen@beispielgesellschaft-gestaltung.example",
                        "web": "www.beispielgesellschaft-gestaltung.example", "tax_number": "123/456/78910"}
-    inv = {"number": "LONG-FOOTER-1", "issue_date": "2026-12-04", "language": "de", "tax_treatment": "de_19",
-           "design": design.DEFAULT | {"font": font, "footer_position": "page", "page_footer_style": style}}
+    inv = {"number": "LONG-FOOTER-1", "issue_date": "2026-12-04", "language": language, "tax_treatment": "de_19",
+           "design": design.DEFAULT | {"font": font, "footer_position": "page", "page_footer_style": style, 'page_footer_align': alignment}}
     html, _ = render_invoice_preview(seller, BUYER, inv, [])
     document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
     page = document.pages[0]
@@ -502,6 +511,18 @@ def test_footer_styles_fit_long_company_and_contact_details(font, style):
     if style == "compact":
         assert company.position_y + company.height <= bank.position_y + .1
         assert bank.position_y + bank.height <= contact.position_y + .1
+        lines_checked = 0
+        for group in (company, bank, contact):
+            for block in group.descendants():
+                if type(block).__name__ != 'BlockBox':
+                    continue
+                for line in block.children:
+                    if type(line).__name__ == 'LineBox':
+                        free = block.width - line.width
+                        expected = block.content_box_x() + free * {'left': 0, 'center': .5, 'right': 1}[alignment]
+                        assert line.position_x == pytest.approx(expected, abs=.2)
+                        lines_checked += 1
+        assert lines_checked >= 4  # Company heading, address, bank and contact rows.
     else:
         assert company.position_y == pytest.approx(bank.position_y, abs=.1)
         assert company.position_x + company.width < bank.position_x
@@ -540,6 +561,8 @@ def test_payment_and_footer_contact_labels_keep_section_alignment(position, styl
                or (type(box).__name__ == 'TableCellBox' and box.element.get('class') == 'footer-bank'))]
     assert len(groups) == (1 if position == 'flow' else 2)
     for group in groups:
+        contact = group.element.get('class') == 'footer-contact'
+        right_labels = position == 'page' and not (style == 'two_columns' and contact)
         cells = [box for box in group.descendants() if type(box).__name__ == 'TableCellBox'
                  and box.element.get('class') in ('k', 'v')]
         assert cells
@@ -550,7 +573,7 @@ def test_payment_and_footer_contact_labels_keep_section_alignment(position, styl
             if label and position == 'page':
                 assert len(lines) == 1, 'Keep footer labels readable without mid-word wrapping'
             for line in lines:
-                if label and position == 'page':
+                if label and right_labels:
                     edge = line.position_x + line.width
                     assert edge == pytest.approx(cell.content_box_x() + cell.width, abs=.2)
                     label_edges.append(edge)
@@ -560,9 +583,13 @@ def test_payment_and_footer_contact_labels_keep_section_alignment(position, styl
         assert max(label_edges) - min(label_edges) < .2
         assert max(value_edges) - min(value_edges) < .2
         assert min(value_edges) - max(label_edges) > 4
-        if group.element.get('class') == 'footer-contact':
+        if contact:
             labels = [''.join(cell.element.itertext()) for cell in cells if cell.element.get('class') == 'k']
             assert labels == (['Telefon', 'E-Mail', 'Web'] if language == 'de' else ['Phone', 'Email', 'Web'])
+            if style == 'two_columns':
+                company = next(box for box in document.pages[0]._page_box.descendants()
+                               if type(box).__name__ == 'TableCellBox' and box.element.get('class') == 'footer-company')
+                assert min(label_edges) == pytest.approx(company.content_box_x(), abs=.2)
     pdf_text = ''.join(''.join(page.extract_text().split()) for page in PdfReader(io.BytesIO(document.write_pdf())).pages)
     account_keys = ('account_number', 'routing', 'swift') if long else ('iban', 'bic')
     for key in ('phone', 'email', 'web', 'bank_name', *account_keys):
@@ -574,7 +601,9 @@ def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, prof
     settings = design.DEFAULT | {'font': 'serif', 'header': 'line', 'compact_align': 'justify', 'details': 'row', 'details_vertical_align': 'middle',
                                 'details_line': 'top', 'details_line_width': '50', 'details_line_weight': '2',
                                 'header_line': 'bottom', 'header_line_style': 'dashed', 'header_line_weight': '0.5',
-                                'details_line_style': 'dotted', 'footer_position': 'page', 'page_footer_line_style': 'hatched', 'page_footer_line_weight': '2'}
+                                'details_line_style': 'dotted', 'footer_position': 'page', 'page_footer_style': 'compact',
+                                'page_footer_align': 'right', 'page_footer_line_style': 'hatched', 'page_footer_line_weight': '2',
+                                'page_footer_line_gap': 'far', 'details_line_align': 'center', 'signoff_position': 'right'}
     assert save(client, settings=settings).status_code == 200
     response = export_invoice(client, data=FORM | {"profile": profile})
     assert response.status_code == 200

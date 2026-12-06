@@ -26,14 +26,24 @@
   {% for value in ['none', 'top', 'bottom', 'both'] %}<option value="{{ value }}">{{ t['design_lines_' + value] }}</option>{% endfor %}
 </select>
 <div id="design-{{ block|replace('_', '-') }}-line-controls" class="design-line-controls" data-line-controls="{{ block }}" hidden>
-  <div class="design-line-weight{% if block != 'details' %} design-line-full{% endif %}"><label for="design-{{ block|replace('_', '-') }}-line-weight">{{ t.design_line_weight }}</label>
+  <div class="design-line-weight"><label for="design-{{ block|replace('_', '-') }}-line-weight">{{ t.design_line_weight }}</label>
     <select id="design-{{ block|replace('_', '-') }}-line-weight" data-line-property="{{ block }}_line_weight" disabled>
       {% for value, label in [('0.5', 'thin'), ('1', 'normal'), ('2', 'bold')] %}<option value="{{ value }}">{{ t['design_line_' + label] }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="design-line-gap"><label for="design-{{ block|replace('_', '-') }}-line-gap">{{ t.design_line_gap }}</label>
+    <select id="design-{{ block|replace('_', '-') }}-line-gap" data-line-property="{{ block }}_line_gap" disabled>
+      {% for value in ['near', 'balanced', 'far'] %}<option value="{{ value }}">{{ t['design_line_' + value] }}</option>{% endfor %}
     </select>
   </div>
   {% if block == 'details' %}
   <div class="design-line-width"><label for="design-details-line-width">{{ t.design_details_line_width }}</label>
     <select id="design-details-line-width" data-line-property="details_line_width" disabled>{% for width in ['25', '50', '75', '100'] %}<option value="{{ width }}">{{ width }} %</option>{% endfor %}</select>
+  </div>
+  <div id="design-details-line-alignment" hidden><label for="design-details-line-align">{{ t.design_details_line_align }}</label>
+    <select id="design-details-line-align" data-line-property="details_line_align" disabled>
+      {% for value in ['left', 'center', 'right'] %}<option value="{{ value }}">{{ t['design_align_' + value] }}</option>{% endfor %}
+    </select>
   </div>
   {% endif %}
   <div class="design-line-full">
@@ -123,6 +133,9 @@
           <h5>{{ t.design_recipient_align }}</h5>
           {{ variants('recipient_align', [('top', 'top'), ('middle', 'middle'), ('bottom', 'bottom')]) }}
           {% endcall %}
+          {% call group(t.design_recipient_position, 'design-recipient-position') %}
+          {{ variants('recipient_position', [('left', 'align_left'), ('center', 'align_center'), ('right', 'align_right')]) }}
+          {% endcall %}
           {% call group(t.design_logo) %}
           <h5>{{ t.design_logo_align }}</h5>
           {{ variants('logo_align', [('left', 'align_left'), ('center', 'align_center'), ('right', 'align_right')]) }}
@@ -143,7 +156,11 @@
         <div class="design-options" data-options="details" hidden>
           <h3>{{ t.design_details }}</h3>
           {% call group(t.design_layout) %}
-          {{ variants('details', [('left', 'left'), ('right', 'right'), ('row', 'row')]) }}
+          {{ variants('details', [('left', 'left'), ('right', 'narrow_block'), ('row', 'row')]) }}
+          <div id="design-details-position" hidden>
+            <h5>{{ t.design_details_position }}</h5>
+            {{ variants('details_position', [('left', 'align_left'), ('center', 'align_center'), ('right', 'align_right')]) }}
+          </div>
           <div id="design-details-alignment" hidden>
             <h5 id="design-details-alignment-title">{{ t.design_details_align }}</h5>
             {{ variants('details_align', [('left', 'text_left'), ('right', 'text_right')]) }}
@@ -170,6 +187,10 @@
           <label for="design-signoff">{{ t.design_signoff }}</label>
           <input id="design-signoff" maxlength="120" placeholder="{{ t.letter_greeting }}" aria-describedby="design-signoff-hint">
           <p id="design-signoff-hint" class="design-hint">{{ t.design_signoff_hint }}</p>
+          <div id="design-signoff-position">
+            <h5>{{ t.design_signoff_position }}</h5>
+            {{ variants('signoff_position', [('left', 'align_left'), ('center', 'align_center'), ('right', 'align_right')]) }}
+          </div>
           </div>
         </div>
         <div class="design-options" data-options="page_footer" hidden>
@@ -177,6 +198,10 @@
           {% call group(t.design_page_footer_style) %}
           {{ variants('page_footer_style', [('off', 'off'), ('columns', 'three_columns'), ('two_columns', 'columns'), ('compact', 'compact')]) }}
           <p class="design-hint">{{ t.design_page_footer_hint }}</p>
+          <div id="design-page-footer-alignment" hidden>
+            <h5>{{ t.design_page_footer_align }}</h5>
+            {{ variants('page_footer_align', [('left', 'text_left'), ('center', 'text_center'), ('right', 'text_right')]) }}
+          </div>
           {% endcall %}
           <div id="design-page-footer-settings" class="design-control-group" hidden>{{ lines('page_footer') }}</div>
         </div>

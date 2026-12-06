@@ -338,15 +338,23 @@ def test_compact_header_alignment_uses_available_width_without_overflow(alignmen
 
 
 @pytest.mark.parametrize('font', design.CHOICES['font'])
-@pytest.mark.parametrize('long', (False, True))
-def test_side_by_side_vertical_alignment_moves_identifier_block_without_moving_other_sections(font, long):
+@pytest.mark.parametrize('language', ('de', 'en'))
+@pytest.mark.parametrize('text_align', ('left', 'right'))
+@pytest.mark.parametrize('content', ('number', 'extra', 'long'))
+def test_side_by_side_vertical_alignment_moves_shorter_column_without_moving_other_sections(font, language, text_align, content):
     original = None
     for alignment in design.CHOICES['details_vertical_align']:
-        settings = design.DEFAULT | {'details': 'row', 'details_vertical_align': alignment, 'font': font}
+        settings = design.DEFAULT | {'details': 'row', 'details_align': text_align, 'details_vertical_align': alignment, 'font': font}
         seller, buyer, inv, items = spacing_invoice(settings)
-        if long:
+        inv['language'] = language
+        if content == 'extra':
+            inv.update(number='2026-001', order_reference='ORDER-2026-0187', ref_number='2026-042', ref_date='2026-11-02',
+                       service_start='2026-11-01', service_end='2026-11-30')
+            buyer['reference'] = 'PROJECT-2026-0042'
+        elif content == 'long':
             inv.update(number='2026-PROJECT-' + '1234567890' * 3, order_reference='ORDER-' + 'ABCDEFG' * 8)
             buyer['reference'] = 'BUYER-' + '1234567890' * 5
+            items *= 32
         html, _ = render_invoice_preview(seller, buyer, inv, items)
         document = _render_pdf_document(html)
         boxes = {}
@@ -354,15 +362,103 @@ def test_side_by_side_vertical_alignment_moves_identifier_block_without_moving_o
             if box.element is not None:
                 boxes.setdefault(box.element.get('class'), box)
         row, identifiers, dates = (boxes[key] for key in ('invoice-details-columns', 'invoice-identifiers', 'invoice-dates'))
-        free = row.height - identifiers.height
-        expected = row.content_box_y() + free * {'top': 0, 'middle': .5, 'bottom': 1}[alignment]
-        assert identifiers.border_box_y() == pytest.approx(expected, abs=.1)
-        assert dates.border_box_y() == pytest.approx(row.content_box_y(), abs=.1)
-        geometry = [(boxes[k].border_box_y(), boxes[k].border_height()) for k in ('invoice-line', 'intro', 'items', 'totals', 'payment-end')]
+        if content == 'number':
+            assert dates.height > identifiers.height + 1
+        else:
+            assert identifiers.height > dates.height + 1
+        for column in (identifiers, dates):
+            free = row.height - column.height
+            expected = row.content_box_y() + free * {'top': 0, 'middle': .5, 'bottom': 1}[alignment]
+            assert column.border_box_y() == pytest.approx(expected, abs=.1)
+        # All other sections keep their position and pagination across the choices.
+        geometry = []
+        for page in document.pages:
+            geometry.append([(b.element.get('class'), b.border_box_y(), b.border_height())
+                             for b in page._page_box.descendants()
+                             if b.element is not None and b.element.get('class') in ('invoice-line', 'intro', 'items', 'totals', 'payment-end')])
         if original is None:
             original = geometry
-        for before, after in zip(original, geometry, strict=True):
-            assert after == pytest.approx(before, abs=.1)
+        for before_page, after_page in zip(original, geometry, strict=True):
+            for before, after in zip(before_page, after_page, strict=True):
+                assert after[0] == before[0]
+                assert after[1:] == pytest.approx(before[1:], abs=.1)
+
+
+@pytest.mark.parametrize('font', design.CHOICES['font'])
+@pytest.mark.parametrize('key,settings,child,parent', [
+    ('recipient_position', {'header': 'line'}, 'recipient', 'head'),
+    ('recipient_position', {'header': 'center'}, 'recipient', 'head'),
+    ('details_position', {'details': 'right', 'details_align': 'left'}, 'invoice-details-block', 'invoice-line'),
+    ('details_position', {'details': 'right', 'details_align': 'right'}, 'invoice-details-block', 'invoice-line'),
+    ('signoff_position', {'footer': 'stacked'}, 'signoff', 'payment-end'),
+    ('signoff_position', {'footer': 'compact'}, 'signoff', 'payment-end'),
+    ('signoff_position', {'footer_position': 'page'}, 'signoff', 'payment-end'),
+])
+def test_narrow_blocks_move_without_realigning_their_text(font, key, settings, child, parent):
+    original = None
+    for alignment in ('left', 'center', 'right'):
+        html, _ = render_invoice_preview(*spacing_invoice(design.DEFAULT | settings | {'font': font, key: alignment}))
+        doc = _render_pdf_document(html)
+        blocks = {}
+        for b in doc.pages[0]._page_box.descendants():
+            if b.element is not None:
+                blocks.setdefault(b.element.get('class'), b)
+        block, container = blocks[child], blocks[parent]
+        free = container.width - block.border_width()
+        assert free > 20
+        assert block.border_box_x() == pytest.approx(container.content_box_x() + free * {'left': 0, 'center': .5, 'right': 1}[alignment], abs=.2)
+        text = [(b.text, b.position_x - block.border_box_x(), b.position_y - block.border_box_y())
+                for b in block.descendants() if getattr(b, 'text', '').strip()]
+        if original is None:
+            original = text
+        for before, after in zip(original, text, strict=True):
+            assert before[0] == after[0]
+            assert before[1:] == pytest.approx(after[1:], abs=.2)
+
+
+@pytest.mark.parametrize('density', design.CHOICES['density'])
+@pytest.mark.parametrize('pattern', ('solid', 'hatched'))
+def test_rule_distance_scales_with_global_spacing_and_reserves_footer_space(density, pattern):
+    heights = []
+    for distance in ('near', 'balanced', 'far'):
+        settings = design.DEFAULT | {'density': density, 'footer_position': 'page'}
+        settings.update({f'{block}_line{suffix}': value for block in design.LINE_BLOCKS
+                         for suffix, value in [('', 'both'), ('_gap', distance), ('_style', pattern)]})
+        seller, buyer, inv, items = spacing_invoice(settings)
+        html, _ = render_invoice_preview(seller, buyer, inv, items)
+        doc = _render_pdf_document(html)
+        assert not (errors := inspect_document(doc, 0)), errors
+        blocks = {}
+        for b in doc.pages[0]._page_box.descendants():
+            if b.element is not None:
+                key = 'header' if b.element.get('data-design-module') == 'header' else b.element.get('class')
+                blocks.setdefault(key, b)
+        gap = {'near': 1.5, 'balanced': 3, 'far': 6}[distance] * {'compact': .75, 'standard': 1, 'airy': 1.25}[density] * MM
+        for key in ('header', 'invoice-line', 'page-footer'):
+            block = blocks[key]
+            for edge in ('top', 'bottom'):
+                inset = getattr(block, f'padding_{edge}') + getattr(block, f'border_{edge}_width')
+                assert inset == pytest.approx(gap + (0 if key == 'invoice-line' else 1), abs=.2)
+        heights.append([blocks[k].border_height() for k in ('header', 'invoice-line', 'page-footer')])
+    for near, balanced, far in zip(*heights, strict=True):
+        assert near < balanced < far
+
+
+@pytest.mark.parametrize('style', design.CHOICES['page_footer_style'])
+@pytest.mark.parametrize('font', design.CHOICES['font'])
+def test_page_footer_spacing_has_visible_effect_in_every_style(style, font):
+    heights = []
+    leading = []
+    for density in ('compact', 'standard', 'airy'):
+        settings = design.DEFAULT | {'footer_position': 'page', 'page_footer_style': style, 'font': font, 'density': density}
+        doc = _render_pdf_document(render_invoice_preview(*spacing_invoice(settings))[0])
+        footer = next(b for b in doc.pages[0]._page_box.descendants()
+                      if b.element is not None and b.element.get('class') == 'page-footer')
+        heights.append(footer.border_height())
+        assert footer.style['font_size'] == 10
+        leading.append(footer.style['line_height'])
+    assert heights[0] + 5 < heights[1] < heights[2] - 5
+    assert leading[0] < leading[1] < leading[2]
 
 
 @pytest.mark.parametrize('font', design.CHOICES['font'])

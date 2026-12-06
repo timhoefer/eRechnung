@@ -2,6 +2,9 @@
 {% import '_invoice_line_samples.html' as line_samples %}
 {# Compact is an arrangement; every arrangement shares the chosen spacing. #}
 {% macro space(mm) -%}{{ mm * design.spacing_scale }}mm{%- endmacro %}
+{% macro position(value) -%}
+margin-left: {{ '0' if value == 'left' else 'auto' }}; margin-right: {{ '0' if value == 'right' else 'auto' }};
+{%- endmacro %}
 {% macro hatch(weight) -%}
 url("data:image/svg+xml,{{ line_samples.hatch_tile(weight, design.accent)|urlencode }}")
 {%- endmacro %}
@@ -9,13 +12,14 @@ url("data:image/svg+xml,{{ line_samples.hatch_tile(weight, design.accent)|urlenc
 {% set position = design[block + '_line'] %}
 {% set style = design[block + '_line_style'] %}
 {% set weight = design[block + '_line_weight'] %}
+{% set gap = {'near': 1.5, 'balanced': 3, 'far': 6}[design[block + '_line_gap']] * design.spacing_scale %}
 {% set edges = ['top', 'bottom'] if position == 'both' else [position] if position != 'none' else [] %}
 {% if edges %}
 {{ selector }} {
   {% for edge in edges %}
   border-{{ edge }}: {{ '4' if style == 'hatched' else weight }}px {{ 'solid' if style == 'hatched' else style }} {{ 'transparent' if style == 'hatched' else design.accent }};
   /* The rule and its inset share a fixed height across weights and patterns. */
-  padding-{{ edge }}: {{ 3 * 96 / 25.4 + 1 - (4 if style == 'hatched' else weight|float) }}px;
+  padding-{{ edge }}: {{ gap * 96 / 25.4 + 1 - (4 if style == 'hatched' else weight|float) }}px;
   {% endfor %}
   {% if style == 'hatched' %}
   background-image: {% for edge in edges %}{{ hatch(weight) }}{{ ', ' if not loop.last else ';' }}{% endfor %}
@@ -64,12 +68,13 @@ body { font-family: "{{ design.family }}"; margin: 0; }
 .invoice-end { break-inside: avoid; }
 .totals { break-inside: avoid; }
 {% for edge, pseudo in [('top', 'before'), ('bottom', 'after')] if design.details_line in [edge, 'both'] %}
-.invoice-line { position: relative; padding-{{ edge }}: 3mm; }
+.invoice-line { position: relative; padding-{{ edge }}: {{ space({'near': 1.5, 'balanced': 3, 'far': 6}[design.details_line_gap]) }}; }
 .invoice-line::{{ pseudo }} { content: ""; position: absolute; {{ edge }}: 0; left: 0; width: {{ design.details_line_width }}%;
   {% if design.details_line_style == 'hatched' %}height: 4px; background-image: {{ hatch(design.details_line_weight) }}; background-size: 6px 4px; background-repeat: repeat-x;
   {% else %}border-top: {{ design.details_line_weight }}px {{ design.details_line_style }} {{ design.accent }};{% endif %}
 }
-[data-design-details="right"] .invoice-line::{{ pseudo }} { left: auto; right: 0; }
+{% if design.details_line_align == 'right' %}.invoice-line::{{ pseudo }} { left: auto; right: 0; }
+{% elif design.details_line_align == 'center' %}.invoice-line::{{ pseudo }} { left: {{ (100 - design.details_line_width|int) / 2 }}%; }{% endif %}
 {% endfor %}
 .totals .grand { background: {{ design.tint }}; border-color: {{ design.accent }}; }
 [data-design-total="line"] .totals .grand { background: transparent; }
@@ -108,6 +113,9 @@ table.items { margin-top: {{ space(5) }}; }
 [data-design-header="right"][data-design-recipient-align="middle"] .recipient { align-self: center; }
 [data-design-header="right"][data-design-recipient-align="bottom"] .recipient { align-self: flex-end; }
 [data-design-header="center"] .head, [data-design-header="line"] .head { flex-direction: column; gap: 0; }
+{% if design.header != 'right' %}
+.recipient { width: 90mm; max-width: 100%; {{ position(design.recipient_position) }} }
+{% endif %}
 [data-design-header="center"] .sender { order: -1; width: 100%; max-width: none; text-align: center; margin-bottom: {{ space(6) }}; }
 [data-design-header="center"] .sender .contact { margin: auto; }
 [data-design-header="center"] .sender .addr-label { display: none; }
@@ -130,11 +138,11 @@ table.items { margin-top: {{ space(5) }}; }
 .compact-sender[data-inline="false"] .compact-name { font-size: 9pt; margin-bottom: {{ space(1.5) }}; }
 {% endif %}
 [data-design-details="right"] .invoice-line { text-align: right; }
-[data-design-details="right"][data-design-details-align="left"] .invoice-details-block { width: 83mm; max-width: 100%; margin-left: auto; text-align: left; }
+[data-design-details="right"] .invoice-details-block { display: table; width: auto; max-width: 100%; {{ position(design.details_position) }} }
+[data-design-details="right"][data-design-details-align="left"] .invoice-details-block { width: 83mm; text-align: left; }
 /* Match the sender value column, including the contact table's outer/inner
    2px cell spacing. The invoice title and references share this same edge. */
-[data-design-header="right"][data-design-details="right"][data-design-details-align="left"] .invoice-details-block { padding-left: 4px; padding-right: 2px; }
-[data-design-header="right"][data-design-details="right"][data-design-details-align="left"] .invoice-details-content { margin-left: 22mm; }
+[data-design-header="right"][data-design-details="right"][data-design-details-align="left"] .invoice-details-block { width: 61mm; padding-left: 4px; padding-right: 2px; }
 [data-design-details-align="left"] .invoice-dates { text-align: left; }
 [data-design-header="right"][data-design-details-align="left"] .invoice-dates-content { margin-left: 22mm; padding-left: 4px; padding-right: 2px; }
 [data-design-details="right"][data-design-details-align="left"] .date > span,
@@ -143,11 +151,8 @@ table.items { margin-top: {{ space(5) }}; }
 .invoice-dates .date > .date-separator { display: none; }
 [data-design-details="right"][data-design-details-align="left"] .due-date,
 .invoice-dates .due-date { margin-top: {{ space(0.5) }}; }
-.invoice-details-columns { display: flex; gap: 8mm; align-items: flex-start; }
+.invoice-details-columns { display: flex; gap: 8mm; align-items: {{ {'top': 'flex-start', 'middle': 'center', 'bottom': 'flex-end'}[design.details_vertical_align] }}; }
 .invoice-details-columns > div { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
-{% if design.details_vertical_align != 'top' %}
-.invoice-details-columns > div:first-child { align-self: {{ 'center' if design.details_vertical_align == 'middle' else 'flex-end' }}; }
-{% endif %}
 .invoice-dates { text-align: right; }
 .invoice-dates .date { margin-top: 0; }
 [data-design-table="band"] table.items th { background: {{ design.accent }}; color: {{ design.on_accent }}; border-color: {{ design.accent }}; font-weight: 600; }
@@ -177,7 +182,7 @@ table.items { margin-top: {{ space(5) }}; }
   margin-bottom: 55mm;
   @bottom-center { content: element(invoice-footer); width: 100%; vertical-align: bottom; padding-bottom: 12mm; }
 }
-.page-footer { position: running(invoice-footer); width: 100%; font-family: "{{ design.family }}"; font-size: 7.5pt; line-height: {{ 1.35 + design.leading_adjustment }}; color: #444; text-align: left; }
+.page-footer { position: running(invoice-footer); width: 100%; font-family: "{{ design.family }}"; font-size: 7.5pt; line-height: {{ {'compact': 1.15, 'standard': 1.35, 'airy': 1.7}[design.density] }}; color: #444; text-align: left; }
 {{ block_rules('.page-footer', 'page_footer') }}
 .page-footer::after { content: "{{ ti.pdf_page }} " counter(page) " {{ ti.pdf_of }} " counter(pages); display: block; margin-top: {{ space(3) }}; font-size: 7pt; color: #666; text-align: right; white-space: nowrap; }
 .footer-columns { width: 100%; table-layout: fixed; border-collapse: collapse; }
@@ -188,8 +193,9 @@ table.items { margin-top: {{ space(5) }}; }
 .footer-bank .k, .footer-contact .k { color: #666; padding-right: {{ space(2) }}; text-align: right; white-space: nowrap; }
 .footer-bank .v, .footer-contact .v { font-variant-numeric: tabular-nums; text-align: left; }
 .page-footer[data-style="two_columns"] .footer-columns > tbody > tr > td { width: 50%; }
+.page-footer[data-style="two_columns"] .footer-contact .k { text-align: left; }
 .footer-company .footer-contact { margin-top: {{ space(2) }}; }
-.page-footer[data-style="compact"] { text-align: center; }
+.page-footer[data-style="compact"] { text-align: {{ design.page_footer_align }}; }
 .page-footer[data-style="compact"] .footer-columns,
 .page-footer[data-style="compact"] .footer-columns > tbody,
 .page-footer[data-style="compact"] .footer-columns > tbody > tr,
@@ -219,6 +225,9 @@ table.items { margin-top: {{ space(5) }}; }
   body.designer .payment-end, body.page .payment-end { margin-bottom: 12mm; }
   body.designer .page-footer, body.page .page-footer { position: static; order: 1; margin-top: auto; }
 }
+{% endif %}
+{% if design.footer_position == 'page' or design.footer != 'columns' %}
+.signoff { display: table; width: auto; max-width: 100%; {{ position(design.signoff_position) }} }
 {% endif %}
 /* Keep the section boundary stable across block/flex layouts and optional content. */
 .payment-end { margin-top: {{ space(6) }}; }

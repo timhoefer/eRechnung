@@ -87,13 +87,17 @@
     });
     $('recipient-alignment').hidden = draft.header !== 'right';
     $('sender-alignment').hidden = draft.header !== 'right';
+    $('recipient-position').hidden = draft.header === 'right';
+    dialog.querySelectorAll('[data-property="recipient_position"]').forEach(button => { button.disabled = draft.header === 'right'; });
     $('compact-alignment').hidden = draft.header !== 'line';
     dialog.querySelectorAll('[data-property="compact_align"]').forEach(button => { button.disabled = draft.header !== 'line'; });
     $('details-alignment').hidden = draft.details === 'left';
+    $('details-position').hidden = draft.details !== 'right';
+    dialog.querySelectorAll('[data-property="details_position"]').forEach(button => { button.disabled = draft.details !== 'right'; });
     $('details-vertical-alignment').hidden = draft.details !== 'row';
     dialog.querySelectorAll('[data-property="details_vertical_align"]').forEach(button => { button.disabled = draft.details !== 'row'; });
     $('details-alignment-title').textContent = text(draft.details === 'row' ? 'dates_align' : 'details_align');
-    $('details-alignment-hint').hidden = draft.header !== 'right' || draft.sender_align !== 'left' || draft.details_align !== 'left';
+    $('details-alignment-hint').hidden = draft.header !== 'right' || draft.sender_align !== 'left' || draft.details_align !== 'left' || (draft.details === 'right' && draft.details_position !== 'right');
     dialog.querySelectorAll('[data-line-property]').forEach(control => { control.value = draft[control.dataset.lineProperty]; });
     $('legacy-font').hidden = draft.font !== 'mono';
     $('page-footer-line').disabled = draft.footer_position !== 'page';
@@ -105,7 +109,12 @@
       group.querySelectorAll('.design-line-sample circle').forEach(dot => dot.setAttribute('r', Number(draft[block + '_line_weight']) / 2));
       group.querySelectorAll('select, button').forEach(control => { control.disabled = !enabled; });
     });
+    $('details-line-alignment').hidden = draft.details_line_width === '100';
+    $('details-line-align').disabled = draft.details_line === 'none' || draft.details_line_width === '100';
     $('page-footer-settings').hidden = draft.footer_position !== 'page';
+    const compactFooter = draft.footer_position === 'page' && draft.page_footer_style === 'compact';
+    $('page-footer-alignment').hidden = !compactFooter;
+    dialog.querySelectorAll('[data-property="page_footer_align"]').forEach(button => { button.disabled = !compactFooter; });
     $('closing-layout').hidden = draft.footer_position === 'page';
     dialog.querySelectorAll('[data-property="footer"]').forEach(button => {
       button.disabled = draft.footer_position === 'page';
@@ -113,6 +122,9 @@
       else button.removeAttribute('aria-describedby');
     });
     $('closing-layout-hint').hidden = draft.footer_position !== 'page';
+    const positionedSignoff = draft.footer_position === 'page' || draft.footer !== 'columns';
+    $('signoff-position').hidden = !positionedSignoff;
+    dialog.querySelectorAll('[data-property="signoff_position"]').forEach(button => { button.disabled = !positionedSignoff; });
     if ($('signoff').value !== draft.signoff) $('signoff').value = draft.signoff;
     $('color').value = draft.accent; $('color-text').value = draft.accent;
     dialog.querySelectorAll('[data-color]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.color.toLowerCase() === draft.accent.toLowerCase())));

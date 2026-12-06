@@ -632,11 +632,12 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
             # Several totals plus a stacked closing can be the last few lines
             # pushing a short invoice onto another page. Keep readable type and
             # use bounded closing spacing only after the regular fit fails.
-            stylesheets.append(weasyprint.CSS(string="""
+            compact_table = weasyprint.CSS(string="""
                 table.items td { font-size: 9pt !important; line-height: 1.35 !important;
                                  padding-top: 2mm !important; padding-bottom: 2mm !important; }
                 table.items th { padding-top: 1.5mm !important; padding-bottom: 1.5mm !important; }
-            """ + short_summary))
+            """ + short_summary)
+            stylesheets.append(compact_table)
             document = source.render(stylesheets=stylesheets, **kwargs)
             if not item_rows(document.pages[0]) and any(item_rows(page) for page in document.pages[1:]):
                 # Exception for an unusually tall letterhead: let only the
@@ -650,6 +651,24 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
                     }
                 """)]
                 document = source.render(stylesheets=stylesheets, **kwargs)
+            if not item_rows(document.pages[0]) and any(item_rows(page) for page in document.pages[1:]):
+                # Large divider insets can consume the last space on a dense
+                # cover. Reduce only excess insets after the ordinary fitting
+                # and row-fragmentation fallbacks have both failed. Keep the
+                # footer and the user's normal layouts at their chosen spacing.
+                insets = {}
+                for page in document.pages:
+                    for box in page._page_box.descendants():
+                        if box.element is not None and box.element.get('data-design-module') in ('header', 'details'):
+                            insets.setdefault(box.element.get('data-design-module'), box)
+                rules = []
+                for module, box in insets.items():
+                    for edge in ('top', 'bottom'):
+                        if getattr(box, f'padding_{edge}') > 2 * 96 / 25.4:
+                            rules.append(f'[data-design-module="{module}"] {{ padding-{edge}: 2mm !important; }}')
+                if rules:
+                    stylesheets.extend([compact_table, weasyprint.CSS(string='\n'.join(rules))])
+                    document = source.render(stylesheets=stylesheets, **kwargs)
     if len(document.pages) == 1 and '<footer id="invoice-page-footer"' in html:
         # Business details remain on a single page; only omit its page counter.
         no_counter = weasyprint.CSS(string=".page-footer::after { content: none !important; }")

@@ -712,6 +712,12 @@ def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices
             }''')
             assert min(ink) > 100
         prefix = '#design-' + block.replace('_', '-') + '-line'
+        gap = page.locator(prefix + '-gap')
+        expect(gap).to_have_value('balanced')
+        for distance in ('near', 'balanced', 'far'):
+            gap.select_option(distance)
+            expect(preview.locator('body')).to_have_attribute('data-design-' + block.replace('_', '-') + '-line-gap', distance)
+            expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
         styles = page.locator(prefix + '-style')
         expect(styles.get_by_role('button')).to_have_count(4)
         expect(styles.locator('svg')).to_have_count(4)
@@ -751,6 +757,20 @@ def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices
         expect(page.locator(prefix + '-controls')).to_be_visible()
         expect(styles.locator('[data-value="hatched"]')).to_have_attribute('aria-pressed', 'true')
         expect(page.locator(prefix + '-weight')).to_have_value('2')
+        expect(gap).to_have_value('far')
+        if block == 'details':
+            line_alignment = page.locator('#design-details-line-alignment')
+            expect(line_alignment).to_be_hidden()
+            page.locator('#design-details-line-width').select_option('50')
+            expect(line_alignment).to_be_visible()
+            for alignment in ('left', 'center', 'right'):
+                page.locator('#design-details-line-align').select_option(alignment)
+                expect(preview.locator('body')).to_have_attribute('data-design-details-line-align', alignment)
+            page.locator('#design-details-line-width').select_option('100')
+            expect(line_alignment).to_be_hidden()
+            expect(page.locator('#design-details-line-align')).to_be_disabled()
+            page.locator('#design-details-line-width').select_option('50')
+            expect(page.locator('#design-details-line-align')).to_have_value('right')
         page.locator('#design-back').click()
     page.locator('#design-manage').click()
     page.locator('#design-name').fill('Linienpositionen')
@@ -765,6 +785,7 @@ def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices
         expect(page.locator('#design-' + block.replace('_', '-') + '-line')).to_have_value('both')
         expect(page.locator(f'[data-property="{block}_line_style"][data-value="hatched"]')).to_have_attribute('aria-pressed', 'true')
         expect(page.locator('#design-' + block.replace('_', '-') + '-line-weight')).to_have_value('2')
+        expect(page.locator('#design-' + block.replace('_', '-') + '-line-gap')).to_have_value('far')
         page.locator('#design-back').click()
     expect(preview.locator('[data-design-module="page_footer"]')).to_have_count(preview.locator('.designer-page').count())
 
@@ -1285,6 +1306,10 @@ def test_designer_compact_and_vertical_alignment_choices_save_and_reopen(live_pa
     page.locator('[data-module="details"]').click()
     expect(page.locator('#design-details-vertical-alignment')).to_be_hidden()
     page.locator('[data-property="details"][data-value="row"]').click()
+    expect(page.locator('#design-details-vertical-alignment h5')).to_have_text(
+        'Spalten · vertikale Ausrichtung' if language == 'de' else 'Columns · vertical alignment')
+    page.locator('#design-sample-extra').check()
+    page.locator('[data-property="details_align"][data-value="left"]').click()
     for alignment in ('bottom', 'top', 'middle'):
         page.locator(f'[data-property="details_vertical_align"][data-value="{alignment}"]').press('Space')
         expect(preview.locator('body')).to_have_attribute('data-design-details-vertical-align', alignment)
@@ -1303,6 +1328,85 @@ def test_designer_compact_and_vertical_alignment_choices_save_and_reopen(live_pa
     page.locator('[data-module="details"]').click()
     expect(page.locator('[data-property="details_vertical_align"][data-value="middle"]')).to_have_attribute('aria-pressed', 'true')
     expect(preview.locator('body')).to_have_attribute('data-design-details-vertical-align', 'middle')
+
+
+@pytest.mark.parametrize('language', ('de', 'en'))
+def test_designer_compact_footer_alignment_persists_and_can_be_undone(live_page, language):
+    from playwright.sync_api import expect
+
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    page.locator('[data-module="page_footer"]').click()
+    preview = page.frame_locator('#design-frame')
+    group = page.locator('#design-page-footer-alignment')
+    expect(group).to_be_hidden()
+    page.locator('[data-property="page_footer_style"][data-value="compact"]').click()
+    expect(group).to_be_visible()
+    expect(group.locator('h5')).to_have_text('Textausrichtung' if language == 'de' else 'Text alignment')
+    expect(group.locator('[data-value="center"]')).to_have_attribute('aria-pressed', 'true')
+    for alignment in ('left', 'center', 'right'):
+        group.locator(f'[data-value="{alignment}"]').press('Enter')
+        expect(preview.locator('body')).to_have_attribute('data-design-page-footer-align', alignment)
+    page.locator('#design-undo').click()
+    expect(group.locator('[data-value="center"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-redo').click()
+    expect(group.locator('[data-value="right"]')).to_have_attribute('aria-pressed', 'true')
+    for style in ('columns', 'two_columns', 'off'):
+        page.locator(f'[data-property="page_footer_style"][data-value="{style}"]').click()
+        expect(group).to_be_hidden()
+        expect(group.locator('button:disabled')).to_have_count(3)
+        page.locator('[data-property="page_footer_style"][data-value="compact"]').click()
+        expect(group.locator('[data-value="right"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-reset-section').click()
+    expect(group).to_be_hidden()
+    expect(group.locator('[data-value="center"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-undo').click()
+    expect(group).to_be_visible()
+    expect(group.locator('[data-value="right"]')).to_have_attribute('aria-pressed', 'true')
+    with page.expect_response(lambda response: '/designs/save' in response.url) as saved:
+        page.locator('#design-save').click()
+    assert saved.value.status == 200
+    page.locator('#design-open').click()
+    page.locator('[data-module="page_footer"]').click()
+    expect(group).to_be_visible()
+    expect(group.locator('[data-value="right"]')).to_have_attribute('aria-pressed', 'true')
+    expect(preview.locator('body')).to_have_attribute('data-design-page-footer-align', 'right')
+
+
+def test_designer_block_positions_are_independent_and_persist(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    preview = page.frame_locator('#design-frame')
+    for module, key, trigger, hidden_variant in [
+        ('header', 'recipient_position', ('header', 'line'), ('header', 'right')),
+        ('details', 'details_position', ('details', 'right'), ('details', 'row')),
+        ('footer', 'signoff_position', ('footer', 'stacked'), ('footer', 'columns')),
+    ]:
+        page.locator(f'[data-module="{module}"]').click()
+        page.locator(f'[data-property="{trigger[0]}"][data-value="{trigger[1]}"]').click()
+        group = page.locator('#design-' + key.replace('_', '-'))
+        expect(group).to_be_visible()
+        for alignment in ('left', 'center', 'right'):
+            group.locator(f'[data-value="{alignment}"]').press('Space')
+            expect(preview.locator('body')).to_have_attribute('data-design-' + key.replace('_', '-'), alignment)
+        page.locator(f'[data-property="{hidden_variant[0]}"][data-value="{hidden_variant[1]}"]').click()
+        expect(group).to_be_hidden()
+        expect(group.locator('button:disabled')).to_have_count(3)
+        page.locator(f'[data-property="{trigger[0]}"][data-value="{trigger[1]}"]').click()
+        expect(group.locator('[data-value="right"]')).to_have_attribute('aria-pressed', 'true')
+        page.locator('#design-back').click()
+    with page.expect_response(lambda response: '/designs/save' in response.url) as saved:
+        page.locator('#design-save').click()
+    assert saved.value.status == 200
+    page.locator('#design-open').click()
+    for module, key in [('header', 'recipient_position'), ('details', 'details_position'), ('footer', 'signoff_position')]:
+        page.locator(f'[data-module="{module}"]').click()
+        expect(page.locator(f'[data-property="{key}"][data-value="right"]')).to_have_attribute('aria-pressed', 'true')
+        page.locator('#design-back').click()
 
 
 def test_designer_extra_sample_details_do_not_change_current_draft(live_page):
