@@ -82,8 +82,8 @@ body { font-family: "{{ design.family }}"; margin: 0; }
 {% if design.details_line_align == 'right' %}.invoice-line::{{ pseudo }} { left: auto; right: 0; }
 {% elif design.details_line_align == 'center' %}.invoice-line::{{ pseudo }} { left: {{ (100 - design.details_line_width|int) / 2 }}%; }{% endif %}
 {% endfor %}
-.totals .grand { background: {{ design.tint }}; border-color: {{ design.accent }}; }
-[data-design-total="line"] .totals .grand { background: transparent; }
+.totals .grand { background: {{ design.tint }}; border-color: {{ design.accent }}; align-items: center; }
+[data-design-total="line"] .totals .grand { background: transparent; align-items: baseline; }
 [data-design-total="accent"] .totals .grand { background: {{ design.accent }}; color: {{ design.on_accent }}; }
 table.items { table-layout: fixed; }
 table.items th:first-child { width: {{ 38 if wide_amounts else 46 }}%; }
