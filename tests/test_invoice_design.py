@@ -609,20 +609,22 @@ def test_payment_and_footer_contact_labels_keep_section_alignment(position, styl
 
 
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
-def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, profile):
-    settings = design.DEFAULT | {'font': 'serif', 'header': 'line', 'compact_align': 'justify', 'details': 'row', 'details_vertical_align': 'middle',
+@pytest.mark.parametrize("font", ['serif', 'geist_mono', 'dm_mono'])
+def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, profile, font):
+    settings = design.DEFAULT | {'font': font, 'header': 'line', 'compact_align': 'justify', 'details': 'row', 'details_vertical_align': 'middle',
                                 'details_line': 'top', 'details_line_width': '50', 'details_line_weight': '2',
                                 'header_line': 'bottom', 'header_line_style': 'dashed', 'header_line_weight': '0.5',
                                 'details_line_style': 'dotted', 'footer_position': 'page', 'page_footer_style': 'compact',
                                 'page_footer_align': 'right', 'page_footer_vertical_align': 'bottom', 'page_footer_line_style': 'hatched', 'page_footer_line_weight': '2',
                                 'page_footer_line_gap': 'far', 'details_line_align': 'center', 'signoff_position': 'right'}
     assert save(client, settings=settings).status_code == 200
-    response = export_invoice(client, data=FORM | {"profile": profile})
+    description = "Designarbeit – Grüße für Müller · €"
+    response = export_invoice(client, data=FORM | {"profile": profile, "description": description})
     assert response.status_code == 200
     pdf_path = m.OUTPUT_DIR / "Rechnung_DESIGN-1.pdf"
     pdf = pdf_path.read_bytes()
     archived = json.loads(pdf_path.with_suffix(".json").read_text(encoding="utf-8"))
-    assert archived["invoice"]["design"]["font"] == "serif"
+    assert archived["invoice"]["design"]["font"] == font
     assert archived["invoice"]["design"] == settings
     xml = pdf_path.with_suffix(".xml").read_bytes() if profile == "xrechnung" else extract_xml_from_pdf(pdf)
     assert validate_xml_bytes(xml)[0]
@@ -630,14 +632,21 @@ def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, prof
     no_design["invoice"].pop("design")
     assert build_xml(no_design) == xml
     text = "".join(page.extract_text() for page in PdfReader(io.BytesIO(pdf)).pages)
-    assert "238,00" in text and "Designarbeit" in text
-    fonts = [font.get_object()["/BaseFont"] for font in PdfReader(io.BytesIO(pdf)).pages[0]["/Resources"]["/Font"].get_object().values()]
+    assert "238,00" in text and "Musterstraße" in text
+    assert ''.join(description.split()) in ''.join(text.split())
+    fonts = [face.get_object() for face in PdfReader(io.BytesIO(pdf)).pages[0]["/Resources"]["/Font"].get_object().values()]
+    # Regular and heading text must use embedded faces of the selected family.
+    # The PDF renderer can emit separate subsets for the two heading weights.
+    assert len(fonts) >= 2
+    for face in fonts:
+        assert design.FONT_FAMILIES[font].replace(' ', '-') in face['/BaseFont']
+        descriptor = face['/DescendantFonts'][0].get_object()['/FontDescriptor']
+        assert '/FontFile2' in descriptor or '/FontFile3' in descriptor
     # The archived design is immutable even when a shared template is edited later.
-    assert any("IBM-Plex-Serif" in font for font in fonts)
     identity = client.get("/designs").json["assigned"]
     assert save(client, action="update", id=identity, settings=design.DEFAULT | {"font": "mono"}).status_code == 200
     assert pdf_path.read_bytes() == pdf
-    assert json.loads(pdf_path.with_suffix(".json").read_text(encoding="utf-8"))["invoice"]["design"]["font"] == "serif"
+    assert json.loads(pdf_path.with_suffix(".json").read_text(encoding="utf-8"))["invoice"]["design"]["font"] == font
 
 
 @pytest.mark.parametrize('identity', ('clear-v1', 'editorial-v1', 'compact-v1'))
@@ -654,9 +663,9 @@ def test_bundled_assignment_is_snapshotted_in_export(client, identity, profile):
     assert build_xml(archived) == xml
 
 
-@pytest.mark.parametrize("font,language", list(product(["sans", "serif", "mono"], ["de", "en"])))
+@pytest.mark.parametrize("font,language", list(product([*design.CHOICES['font'], "mono"], ["de", "en"])))
 def test_variant_combinations_paginate_without_losing_content(font, language):
-    index = ["sans", "serif", "mono"].index(font)
+    index = [*design.CHOICES['font'], "mono"].index(font)
     settings = design.DEFAULT | {key: choices[index % len(choices)] for key, choices in design.CHOICES.items()} | {"font": font, "accent": "#eeeccc"}
     inv = {"number": "MULTI-1", "issue_date": "2026-11-29", "currency": "EUR", "language": language, "tax_treatment": "de_19", "design": settings, "payment_terms": "Zahlbar innerhalb von 14 Tagen."}
     items = [{"description": f"POSITION-{i:02} Long description for invoice rendering", "quantity": "1", "unit": "C62", "unit_price": "100"} for i in range(40)]

@@ -317,9 +317,11 @@ Hinweise zur Aufbewahrung stehen in der [Bedienungsanleitung](docs/user-guide.de
 **Design anpassen** unter der Live-Vorschau öffnet den Rechnungsdesigner für den
 aktuellen Aussteller. Für Kopfzeile, Rechnungsdetails, Positionstabelle, Rechnungsbetrag und
 Rechnungsabschluss stehen jeweils drei Anordnungen bereit. Dazu kommen Akzentfarbe,
-Abstände und die mitgelieferten Open-Source-Schriften IBM Plex Sans und Serif.
-Die Schriften funktionieren offline und werden im PDF eingebettet. Bestehende
-Mono-Vorlagen bleiben lesbar; im Designer lässt sich ihre Schrift wechseln.
+Abstände und die mitgelieferten Open-Source-Schriften IBM Plex Sans, IBM Plex Serif,
+Geist Mono und DM Mono. Die beiden neuen Mono-Optionen verwenden Regular für Text
+und Medium für Überschriften. Alle Schriften funktionieren offline und werden im
+PDF eingebettet. Bestehende Vorlagen mit IBM Plex Mono behalten ihre Schrift;
+im Designer lässt sie sich bei Bedarf wechseln.
 Das Gestaltungsprinzip ist eine Auswahl abgestimmter Varianten: Größen,
 Proportionen und Abstände bleiben in einem festen Rahmen. Neue Varianten müssen
 auch mit langen Angaben, allen angebotenen Schriften und auf Folgeseiten funktionieren.

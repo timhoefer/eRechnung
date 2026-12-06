@@ -675,12 +675,12 @@ def test_designer_details_line_toggle_width_and_save(live_page):
     page.locator('#design-close').click()
 
 
-def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices(live_page):
+def test_designer_line_positions_save_for_each_block_and_fonts_offer_four_choices(live_page):
     from playwright.sync_api import expect
 
     page = open_editor(live_page)
     page.locator('#design-open').click()
-    expect(page.locator('[data-property="font"]')).to_have_count(2)
+    expect(page.locator('[data-property="font"]')).to_have_count(4)
     expect(page.locator('[data-property="font"][data-value="mono"]')).to_have_count(0)
     preview = page.frame_locator('#design-frame')
     for block in ('header', 'details', 'page_footer'):
@@ -788,6 +788,37 @@ def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices
         expect(page.locator('#design-' + block.replace('_', '-') + '-line-gap')).to_have_value('far')
         page.locator('#design-back').click()
     expect(preview.locator('[data-design-module="page_footer"]')).to_have_count(preview.locator('.designer-page').count())
+
+
+@pytest.mark.parametrize('font,family', [('geist_mono', 'Geist Mono'), ('dm_mono', 'DM Mono')])
+def test_designer_new_mono_fonts_preview_undo_and_save(live_page, font, family):
+    from playwright.sync_api import expect
+
+    import invoice_design as design
+
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    choice = page.locator(f'[data-property="font"][data-value="{font}"]')
+    expect(choice).to_contain_text(family)
+    choice.click()
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('body')).to_have_attribute('data-design-font', font)
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    # The choice sample loads the bundled face as well, even without network fonts.
+    sample = choice.locator('.design-font-sample')
+    assert sample.evaluate('async el => { const s = getComputedStyle(el); const faces = await document.fonts.load(s.font, "Aa"); return faces.map(f => f.family); }') == [family]
+    page.locator('#design-undo').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-font', 'sans')
+    page.locator('#design-redo').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-font', font)
+    page.locator('#design-save').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    path = m.SELLER_FILE.parent / design.FILE_NAME
+    state = json.loads(path.read_text(encoding='utf-8'))
+    assert state['templates'][state['assignments']['default']]['settings']['font'] == font
+    page.locator('#design-open').click()
+    expect(choice).to_have_attribute('aria-pressed', 'true')
+    expect(preview.locator('body')).to_have_attribute('data-design-font', font)
 
 
 def test_designer_legacy_mono_template_can_navigate_and_switch_fonts(live_page):

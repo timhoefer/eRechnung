@@ -1,4 +1,6 @@
 @font-face { font-family: 'IBM Plex Serif'; src: url('fonts/IBMPlexSerif-400.ttf'); font-weight: 400; }
+@font-face { font-family: 'Geist Mono'; src: url('fonts/GeistMono-Regular.woff2'); font-weight: 400; }
+@font-face { font-family: 'DM Mono'; src: url('fonts/DMMono-Regular.ttf'); font-weight: 400; }
 .design-open { margin: 0 16px 14px; width: calc(100% - 32px); display: flex; justify-content: space-between; align-items: center; }
 #invoice-designer { --design-control-height: 34px; --design-control-radius: 7px; --design-control-gap: 6px; --design-sidebar-padding: 20px; width: min(1440px, 96vw); max-width: 96vw; height: 94vh; max-height: 94vh; border: 1px solid var(--line); border-radius: 18px; padding: 0; background: var(--bg); color: var(--ink); box-shadow: 0 20px 100px #0006; }
 #invoice-designer::backdrop { background: #080b10aa; backdrop-filter: blur(3px); }
@@ -60,6 +62,8 @@ html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow:
 .design-variant[aria-pressed=true] .design-check { visibility: visible; }
 .design-font-sample { flex: none; width: 36px; height: 20px; font-size: 23px; line-height: 20px; text-align: center; }
 .design-font-serif { font-family: 'IBM Plex Serif'; }
+.design-font-geist_mono { font-family: 'Geist Mono'; font-weight: 400; }
+.design-font-dm_mono { font-family: 'DM Mono'; font-weight: 400; }
 .design-layout-icon { flex: none; width: 36px; height: 20px; color: var(--muted); }
 .design-icon-primary { stroke: var(--accent); }
 .design-icon-guide { stroke: var(--muted); stroke-width: 1; }

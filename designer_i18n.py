@@ -118,6 +118,7 @@ STRINGS = {
     "design_layout": ("Anordnung", "Arrangement"),
     "design_style": ("Tabellenstil", "Table style"),
     "design_sans": ("Sans", "Sans"), "design_serif": ("Serif", "Serif"), "design_mono": ("Mono", "Mono"),
+    "design_geist_mono": ("Geist Mono", "Geist Mono"), "design_dm_mono": ("DM Mono", "DM Mono"),
     "design_standard_spacing": ("Ausgewogen", "Balanced"),
     "design_compact": ("Kompakt", "Compact"), "design_airy": ("Großzügig", "Spacious"),
     "design_right": ("Block rechts", "Right block"), "design_center": ("Zentriert", "Centered"),

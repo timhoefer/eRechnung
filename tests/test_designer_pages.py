@@ -16,7 +16,7 @@ from invoice_core import render_invoice_preview
 
 
 @pytest.mark.parametrize('footer', ['flow', 'page'])
-@pytest.mark.parametrize('font', ['sans', 'serif', 'mono'])
+@pytest.mark.parametrize('font', [*invoice_design.CHOICES['font'], 'mono'])
 def test_preview_pages_match_pdf_and_repeat_table_and_footer(footer, font):
     case = CASES[0] | {'font': font, 'footer_position': footer, 'logo': 'none'}
     html, _ = render_invoice_preview(*invoice_data(case, count=32))

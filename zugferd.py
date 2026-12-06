@@ -544,6 +544,8 @@ def _pdf_url_fetcher():
         "IBMPlexSans-400.woff2", "IBMPlexSans-600.woff2",
         "IBMPlexSerif-400.ttf", "IBMPlexSerif-600.ttf",
         "IBMPlexMono-400.woff2", "IBMPlexMono-500.woff2",
+        "GeistMono-Regular.woff2", "GeistMono-Medium.woff2",
+        "DMMono-Regular.ttf", "DMMono-Medium.ttf",
     )}
 
     class InvoiceURLFetcher(URLFetcher):

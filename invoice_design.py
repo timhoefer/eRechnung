@@ -17,7 +17,7 @@ LINE_APPEARANCE = {key: values for block in LINE_BLOCKS for key, values in (
     (f"{block}_line_gap", ("balanced", "near", "far")),
 )}
 CHOICES = {
-    "font": ("sans", "serif"),
+    "font": ("sans", "serif", "geist_mono", "dm_mono"),
     "density": ("standard", "compact", "airy"),
     "header": ("right", "center", "line"),
     "sender_align": ("left", "right"),
@@ -59,18 +59,24 @@ BUNDLED = {
                              "details": "row", "table": "zebra", "total": "accent", "footer_position": "page",
                              "page_footer_style": "two_columns", "page_footer_line_weight": "0.5"},
 }
-FONT_FAMILIES = {"sans": "IBM Plex Sans", "serif": "IBM Plex Serif", "mono": "IBM Plex Mono"}
+FONT_FAMILIES = {"sans": "IBM Plex Sans", "serif": "IBM Plex Serif", "mono": "IBM Plex Mono",
+                 "geist_mono": "Geist Mono", "dm_mono": "DM Mono"}
+# Regular and heading faces; the mono families use Medium for a quieter contrast.
+FONT_FILES = {
+    "sans": ("IBMPlexSans-400.woff2", "IBMPlexSans-600.woff2"),
+    "serif": ("IBMPlexSerif-400.ttf", "IBMPlexSerif-600.ttf"),
+    "mono": ("IBMPlexMono-400.woff2", "IBMPlexMono-500.woff2"),
+    "geist_mono": ("GeistMono-Regular.woff2", "GeistMono-Medium.woff2"),
+    "dm_mono": ("DMMono-Regular.ttf", "DMMono-Medium.ttf"),
+}
 LOGO_PREVIEWS = {"square": (160, 160), "wide": (480, 120), "tall": (120, 240)}
 
 
-@lru_cache(maxsize=6)
+@lru_cache(maxsize=10)
 def _glyph_widths(font: str, bold: bool):
     from fontTools.ttLib import TTFont
 
-    family = {"sans": "Sans", "serif": "Serif", "mono": "Mono"}[font]
-    weight = ("500" if font == "mono" else "600") if bold else "400"
-    extension = "ttf" if font == "serif" else "woff2"
-    with TTFont(Path(__file__).parent / "static" / "fonts" / f"IBMPlex{family}-{weight}.{extension}") as face:
+    with TTFont(Path(__file__).parent / "static" / "fonts" / FONT_FILES[font][int(bold)]) as face:
         units = face["head"].unitsPerEm
         metrics = face["hmtx"].metrics
         widths = {char: metrics[glyph][0] / units for char, glyph in face.getBestCmap().items()}
