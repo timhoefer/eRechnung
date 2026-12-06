@@ -188,15 +188,18 @@ def test_compact_header_prefers_one_line_and_keeps_name_above_long_details(font,
     assert not inspect_document(document, 0)
 
 
-def test_accent_foreground_remains_readable_for_every_gray_tone():
+def test_accent_foreground_remains_readable_for_gray_and_saturated_colors():
     def luminance(rgb):
         return sum(weight * (value / 12.92 if value <= .04045 else ((value + .055) / 1.055) ** 2.4)
                    for weight, value in zip((.2126, .7152, .0722), rgb, strict=True))
-    for gray in range(256):
-        settings = design.render_style({"accent": f"#{gray:02x}{gray:02x}{gray:02x}"})
+    colors = [(gray,) * 3 for gray in range(256)] + list(product(range(0, 256, 17), repeat=3))
+    colors += [(255, 107, 0), (237, 112, 45)]  # Orange examples from the designer review.
+    for rgb in colors:
+        accent = '#' + ''.join(f'{channel:02x}' for channel in rgb)
+        settings = design.render_style({"accent": accent})
         foreground = tuple(int(settings['on_accent'][i:i + 2], 16) / 255 for i in (1, 3, 5))
-        l1, l2 = sorted((luminance(foreground), luminance((gray / 255,) * 3)))
-        assert (l2 + .05) / (l1 + .05) >= 4.5
+        l1, l2 = sorted((luminance(foreground), luminance(tuple(channel / 255 for channel in rgb))))
+        assert (l2 + .05) / (l1 + .05) >= 4.5, accent
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c['font']}-{c['header']}-{c['footer_position']}")

@@ -161,6 +161,7 @@
     $('template-description').textContent = current().description || '';
     $('template-description').hidden = !current().description;
     $('delete-row').hidden = !!current().bundled;
+    $('original-hint').hidden = !current().bundled;
     dialog.querySelectorAll('[data-template-id]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.templateId === selected)));
     syncHistory();
   }

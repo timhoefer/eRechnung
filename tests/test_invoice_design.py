@@ -486,6 +486,22 @@ def test_total_styles_preserve_amounts_and_prepayments(style, prepaid):
     assert ("Zahlbetrag" if prepaid == "50" else "Rechnungsbetrag") in text
 
 
+@pytest.mark.parametrize('accent,foreground', [('#315c85', 1), ('#ff6b00', 0), ('#ed702d', 0), ('#ffff00', 0), ('#0000ff', 1), ('#ffffff', 0)])
+def test_accent_total_keeps_label_and_amount_readable_in_print(accent, foreground):
+    inv = {'number': 'CONTRAST-1', 'issue_date': '2026-12-06', 'language': 'en', 'currency': 'EUR',
+           'tax_treatment': 'de_19', 'design': design.DEFAULT | {'total': 'accent', 'accent': accent}}
+    items = [{'description': 'Design', 'quantity': '2', 'unit': 'HUR', 'unit_price': '100'}]
+    html, _ = render_invoice_preview(SELLER, BUYER, inv, items)
+    document = HTML(string=html, base_url=str(Path(m.__file__).parent)).render()
+    row = next(box for box in document.pages[0]._page_box.descendants()
+               if box.element is not None and box.element.get('class') == 'grand')
+    text = [box for box in row.descendants() if getattr(box, 'text', '').strip()]
+    assert len(text) >= 2  # Both label and amount must inherit the contrast color.
+    for box in text:
+        assert box.style['color'].coordinates == pytest.approx((foreground,) * 3)
+    assert row.style['background_color'].coordinates == pytest.approx(tuple(int(accent[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+
+
 @pytest.mark.parametrize("header,alignment", [("right", value) for value in ("top", "middle", "bottom")] + [(header, "bottom") for header in ("center", "line")])
 def test_address_alignment_in_pdf_layout(header, alignment):
     inv = {"number": "ALIGN-1", "issue_date": "2026-11-29", "currency": "EUR", "language": "de", "tax_treatment": "de_19", "design": design.DEFAULT | {"header": header, "recipient_align": alignment}}

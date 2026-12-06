@@ -583,6 +583,7 @@ def test_designer_tabs_preserve_draft_and_select_included_or_saved_templates(liv
     expect(page.locator('#design-own-templates .design-template-name')).to_have_text(name)
     expect(page.locator('#design-own-templates button')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('#design-empty-templates')).not_to_be_visible()
+    expect(page.locator('#design-original-hint')).to_be_hidden()
     expect(page.locator('#design-back')).not_to_be_visible()
     expect(page.locator('#design-preview-back')).to_be_hidden()
     page.locator('#design-name').fill('Mein neuer Name')
@@ -616,8 +617,10 @@ def test_designer_tabs_preserve_draft_and_select_included_or_saved_templates(liv
     page.locator('#design-discard-confirm').click()
     expect(page.locator('[data-template-id="standard"]')).to_have_attribute('aria-pressed', 'true')
     expect(preview.locator('body')).to_have_attribute('data-design-font', 'sans')
+    expect(page.locator('#design-original-hint')).to_be_visible()
     page.locator('#design-own-templates button').click()
     expect(preview.locator('body')).to_have_attribute('data-design-font', 'serif')
+    expect(page.locator('#design-original-hint')).to_be_hidden()
     assert path.read_bytes() == before
     # Selecting a preview section also returns from Templates to the designer.
     preview.locator('[data-design-module="header"]').click()

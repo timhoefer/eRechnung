@@ -116,7 +116,7 @@ STRINGS = {
     "design_line_bold": ("Kräftig", "Bold"),
     "design_table": ("Positionstabelle", "Item table"),
     "design_total": ("Rechnungsbetrag", "Invoice total"),
-    "design_total_hint": ("Linie und Fläche verwenden die Akzentfarbe.", "The line and background use the accent color."),
+    "design_total_hint": ("Linie und Fläche verwenden die Akzentfarbe. Auf der Akzentfläche passt sich die Textfarbe automatisch an.", "The line and background use the accent color. Text color on the accent fill adjusts automatically."),
     "design_highlight": ("Hervorgehoben", "Highlighted"),
     "design_rule": ("Nur Linie", "Line only"),
     "design_accent_fill": ("Akzentfläche", "Accent fill"),
@@ -168,5 +168,5 @@ STRINGS = {
     "design_unreadable": ("Die gespeicherten Layoutvorlagen sind nicht lesbar. Bitte prüfe invoice_designs.json in deinem Datenordner. Es wurde nichts überschrieben.", "The saved templates cannot be read. Check invoice_designs.json in your data folder. Nothing was overwritten."),
     "design_save_failed": ("Das Design konnte nicht gespeichert werden. Deine Änderungen bleiben im Designer erhalten.", "The design could not be saved. Your edits remain in the designer."),
     "design_preview_failed": ("Die Vorschau konnte nicht geladen werden. Bitte prüfe die Eingaben oder wähle Beispieldaten.", "The preview could not be loaded. Check the inputs or choose example data."),
-    "design_limit": ("Es sind bereits 128 Vorlagen gespeichert. Bitte bearbeite eine bestehende Vorlage.", "You already have 128 templates. Edit an existing template instead."),
+    "design_limit": ("Es sind bereits 128 Vorlagen gespeichert. Bitte lösche eine nicht mehr benötigte eigene Vorlage oder bearbeite eine bestehende.", "You already have 128 templates. Delete a custom template you no longer need, or edit an existing one."),
 }

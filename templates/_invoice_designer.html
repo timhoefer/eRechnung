@@ -106,7 +106,7 @@
           <p id="design-used-by" class="design-hint"></p>
           <label id="design-shared-row" class="design-checkbox design-shared" hidden><input type="checkbox" id="design-shared">{{ t.design_shared }}</label>
           <div class="design-original">
-            <p class="design-hint">{{ t.design_original_hint }}</p>
+            <p id="design-original-hint" class="design-hint">{{ t.design_original_hint }}</p>
             <button type="button" id="design-reset" class="btn-secondary">{{ control_icon('undo') }}<span>{{ t.design_reset }}</span></button>
           </div>
           {% endcall %}
@@ -141,10 +141,10 @@
           <div class="design-preview-tools">
             <label for="design-sample">{{ t.design_sample }}</label>
             <select id="design-sample"><option value="short">{{ t.design_short }}</option><option value="long">{{ t.design_long }}</option><option value="current">{{ t.design_current }}</option></select>
-            <p id="design-sample-issuer-hint" class="design-preview-hint" hidden>{{ t.design_sample_other_issuer }}</p>
+            <p id="design-sample-issuer-hint" class="design-hint" hidden>{{ t.design_sample_other_issuer }}</p>
             <label class="design-checkbox" title="{{ t.design_sample_extra_hint }}"><input type="checkbox" id="design-sample-extra">{{ t.design_sample_extra }}</label>
             <button type="button" id="design-pdf" class="btn-secondary">{{ t.design_pdf }}</button>
-            <p class="design-preview-hint">{{ t.design_preview_hint }}</p>
+            <p class="design-hint">{{ t.design_preview_hint }}</p>
           </div>
         </details>
         </div>
