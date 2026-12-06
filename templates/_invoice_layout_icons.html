@@ -1,94 +1,16 @@
-{% macro rule(x1, y, x2, primary=false) -%}
-<path d="M{{ x1 }} {{ y }}H{{ x2 }}"{% if primary %} class="design-icon-primary"{% endif %}/>
+{# Shared controls use one SVG per motif. Colors follow the designer theme. #}
+{% macro layout_icon(property, value) -%}
+  {% set prefix = {
+    'sender_align': 'align',
+    'details_align': 'align',
+    'compact_align': 'align',
+    'page_footer_align': 'align',
+    'recipient_position': 'block-position',
+    'details_position': 'block-position',
+    'signoff_position': 'block-position',
+    'recipient_align': 'vertical-align',
+    'details_vertical_align': 'vertical-align',
+    'page_footer_vertical_align': 'vertical-align'
+  }.get(property, property|replace('_', '-')) %}
+  {% include 'designer_icons/' ~ prefix ~ '-' ~ value|replace('_', '-') ~ '.svg' %}
 {%- endmacro %}
-{% macro logo(x, y, size) -%}
-<rect x="{{ x }}" y="{{ y }}" width="{{ size }}" height="{{ size }}" rx="1" class="design-icon-fill"/>
-{%- endmacro %}
-{% macro layout_icon(property, value) %}
-<svg class="design-layout-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-  {% if property in ['sender_align', 'details_align', 'compact_align', 'page_footer_align'] %}
-    {% if value == 'left' %}
-    <path d="M3 3V21" class="design-icon-guide"/>
-    {{ rule(7, 5, 21, true) }}{{ rule(7, 12, 16) }}{{ rule(7, 19, 19) }}
-    {% elif value == 'right' %}
-    <path d="M21 3V21" class="design-icon-guide"/>
-    {{ rule(3, 5, 17, true) }}{{ rule(8, 12, 17) }}{{ rule(5, 19, 17) }}
-    {% elif value == 'center' %}
-    {{ rule(3, 5, 21, true) }}{{ rule(7, 12, 17) }}{{ rule(5, 19, 19) }}
-    {% else %}
-    {{ rule(3, 5, 21, true) }}{{ rule(3, 12, 21) }}{{ rule(3, 19, 21) }}
-    {% endif %}
-  {% elif property in ['recipient_position', 'details_position', 'signoff_position'] %}
-    {{ rule(3, 21, 21) }}
-    <rect x="{{ {'left': 3, 'center': 8, 'right': 13}[value] }}" y="3" width="8" height="13" rx="1" class="design-icon-fill"/>
-  {% elif property == 'details' %}
-    {% if value == 'left' %}
-    <path d="M3 3V21" class="design-icon-guide"/>
-    {{ rule(7, 5, 18, true) }}{{ rule(7, 12, 13) }}{{ rule(7, 19, 16) }}
-    {% elif value == 'right' %}
-    <path d="M21 3V21" class="design-icon-guide"/>
-    {{ rule(6, 5, 17, true) }}{{ rule(11, 12, 17) }}{{ rule(8, 19, 17) }}
-    {% else %}
-    {{ rule(3, 5, 10, true) }}{{ rule(3, 12, 7) }}{{ rule(3, 19, 9) }}
-    {{ rule(15, 5, 21) }}{{ rule(18, 12, 21) }}{{ rule(16, 19, 21) }}
-    {% endif %}
-  {% elif property == 'header' %}
-    {% if value == 'right' %}
-    {{ rule(13, 3, 21, true) }}{{ rule(16, 8, 21) }}{{ rule(14, 13, 21) }}
-    {{ rule(3, 15, 9) }}{{ rule(3, 21, 7) }}
-    {% elif value == 'center' %}
-    {{ rule(8, 3, 16, true) }}{{ rule(5, 8, 19) }}
-    {{ rule(3, 15, 10) }}{{ rule(3, 21, 7) }}
-    {% else %}
-    {{ rule(3, 3, 21, true) }}{{ rule(3, 15, 10) }}{{ rule(3, 21, 7) }}
-    {% endif %}
-  {% elif property in ['recipient_align', 'details_vertical_align', 'page_footer_vertical_align'] %}
-    {% set y = {'top': 3, 'middle': 9, 'bottom': 15}[value] %}
-    <path d="M3 {{ {'top': 3, 'middle': 12, 'bottom': 21}[value] }}H21" class="design-icon-guide"/>
-    <rect x="14" y="3" width="7" height="18" rx="1"/>
-    <rect x="3" y="{{ y }}" width="7" height="6" rx="1" class="design-icon-fill"/>
-  {% elif property == 'logo_align' %}
-    {{ rule(3, 21, 21) }}
-    {{ logo({'left': 3, 'center': 8, 'right': 13}[value], 5, 8) }}
-  {% elif property == 'logo_size' %}
-    {% set size = {'small': 6, 'standard': 10, 'large': 16}[value] %}
-    {{ logo((24 - size) / 2, (24 - size) / 2, size) }}
-  {% elif property == 'density' %}
-    {% set gap = {'compact': 3, 'standard': 5, 'airy': 8}[value] %}
-    {{ rule(3, 12 - gap, 21) }}{{ rule(3, 12, 21, true) }}{{ rule(3, 12 + gap, 21) }}
-  {% elif property == 'table' %}
-    {% if value == 'band' %}<rect x="3" y="3" width="18" height="4" rx="1" class="design-icon-fill"/>
-    {% elif value == 'zebra' %}<rect x="3" y="3" width="18" height="4" rx="1" class="design-icon-fill"/><rect x="3" y="17" width="18" height="4" rx="1" class="design-icon-fill"/>
-    {% else %}{{ rule(3, 5, 21, true) }}{% endif %}
-    {{ rule(3, 12, 21) }}{% if value != 'zebra' %}{{ rule(3, 19, 21) }}{% endif %}
-    <path d="M15 3V21" class="design-icon-guide"/>
-  {% elif property == 'total' %}
-    {{ rule(15, 4, 21) }}
-    {% if value == 'line' %}
-    {{ rule(3, 12, 21, true) }}{{ rule(15, 19, 20) }}
-    {% else %}
-    <rect x="3" y="11" width="18" height="10" rx="1" class="{{ 'design-icon-fill' if value == 'accent' else 'design-icon-tint' }}"/>
-    <path d="M14 16H18" class="{{ 'design-icon-reverse' if value == 'accent' else 'design-icon-primary' }}"/>
-    {% endif %}
-  {% elif property == 'footer' %}
-    {% if value == 'stacked' %}
-    {{ rule(3, 3, 21) }}{{ rule(3, 9, 17) }}{{ rule(3, 21, 11, true) }}
-    {% elif value == 'columns' %}
-    {{ rule(3, 4, 10) }}{{ rule(3, 11, 7) }}{{ rule(3, 18, 9) }}
-    {{ rule(15, 4, 21, true) }}{{ rule(18, 11, 21) }}
-    {% else %}
-    {{ rule(3, 4, 21) }}{{ rule(3, 15, 11, true) }}{{ rule(3, 21, 8) }}
-    {% endif %}
-  {% elif property == 'page_footer_style' %}
-    {% if value == 'off' %}
-    <path d="m8 6 8 8m0-8-8 8"/>
-    {% elif value == 'compact' %}
-    {{ rule(3, 8, 21, true) }}{{ rule(7, 14, 17) }}
-    {% else %}
-      {% set columns = [(3, 7), (10, 14), (17, 21)] if value == 'columns' else [(3, 10), (14, 21)] %}
-      {% for left, right in columns %}{{ rule(left, 8, right, true) }}{{ rule(left, 14, right) }}{% endfor %}
-    {% endif %}
-    <path d="M3 21H21" class="design-icon-guide"/>
-  {% endif %}
-</svg>
-{% endmacro %}
