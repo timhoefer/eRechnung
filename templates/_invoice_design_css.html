@@ -188,7 +188,7 @@ table.items { margin-top: {{ space(5) }}; }
   margin-bottom: 55mm;
   @bottom-center { content: element(invoice-footer); width: 100%; vertical-align: bottom; padding-bottom: 12mm; }
 }
-.page-footer { position: running(invoice-footer); width: 100%; font-family: "{{ design.family }}"; font-size: 7.5pt; line-height: {{ {'compact': 1.15, 'standard': 1.35, 'airy': 1.7}[design.density] }}; color: #444; text-align: left; }
+.page-footer { position: running(invoice-footer); width: 100%; font-family: "{{ design.family }}"; font-size: 7pt; line-height: {{ {'compact': 1.15, 'standard': 1.35, 'airy': 1.7}[design.density] }}; color: #444; text-align: left; }
 {{ block_rules('.page-footer', 'page_footer') }}
 .page-footer::after { content: "{{ ti.pdf_page }} " counter(page) " {{ ti.pdf_of }} " counter(pages); display: block; margin-top: {{ space(3) }}; font-size: 7pt; color: #666; text-align: right; white-space: nowrap; }
 .footer-columns { width: 100%; table-layout: fixed; border-collapse: collapse; }

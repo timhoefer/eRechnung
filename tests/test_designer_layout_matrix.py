@@ -484,7 +484,7 @@ def test_page_footer_spacing_has_visible_effect_in_every_style(style, font):
         footer = next(b for b in doc.pages[0]._page_box.descendants()
                       if b.element is not None and b.element.get('class') == 'page-footer')
         heights.append(footer.border_height())
-        assert footer.style['font_size'] == 10
+        assert footer.style['font_size'] == pytest.approx(7 * 96 / 72)
         leading.append(footer.style['line_height'])
     assert heights[0] + 5 < heights[1] < heights[2] - 5
     assert leading[0] < leading[1] < leading[2]

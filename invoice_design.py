@@ -93,7 +93,7 @@ def compact_header_layout(name: str, facts: list[str], font: str, *, gap_mm: flo
     # Keep one shared choice for browser and PDF; never shrink below 7 pt.
     available = 174 * 72 / 25.4 - 4
     gaps = len(facts) * gap_mm * 72 / 25.4
-    for size in (8, 7.5, 7):
+    for size in (8, 7):
         width = text_width(name, font, size, bold=True) + sum(text_width(s, font, size) for s in facts) + gaps
         if width <= available:
             return {"inline": True, "size": size}
