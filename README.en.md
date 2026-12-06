@@ -304,7 +304,7 @@ See the [user guide](docs/user-guide.en.md#usage-and-retention-notes) for retent
 
 ## Invoice designer and reusable templates
 
-**Customize design**, below the live preview, opens the invoice designer for the
+**Customize**, in the live preview header, opens the invoice designer for the
 current issuer. It offers modular header, invoice details, table, total and closing
 layouts, address alignment, proportional logo sizes, accent colors, spacing and
 bundled IBM Plex Sans and Serif fonts. Existing Mono templates remain readable

@@ -1,5 +1,5 @@
 @font-face { font-family: 'IBM Plex Serif'; src: url('fonts/IBMPlexSerif-400.ttf'); font-weight: 400; }
-.design-open { margin: 0 16px 14px; width: calc(100% - 32px); display: flex; justify-content: space-between; align-items: center; }
+.design-open { display: inline-flex; align-items: center; justify-content: center; margin: 0; height: 26px; padding: 0 9px; border-radius: 8px; font-size: var(--text-sm); font-weight: 500; line-height: 24px; white-space: nowrap; }
 #invoice-designer { --design-control-height: 34px; --design-control-radius: 7px; --design-control-gap: 6px; --design-sidebar-padding: 20px; width: min(1440px, 96vw); max-width: 96vw; height: 94vh; max-height: 94vh; border: 1px solid var(--line); border-radius: 18px; padding: 0; background: var(--bg); color: var(--ink); box-shadow: 0 20px 100px #0006; }
 #invoice-designer::backdrop { background: #080b10aa; backdrop-filter: blur(3px); }
 html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow: hidden; overscroll-behavior: none; }

@@ -789,8 +789,9 @@ input[type="file"] { border: 1px dashed var(--line); padding: 14px; width: 100%;
 .preview-head {
   padding: 12px 16px; font-size: var(--text-sm); font-weight: 600; color: var(--muted);
   border-bottom: 1px solid var(--line); background: var(--surface); flex: 0 0 auto;
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
+.preview-head-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .preview-expand {
   display: inline-flex; align-items: center; justify-content: center;
   width: 26px; height: 26px; padding: 0; border: 1px solid var(--line);

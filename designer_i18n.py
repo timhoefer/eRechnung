@@ -1,6 +1,6 @@
 """German and English copy for the invoice designer."""
 STRINGS = {
-    "design_open": ("Design anpassen", "Customize design"),
+    "design_open": ("Anpassen", "Customize"),
     "design_title": ("Rechnungsdesign", "Invoice design"),
     "design_subtitle": ("Gestalte deine Rechnung. Änderungen siehst du sofort in der Vorschau.", "Make your invoice your own. See every change in the live preview."),
     "design_for": ("Für", "For"),

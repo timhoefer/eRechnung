@@ -314,7 +314,7 @@ Hinweise zur Aufbewahrung stehen in der [Bedienungsanleitung](docs/user-guide.de
 
 ## Rechnungsdesign und Layoutvorlagen
 
-**Design anpassen** unter der Live-Vorschau öffnet den Rechnungsdesigner für den
+**Anpassen** in der Kopfzeile der Live-Vorschau öffnet den Rechnungsdesigner für den
 aktuellen Aussteller. Für Kopfzeile, Rechnungsdetails, Positionstabelle, Rechnungsbetrag und
 Rechnungsabschluss stehen jeweils drei Anordnungen bereit. Dazu kommen Akzentfarbe,
 Abstände und die mitgelieferten Open-Source-Schriften IBM Plex Sans und IBM Plex
@@ -325,7 +325,7 @@ im Designer lässt sie sich auf Sans oder Serif umstellen.
 Mit `.venv/bin/python scripts/preview_designer.py --browser --multi-issuer`
 startet eine isolierte Vorschau mit zwei Beispielausstellern und jeweils einer
 eigenen, benannten Vorlage: Designstudio (Klar) und Digital GmbH (Kompakt).
-**Design anpassen** öffnen und oben links im Designer den **Aussteller**
+**Anpassen** öffnen und oben links im Designer den **Aussteller**
 wechseln. Die jeweilige Vorlage wird geladen, das Rechnungsformular im Hintergrund
 bleibt unverändert. Ungespeicherte Designänderungen sind durch die Rückfrage beim
 Wechsel geschützt. Für weitere Aussteller verwendet die Vorschau Beispieldaten.
