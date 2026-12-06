@@ -1415,27 +1415,36 @@ def test_designer_extra_sample_details_do_not_change_current_draft(live_page):
     page = open_editor(live_page)
     page.locator('#add-order-reference').click()
     page.locator('[name="order_reference"]').fill('MY-ORDER')
+    page.locator('[name="buyer_address_line"]').fill('Eigene Straße 9')
     page.locator('#design-open').click()
     preview = page.frame_locator('#design-frame')
     expect(preview.locator('.page-text')).not_to_contain_text('MY-ORDER')
     page.locator('#design-sample-extra').check()
-    for value in ('PROJECT-2026-0042', 'ORDER-2026-0187', '2026-042', '01.11.2026', '30.11.2026'):
+    for value in ('PROJECT-2026-0042', 'ORDER-2026-0187', '2026-042', '01.11.2026', '30.11.2026',
+                  'An der Alten Musterwerkstatt', 'Bürgermeister-Friedrich-Wilhelm-Straße'):
         expect(preview.locator('.page-text').first).to_contain_text(value)
     page.locator('#design-sample').select_option('long')
     expect(preview.locator('.designer-page').nth(1)).to_be_attached()
     expect(preview.locator('.page-text').first).to_contain_text('ORDER-2026-0187')
+    expect(preview.locator('.page-text').first).to_contain_text('An der Alten Musterwerkstatt')
     page.locator('#design-sample').select_option('current')
     expect(page.locator('#design-sample-extra')).to_be_disabled()
     expect(preview.locator('.page-text').first).to_contain_text('MY-ORDER')
     expect(preview.locator('.page-text').first).not_to_contain_text('ORDER-2026-0187')
+    expect(preview.locator('.page-text').first).not_to_contain_text('Musterwerkstatt')
+    expect(preview.locator('.page-text').first).not_to_contain_text('Bürgermeister-Friedrich')
+    expect(preview.locator('.page-text').first).to_contain_text('Eigene Straße 9')
     page.locator('#design-sample').select_option('short')
     expect(page.locator('#design-sample-extra')).to_be_enabled()
     expect(preview.locator('.page-text').first).to_contain_text('ORDER-2026-0187')
     page.locator('#design-sample-extra').uncheck()
     expect(preview.locator('.page-text').first).not_to_contain_text('ORDER-2026-0187')
+    expect(preview.locator('.page-text').first).not_to_contain_text('Musterwerkstatt')
+    expect(preview.locator('.page-text').first).not_to_contain_text('Bürgermeister-Friedrich')
     page.locator('#design-close').click()
     expect(page.locator('#invoice-designer')).not_to_be_visible()
     expect(page.locator('[name="order_reference"]')).to_have_value('MY-ORDER')
+    expect(page.locator('[name="buyer_address_line"]')).to_have_value('Eigene Straße 9')
 
 
 def test_designer_sidebar_leaves_full_height_preview_and_focuses_selected_section(live_page):

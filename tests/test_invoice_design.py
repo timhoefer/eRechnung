@@ -923,12 +923,14 @@ def test_old_templates_keep_text_alignment_defaults_without_extra_rules(client):
 
 
 @pytest.mark.parametrize('sample', ['short', 'long'])
-def test_extra_preview_details_are_optional_and_do_not_change_invoice_data(client, sample):
+@pytest.mark.parametrize('language', ['de', 'en'])
+def test_extra_preview_details_are_optional_and_do_not_change_invoice_data(client, sample, language):
     from lxml import html as lhtml
 
     state = client.get('/designs').json
-    form = FORM | {'order_reference': 'MY-ORDER', 'design_scope': state['scope'],
-                   'design': json.dumps(design.DEFAULT | {'details': 'row', 'details_align': 'left'}),
+    original_seller = m.SELLER_FILE.read_bytes()
+    form = FORM | {'language': language, 'order_reference': 'MY-ORDER', 'design_scope': state['scope'],
+                   'design': json.dumps(design.DEFAULT | {'header': 'line', 'details': 'row', 'details_align': 'left'}),
                    'design_sample': sample, 'design_sample_extra': '1'}
     response = client.post('/designs/preview', data=form)
     assert response.status_code == 200
@@ -940,9 +942,18 @@ def test_extra_preview_details_are_optional_and_do_not_change_invoice_data(clien
     for value in ('01.11.2026', '30.11.2026'):
         assert value in right
     assert 'MY-ORDER' not in left
+    assert tree.xpath('//div[@class="compact-sender"]/@data-inline') == ['false']
+    for address in ('An der Alten Musterwerkstatt 123–125, Hinterhaus, 3. Obergeschoss',
+                    'Bürgermeister-Friedrich-Wilhelm-Straße 47, Gebäude B, 2. Obergeschoss'):
+        assert address in tree.text_content()
     basic = client.post('/designs/preview', data=form | {'design_sample_extra': '0'}).text
     assert 'ORDER-2026-0187' not in basic and 'MY-ORDER' not in basic
     current = client.post('/designs/preview', data=form | {'design_sample': 'current'}).text
     assert 'MY-ORDER' in current and 'ORDER-2026-0187' not in current
+    for markup in (basic, current):
+        assert 'Musterwerkstatt' not in markup and 'Bürgermeister-Friedrich' not in markup
+        assert SELLER['address_line'] in markup
+    assert FORM['buyer_address_line'] in current
+    assert m.SELLER_FILE.read_bytes() == original_seller
     assert client.get('/designs').json == state
     assert not list(m.OUTPUT_DIR.iterdir())

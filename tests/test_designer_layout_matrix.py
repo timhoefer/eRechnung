@@ -299,7 +299,7 @@ def test_compact_header_alignment_uses_available_width_without_overflow(alignmen
     seller.pop('logo')
     if long:
         seller.update(name='Beispielgesellschaft für Gestaltung und Kommunikation GmbH',
-                      address_line='An der Alten Musterwerkstatt 123',
+                      address_line='An der Alten Musterwerkstatt 123–125, Hinterhaus, 3. Obergeschoss',
                       email='rechnungen@beispielgesellschaft-gestaltung.example',
                       web='www.beispielgesellschaft-gestaltung.example')
     html, _ = render_invoice_preview(seller, buyer, inv, items)
@@ -330,6 +330,8 @@ def test_compact_header_alignment_uses_available_width_without_overflow(alignmen
         assert edges(facts)[1] == pytest.approx(right, abs=.2)
     if long:
         assert name.border_box_y() + name.border_height() < facts.border_box_y()
+        lines = [box for box in facts.descendants() if getattr(box, 'text', '').strip()]
+        assert max(box.position_y for box in lines) - min(box.position_y for box in lines) > 5
     else:
         assert name.position_y == pytest.approx(facts.position_y, abs=.2)
         assert edges(name)[1] < edges(facts)[0]

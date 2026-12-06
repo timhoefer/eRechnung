@@ -1286,13 +1286,15 @@ def invoice_seller() -> dict:
     return seller
 
 
-def _assemble(form, *, design_override=None, logo_override=None):
+def _assemble(form, *, design_override=None, logo_override=None, seller_override=None):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
     if request.endpoint in {"preview", "preview_html", "preview_pdf", "design_preview"}:
         form = form.copy()
         for field in ("quantity", "unit_price", "item_discount", "discount", "prepaid"):
             form.setlist(field, [value if input_number(value) is not None else "0" for value in form.getlist(field)])
     seller = invoice_seller()
+    if seller_override is not None:
+        seller = {**seller, **seller_override}
     if logo_override is not None:
         seller = {**seller, "logo": logo_override}
     items = parse_items(form)
@@ -1654,6 +1656,7 @@ def design_preview():
     except (ValueError, TypeError) as exc:
         raise invoice_design.DesignError() from exc
     form = request.form.copy()
+    sample_seller = None
     if form.get("design_sample") in {"short", "long"}:
         english = form.get("language") == "en"
         for key, value in {
@@ -1666,7 +1669,11 @@ def design_preview():
         }.items():
             form[key] = value
         if form.get("design_sample_extra") == "1":
+            # Only replace the preview copy; saved issuer details and the current
+            # invoice draft must retain their real addresses.
+            sample_seller = {"address_line": "An der Alten Musterwerkstatt 123–125, Hinterhaus, 3. Obergeschoss"}
             for key, value in {
+                "buyer_address_line": "Bürgermeister-Friedrich-Wilhelm-Straße 47, Gebäude B, 2. Obergeschoss",
                 "buyer_reference": "PROJECT-2026-0042", "order_reference": "ORDER-2026-0187",
                 "ref_number": "2026-042", "ref_date": "2026-11-02",
                 "service_start": "2026-11-01", "service_end": "2026-11-30",
@@ -1680,6 +1687,7 @@ def design_preview():
     _, html, _ = _assemble(
         form, design_override=settings,
         logo_override=invoice_design.preview_logo(request.form.get("design_logo", "issuer")),
+        seller_override=sample_seller,
     )
     if request.form.get("design_pdf") == "1":
         return Response(render_html_pdf(html), mimetype="application/pdf")

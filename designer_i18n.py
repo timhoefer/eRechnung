@@ -134,7 +134,7 @@ STRINGS = {
     "design_preview_hint": ("Bereich anklicken zum Gestalten. Seitenumbrüche entsprechen dem PDF.", "Click a section to customize it. Page breaks match the PDF."),
     "design_sample": ("Vorschauinhalt", "Preview content"),
     "design_sample_extra": ("Mit Zusatzangaben", "With extra details"),
-    "design_sample_extra_hint": ("Bestellnummer, Referenz, Rechnungsbezug und Leistungszeitraum als Beispieldaten anzeigen.", "Show sample purchase order, buyer reference, invoice reference and supply period."),
+    "design_sample_extra_hint": ("Lange Beispieladressen für Aussteller und Kunde sowie Bestellnummer, Referenz, Rechnungsbezug und Leistungszeitraum anzeigen.", "Show long sample issuer and customer addresses, purchase order, buyer reference, invoice reference and supply period."),
     "design_short": ("Beispiel · 3 Positionen", "Example · 3 items"),
     "design_long": ("Beispiel · 32 Positionen", "Example · 32 items"),
     "design_current": ("Aktueller Entwurf", "Current draft"),
