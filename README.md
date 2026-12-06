@@ -323,6 +323,14 @@ und Medium für Überschriften. Alle Schriften funktionieren offline und werden 
 PDF eingebettet. Bestehende Vorlagen mit IBM Plex Mono behalten ihre Schrift;
 im Designer lässt sie sich bei Bedarf wechseln.
 
+Mit `.venv/bin/python scripts/preview_designer.py --browser --multi-issuer`
+startet eine isolierte Vorschau mit drei Beispielausstellern und jeweils einer
+eigenen, benannten Vorlage: Designstudio (Klar), Digital GmbH (Kompakt mit Geist
+Mono) und Atelier (Editorial mit Serif). Im Formular den **Aussteller** wechseln
+und **Design anpassen** öffnen. Unter **Vorlagen** sind die gespeicherten Vorlagen
+und ihre Verwendung sichtbar. Die Beispieldaten liegen nur im temporären
+Testordner; vorhandene Aussteller und Rechnungen bleiben unberührt.
+
 **Schriftgrößen vergleichen → Vorher / Nachher** bietet einen direkten Vergleich
 mit denselben Daten, Schriften und Einstellungen. **Nachher** verwendet vier feste
 Größen: 7 pt für den Seitenfuß, 8 pt für Nebenangaben und Labels, 10 pt für den
