@@ -69,7 +69,14 @@
             <button type="button" id="design-editor-tab" role="tab" data-design-tab="editor" aria-selected="true" aria-controls="design-editor-panel">{{ t.design_title }}</button>
             <button type="button" id="design-manage" role="tab" data-design-tab="templates" aria-selected="false" aria-controls="design-templates-panel" tabindex="-1">{{ t.design_templates }}</button>
           </div>
+          {% if issuers|length > 1 and not issuer_deleted and not revision_mode %}
+          <label for="design-issuer" class="design-issuer-label">{{ t.issuer }}</label>
+          <select id="design-issuer">
+            {% for p in issuers %}<option value="{{ p.id }}" {{ 'selected' if p.id == issuer_id else '' }}>{{ p.label }}</option>{% endfor %}
+          </select>
+          {% else %}
           <p title="{{ issuer_name }}">{{ t.design_for }} <strong>{{ issuer_name }}</strong></p>
+          {% endif %}
         </header>
         <div class="design-controls">
         <div id="design-templates-panel" class="design-template-controls" role="tabpanel" aria-labelledby="design-manage" hidden>
@@ -230,6 +237,7 @@
           <div class="design-preview-tools">
             <label for="design-sample">{{ t.design_sample }}</label>
             <select id="design-sample"><option value="short">{{ t.design_short }}</option><option value="long">{{ t.design_long }}</option><option value="current">{{ t.design_current }}</option></select>
+            <p id="design-sample-issuer-hint" class="design-preview-hint" hidden>{{ t.design_sample_other_issuer }}</p>
             <label class="design-checkbox" title="{{ t.design_sample_extra_hint }}"><input type="checkbox" id="design-sample-extra">{{ t.design_sample_extra }}</label>
             <button type="button" id="design-pdf" class="btn-secondary">{{ t.design_pdf }}</button>
             <p class="design-preview-hint">{{ t.design_preview_hint }}</p>

@@ -1615,7 +1615,9 @@ def _design_response(state):
             {"id": profile["id"], "label": profile["label"]} for profile in profiles
             if state["assignments"].get(profile["id"]) == identity
         ]})
+    seller = invoice_seller()
     return {"templates": templates, "assigned": state["assignments"].get(current_issuer(), "standard"),
+            "issuer": {"id": current_issuer(), "has_logo": bool(seller.get("logo"))},
             "revision": invoice_design.revision(state), "scope": issuer_scope()}
 
 

@@ -324,10 +324,13 @@ PDF eingebettet. Bestehende Vorlagen mit IBM Plex Mono behalten ihre Schrift;
 im Designer lässt sie sich bei Bedarf wechseln.
 
 Mit `.venv/bin/python scripts/preview_designer.py --browser --multi-issuer`
-startet eine isolierte Vorschau mit drei Beispielausstellern und jeweils einer
-eigenen, benannten Vorlage: Designstudio (Klar), Digital GmbH (Kompakt mit Geist
-Mono) und Atelier (Editorial mit Serif). Im Formular den **Aussteller** wechseln
-und **Design anpassen** öffnen. Unter **Vorlagen** sind die gespeicherten Vorlagen
+startet eine isolierte Vorschau mit zwei Beispielausstellern und jeweils einer
+eigenen, benannten Vorlage: Designstudio (Klar) und Digital GmbH (Kompakt mit Geist
+Mono). **Design anpassen** öffnen und oben links im Designer den **Aussteller**
+wechseln. Die jeweilige Vorlage wird geladen, das Rechnungsformular im Hintergrund
+bleibt unverändert. Ungespeicherte Designänderungen sind durch die Rückfrage beim
+Wechsel geschützt. Für weitere Aussteller verwendet die Vorschau Beispieldaten.
+Unter **Vorlagen** sind die gespeicherten Vorlagen
 und ihre Verwendung sichtbar. Die Beispieldaten liegen nur im temporären
 Testordner; vorhandene Aussteller und Rechnungen bleiben unberührt.
 

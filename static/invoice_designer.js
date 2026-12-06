@@ -49,6 +49,7 @@
   let state, selected, draft, baseline, busy = false, loading = false;
   let activeTab = 'editor', section = 'global', focused = false, pdfVisible = false, pendingDiscard = null;
   let selectedPage = 1;
+  let designIssuer = config.issuer;
   let typographyPreview = 'before';
   const previewCache = new Map();
   const history = createHistory();
@@ -61,6 +62,21 @@
   const snapshot = () => JSON.stringify([selected, draft, $('name').value, $('copy').checked]);
   const dirty = () => !!state && snapshot() !== baseline;
   const action = () => saveAction(current(), draft, $('name').value, $('copy').checked);
+  function issuerUrl(url) {
+    const target = new URL(url, location.href);
+    target.searchParams.set('issuer', designIssuer);
+    return target.href;
+  }
+  function syncIssuer() {
+    if ($('issuer')) {
+      $('issuer').value = designIssuer;
+      $('issuer').disabled = busy || !!pendingDiscard;
+    }
+    const other = designIssuer !== config.issuer;
+    $('sample').querySelector('[value="current"]').disabled = other;
+    $('sample-issuer-hint').hidden = !other;
+    if (state) $('logo-preview').querySelector('[value="issuer"]').textContent = text(state.issuer.has_logo ? 'logo_issuer' : 'logo_no_issuer');
+  }
   function error(message, conflict = false) {
     $('error').hidden = !message; $('error-text').textContent = message || '';
     $('reload').hidden = !conflict;
@@ -73,6 +89,7 @@
     $('preview-back').disabled = value || !state;
     syncHistory();
     syncTypographyPreview();
+    syncIssuer();
   }
   function syncTypographyPreview() {
     const after = typographyPreview === 'after';
@@ -145,7 +162,7 @@
     if ($('signoff').value !== draft.signoff) $('signoff').value = draft.signoff;
     $('color').value = draft.accent; $('color-text').value = draft.accent;
     dialog.querySelectorAll('[data-color]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.color.toLowerCase() === draft.accent.toLowerCase())));
-    const others = current().used_by.filter(p => p.id !== config.issuer);
+    const others = current().used_by.filter(p => p.id !== designIssuer);
     $('used-by').textContent = current().used_by.length ? text('used_by') + ': ' + current().used_by.map(p => p.label).join(', ') : '';
     $('shared-row').hidden = !others.length || action() !== 'update';
     $('save').textContent = text(action() === 'assign' ? 'assign' : 'apply');
@@ -193,9 +210,9 @@
     if (loadAbort) loadAbort.abort();
     const ctrl = new AbortController(); loadAbort = ctrl;
     try {
-      const result = await readResponse(await fetch(config.stateUrl, { cache: 'no-store', signal: ctrl.signal }));
+      const result = await readResponse(await fetch(issuerUrl(config.stateUrl), { cache: 'no-store', signal: ctrl.signal }));
       if (ctrl.signal.aborted || !dialog.open) return;
-      if (result.scope !== config.scope) throw Object.assign(new Error(text('conflict')), { conflict: true });
+      if (result.scope !== config.scope || result.issuer.id !== designIssuer) throw Object.assign(new Error(text('conflict')), { conflict: true });
       state = result;
       renderTemplates();
       choose(state.assigned); baseline = snapshot(); sync();
@@ -205,10 +222,10 @@
   function askDiscard(callback) {
     if (!dirty()) return callback();
     pendingDiscard = callback; $('discard').hidden = false; $('save').hidden = true; $('status').hidden = true;
-    syncHistory(); syncTypographyPreview();
+    syncHistory(); syncTypographyPreview(); syncIssuer();
     $('keep').focus();
   }
-  function clearDiscard() { pendingDiscard = null; $('discard').hidden = true; $('save').hidden = false; $('status').hidden = false; syncHistory(); syncTypographyPreview(); }
+  function clearDiscard() { pendingDiscard = null; $('discard').hidden = true; $('save').hidden = false; $('status').hidden = false; syncHistory(); syncTypographyPreview(); syncIssuer(); }
   function close() {
     zoomAnimation?.cancel(); zoomAnimation = null; scaleGeneration++; $('paper').style.transform = '';
     clearTimeout(previewTimer); if (previewAbort) previewAbort.abort(); if (loadAbort) loadAbort.abort(); generation++;
@@ -217,6 +234,7 @@
     state = null; baseline = null; previewCache.clear(); clearDiscard(); dialog.close(); $('open').focus();
   }
   $('open').addEventListener('click', () => {
+    designIssuer = config.issuer;
     typographyPreview = 'before'; previewCache.clear();
     dialog.showModal(); selectSection('global'); focused = false; showHtml(); $('sample').value = 'short'; $('sample-extra').checked = false; $('sample-extra').disabled = false; $('logo-preview').value = 'issuer'; $('logo-notice').hidden = true; clearDiscard(); load();
     $('canvas').scrollTo({ top: 0, left: 0 }); dialog.querySelector('.design-controls').scrollTop = 0;
@@ -226,6 +244,21 @@
   $('keep').addEventListener('click', clearDiscard);
   $('discard-confirm').addEventListener('click', () => { const callback = pendingDiscard; clearDiscard(); if (callback) callback(); });
   $('reload').addEventListener('click', () => askDiscard(load));
+  $('issuer')?.addEventListener('change', () => {
+    const next = $('issuer').value;
+    $('issuer').value = designIssuer;
+    if (busy || pendingDiscard || next === designIssuer) return;
+    askDiscard(() => {
+      designIssuer = next;
+      clearTimeout(previewTimer); previewAbort?.abort(); generation++;
+      previewCache.clear(); $('frame').removeAttribute('srcdoc');
+      $('sample').value = 'short'; $('sample-extra').disabled = false;
+      $('logo-preview').value = 'issuer'; $('logo-notice').hidden = true;
+      const tab = activeTab;
+      selectSection('global'); selectTab(tab);
+      load();
+    });
+  });
   function switchTemplate(identity) {
     if (identity === selected) return;
     const altered = action() !== 'assign';
@@ -501,7 +534,12 @@
     // Painting a canvas must not recenter a preview the user has scrolled.
   });
   function data(pdf = false) {
-    const form = new FormData(document.getElementById('invoice-form'));
+    const invoice = new FormData(document.getElementById('invoice-form'));
+    // A different issuer gets sample data only, never the active invoice's
+    // customer, payment-account selection or correction/revision context.
+    const form = designIssuer === config.issuer ? invoice : new FormData();
+    if (form !== invoice) for (const key of ['language', 'issue_date', 'due_date']) form.set(key, invoice.get(key) || '');
+    form.set('issuer', designIssuer);
     form.set('design', JSON.stringify(draft)); form.set('design_scope', state.scope); form.set('design_sample', $('sample').value);
     form.set('design_sample_extra', $('sample-extra').checked ? '1' : '0');
     form.set('design_logo', $('logo-preview').value);
@@ -534,7 +572,7 @@
       const cacheKey = !pdf && [...form.values()].every(value => typeof value === 'string') ? JSON.stringify([...form]) : null;
       let value = cacheKey && previewCache.get(cacheKey);
       if (!value) {
-        const response = await fetch(config.previewUrl, { method: 'POST', body: form, signal: ctrl.signal });
+        const response = await fetch(issuerUrl(config.previewUrl), { method: 'POST', body: form, signal: ctrl.signal });
         if (!response.ok) throw new Error(text('preview_failed'));
         value = pdf ? await response.blob() : await response.text();
       }
@@ -584,7 +622,7 @@
     if (!$('shared-row').hidden && !$('shared').checked) { error(text('shared_confirm')); selectTab('templates'); $('shared').focus(); return; }
     setBusy(true); error('');
     try {
-      const result = await readResponse(await fetch(config.saveUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      const result = await readResponse(await fetch(issuerUrl(config.saveUrl), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
         action: operation, id: selected, settings: draft, name: $('name').value, revision: state.revision, scope: state.scope, confirm_shared: $('shared').checked
       }) }));
       state = result; baseline = snapshot();

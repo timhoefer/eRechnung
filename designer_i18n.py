@@ -4,6 +4,7 @@ STRINGS = {
     "design_title": ("Rechnungsdesign", "Invoice design"),
     "design_subtitle": ("Gestalte deine Rechnung. Änderungen siehst du sofort in der Vorschau.", "Make your invoice your own. See every change in the live preview."),
     "design_for": ("Für", "For"),
+    "design_sample_other_issuer": ("Für weitere Aussteller stehen die Beispielrechnungen zur Verfügung.", "Use the example invoices to preview other issuers."),
     "design_template": ("Layoutvorlage", "Design template"),
     "design_templates": ("Vorlagen", "Templates"),
     "design_template_settings": ("Vorlage speichern", "Saving the template"),

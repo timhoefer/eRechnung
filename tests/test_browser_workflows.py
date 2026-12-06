@@ -125,6 +125,7 @@ def test_designer_history_undo_redo_inputs_resets_and_template_boundary(live_pag
     expect(page.locator('[data-property="page_footer_style"][data-value="compact"]')).to_have_attribute('aria-pressed', 'true')
     preview = page.frame_locator('#design-frame')
     expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'page')
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
     # Shortcuts also work while the preview frame has keyboard focus.
     preview.locator('[data-design-module="page_footer"]').press('ControlOrMeta+z')
     expect(preview.locator('body')).to_have_attribute('data-design-footer-position', 'flow')
@@ -819,6 +820,107 @@ def test_designer_new_mono_fonts_preview_undo_and_save(live_page, font, family):
     page.locator('#design-open').click()
     expect(choice).to_have_attribute('aria-pressed', 'true')
     expect(preview.locator('body')).to_have_attribute('data-design-font', font)
+
+
+@pytest.mark.parametrize('language', ('de', 'en'))
+def test_designer_switches_issuers_without_changing_invoice_and_saves_to_selected_issuer(live_page, language):
+    import base64
+    import io
+
+    from lxml import html as lhtml
+    from playwright.sync_api import expect
+    from pypdf import PdfReader
+
+    import invoice_design as design
+
+    other, first_template, second_template = 'b' * 32, '1' * 32, '2' * 32
+    other_dir = m.SELLER_FILE.parent / 'issuers' / other
+    other_dir.mkdir(parents=True)
+    seller = json.loads(m.SELLER_FILE.read_text(encoding='utf-8'))
+    m._write_json(other_dir / 'seller.json', seller | {
+        'name': 'Second Example Studio', 'account_name': 'Second Account',
+        'logo': design.preview_logo('square'),
+    })
+    store = m.SELLER_FILE.parent / design.FILE_NAME
+    original = {'version': 1, 'templates': {
+        first_template: {'name': 'First design', 'settings': design.DEFAULT},
+        second_template: {'name': 'Second design', 'settings': design.BUNDLED['compact-v1'] | {'font': 'geist_mono'}},
+    }, 'assignments': {'default': first_template, other: second_template}}
+    m._write_json(store, original)
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    page.locator('[name="description"]').fill('Keep this unfinished invoice')
+    page.locator('#design-open').click()
+    switcher = page.locator('#design-issuer')
+    expect(switcher.locator('option')).to_have_count(2)
+    expect(switcher).to_have_value('default')
+    page.locator('[data-property="font"][data-value="serif"]').click()
+    switcher.select_option(other)
+    expect(page.locator('#design-discard')).to_be_visible()
+    expect(switcher).to_have_value('default')
+    expect(switcher).to_be_disabled()
+    page.locator('#design-keep').click()
+    expect(page.locator('[data-property="font"][data-value="serif"]')).to_have_attribute('aria-pressed', 'true')
+    switcher.select_option(other)
+    page.locator('#design-discard-confirm').click()
+    expect(switcher).to_have_value(other)
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('body')).to_have_attribute('data-design-font', 'geist_mono')
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    expect(page.locator('#design-undo')).to_be_disabled()
+    expect(page.locator('#design-sample option[value="current"]')).to_be_disabled()
+    expect(page.locator('#design-logo-preview option[value="issuer"]')).to_have_text('Logo des Ausstellers' if language == 'de' else 'Issuer logo')
+    markup = lhtml.fromstring(page.locator('#design-frame').get_attribute('srcdoc'))
+    payload = json.loads(markup.xpath('//script[@id="designer-page-data"]/text()')[0])
+    content = ''.join(p.extract_text() for p in PdfReader(io.BytesIO(base64.b64decode(payload['pdf']))).pages)
+    assert 'Second Example Studio' in content and 'Second Account' in content
+    assert 'Keep this unfinished invoice' not in content
+    expect(page.locator('#issuer-select')).to_have_value('default')
+    expect(page.locator('#invoice-form input[name="issuer"]')).to_have_value('default')
+    assert json.loads(store.read_text(encoding='utf-8')) == original
+    page.locator('[data-property="font"][data-value="dm_mono"]').click()
+    with page.expect_response(lambda response: '/designs/save' in response.url) as saved:
+        page.locator('#design-save').click()
+    assert saved.value.status == 200 and ('issuer=' + other) in saved.value.url
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    expect(page.locator('[name="description"]')).to_have_value('Keep this unfinished invoice')
+    state = json.loads(store.read_text(encoding='utf-8'))
+    assert state['templates'][first_template] == original['templates'][first_template]
+    assert state['templates'][second_template]['settings']['font'] == 'dm_mono'
+    assert state['assignments'] == original['assignments']
+    page.locator('#design-open').click()
+    expect(switcher).to_have_value('default')
+    expect(preview.locator('body')).to_have_attribute('data-design-font', 'sans')
+    expect(page.locator('#design-sample option[value="current"]')).to_be_enabled()
+    switcher.select_option(other)
+    expect(preview.locator('body')).to_have_attribute('data-design-font', 'dm_mono')
+    page.locator('#design-manage').click()
+    page.locator(f'[data-template-id="{first_template}"]').click()
+    with page.expect_response(lambda response: '/designs/save' in response.url):
+        page.locator('#design-save').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    # Shared-template protection must compare against the designer's issuer,
+    # even when the background invoice belongs to the other user of the template.
+    page.locator('#design-open').click()
+    expect(switcher).to_be_enabled()
+    switcher.select_option(other)
+    expect(page.locator(f'[data-template-id="{first_template}"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-editor-tab').click()
+    page.locator('[data-property="font"][data-value="serif"]').click()
+    before_shared = store.read_bytes()
+    page.locator('#design-save').click()
+    expect(page.locator('#design-shared-row')).to_be_visible()
+    expect(page.locator('#design-error')).to_be_visible()
+    assert store.read_bytes() == before_shared
+    page.locator('#design-shared').check()
+    with page.expect_response(lambda response: '/designs/save' in response.url) as saved_shared:
+        page.locator('#design-save').click()
+    assert saved_shared.value.status == 200
+    state = json.loads(store.read_text(encoding='utf-8'))
+    assert state['templates'][first_template]['settings']['font'] == 'serif'
+    assert state['assignments'] == {'default': first_template, other: first_template}
+    expect(page.locator('[name="description"]')).to_have_value('Keep this unfinished invoice')
 
 
 @pytest.mark.parametrize('language', ('de', 'en'))

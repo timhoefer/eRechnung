@@ -1,6 +1,6 @@
 """Run the designer with fictional issuers in a fresh temporary folder.
 
-Add --multi-issuer to compare three issuers with their own named templates.
+Add --multi-issuer to compare two issuers with their own named templates.
 """
 import os
 import sys
@@ -21,8 +21,6 @@ def main():
     multi_issuer = "--multi-issuer" in sys.argv
     profiles = [("default", "Designstudio · Beispiel", "Berlin"),
                 ("b" * 32, "Digital GmbH · Beispiel", "Hamburg")]
-    if multi_issuer:
-        profiles.append(("c" * 32, "Atelier · Beispiel", "Leipzig"))
     for identity, name, city in profiles:
         directory = m.BASE if identity == "default" else m.BASE / "issuers" / identity
         directory.mkdir(parents=True, exist_ok=True)
@@ -37,7 +35,6 @@ def main():
         examples = [
             ("default", "1" * 32, "Designstudio · Klar", design.BUNDLED["clear-v1"]),
             ("b" * 32, "2" * 32, "Digital · Kompakt", design.BUNDLED["compact-v1"] | {"font": "geist_mono"}),
-            ("c" * 32, "3" * 32, "Atelier · Editorial", design.BUNDLED["editorial-v1"] | {"accent": "#815b80"}),
         ]
         m._write_json(m.BASE / design.FILE_NAME, {
             "version": 1,
