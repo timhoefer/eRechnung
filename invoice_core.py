@@ -230,7 +230,7 @@ def safe_name(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", text)
 
 
-def render_invoice_preview(seller, buyer, inv, items, mode="", *, uniform_typography=False):
+def render_invoice_preview(seller, buyer, inv, items, mode=""):
     """Rechnungs-HTML für Live-Vorschau und neue Exporte rendern.
     Rückgabe: (html, (line_total, discount, tax_basis, tax_total, grand_total, treatment))."""
     inv_lang = inv.get("language") or "de"
@@ -263,7 +263,6 @@ def render_invoice_preview(seller, buyer, inv, items, mode="", *, uniform_typogr
             compact_facts.append(f"{ti['tax_number']}: {seller['tax_number']}")
     compact_header = compact_header_layout(
         str(seller.get("name") or ""), compact_facts, design["font"], gap_mm=3 * design["spacing_scale"],
-        allow_shrink=not uniform_typography,
     ) if design["header"] == "line" else {}
     # Keep room for descriptions on ordinary invoices; widen amount columns only
     # when their formatted values need it, using the actual bundled font metrics.
@@ -275,7 +274,6 @@ def render_invoice_preview(seller, buyer, inv, items, mode="", *, uniform_typogr
     html = _templates.get_template("invoice_pdf.html").render(
         ti=ti,
         design=design,
-        uniform_typography=uniform_typography,
         compact_facts=compact_facts,
         compact_header=compact_header,
         wide_amounts=wide_amounts,

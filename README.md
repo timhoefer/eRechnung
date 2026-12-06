@@ -317,16 +317,15 @@ Hinweise zur Aufbewahrung stehen in der [Bedienungsanleitung](docs/user-guide.de
 **Design anpassen** unter der Live-Vorschau öffnet den Rechnungsdesigner für den
 aktuellen Aussteller. Für Kopfzeile, Rechnungsdetails, Positionstabelle, Rechnungsbetrag und
 Rechnungsabschluss stehen jeweils drei Anordnungen bereit. Dazu kommen Akzentfarbe,
-Abstände und die mitgelieferten Open-Source-Schriften IBM Plex Sans, IBM Plex Serif,
-Geist Mono und DM Mono. Die beiden neuen Mono-Optionen verwenden Regular für Text
-und Medium für Überschriften. Alle Schriften funktionieren offline und werden im
-PDF eingebettet. Bestehende Vorlagen mit IBM Plex Mono behalten ihre Schrift;
-im Designer lässt sie sich bei Bedarf wechseln.
+Abstände und die mitgelieferten Open-Source-Schriften IBM Plex Sans und IBM Plex
+Serif. Beide funktionieren offline und werden im PDF eingebettet. Bestehende
+Vorlagen mit IBM Plex Mono, Geist Mono oder DM Mono behalten ihre Schrift;
+im Designer lässt sie sich auf Sans oder Serif umstellen.
 
 Mit `.venv/bin/python scripts/preview_designer.py --browser --multi-issuer`
 startet eine isolierte Vorschau mit zwei Beispielausstellern und jeweils einer
-eigenen, benannten Vorlage: Designstudio (Klar) und Digital GmbH (Kompakt mit Geist
-Mono). **Design anpassen** öffnen und oben links im Designer den **Aussteller**
+eigenen, benannten Vorlage: Designstudio (Klar) und Digital GmbH (Kompakt).
+**Design anpassen** öffnen und oben links im Designer den **Aussteller**
 wechseln. Die jeweilige Vorlage wird geladen, das Rechnungsformular im Hintergrund
 bleibt unverändert. Ungespeicherte Designänderungen sind durch die Rückfrage beim
 Wechsel geschützt. Für weitere Aussteller verwendet die Vorschau Beispieldaten.
@@ -334,14 +333,12 @@ Unter **Vorlagen** sind die gespeicherten Vorlagen
 und ihre Verwendung sichtbar. Die Beispieldaten liegen nur im temporären
 Testordner; vorhandene Aussteller und Rechnungen bleiben unberührt.
 
-**Schriftgrößen vergleichen → Vorher / Nachher** bietet einen direkten Vergleich
-mit denselben Daten, Schriften und Einstellungen. **Nachher** verwendet vier feste
-Größen: 7 pt für den Seitenfuß, 8 pt für Nebenangaben und Labels, 10 pt für den
-Haupttext sowie 14 pt für Rechnungsüberschrift und Endbetrag. Kompakte Varianten
-ändern dort nur Abstände und Zeilenhöhen; lange Angaben brechen um, ohne kleiner
-zu werden. Der Vergleich gilt auch für die PDF-Vorschau und bleibt vorerst eine
-reine Vorschau. Zum Speichern anderer Designänderungen auf **Vorher** wechseln;
-der Vergleich selbst wird nicht in Vorlagen oder Rechnungen gespeichert.
+Vorschau und neue PDF-Exporte verwenden vier feste Schriftgrößen: **7 pt** für
+Seitenfuß und Seitenzähler, **8 pt** für Nebenangaben, Labels und die kompakte
+Kopfzeile, **10 pt** für Haupttext und die Beschriftung des Rechnungsbetrags sowie
+**14 pt** für Rechnungsüberschrift und Endbetrag. Kompakte Varianten ändern nur
+Abstände und Zeilenhöhen; lange Angaben brechen um, ohne kleiner zu werden.
+Archivierte PDFs bleiben unverändert.
 
 Das Gestaltungsprinzip ist eine Auswahl abgestimmter Varianten: Größen,
 Proportionen und Abstände bleiben in einem festen Rahmen. Neue Varianten müssen

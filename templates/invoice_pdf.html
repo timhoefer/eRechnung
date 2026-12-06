@@ -11,7 +11,7 @@
     src: url("static/fonts/IBMPlexSans-600.woff2") format("woff2"); }
   @page { size: A4; margin: 22mm 18mm 24mm 18mm;
     @bottom-center { content: "{{ ti.invoice }} {{ inv.number }} · {{ ti.pdf_page }} " counter(page) " {{ ti.pdf_of }} " counter(pages);
-      font-family: "IBM Plex Sans", sans-serif; font-size: 8pt; color: #888; } }
+      font-family: "IBM Plex Sans", sans-serif; font-size: 7pt; color: #888; } }
   * { box-sizing: border-box; }
   body { font-family: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
     font-size: 10pt; color: #1a1a1a; line-height: 1.45; }
@@ -57,7 +57,7 @@
   .totals > div { display: flex; justify-content: space-between; padding: 1mm 3mm; }
   .totals .amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .totals .rc { color: #444; }
-  .totals .grand { font-weight: 700; font-size: 12pt; margin-top: 2mm;
+  .totals .grand { font-weight: 700; font-size: 10pt; margin-top: 2mm;
     border-top: 1px solid #222; padding: 3mm; background: #eaeaea;
     align-items: baseline; break-inside: avoid; }
   .totals .grand .amt { font-size: 14pt; }
@@ -101,14 +101,13 @@
       height: 24mm; background: #fff; pointer-events: none; z-index: 2; }
   }
   {% include "_invoice_design_css.html" %}
-  {% if uniform_typography %}{% include "_invoice_typography_comparison_css.html" %}{% endif %}
 </style>
 </head>
 {% from "_invoice_bank.html" import bank_table %}
   {% set acct = bank if bank else {'iban': seller.iban, 'bic': seller.bic, 'bank_name': seller.bank_name, 'account_name': seller.account_name, 'account_number': seller.account_number, 'routing': seller.routing, 'swift': seller.swift, 'kind': seller.bank_kind} %}
   {% set akind = acct.kind or ('intl' if acct.account_number else 'iban') %}
   {% set has_payment_account = (akind == 'intl' and acct.account_number) or (akind != 'intl' and acct.iban) %}
-<body class="{{ body_class }}" data-typography-preview="{{ 'after' if uniform_typography else 'before' }}" data-design-font="{{ design.font }}" data-design-header="{{ design.header }}" data-design-sender-align="{{ design.sender_align }}" data-design-recipient-align="{{ design.recipient_align }}" data-design-logo-size="{{ design.logo_size }}" data-design-details="{{ design.details }}" data-design-details-align="{{ design.details_align }}" data-design-table="{{ design.table }}" data-design-total="{{ design.total }}" data-design-footer="{{ design.footer }}" data-design-density="{{ design.density }}" data-design-footer-position="{{ design.footer_position }}">
+<body class="{{ body_class }}" data-design-font="{{ design.font }}" data-design-header="{{ design.header }}" data-design-sender-align="{{ design.sender_align }}" data-design-recipient-align="{{ design.recipient_align }}" data-design-logo-size="{{ design.logo_size }}" data-design-details="{{ design.details }}" data-design-details-align="{{ design.details_align }}" data-design-table="{{ design.table }}" data-design-total="{{ design.total }}" data-design-footer="{{ design.footer }}" data-design-density="{{ design.density }}" data-design-footer-position="{{ design.footer_position }}">
   {% if design.footer_position == 'page' %}{% include "_invoice_page_footer.html" %}{% endif %}
   <section data-design-module="header">
   {% if seller.logo %}<div class="brand-mark" data-align="{{ design.logo_align }}"><img src="{{ seller.logo }}" alt=""></div>{% endif %}

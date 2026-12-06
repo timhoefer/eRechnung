@@ -1286,7 +1286,7 @@ def invoice_seller() -> dict:
     return seller
 
 
-def _assemble(form, *, design_override=None, logo_override=None, seller_override=None, uniform_typography=False):
+def _assemble(form, *, design_override=None, logo_override=None, seller_override=None):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
     if request.endpoint in {"preview", "preview_html", "preview_pdf", "design_preview"}:
         form = form.copy()
@@ -1358,7 +1358,7 @@ def _assemble(form, *, design_override=None, logo_override=None, seller_override
     }
 
     html, (line_total, discount, tax_basis, tax_total, grand_total, treatment) = \
-        render_invoice_preview(seller, buyer, inv, items, mode=form.get("_full") or "", uniform_typography=uniform_typography)
+        render_invoice_preview(seller, buyer, inv, items, mode=form.get("_full") or "")
     prepaid, due_amount = payment_amounts(grand_total, inv["prepaid"])
     totals = {
         "line_total": line_total,
@@ -1657,9 +1657,6 @@ def design_preview():
         settings = invoice_design.validate_settings(json.loads(request.form.get("design", "")))
     except (ValueError, TypeError) as exc:
         raise invoice_design.DesignError() from exc
-    typography = request.form.get('design_typography_preview', 'before')
-    if typography not in ('before', 'after'):
-        raise invoice_design.DesignError()
     form = request.form.copy()
     sample_seller = None
     if form.get("design_sample") in {"short", "long"}:
@@ -1693,14 +1690,13 @@ def design_preview():
         form, design_override=settings,
         logo_override=invoice_design.preview_logo(request.form.get("design_logo", "issuer")),
         seller_override=sample_seller,
-        uniform_typography=typography == 'after',
     )
     if request.form.get("design_pdf") == "1":
         return Response(render_html_pdf(html), mimetype="application/pdf")
     if request.form.get("design_pages") == "1":
         response = Response(render_template('designer_pages.html', preview=designer_preview.paginated_preview(html),
                             settings=settings, preview_id=secrets.token_urlsafe(12), language=form.get('language', 'de'),
-                            t=translate(get_ui_lang(request)), typography_preview=typography), mimetype='text/html')
+                            t=translate(get_ui_lang(request))), mimetype='text/html')
         response.headers['Cache-Control'] = 'no-store'
         return response
     return html

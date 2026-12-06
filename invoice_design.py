@@ -17,7 +17,7 @@ LINE_APPEARANCE = {key: values for block in LINE_BLOCKS for key, values in (
     (f"{block}_line_gap", ("balanced", "near", "far")),
 )}
 CHOICES = {
-    "font": ("sans", "serif", "geist_mono", "dm_mono"),
+    "font": ("sans", "serif"),
     "density": ("standard", "compact", "airy"),
     "header": ("right", "center", "line"),
     "sender_align": ("left", "right"),
@@ -89,15 +89,12 @@ def text_width(text: str, font: str, size: float, *, bold: bool = False) -> floa
     return sum(widths.get(ord(char), 1) for char in text) * size
 
 
-def compact_header_layout(name: str, facts: list[str], font: str, *, gap_mm: float = 3, allow_shrink: bool = True) -> dict:
-    # Keep one shared choice for browser and PDF; never shrink below 7 pt.
+def compact_header_layout(name: str, facts: list[str], font: str, *, gap_mm: float = 3) -> dict:
+    # Keep the same 8 pt size in browser and PDF; wrap long details instead of shrinking.
     available = 174 * 72 / 25.4 - 4
     gaps = len(facts) * gap_mm * 72 / 25.4
-    for size in ((8, 7) if allow_shrink else (8,)):
-        width = text_width(name, font, size, bold=True) + sum(text_width(s, font, size) for s in facts) + gaps
-        if width <= available:
-            return {"inline": True, "size": size}
-    return {"inline": False, "size": 8}
+    width = text_width(name, font, 8, bold=True) + sum(text_width(s, font, 8) for s in facts) + gaps
+    return {"inline": width <= available}
 
 
 class DesignError(ValueError):
@@ -144,7 +141,7 @@ def validate_settings(value) -> dict:
             result[key] = "none"
     for key, choices in CHOICES.items():
         # Mono is retained for existing templates/archives, not offered anew.
-        if key == "font" and result[key] == "mono":
+        if key == "font" and result[key] in ("mono", "geist_mono", "dm_mono"):
             continue
         if result[key] not in choices:
             raise DesignError()

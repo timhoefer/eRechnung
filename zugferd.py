@@ -604,8 +604,8 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
     short_overflow = len(rows) == 2 and 0 < len(set.union(*rows)) <= 3
     if len(rows) > 1 and (short_overflow or (not rows[0] and any(rows[1:]))):
         # Long addresses/references can otherwise push even the start of the
-        # first item off the cover page. Tighter spacing, a standard-size logo
-        # and metadata at 9 pt also avoid an extra page for short invoices.
+        # first item off the cover page. Tighter spacing and a standard-size
+        # logo avoid unnecessary pages while preserving the four type sizes.
         stylesheets.append(weasyprint.CSS(string="""
             .invoice-line { margin-top: 4mm !important; }
             .intro { margin-top: 4mm !important; line-height: 1.35 !important; }
@@ -616,10 +616,6 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
             [data-design-logo-size="large"] .brand-mark img { max-height: 18mm !important; max-width: 45mm !important; }
             .recipient { line-height: 1.35 !important; }
             .invoice-line .date, .invoice-line .ref { line-height: 1.35 !important; }
-            body:not([data-typography-preview="after"]) .intro,
-            body:not([data-typography-preview="after"]) .recipient,
-            body:not([data-typography-preview="after"]) .invoice-line .date,
-            body:not([data-typography-preview="after"]) .invoice-line .ref { font-size: 9pt !important; }
             table.items { margin-top: 3mm !important; }
         """))
         document = source.render(stylesheets=stylesheets, **kwargs)
@@ -639,14 +635,12 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
             # pushing a short invoice onto another page. Keep readable type and
             # use bounded closing spacing only after the regular fit fails.
             # Long sender details and invoice numbers also need tighter leading
-            # here; the title remains larger than the 9 pt invoice metadata.
+            # here; keep their type sizes unchanged.
             compact_table = weasyprint.CSS(string="""
                 .sender { line-height: 1.3 !important; }
                 .invoice-line .no { line-height: 1.3 !important; }
                 table.items td { line-height: 1.35 !important;
                                  padding-top: 2mm !important; padding-bottom: 2mm !important; }
-                body:not([data-typography-preview="after"]) .invoice-line .no { font-size: 12pt !important; }
-                body:not([data-typography-preview="after"]) table.items td { font-size: 9pt !important; }
                 table.items th { padding-top: 1.5mm !important; padding-bottom: 1.5mm !important; }
             """ + short_summary)
             stylesheets.append(compact_table)
@@ -681,6 +675,14 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
                 if rules:
                     stylesheets.extend([compact_table, weasyprint.CSS(string='\n'.join(rules))])
                     document = source.render(stylesheets=stylesheets, **kwargs)
+            if not item_rows(document.pages[0]) and any(item_rows(page) for page in document.pages[1:]):
+                # Fixed type sizes can leave just too little room for the first
+                # row below long, narrow metadata. Tighten only these three
+                # section gaps as a final fit; keep fonts and the footer intact.
+                stylesheets.append(weasyprint.CSS(string="""
+                    .invoice-line, .intro, table.items { margin-top: 2mm !important; }
+                """))
+                document = source.render(stylesheets=stylesheets, **kwargs)
     if len(document.pages) == 1 and '<footer id="invoice-page-footer"' in html:
         # Business details remain on a single page; only omit its page counter.
         no_counter = weasyprint.CSS(string=".page-footer::after { content: none !important; }")

@@ -676,12 +676,12 @@ def test_designer_details_line_toggle_width_and_save(live_page):
     page.locator('#design-close').click()
 
 
-def test_designer_line_positions_save_for_each_block_and_fonts_offer_four_choices(live_page):
+def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices(live_page):
     from playwright.sync_api import expect
 
     page = open_editor(live_page)
     page.locator('#design-open').click()
-    expect(page.locator('[data-property="font"]')).to_have_count(4)
+    expect(page.locator('[data-property="font"]')).to_have_count(2)
     expect(page.locator('[data-property="font"][data-value="mono"]')).to_have_count(0)
     preview = page.frame_locator('#design-frame')
     for block in ('header', 'details', 'page_footer'):
@@ -791,16 +791,16 @@ def test_designer_line_positions_save_for_each_block_and_fonts_offer_four_choice
     expect(preview.locator('[data-design-module="page_footer"]')).to_have_count(preview.locator('.designer-page').count())
 
 
-@pytest.mark.parametrize('font,family', [('geist_mono', 'Geist Mono'), ('dm_mono', 'DM Mono')])
-def test_designer_new_mono_fonts_preview_undo_and_save(live_page, font, family):
+def test_designer_typeface_preview_undo_and_save(live_page):
     from playwright.sync_api import expect
 
     import invoice_design as design
 
+    font, family = 'serif', 'IBM Plex Serif'
     page = open_editor(live_page)
     page.locator('#design-open').click()
     choice = page.locator(f'[data-property="font"][data-value="{font}"]')
-    expect(choice).to_contain_text(family)
+    expect(choice).to_contain_text('Serif')
     choice.click()
     preview = page.frame_locator('#design-frame')
     expect(preview.locator('body')).to_have_attribute('data-design-font', font)
@@ -879,7 +879,7 @@ def test_designer_switches_issuers_without_changing_invoice_and_saves_to_selecte
     expect(page.locator('#issuer-select')).to_have_value('default')
     expect(page.locator('#invoice-form input[name="issuer"]')).to_have_value('default')
     assert json.loads(store.read_text(encoding='utf-8')) == original
-    page.locator('[data-property="font"][data-value="dm_mono"]').click()
+    page.locator('[data-property="font"][data-value="serif"]').click()
     with page.expect_response(lambda response: '/designs/save' in response.url) as saved:
         page.locator('#design-save').click()
     assert saved.value.status == 200 and ('issuer=' + other) in saved.value.url
@@ -887,14 +887,14 @@ def test_designer_switches_issuers_without_changing_invoice_and_saves_to_selecte
     expect(page.locator('[name="description"]')).to_have_value('Keep this unfinished invoice')
     state = json.loads(store.read_text(encoding='utf-8'))
     assert state['templates'][first_template] == original['templates'][first_template]
-    assert state['templates'][second_template]['settings']['font'] == 'dm_mono'
+    assert state['templates'][second_template]['settings']['font'] == 'serif'
     assert state['assignments'] == original['assignments']
     page.locator('#design-open').click()
     expect(switcher).to_have_value('default')
     expect(preview.locator('body')).to_have_attribute('data-design-font', 'sans')
     expect(page.locator('#design-sample option[value="current"]')).to_be_enabled()
     switcher.select_option(other)
-    expect(preview.locator('body')).to_have_attribute('data-design-font', 'dm_mono')
+    expect(preview.locator('body')).to_have_attribute('data-design-font', 'serif')
     page.locator('#design-manage').click()
     page.locator(f'[data-template-id="{first_template}"]').click()
     with page.expect_response(lambda response: '/designs/save' in response.url):
@@ -924,7 +924,7 @@ def test_designer_switches_issuers_without_changing_invoice_and_saves_to_selecte
 
 
 @pytest.mark.parametrize('language', ('de', 'en'))
-def test_designer_type_size_comparison_preserves_draft_section_and_uses_cache(live_page, language):
+def test_designer_standard_type_sizes_allow_saving_and_keep_preview_cache(live_page, language):
     from playwright.sync_api import expect
 
     page, base = live_page
@@ -934,60 +934,41 @@ def test_designer_type_size_comparison_preserves_draft_section_and_uses_cache(li
     requests = []
     page.on('request', lambda request: requests.append(request.url) if '/designs/preview' in request.url else None)
     page.locator('#design-open').click()
-    preview = page.frame_locator('#design-frame')
-    body = preview.locator('body')
-    before = page.locator('[data-typography-preview="before"]')
-    after = page.locator('[data-typography-preview="after"]')
+    body = page.frame_locator('#design-frame').locator('body')
     expect(body).to_have_attribute('data-render-state', 'ready')
-    expect(before).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('[data-typography-preview]')).to_have_count(0)
+    expect(page.locator('#design-save')).to_be_enabled()
     expect(page.locator('#design-undo')).to_be_disabled()
-    page.locator('[data-property="font"][data-value="dm_mono"]').click()
-    expect(body).to_have_attribute('data-design-font', 'dm_mono')
+    page.locator('[data-property="font"][data-value="serif"]').click()
+    expect(body).to_have_attribute('data-design-font', 'serif')
     expect(body).to_have_attribute('data-render-state', 'ready')
     page.locator('[data-module="total"]').click()
-    expect(after).to_be_visible()
-    after.click()
-    expect(body).to_have_attribute('data-typography-preview', 'after')
-    expect(body).to_have_attribute('data-render-state', 'ready')
-    expect(page.locator('#design-save')).to_be_disabled()
     expect(page.locator('[data-options="total"]')).to_be_visible()
-    expect(page.locator('#design-undo')).to_be_enabled()
     count = len(requests)
-    before.click()
-    expect(body).to_have_attribute('data-typography-preview', 'before')
-    expect(body).to_have_attribute('data-render-state', 'ready')
-    expect(page.locator('#design-save')).to_be_enabled()
-    after.click()
-    expect(body).to_have_attribute('data-typography-preview', 'after')
-    expect(body).to_have_attribute('data-render-state', 'ready')
-    assert len(requests) == count  # Neither side needs another server render.
-    # The comparison is not part of design history; undo restores the font.
     page.locator('#design-undo').click()
     expect(body).to_have_attribute('data-design-font', 'sans')
-    expect(body).to_have_attribute('data-typography-preview', 'after')
     expect(body).to_have_attribute('data-render-state', 'ready')
-    expect(page.locator('#design-undo')).to_be_disabled()
-    assert len(requests) > count
-    # A cached side must never win over the latest selection after rapid clicks.
-    before.click()
-    after.click()
-    expect(body).to_have_attribute('data-typography-preview', 'after')
+    page.locator('#design-redo').click()
+    expect(body).to_have_attribute('data-design-font', 'serif')
     expect(body).to_have_attribute('data-render-state', 'ready')
-    page.locator('#design-close').click()
+    assert len(requests) == count  # Undo and redo can reuse the two recent previews.
+    expect(page.locator('[data-options="total"]')).to_be_visible()
+    page.locator('#design-save').click()
     expect(page.locator('#invoice-designer')).not_to_be_visible()
     page.locator('#design-open').click()
-    expect(body).to_have_attribute('data-typography-preview', 'before')
+    expect(body).to_have_attribute('data-design-font', 'serif')
     expect(page.locator('#design-undo')).to_be_disabled()
     expect(page.locator('#design-save')).to_be_enabled()
 
 
-def test_designer_legacy_mono_template_can_navigate_and_switch_fonts(live_page):
+@pytest.mark.parametrize('font', ('mono', 'geist_mono', 'dm_mono'))
+def test_designer_legacy_mono_template_can_navigate_and_switch_fonts(live_page, font):
     from playwright.sync_api import expect
 
     import invoice_design as design
 
     identity = 'c' * 32
-    stored = {'version': 1, 'templates': {identity: {'name': 'Bisherige Vorlage', 'settings': design.DEFAULT | {'font': 'mono'}}}, 'assignments': {'default': identity}}
+    stored = {'version': 1, 'templates': {identity: {'name': 'Bisherige Vorlage', 'settings': design.DEFAULT | {'font': font}}}, 'assignments': {'default': identity}}
     path = m.SELLER_FILE.parent / design.FILE_NAME
     m._write_json(path, stored)
     before = path.read_bytes()
@@ -995,7 +976,7 @@ def test_designer_legacy_mono_template_can_navigate_and_switch_fonts(live_page):
     page.locator('#design-open').click()
     expect(page.locator('#design-legacy-font')).to_be_visible()
     preview = page.frame_locator('#design-frame')
-    expect(preview.locator('body')).to_have_attribute('data-design-font', 'mono')
+    expect(preview.locator('body')).to_have_attribute('data-design-font', font)
     page.locator('[data-module="details"]').click()
     page.locator('#design-back').click()
     expect(page.locator('[data-property="font"][data-value="sans"]')).to_be_focused()
@@ -1005,7 +986,7 @@ def test_designer_legacy_mono_template_can_navigate_and_switch_fonts(live_page):
     expect(preview.locator('body')).to_have_attribute('data-design-font', 'serif')
     page.locator('#design-save').click()
     expect(page.locator('#invoice-designer')).not_to_be_visible()
-    assert json.loads(path.read_text())['templates'][identity]['settings']['font'] == 'serif'
+    assert json.loads(path.read_text(encoding='utf-8'))['templates'][identity]['settings']['font'] == 'serif'
 
 
 def fill_invoice(page, **updates):
@@ -1907,6 +1888,7 @@ def test_designer_curated_template_and_section_reset_preserve_other_edits(live_p
     page = open_editor(live_page)
     page.emulate_media(reduced_motion='reduce')
     page.locator('#design-open').click()
+    expect(page.locator('#design-reset-section')).to_have_text('Allgemeine Einstellungen zurücksetzen' if language == 'de' else 'Reset general settings')
     page.locator('#design-manage').click()
     page.locator('[data-template-id="clear-v1"]').click()
     expect(page.locator('#design-template-description')).to_be_visible()
@@ -1922,6 +1904,7 @@ def test_designer_curated_template_and_section_reset_preserve_other_edits(live_p
     page.locator('[data-property="details_align"][data-value="right"]').click()
     page.locator('#design-back').click()
     page.locator('[data-module="total"]').click()
+    expect(page.locator('#design-reset-section')).to_have_text('Bereich zurücksetzen' if language == 'de' else 'Reset section')
     page.locator('[data-property="total"][data-value="accent"]').click()
     page.locator('#design-reset-section').click()
     expect(page.locator('[data-property="total"][data-value="line"]')).to_have_attribute('aria-pressed', 'true')
@@ -1937,6 +1920,7 @@ def test_designer_curated_template_and_section_reset_preserve_other_edits(live_p
     expect(page.locator('[data-property="compact_align"][data-value="left"]')).to_have_attribute('aria-pressed', 'true')
     page.locator('#design-back').click()
     page.locator('[data-property="density"][data-value="airy"]').click()
+    expect(page.locator('#design-reset-section')).to_have_text('Allgemeine Einstellungen zurücksetzen' if language == 'de' else 'Reset general settings')
     page.locator('#design-reset-section').click()
     expect(page.locator('[data-property="density"][data-value="standard"]')).to_have_attribute('aria-pressed', 'true')
     page.locator('#design-save').click()

@@ -333,10 +333,10 @@ def test_compact_header_alignment_uses_available_width_without_overflow(alignmen
     inline = header.element.get('data-inline') == 'true'
     if long:
         assert not inline
-    elif font in ('sans', 'serif'):
-        assert inline
-    # With all tax/contact fields, mono may wrap even a short address. The
-    # simpler single-line example is covered above for every offered font.
+    # All tax/contact fields may wrap even with a short address at fixed 8 pt.
+    # The simpler single-line example is covered above for every offered font.
+    assert all(box.style['font_size'] == pytest.approx(8 * 96 / 72)
+               for box in header.descendants() if getattr(box, 'text', '').strip())
     left, right = header.content_box_x(), header.content_box_x() + header.width
 
     def edges(box):

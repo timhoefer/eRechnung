@@ -50,7 +50,6 @@
   let activeTab = 'editor', section = 'global', focused = false, pdfVisible = false, pendingDiscard = null;
   let selectedPage = 1;
   let designIssuer = config.issuer;
-  let typographyPreview = 'before';
   const previewCache = new Map();
   const history = createHistory();
   let hoveredModule = null, keyboardModule = null;
@@ -88,19 +87,7 @@
     $('save').disabled = value || !state; $('close').disabled = value && !loading;
     $('preview-back').disabled = value || !state;
     syncHistory();
-    syncTypographyPreview();
     syncIssuer();
-  }
-  function syncTypographyPreview() {
-    const after = typographyPreview === 'after';
-    dialog.querySelectorAll('[data-typography-preview]').forEach(button => {
-      button.setAttribute('aria-pressed', String(button.dataset.typographyPreview === typographyPreview));
-      button.disabled = busy || !state || !!pendingDiscard;
-    });
-    $('typography-hint').textContent = text('typography_' + typographyPreview + '_hint');
-    $('save').disabled = busy || !state || after;
-    $('save').title = after ? text('typography_preview_status') : '';
-    if (state) $('status').textContent = text(after ? 'typography_preview_status' : dirty() ? 'pending' : 'clean');
   }
   function syncHistory() {
     $('undo').disabled = busy || !state || !!pendingDiscard || !history.canUndo;
@@ -130,7 +117,7 @@
     $('details-alignment-title').textContent = text(draft.details === 'row' ? 'dates_align' : 'details_align');
     $('details-alignment-hint').hidden = draft.header !== 'right' || draft.sender_align !== 'left' || draft.details_align !== 'left' || (draft.details === 'right' && draft.details_position !== 'right');
     dialog.querySelectorAll('[data-line-property]').forEach(control => { control.value = draft[control.dataset.lineProperty]; });
-    $('legacy-font').hidden = draft.font !== 'mono';
+    $('legacy-font').hidden = ['sans', 'serif'].includes(draft.font);
     $('page-footer-line').disabled = draft.footer_position !== 'page';
     dialog.querySelectorAll('[data-line-controls]').forEach(group => {
       const block = group.dataset.lineControls;
@@ -174,7 +161,6 @@
     $('template-description').hidden = !current().description;
     dialog.querySelectorAll('[data-template-id]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.templateId === selected)));
     syncHistory();
-    syncTypographyPreview();
   }
   function renderTemplates() {
     $('bundled-templates').replaceChildren(); $('own-templates').replaceChildren();
@@ -222,10 +208,10 @@
   function askDiscard(callback) {
     if (!dirty()) return callback();
     pendingDiscard = callback; $('discard').hidden = false; $('save').hidden = true; $('status').hidden = true;
-    syncHistory(); syncTypographyPreview(); syncIssuer();
+    syncHistory(); syncIssuer();
     $('keep').focus();
   }
-  function clearDiscard() { pendingDiscard = null; $('discard').hidden = true; $('save').hidden = false; $('status').hidden = false; syncHistory(); syncTypographyPreview(); syncIssuer(); }
+  function clearDiscard() { pendingDiscard = null; $('discard').hidden = true; $('save').hidden = false; $('status').hidden = false; syncHistory(); syncIssuer(); }
   function close() {
     zoomAnimation?.cancel(); zoomAnimation = null; scaleGeneration++; $('paper').style.transform = '';
     clearTimeout(previewTimer); if (previewAbort) previewAbort.abort(); if (loadAbort) loadAbort.abort(); generation++;
@@ -235,7 +221,7 @@
   }
   $('open').addEventListener('click', () => {
     designIssuer = config.issuer;
-    typographyPreview = 'before'; previewCache.clear();
+    previewCache.clear();
     dialog.showModal(); selectSection('global'); focused = false; showHtml(); $('sample').value = 'short'; $('sample-extra').checked = false; $('sample-extra').disabled = false; $('logo-preview').value = 'issuer'; $('logo-notice').hidden = true; clearDiscard(); load();
     $('canvas').scrollTo({ top: 0, left: 0 }); dialog.querySelector('.design-controls').scrollTop = 0;
   });
@@ -326,7 +312,7 @@
   $('reset-section').addEventListener('click', () => {
     for (const key of sectionProperties()) draft[key] = current().settings[key];
     history.push(draft); draftChanged();
-    $('section-reset-status').textContent = text('section_restored');
+    $('section-reset-status').textContent = text(section === 'global' ? 'general_restored' : 'section_restored');
   });
   const canFocusSection = () => activeTab === 'editor' && section !== 'global';
   function selectTab(value) {
@@ -345,6 +331,8 @@
     section = value;
     selectedPage = pageNumber;
     const general = value === 'global';
+    $('reset-section').textContent = text(general ? 'reset_general' : 'reset_section');
+    $('reset-section-hint').textContent = text(general ? 'reset_general_hint' : 'reset_section_hint');
     dialog.querySelector('.design-modules').hidden = !general;
     $('section-navigation').hidden = general;
     dialog.querySelectorAll('[data-module]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.module === value)));
@@ -543,7 +531,6 @@
     form.set('design', JSON.stringify(draft)); form.set('design_scope', state.scope); form.set('design_sample', $('sample').value);
     form.set('design_sample_extra', $('sample-extra').checked ? '1' : '0');
     form.set('design_logo', $('logo-preview').value);
-    form.set('design_typography_preview', typographyPreview);
     if (!pdf) form.set('design_pages', '1');
     if (pdf) form.set('design_pdf', '1');
     return form;
@@ -578,7 +565,7 @@
       }
       if (ctrl.signal.aborted || serial !== generation || !dialog.open) return;
       if (cacheKey) {
-        // Retain only the comparison pair, in this dialog session. Changes to
+        // Retain the two most recent previews in this dialog session. Changes to
         // invoice data, examples or design settings produce a different key.
         previewCache.delete(cacheKey); previewCache.set(cacheKey, value);
         while (previewCache.size > 2) previewCache.delete(previewCache.keys().next().value);
@@ -605,17 +592,12 @@
   $('logo-preview').addEventListener('change', () => {
     $('logo-notice').hidden = $('logo-preview').value === 'issuer'; showHtml(); preview();
   });
-  dialog.querySelectorAll('[data-typography-preview]').forEach(button => button.addEventListener('click', () => {
-    if (!state || busy || pendingDiscard || typographyPreview === button.dataset.typographyPreview) return;
-    typographyPreview = button.dataset.typographyPreview;
-    syncTypographyPreview(); showHtml(); preview();
-  }));
   $('pdf').addEventListener('click', () => {
     if (!state) return;
     if (pdfVisible) showHtml(); else { clearTimeout(previewTimer); render(true); }
   });
   $('save').addEventListener('click', async () => {
-    if (!state || busy || typographyPreview === 'after') return;
+    if (!state || busy) return;
     if ($('color-text').getAttribute('aria-invalid') === 'true') { error(text('invalid')); selectSection('global'); $('color-text').focus(); return; }
     const operation = action();
     if (operation !== 'assign' && !$('name').value.trim()) { error(text('name_required')); selectTab('templates'); $('name').setAttribute('aria-invalid', 'true'); $('name').focus(); return; }

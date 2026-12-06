@@ -104,7 +104,7 @@
         <div class="design-options" data-options="global">
           <h3 class="design-panel-title">{{ t.design_general }}</h3>
           {% call group(t.design_font) %}
-          {{ variants('font', [('sans', 'sans'), ('serif', 'serif'), ('geist_mono', 'geist_mono'), ('dm_mono', 'dm_mono')]) }}
+          {{ variants('font', [('sans', 'sans'), ('serif', 'serif')]) }}
           <p id="design-legacy-font" class="design-hint" hidden>{{ t.design_legacy_font }}</p>
           {% endcall %}
           <div class="design-control-group">
@@ -217,21 +217,12 @@
           <div id="design-page-footer-settings" class="design-control-group" hidden>{{ lines('page_footer') }}</div>
         </div>
         <div class="design-control-group design-section-reset">
-          <button type="button" id="design-reset-section" class="btn-secondary" aria-describedby="design-reset-section-hint" disabled>{{ t.design_reset_section }}</button>
-          <p id="design-reset-section-hint" class="design-hint">{{ t.design_reset_section_hint }}</p>
+          <button type="button" id="design-reset-section" class="btn-secondary" aria-describedby="design-reset-section-hint" disabled>{{ t.design_reset_general }}</button>
+          <p id="design-reset-section-hint" class="design-hint">{{ t.design_reset_general_hint }}</p>
           <span id="design-section-reset-status" class="sr-only" role="status"></span>
         </div>
         </div>
         </div>
-        <section class="design-typography-comparison" aria-labelledby="design-typography-title">
-          <h3 id="design-typography-title">{{ t.design_typography_compare }}</h3>
-          <div class="design-typography-switch" role="group" aria-labelledby="design-typography-title" aria-describedby="design-typography-hint">
-            {% for value in ('before', 'after') %}
-            <button type="button" class="btn-secondary" data-typography-preview="{{ value }}" aria-pressed="{{ 'true' if value == 'before' else 'false' }}" disabled>{{ t['design_typography_' ~ value] }}</button>
-            {% endfor %}
-          </div>
-          <p id="design-typography-hint" class="design-preview-hint">{{ t.design_typography_before_hint }}</p>
-        </section>
         <details class="design-preview-controls" open>
           <summary>{{ t.design_preview }}</summary>
           <div class="design-preview-tools">
