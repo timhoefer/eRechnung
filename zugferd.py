@@ -632,7 +632,11 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
             # Several totals plus a stacked closing can be the last few lines
             # pushing a short invoice onto another page. Keep readable type and
             # use bounded closing spacing only after the regular fit fails.
+            # Long sender details and invoice numbers also need tighter leading
+            # here; the title remains larger than the 9 pt invoice metadata.
             compact_table = weasyprint.CSS(string="""
+                .sender { line-height: 1.3 !important; }
+                .invoice-line .no { font-size: 12pt !important; line-height: 1.3 !important; }
                 table.items td { font-size: 9pt !important; line-height: 1.35 !important;
                                  padding-top: 2mm !important; padding-bottom: 2mm !important; }
                 table.items th { padding-top: 1.5mm !important; padding-bottom: 1.5mm !important; }

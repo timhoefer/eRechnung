@@ -42,7 +42,7 @@
     {% else %}
     {{ rule(3, 3, 33, true) }}{{ rule(3, 12, 16) }}{{ rule(3, 17, 11) }}
     {% endif %}
-  {% elif property in ['recipient_align', 'details_vertical_align'] %}
+  {% elif property in ['recipient_align', 'details_vertical_align', 'page_footer_vertical_align'] %}
     {% set y = {'top': 3, 'middle': 7, 'bottom': 11}[value] %}
     <path d="M2 {{ {'top': 3, 'middle': 10, 'bottom': 17}[value] }}H34" class="design-icon-guide"/>
     <rect x="23" y="3" width="10" height="14" rx="1"/>

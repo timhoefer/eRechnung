@@ -139,7 +139,7 @@ table.items { margin-top: {{ space(5) }}; }
 {% endif %}
 [data-design-details="right"] .invoice-line { text-align: right; }
 [data-design-details="right"] .invoice-details-block { display: table; width: auto; max-width: 100%; {{ position(design.details_position) }} }
-[data-design-details="right"][data-design-details-align="left"] .invoice-details-block { width: 83mm; text-align: left; }
+[data-design-details="right"][data-design-details-align="left"] .invoice-details-block { display: block; width: 83mm; text-align: left; }
 /* Match the sender value column, including the contact table's outer/inner
    2px cell spacing. The invoice title and references share this same edge. */
 [data-design-header="right"][data-design-details="right"][data-design-details-align="left"] .invoice-details-block { width: 61mm; padding-left: 4px; padding-right: 2px; }
@@ -186,7 +186,7 @@ table.items { margin-top: {{ space(5) }}; }
 {{ block_rules('.page-footer', 'page_footer') }}
 .page-footer::after { content: "{{ ti.pdf_page }} " counter(page) " {{ ti.pdf_of }} " counter(pages); display: block; margin-top: {{ space(3) }}; font-size: 7pt; color: #666; text-align: right; white-space: nowrap; }
 .footer-columns { width: 100%; table-layout: fixed; border-collapse: collapse; }
-.footer-columns > tbody > tr > td { width: 33.333%; vertical-align: top; overflow-wrap: anywhere; padding: 0 {{ space(4) }} 0 0; }
+.footer-columns > tbody > tr > td { width: 33.333%; vertical-align: {{ design.page_footer_vertical_align|default('top') }}; overflow-wrap: anywhere; padding: 0 {{ space(4) }} 0 0; }
 .footer-columns > tbody > tr > td:last-child { padding-right: 0; }
 .footer-bank table, .footer-contact table { border-collapse: collapse; width: 100%; }
 .footer-bank td, .footer-contact td { vertical-align: top; padding: 0; overflow-wrap: anywhere; }

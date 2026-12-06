@@ -44,6 +44,7 @@ STRINGS = {
     "design_off": ("Aus", "Off"),
     "design_page_footer_style": ("Stil der Seitenfußzeile", "Page footer style"),
     "design_page_footer_align": ("Textausrichtung", "Text alignment"),
+    "design_page_footer_vertical_align": ("Spalten · vertikale Ausrichtung", "Columns · vertical alignment"),
     "design_three_columns": ("Drei Spalten", "Three columns"),
     "design_page_footer_hint": ("Firmen- und Kontaktdaten sowie das gewählte Zahlungskonto auf jeder Seite.", "Company and contact details and the selected payment account on every page."),
     "design_signoff": ("Grußformel", "Sign-off"),

@@ -262,6 +262,22 @@ def test_curated_templates_keep_complete_readable_pages(identity, scenario, lang
             assert ''.join(data[0]['email'].split()) in text
 
 
+@pytest.mark.parametrize('alignment', design.CHOICES['page_footer_vertical_align'])
+def test_tall_sender_and_narrow_details_keep_first_position_on_cover(alignment):
+    settings = design.DEFAULT | {'font': 'serif', 'density': 'airy', 'header_line': 'bottom',
+                                 'header_line_style': 'hatched', 'header_line_gap': 'near',
+                                 'details': 'right', 'details_align': 'left', 'details_position': 'center',
+                                 'details_line': 'bottom', 'details_line_width': '25',
+                                 'details_line_style': 'hatched', 'details_line_gap': 'far',
+                                 'footer_position': 'page', 'page_footer_style': 'two_columns',
+                                 'page_footer_line_gap': 'far', 'page_footer_vertical_align': alignment,
+                                 'language': 'de', 'logo': 'wide', 'account': 'iban'}
+    document = _render_pdf_document(render_invoice_preview(*invoice_data(settings))[0])
+    assert not (errors := inspect_document(document, 36)), errors[:20]
+    first_page = ''.join(getattr(box, 'text', '') for box in document.pages[0]._page_box.descendants())
+    assert 'POSITION-00' in first_page
+
+
 def test_oversized_position_can_still_continue_across_pages_without_losing_text():
     seller, buyer, inv, items = curated_invoice('compact-v1', 'short', 'en')
     description = 'POSITION-00 ' + ' '.join(f'DETAIL{i:04}' for i in range(400))
@@ -461,6 +477,45 @@ def test_page_footer_spacing_has_visible_effect_in_every_style(style, font):
         leading.append(footer.style['line_height'])
     assert heights[0] + 5 < heights[1] < heights[2] - 5
     assert leading[0] < leading[1] < leading[2]
+
+
+@pytest.mark.parametrize('style', ('columns', 'two_columns'))
+@pytest.mark.parametrize('font', design.CHOICES['font'])
+@pytest.mark.parametrize('tall_bank', (False, True))
+def test_footer_vertical_alignment_moves_shorter_columns_on_every_page(style, font, tall_bank):
+    original = None
+    for alignment, factor in [('top', 0), ('middle', .5), ('bottom', 1)]:
+        settings = design.DEFAULT | {'footer_position': 'page', 'page_footer_style': style, 'font': font,
+                                     'page_footer_vertical_align': alignment, 'page_footer_line': 'both'}
+        seller, buyer, inv, items = spacing_invoice(settings)
+        seller['bic'] = 'BYLADEM1001'
+        if tall_bank:
+            seller['bank_name'] = 'International Example Bank for Design and Communication ' * 5
+        document = _render_pdf_document(render_invoice_preview(seller, buyer, inv, items * 32)[0])
+        assert len(document.pages) > 1
+        geometry = []
+        for page in document.pages:
+            footer = next(b for b in page._page_box.descendants()
+                          if b.element is not None and b.element.get('class') == 'page-footer')
+            table = next(b for b in footer.descendants()
+                         if type(b).__name__ == 'TableBox' and b.element.get('class') == 'footer-columns')
+            row = table.children[0].children[0]
+            assert len(row.children) == (2 if style == 'two_columns' else 3)
+            heights = [cell.height for cell in row.children]
+            assert max(heights) - min(heights) > 5, 'Exercise visibly different column heights'
+            if tall_bank:
+                assert heights[1] > heights[0]
+            for cell in row.children:
+                assert cell.content_box_y() == pytest.approx(row.position_y + (row.height - cell.height) * factor, abs=.2)
+                assert cell.content_box_y() + cell.height <= row.position_y + row.height + .2
+            geometry.append((page._page_box.height, footer.border_box_y(), footer.border_height(), row.height))
+            assert footer.border_box_y() + footer.border_height() <= page.height - 12 * 96 / 25.4 + .1
+        if original is None:
+            original = geometry
+        else:
+            assert len(geometry) == len(original)
+            for before, after in zip(original, geometry, strict=True):
+                assert after == pytest.approx(before, abs=.2)
 
 
 @pytest.mark.parametrize('font', design.CHOICES['font'])

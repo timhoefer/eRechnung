@@ -172,6 +172,10 @@ def test_original_and_legacy_default_settings_keep_the_line_hidden():
     # New decoration alone must not trigger the legacy separator migration.
     assert design.validate_settings({'header_line_style': 'dashed', 'page_footer_line_weight': '2'})['details_line'] == 'none'
     assert design.validate_settings({'page_footer_align': 'right'})['details_line'] == 'none'
+    assert design.validate_settings({'page_footer_vertical_align': 'bottom'})['details_line'] == 'none'
+    previous_columns = {key: value for key, value in design.DEFAULT.items() if key != 'page_footer_vertical_align'}
+    previous_columns.update(footer_position='page', page_footer_style='two_columns')
+    assert design.validate_settings(previous_columns) == previous_columns | {'page_footer_vertical_align': 'top'}
     assert design.validate_settings({'details_line_gap': 'far', 'recipient_position': 'right'})['details_line'] == 'none'
     assert design.validate_settings({'details': 'right', 'details_line': 'top'})['details_line_align'] == 'right'
     previous_footer = {key: value for key, value in design.DEFAULT.items() if key != 'page_footer_align'}
@@ -610,7 +614,7 @@ def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, prof
                                 'details_line': 'top', 'details_line_width': '50', 'details_line_weight': '2',
                                 'header_line': 'bottom', 'header_line_style': 'dashed', 'header_line_weight': '0.5',
                                 'details_line_style': 'dotted', 'footer_position': 'page', 'page_footer_style': 'compact',
-                                'page_footer_align': 'right', 'page_footer_line_style': 'hatched', 'page_footer_line_weight': '2',
+                                'page_footer_align': 'right', 'page_footer_vertical_align': 'bottom', 'page_footer_line_style': 'hatched', 'page_footer_line_weight': '2',
                                 'page_footer_line_gap': 'far', 'details_line_align': 'center', 'signoff_position': 'right'}
     assert save(client, settings=settings).status_code == 200
     response = export_invoice(client, data=FORM | {"profile": profile})

@@ -1375,6 +1375,53 @@ def test_designer_compact_footer_alignment_persists_and_can_be_undone(live_page,
     expect(preview.locator('body')).to_have_attribute('data-design-page-footer-align', 'right')
 
 
+@pytest.mark.parametrize('language', ('de', 'en'))
+def test_designer_footer_vertical_alignment_persists_and_can_be_undone(live_page, language):
+    from playwright.sync_api import expect
+
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    page.locator('#design-open').click()
+    page.locator('[data-module="page_footer"]').click()
+    preview = page.frame_locator('#design-frame')
+    group = page.locator('#design-page-footer-vertical-alignment')
+    expect(group).to_be_hidden()
+    for style in ('columns', 'two_columns'):
+        page.locator(f'[data-property="page_footer_style"][data-value="{style}"]').click()
+        expect(group).to_be_visible()
+        expect(group.locator('h5')).to_have_text(
+            'Spalten · vertikale Ausrichtung' if language == 'de' else 'Columns · vertical alignment')
+        for alignment in ('top', 'middle', 'bottom'):
+            group.locator(f'[data-value="{alignment}"]').press('Space')
+            expect(preview.locator('body')).to_have_attribute('data-design-page-footer-vertical-align', alignment)
+    page.locator('#design-undo').click()
+    expect(group.locator('[data-value="middle"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-redo').click()
+    expect(group.locator('[data-value="bottom"]')).to_have_attribute('aria-pressed', 'true')
+    for style in ('compact', 'off'):
+        page.locator(f'[data-property="page_footer_style"][data-value="{style}"]').click()
+        expect(group).to_be_hidden()
+        expect(group.locator('button:disabled')).to_have_count(3)
+        page.locator('[data-property="page_footer_style"][data-value="two_columns"]').click()
+        expect(group.locator('[data-value="bottom"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-reset-section').click()
+    expect(group).to_be_hidden()
+    expect(group.locator('[data-value="top"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-undo').click()
+    expect(group).to_be_visible()
+    expect(group.locator('[data-value="bottom"]')).to_have_attribute('aria-pressed', 'true')
+    with page.expect_response(lambda response: '/designs/save' in response.url) as saved:
+        page.locator('#design-save').click()
+    assert saved.value.status == 200
+    assert saved.value.request.post_data_json['settings']['page_footer_vertical_align'] == 'bottom'
+    page.locator('#design-open').click()
+    page.locator('[data-module="page_footer"]').click()
+    expect(group).to_be_visible()
+    expect(group.locator('[data-value="bottom"]')).to_have_attribute('aria-pressed', 'true')
+    expect(preview.locator('body')).to_have_attribute('data-design-page-footer-vertical-align', 'bottom')
+
+
 def test_designer_block_positions_are_independent_and_persist(live_page):
     from playwright.sync_api import expect
 

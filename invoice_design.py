@@ -41,6 +41,7 @@ CHOICES = {
     "signoff_position": ("left", "center", "right"),
     "page_footer_style": ("columns", "two_columns", "compact"),
     "page_footer_align": ("center", "left", "right"),
+    "page_footer_vertical_align": ("top", "middle", "bottom"),
     "page_footer_line": ("top", "none", "bottom", "both"),
 } | LINE_APPEARANCE
 DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333333", "closing_note": "", "signoff": ""}
@@ -161,7 +162,7 @@ def validate_settings(value) -> dict:
         result['details_line_align'] = 'right' if result['details'] == 'right' else 'left'
     if "details_line" not in value:
         # Older customized templates always drew a line; the original did not.
-        legacy_keys = DEFAULT.keys() - LINE_APPEARANCE.keys() - {"details_line", "details_line_width", "page_footer_style", "page_footer_align", "logo_align", "header_line", "page_footer_line", "signoff", "sender_align", "details_align", "compact_align", "details_vertical_align", "recipient_position", "details_position", "details_line_align", "signoff_position"}
+        legacy_keys = DEFAULT.keys() - LINE_APPEARANCE.keys() - {"details_line", "details_line_width", "page_footer_style", "page_footer_align", "page_footer_vertical_align", "logo_align", "header_line", "page_footer_line", "signoff", "sender_align", "details_align", "compact_align", "details_vertical_align", "recipient_position", "details_position", "details_line_align", "signoff_position"}
         result["details_line"] = "top" if any(result[key] != DEFAULT[key] for key in legacy_keys) else "none"
     return result
 
