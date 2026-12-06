@@ -1,0 +1,14 @@
+/* Preview-only comparison. Density and long-content fitting may change spacing,
+   but these four type sizes stay fixed. */
+body[data-typography-preview="after"] { font-size: 10pt !important; }
+body[data-typography-preview="after"] .recipient,
+body[data-typography-preview="after"] .intro,
+body[data-typography-preview="after"] .invoice-line .date,
+body[data-typography-preview="after"] .invoice-line .ref,
+body[data-typography-preview="after"] table.items td,
+body[data-typography-preview="after"] .pay,
+body[data-typography-preview="after"] .totals .grand { font-size: 10pt !important; }
+body[data-typography-preview="after"] .invoice-line .no { font-size: 14pt !important; }
+body[data-typography-preview="after"] .compact-sender,
+body[data-typography-preview="after"] .compact-name { font-size: 8pt !important; }
+@page { @bottom-center { font-size: 7pt; } }

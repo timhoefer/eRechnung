@@ -608,14 +608,18 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
         # and metadata at 9 pt also avoid an extra page for short invoices.
         stylesheets.append(weasyprint.CSS(string="""
             .invoice-line { margin-top: 4mm !important; }
-            .intro { margin-top: 4mm !important; font-size: 9pt !important; line-height: 1.35 !important; }
+            .intro { margin-top: 4mm !important; line-height: 1.35 !important; }
             .sender { margin-bottom: 2mm !important; }
             .sender .contact .gap, .sender .contact .taxgap { padding-top: 1mm !important; }
             .sender .contact .block-end { padding-bottom: 1mm !important; }
             .brand-mark { margin-bottom: 3mm !important; }
             [data-design-logo-size="large"] .brand-mark img { max-height: 18mm !important; max-width: 45mm !important; }
-            .recipient { font-size: 9pt !important; line-height: 1.35 !important; }
-            .invoice-line .date, .invoice-line .ref { font-size: 9pt !important; line-height: 1.35 !important; }
+            .recipient { line-height: 1.35 !important; }
+            .invoice-line .date, .invoice-line .ref { line-height: 1.35 !important; }
+            body:not([data-typography-preview="after"]) .intro,
+            body:not([data-typography-preview="after"]) .recipient,
+            body:not([data-typography-preview="after"]) .invoice-line .date,
+            body:not([data-typography-preview="after"]) .invoice-line .ref { font-size: 9pt !important; }
             table.items { margin-top: 3mm !important; }
         """))
         document = source.render(stylesheets=stylesheets, **kwargs)
@@ -638,9 +642,11 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
             # here; the title remains larger than the 9 pt invoice metadata.
             compact_table = weasyprint.CSS(string="""
                 .sender { line-height: 1.3 !important; }
-                .invoice-line .no { font-size: 12pt !important; line-height: 1.3 !important; }
-                table.items td { font-size: 9pt !important; line-height: 1.35 !important;
+                .invoice-line .no { line-height: 1.3 !important; }
+                table.items td { line-height: 1.35 !important;
                                  padding-top: 2mm !important; padding-bottom: 2mm !important; }
+                body:not([data-typography-preview="after"]) .invoice-line .no { font-size: 12pt !important; }
+                body:not([data-typography-preview="after"]) table.items td { font-size: 9pt !important; }
                 table.items th { padding-top: 1.5mm !important; padding-bottom: 1.5mm !important; }
             """ + short_summary)
             stylesheets.append(compact_table)

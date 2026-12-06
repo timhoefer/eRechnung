@@ -89,11 +89,11 @@ def text_width(text: str, font: str, size: float, *, bold: bool = False) -> floa
     return sum(widths.get(ord(char), 1) for char in text) * size
 
 
-def compact_header_layout(name: str, facts: list[str], font: str, *, gap_mm: float = 3) -> dict:
+def compact_header_layout(name: str, facts: list[str], font: str, *, gap_mm: float = 3, allow_shrink: bool = True) -> dict:
     # Keep one shared choice for browser and PDF; never shrink below 7 pt.
     available = 174 * 72 / 25.4 - 4
     gaps = len(facts) * gap_mm * 72 / 25.4
-    for size in (8, 7):
+    for size in ((8, 7) if allow_shrink else (8,)):
         width = text_width(name, font, size, bold=True) + sum(text_width(s, font, size) for s in facts) + gaps
         if width <= available:
             return {"inline": True, "size": size}

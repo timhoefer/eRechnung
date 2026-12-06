@@ -821,6 +821,64 @@ def test_designer_new_mono_fonts_preview_undo_and_save(live_page, font, family):
     expect(preview.locator('body')).to_have_attribute('data-design-font', font)
 
 
+@pytest.mark.parametrize('language', ('de', 'en'))
+def test_designer_type_size_comparison_preserves_draft_section_and_uses_cache(live_page, language):
+    from playwright.sync_api import expect
+
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    page.emulate_media(reduced_motion='reduce')
+    requests = []
+    page.on('request', lambda request: requests.append(request.url) if '/designs/preview' in request.url else None)
+    page.locator('#design-open').click()
+    preview = page.frame_locator('#design-frame')
+    body = preview.locator('body')
+    before = page.locator('[data-typography-preview="before"]')
+    after = page.locator('[data-typography-preview="after"]')
+    expect(body).to_have_attribute('data-render-state', 'ready')
+    expect(before).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#design-undo')).to_be_disabled()
+    page.locator('[data-property="font"][data-value="dm_mono"]').click()
+    expect(body).to_have_attribute('data-design-font', 'dm_mono')
+    expect(body).to_have_attribute('data-render-state', 'ready')
+    page.locator('[data-module="total"]').click()
+    expect(after).to_be_visible()
+    after.click()
+    expect(body).to_have_attribute('data-typography-preview', 'after')
+    expect(body).to_have_attribute('data-render-state', 'ready')
+    expect(page.locator('#design-save')).to_be_disabled()
+    expect(page.locator('[data-options="total"]')).to_be_visible()
+    expect(page.locator('#design-undo')).to_be_enabled()
+    count = len(requests)
+    before.click()
+    expect(body).to_have_attribute('data-typography-preview', 'before')
+    expect(body).to_have_attribute('data-render-state', 'ready')
+    expect(page.locator('#design-save')).to_be_enabled()
+    after.click()
+    expect(body).to_have_attribute('data-typography-preview', 'after')
+    expect(body).to_have_attribute('data-render-state', 'ready')
+    assert len(requests) == count  # Neither side needs another server render.
+    # The comparison is not part of design history; undo restores the font.
+    page.locator('#design-undo').click()
+    expect(body).to_have_attribute('data-design-font', 'sans')
+    expect(body).to_have_attribute('data-typography-preview', 'after')
+    expect(body).to_have_attribute('data-render-state', 'ready')
+    expect(page.locator('#design-undo')).to_be_disabled()
+    assert len(requests) > count
+    # A cached side must never win over the latest selection after rapid clicks.
+    before.click()
+    after.click()
+    expect(body).to_have_attribute('data-typography-preview', 'after')
+    expect(body).to_have_attribute('data-render-state', 'ready')
+    page.locator('#design-close').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    page.locator('#design-open').click()
+    expect(body).to_have_attribute('data-typography-preview', 'before')
+    expect(page.locator('#design-undo')).to_be_disabled()
+    expect(page.locator('#design-save')).to_be_enabled()
+
+
 def test_designer_legacy_mono_template_can_navigate_and_switch_fonts(live_page):
     from playwright.sync_api import expect
 

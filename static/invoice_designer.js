@@ -49,6 +49,8 @@
   let state, selected, draft, baseline, busy = false, loading = false;
   let activeTab = 'editor', section = 'global', focused = false, pdfVisible = false, pendingDiscard = null;
   let selectedPage = 1;
+  let typographyPreview = 'before';
+  const previewCache = new Map();
   const history = createHistory();
   let hoveredModule = null, keyboardModule = null;
   let retainedView = null, preservePreview = false;
@@ -70,6 +72,18 @@
     $('save').disabled = value || !state; $('close').disabled = value && !loading;
     $('preview-back').disabled = value || !state;
     syncHistory();
+    syncTypographyPreview();
+  }
+  function syncTypographyPreview() {
+    const after = typographyPreview === 'after';
+    dialog.querySelectorAll('[data-typography-preview]').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.typographyPreview === typographyPreview));
+      button.disabled = busy || !state || !!pendingDiscard;
+    });
+    $('typography-hint').textContent = text('typography_' + typographyPreview + '_hint');
+    $('save').disabled = busy || !state || after;
+    $('save').title = after ? text('typography_preview_status') : '';
+    if (state) $('status').textContent = text(after ? 'typography_preview_status' : dirty() ? 'pending' : 'clean');
   }
   function syncHistory() {
     $('undo').disabled = busy || !state || !!pendingDiscard || !history.canUndo;
@@ -143,6 +157,7 @@
     $('template-description').hidden = !current().description;
     dialog.querySelectorAll('[data-template-id]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.templateId === selected)));
     syncHistory();
+    syncTypographyPreview();
   }
   function renderTemplates() {
     $('bundled-templates').replaceChildren(); $('own-templates').replaceChildren();
@@ -190,18 +205,19 @@
   function askDiscard(callback) {
     if (!dirty()) return callback();
     pendingDiscard = callback; $('discard').hidden = false; $('save').hidden = true; $('status').hidden = true;
-    syncHistory();
+    syncHistory(); syncTypographyPreview();
     $('keep').focus();
   }
-  function clearDiscard() { pendingDiscard = null; $('discard').hidden = true; $('save').hidden = false; $('status').hidden = false; syncHistory(); }
+  function clearDiscard() { pendingDiscard = null; $('discard').hidden = true; $('save').hidden = false; $('status').hidden = false; syncHistory(); syncTypographyPreview(); }
   function close() {
     zoomAnimation?.cancel(); zoomAnimation = null; scaleGeneration++; $('paper').style.transform = '';
     clearTimeout(previewTimer); if (previewAbort) previewAbort.abort(); if (loadAbort) loadAbort.abort(); generation++;
     if (pdfUrl) URL.revokeObjectURL(pdfUrl); pdfUrl = null; $('pdf-frame').removeAttribute('src');
     $('frame').removeAttribute('srcdoc');
-    state = null; baseline = null; clearDiscard(); dialog.close(); $('open').focus();
+    state = null; baseline = null; previewCache.clear(); clearDiscard(); dialog.close(); $('open').focus();
   }
   $('open').addEventListener('click', () => {
+    typographyPreview = 'before'; previewCache.clear();
     dialog.showModal(); selectSection('global'); focused = false; showHtml(); $('sample').value = 'short'; $('sample-extra').checked = false; $('sample-extra').disabled = false; $('logo-preview').value = 'issuer'; $('logo-notice').hidden = true; clearDiscard(); load();
     $('canvas').scrollTo({ top: 0, left: 0 }); dialog.querySelector('.design-controls').scrollTop = 0;
   });
@@ -489,6 +505,7 @@
     form.set('design', JSON.stringify(draft)); form.set('design_scope', state.scope); form.set('design_sample', $('sample').value);
     form.set('design_sample_extra', $('sample-extra').checked ? '1' : '0');
     form.set('design_logo', $('logo-preview').value);
+    form.set('design_typography_preview', typographyPreview);
     if (!pdf) form.set('design_pages', '1');
     if (pdf) form.set('design_pdf', '1');
     return form;
@@ -513,10 +530,21 @@
     const ctrl = new AbortController(); previewAbort = ctrl; const serial = ++generation;
     $('preview-status').textContent = text('loading');
     try {
-      const response = await fetch(config.previewUrl, { method: 'POST', body: data(pdf), signal: ctrl.signal });
-      if (!response.ok) throw new Error(text('preview_failed'));
-      const value = pdf ? await response.blob() : await response.text();
+      const form = data(pdf);
+      const cacheKey = !pdf && [...form.values()].every(value => typeof value === 'string') ? JSON.stringify([...form]) : null;
+      let value = cacheKey && previewCache.get(cacheKey);
+      if (!value) {
+        const response = await fetch(config.previewUrl, { method: 'POST', body: form, signal: ctrl.signal });
+        if (!response.ok) throw new Error(text('preview_failed'));
+        value = pdf ? await response.blob() : await response.text();
+      }
       if (ctrl.signal.aborted || serial !== generation || !dialog.open) return;
+      if (cacheKey) {
+        // Retain only the comparison pair, in this dialog session. Changes to
+        // invoice data, examples or design settings produce a different key.
+        previewCache.delete(cacheKey); previewCache.set(cacheKey, value);
+        while (previewCache.size > 2) previewCache.delete(previewCache.keys().next().value);
+      }
       if (pdf) {
         if (pdfUrl) URL.revokeObjectURL(pdfUrl); pdfUrl = URL.createObjectURL(value);
         $('pdf-frame').src = pdfUrl; $('pdf-frame').hidden = false; $('paper').hidden = true;
@@ -539,12 +567,17 @@
   $('logo-preview').addEventListener('change', () => {
     $('logo-notice').hidden = $('logo-preview').value === 'issuer'; showHtml(); preview();
   });
+  dialog.querySelectorAll('[data-typography-preview]').forEach(button => button.addEventListener('click', () => {
+    if (!state || busy || pendingDiscard || typographyPreview === button.dataset.typographyPreview) return;
+    typographyPreview = button.dataset.typographyPreview;
+    syncTypographyPreview(); showHtml(); preview();
+  }));
   $('pdf').addEventListener('click', () => {
     if (!state) return;
     if (pdfVisible) showHtml(); else { clearTimeout(previewTimer); render(true); }
   });
   $('save').addEventListener('click', async () => {
-    if (!state || busy) return;
+    if (!state || busy || typographyPreview === 'after') return;
     if ($('color-text').getAttribute('aria-invalid') === 'true') { error(text('invalid')); selectSection('global'); $('color-text').focus(); return; }
     const operation = action();
     if (operation !== 'assign' && !$('name').value.trim()) { error(text('name_required')); selectTab('templates'); $('name').setAttribute('aria-invalid', 'true'); $('name').focus(); return; }

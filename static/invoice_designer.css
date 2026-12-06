@@ -88,6 +88,11 @@ html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow:
 #design-reset { margin: 0; width: 100%; }
 .design-section-reset button { width: 100%; }
 .design-stage { min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--panel); }
+.design-typography-comparison { flex-shrink: 0; padding: 10px var(--design-sidebar-padding); border-top: 1px solid var(--line); background: var(--surface); }
+.design-typography-comparison h3 { margin: 0 0 6px; font-size: 12px; font-weight: 500; }
+.design-typography-comparison .design-preview-hint { min-height: 2.8em; }
+.design-typography-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--design-control-gap); }
+.design-typography-switch [aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--tint); box-shadow: inset 0 0 0 1px var(--accent); }
 .design-preview-controls { flex-shrink: 0; max-height: 45%; overflow-y: auto; border-top: 1px solid var(--line); padding: 12px var(--design-sidebar-padding); background: var(--surface); }
 .design-preview-controls summary { font-size: 13px; font-weight: 600; cursor: pointer; }
 .design-preview-tools { padding-top: 10px; }

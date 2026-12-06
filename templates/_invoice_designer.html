@@ -216,6 +216,15 @@
         </div>
         </div>
         </div>
+        <section class="design-typography-comparison" aria-labelledby="design-typography-title">
+          <h3 id="design-typography-title">{{ t.design_typography_compare }}</h3>
+          <div class="design-typography-switch" role="group" aria-labelledby="design-typography-title" aria-describedby="design-typography-hint">
+            {% for value in ('before', 'after') %}
+            <button type="button" class="btn-secondary" data-typography-preview="{{ value }}" aria-pressed="{{ 'true' if value == 'before' else 'false' }}" disabled>{{ t['design_typography_' ~ value] }}</button>
+            {% endfor %}
+          </div>
+          <p id="design-typography-hint" class="design-preview-hint">{{ t.design_typography_before_hint }}</p>
+        </section>
         <details class="design-preview-controls" open>
           <summary>{{ t.design_preview }}</summary>
           <div class="design-preview-tools">

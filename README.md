@@ -322,6 +322,16 @@ Geist Mono und DM Mono. Die beiden neuen Mono-Optionen verwenden Regular für Te
 und Medium für Überschriften. Alle Schriften funktionieren offline und werden im
 PDF eingebettet. Bestehende Vorlagen mit IBM Plex Mono behalten ihre Schrift;
 im Designer lässt sie sich bei Bedarf wechseln.
+
+**Schriftgrößen vergleichen → Vorher / Nachher** bietet einen direkten Vergleich
+mit denselben Daten, Schriften und Einstellungen. **Nachher** verwendet vier feste
+Größen: 7 pt für den Seitenfuß, 8 pt für Nebenangaben und Labels, 10 pt für den
+Haupttext sowie 14 pt für Rechnungsüberschrift und Endbetrag. Kompakte Varianten
+ändern dort nur Abstände und Zeilenhöhen; lange Angaben brechen um, ohne kleiner
+zu werden. Der Vergleich gilt auch für die PDF-Vorschau und bleibt vorerst eine
+reine Vorschau. Zum Speichern anderer Designänderungen auf **Vorher** wechseln;
+der Vergleich selbst wird nicht in Vorlagen oder Rechnungen gespeichert.
+
 Das Gestaltungsprinzip ist eine Auswahl abgestimmter Varianten: Größen,
 Proportionen und Abstände bleiben in einem festen Rahmen. Neue Varianten müssen
 auch mit langen Angaben, allen angebotenen Schriften und auf Folgeseiten funktionieren.
