@@ -595,6 +595,9 @@ def test_payment_and_footer_contact_labels_keep_section_alignment(position, styl
                 company = next(box for box in document.pages[0]._page_box.descendants()
                                if type(box).__name__ == 'TableCellBox' and box.element.get('class') == 'footer-company')
                 assert min(label_edges) == pytest.approx(company.content_box_x(), abs=.2)
+                label_right = max(line.position_x + line.width for cell in cells if cell.element.get('class') == 'k'
+                                  for line in cell.descendants() if type(line).__name__ == 'LineBox')
+                assert min(value_edges) - label_right == pytest.approx(2 * 96 / 25.4, abs=.2)
     pdf_text = ''.join(''.join(page.extract_text().split()) for page in PdfReader(io.BytesIO(document.write_pdf())).pages)
     account_keys = ('account_number', 'routing', 'swift') if long else ('iban', 'bic')
     for key in ('phone', 'email', 'web', 'bank_name', *account_keys):
