@@ -535,7 +535,7 @@
               animation.cancel();
               if (zoomAnimation === animation) {
                 zoomAnimation = null;
-                paper.dataset.scaleState = 'ready';
+                if (valid()) paper.dataset.scaleState = 'ready';
               }
             };
           } else paper.dataset.scaleState = 'ready';
