@@ -80,8 +80,8 @@ html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow:
 .design-variant[aria-pressed=true] .design-line-sample { color: var(--accent); }
 .design-controls select:disabled { opacity: .45; cursor: default; }
 #design-color { width: var(--design-control-height); padding: 3px; flex-shrink: 0; }
-.design-swatches { display: flex; gap: var(--design-control-gap); margin: 8px 0 0; }
-#invoice-designer .design-swatches button { display: grid; place-items: center; width: var(--design-control-height); height: var(--design-control-height); padding: 0; background: var(--card); border: 1px solid var(--line); }
+.design-swatches { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: var(--design-control-gap); margin: 8px 0 0; }
+#invoice-designer .design-swatches button { display: grid; place-items: center; width: 100%; min-width: 0; height: var(--design-control-height); padding: 0; background: var(--card); border: 1px solid var(--line); }
 .design-swatches button::before { content: ""; width: 18px; height: 18px; border-radius: 50%; background: var(--swatch); }
 .design-swatches button:hover { border-color: var(--accent); }
 #invoice-designer .design-swatches button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }

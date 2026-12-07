@@ -125,7 +125,7 @@
           <label for="design-color">{{ t.design_accent }}</label>
           <div class="design-color-row"><input type="color" id="design-color" value="#333333"><input id="design-color-text" aria-label="{{ t.design_color_hint }}" pattern="#[0-9a-fA-F]{6}" maxlength="7" spellcheck="false"></div>
           <div class="design-swatches" role="group" aria-label="{{ t.design_accent }}">
-            {% for color in ['#333333', '#315C85', '#356859', '#815B80', '#A14C35', '#B78B36'] %}<button type="button" data-color="{{ color }}" style="--swatch:{{ color }}" aria-label="{{ color }}"></button>{% endfor %}
+            {% for color in ['#333333', '#315C85', '#367E86', '#356859', '#815B80', '#AD6578', '#A14C35', '#E7BF4F'] %}<button type="button" data-color="{{ color }}" style="--swatch:{{ color }}" aria-label="{{ color }}"></button>{% endfor %}
           </div>
           </div>
           {% call group(t.design_density) %}
