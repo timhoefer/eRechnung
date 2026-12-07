@@ -521,15 +521,6 @@ button.secondary:hover { background: var(--surface-2-h); }
    International-Modus füllt SWIFT/Bank/Inhaber die Reihe bereits.) */
 .acct-head[data-kind="iban"] .f-bank { grid-column: span 2; }
 .bank-select[hidden] { display: none; }
-/* Logo-Upload (Briefkopf) */
-.logo-label { display: block; font-size: var(--text-sm); color: var(--muted); margin-bottom: 4px; }
-.logo-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.logo-preview { max-height: 48px; max-width: 180px; border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; background: #fff; }
-.logo-pick { display: inline-flex; align-items: center; cursor: pointer; padding: calc(8px - var(--button-label-offset)) 14px calc(8px + var(--button-label-offset));
-  border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2);
-  color: var(--ink); font-size: var(--text-sm); font-weight: 600; }
-.logo-pick:hover { background: var(--surface-2-h); }
-.logo-pick input[type="file"] { display: none; }
 .bank-select .unitsel { display: block; }
 .actions { display: flex; align-items: center; gap: 12px; margin: 20px auto; }
 .result-note { max-width: 1080px; margin: 0 auto 10px; padding: 0 23px; box-sizing: border-box; }

@@ -420,6 +420,8 @@ def test_logo_alignment_follows_sender_column_and_keeps_proportions(header, alig
     logo = next(box for box in boxes if box.element_tag == "img")
     x = logo.position_x + logo.margin_left
     expected_x = brand.position_x + (brand.width - logo.width) * {"left": 0, "center": .5, "right": 1}[alignment]
+    if header == "split":
+        expected_x = brand.position_x
     if header == "right" and alignment == "right":
         name = next(box for box in boxes if type(box).__name__ == 'TableCellBox' and box.element.get('class') == 'v name')
         expected_x = name.content_box_x() + (name.width - logo.width if sender_alignment == 'right' else 0)
@@ -427,7 +429,10 @@ def test_logo_alignment_follows_sender_column_and_keeps_proportions(header, alig
     assert logo.width / logo.height == pytest.approx(4)
     assert logo.width <= 45 * 96 / 25.4 + .1
     head = next(box for box in boxes if box.element is not None and box.element.get("class") == "head")
-    assert head.position_y > logo.position_y + logo.height
+    if header == "split":
+        assert head.position_y == pytest.approx(logo.position_y, abs=.1)
+    else:
+        assert head.position_y > logo.position_y + logo.height
 
 
 @pytest.mark.parametrize("kind,shape,size", list(product(("svg", "png", "jpeg"), design.LOGO_PREVIEWS, ("small", "standard", "large"))))
@@ -482,6 +487,72 @@ def test_logo_substitutions_are_preview_only(client, choice):
     assert archived["seller"]["logo"] == logo
     assert archived["invoice"]["design"]["logo_size"] == "large"
     assert "design_logo" not in archived["invoice"]["design"]
+
+
+@pytest.mark.parametrize('issuer', ('default', OTHER))
+@pytest.mark.parametrize('kind', ('svg', 'png', 'jpeg'))
+def test_designer_logo_belongs_to_issuer_not_template(client, issuer, kind):
+    from helpers import confirmed_post
+
+    template = save(client).json
+    store = m.SELLER_FILE.parent / design.FILE_NAME
+    designs_before = store.read_bytes()
+    original = m.SELLER_FILE.read_bytes()
+    state = client.get('/designs', query_string={'issuer': issuer}).json
+    logo = logo_data(120, 40, kind)
+    payload = {'scope': state['scope'], 'revision': state['issuer']['revision'], 'logo': logo}
+    before = client.post('/designs/logo', query_string={'issuer': issuer}, json=payload, headers={'X-Requested-With': 'fetch'})
+    assert before.status_code == 428
+    assert not client.get('/designs', query_string={'issuer': issuer}).json['issuer']['has_logo']
+    saved = confirmed_post(client, '/designs/logo', query_string={'issuer': issuer}, json=payload, headers={'X-Requested-With': 'fetch'})
+    assert saved.status_code == 200 and saved.json['issuer']['logo'] == logo
+    assert store.read_bytes() == designs_before
+    assert logo in client.post('/preview-html', query_string={'issuer': issuer}, data=FORM).get_data(as_text=True)
+    # Assigning a different template never replaces the issuer's logo.
+    assert save(client, issuer=issuer, action='assign', id='compact-v1').status_code == 200
+    assert client.get('/designs', query_string={'issuer': issuer}).json['issuer']['logo'] == logo
+    removed = confirmed_post(client, '/designs/logo', query_string={'issuer': issuer}, headers={'X-Requested-With': 'fetch'},
+                             json=payload | {'logo': '', 'revision': saved.json['issuer']['revision']})
+    assert removed.status_code == 200 and not removed.json['issuer']['has_logo']
+    assert 'class="brand-mark"' not in client.post('/preview-html', query_string={'issuer': issuer}, data=FORM).get_data(as_text=True)
+    if issuer != 'default':
+        assert m.SELLER_FILE.read_bytes() == original
+        assert client.get('/designs').json['assigned'] == template['assigned']
+
+
+@pytest.mark.parametrize('override', [{'scope': 'wrong'}, {'revision': 'stale'}, {'logo': None},
+                                     {'logo': 'https://example.com/logo.png'}, {'logo': 'data:image/png;base64,AAAA'},
+                                     {'logo': 'data:image/svg+xml;base64,' + base64.b64encode(b'<html/>').decode()},
+                                     {'logo': 'x' * 700_001}])
+def test_designer_logo_rejects_stale_or_invalid_changes(client, override):
+    state = client.get('/designs').json
+    before = m.SELLER_FILE.read_bytes()
+    payload = {'scope': state['scope'], 'revision': state['issuer']['revision'], 'logo': logo_data(100, 50)} | override
+    response = client.post('/designs/logo', json=payload)
+    assert response.status_code == (409 if 'scope' in override or 'revision' in override else 400)
+    assert m.SELLER_FILE.read_bytes() == before
+    assert not (m.SELLER_FILE.parent / design.FILE_NAME).exists()
+
+
+def test_designer_logo_size_limit_reports_size_error():
+    logo = 'data:image/svg+xml;base64,' + base64.b64encode(b' ' * (512 * 1024 + 1)).decode()
+    with pytest.raises(design.DesignError) as exc:
+        design.validate_logo(logo)
+    assert exc.value.code == 'design_logo_too_large'
+
+
+def test_designer_logo_write_failure_retains_previous_data(client, monkeypatch):
+    from helpers import confirmed_post
+
+    state = client.get('/designs').json
+    before = m.SELLER_FILE.read_bytes()
+    def fail(_):
+        raise OSError('disk full')
+    monkeypatch.setattr(m, 'save_seller', fail)
+    response = confirmed_post(client, '/designs/logo', headers={'X-Requested-With': 'fetch'},
+                              json={'scope': state['scope'], 'revision': state['issuer']['revision'], 'logo': logo_data(100, 50)})
+    assert response.status_code == 500
+    assert m.SELLER_FILE.read_bytes() == before
 
 
 def test_logo_preview_rejects_arbitrary_sources(client):

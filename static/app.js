@@ -1542,13 +1542,6 @@ document.addEventListener("click", (e) => {
         updateCustomerActions();
       });
   }
-  // Logo entfernen.
-  if (e.target.id === "logo-remove") {
-    const f = document.getElementById("logo-file");
-    if (f) f.value = "";
-    setLogo("");
-    return;
-  }
   // Erststart: Datenordner per nativem Dialog wählen.
   if (e.target.id === "onboard-browse") {
     browseDataDir(e.target, document.getElementById("onboard-dir-input"));
@@ -2055,32 +2048,6 @@ function collectAccounts() {
   });
   return accts;
 }
-
-// Logo (Briefkopf): als data-URI in den Stammdaten speichern; erscheint oben rechts
-// im PDF/in der Vorschau. setLogo() speichert direkt und frischt die Vorschau auf.
-function setLogo(data) {
-  const hid = document.getElementById("logo-data");
-  const img = document.getElementById("logo-preview");
-  const rm = document.getElementById("logo-remove");
-  if (hid) hid.value = data || "";
-  if (img) {
-    if (data) { img.src = data; img.hidden = false; }
-    else { img.removeAttribute("src"); img.hidden = true; }
-  }
-  if (rm) rm.hidden = !data;
-  autosaveSeller(); // sofort speichern + Vorschau auffrischen (Logo steckt im PDF)
-}
-document.addEventListener("change", (e) => {
-  if (e.target.id !== "logo-file") return;
-  const file = e.target.files && e.target.files[0];
-  if (!file) return;
-  if (!/^image\//.test(file.type)) { flashError(window.MSG_LOGO_TYPE); e.target.value = ""; return; }
-  if (file.size > 512 * 1024) { flashError(window.MSG_LOGO_SIZE); e.target.value = ""; return; }
-  const reader = new FileReader();
-  reader.onload = () => setLogo(String(reader.result || ""));
-  reader.onerror = () => flashError();
-  reader.readAsDataURL(file);
-});
 
 // Nativen Ordner-Dialog öffnen und den gewählten Pfad ins Eingabefeld schreiben –
 // genutzt vom Erststart-Dialog und vom Datenordner-Feld in den Einstellungen.

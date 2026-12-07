@@ -221,6 +221,82 @@ def test_designer_hover_links_sidebar_and_preview_without_selecting(live_page, s
     expect(preview.locator('[data-design-module="header"]')).to_have_attribute('data-hover', '')
 
 
+@pytest.mark.parametrize('language', ('de', 'en'))
+@pytest.mark.parametrize('other_issuer', (False, True))
+def test_designer_general_logo_upload_replace_remove_and_preview_isolation(live_page, language, other_issuer):
+    import base64
+
+    from playwright.sync_api import expect
+
+    identity = 'b' * 32 if other_issuer else 'default'
+    other = m.SELLER_FILE.parent / 'issuers' / ('b' * 32)
+    other.mkdir(parents=True, exist_ok=True)
+    m._write_json(other / 'seller.json', json.loads(m.SELLER_FILE.read_text(encoding='utf-8')) | {'name': 'Second Example Studio'})
+    target = other / 'seller.json' if other_issuer else m.SELLER_FILE
+    original = m.SELLER_FILE.read_bytes()
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    expect(page.locator('#settings-form input[name="logo"], #logo-file')).to_have_count(0)
+    page.locator('#design-open').click()
+    if other_issuer:
+        page.locator('#design-issuer').select_option(identity)
+    expect(page.locator('#design-logo-empty')).to_be_visible()
+    # A placeholder remains temporary even when the design itself is saved.
+    page.locator('#design-logo-preview').select_option('wide')
+    page.locator('[data-property="font"][data-value="serif"]').click()
+    page.locator('#design-save').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    expect(page.frame_locator('#preview-frame').locator('.brand-mark')).to_have_count(0)
+    assert not json.loads(target.read_text(encoding='utf-8')).get('logo')
+    page.locator('#design-open').click()
+    if other_issuer:
+        page.locator('#design-issuer').select_option(identity)
+    expect(page.locator('#design-logo-preview')).to_have_value('issuer')
+
+    expect(page.locator('#design-save')).to_be_enabled()
+    raw = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40"><rect width="100" height="40" fill="#315c85"/></svg>'
+    logo = 'data:image/svg+xml;base64,' + base64.b64encode(raw).decode()
+    page.locator('#design-logo-file').set_input_files({'name': 'example.svg', 'mimeType': 'image/svg+xml', 'buffer': raw})
+    expect(page.locator('#change-confirmation')).to_be_visible()
+    page.locator('#change-confirm-button').click()
+    expect(page.locator('#design-issuer-logo')).to_have_attribute('src', logo)
+    expect(page.locator('#design-logo-remove')).to_be_visible()
+    assert json.loads(target.read_text(encoding='utf-8'))['logo'] == logo
+    # The control lives in General settings; the header retains only layout controls.
+    page.locator('[data-module="header"]').click()
+    expect(page.locator('#design-logo-upload')).to_be_hidden()
+    expect(page.locator('[data-property="logo_size"][data-value="large"]')).to_be_visible()
+    page.locator('#design-back').click()
+    replacement = raw.replace(b'#315c85', b'#356859')
+    page.locator('#design-logo-file').set_input_files({'name': 'replacement.svg', 'mimeType': 'image/svg+xml', 'buffer': replacement})
+    expect(page.locator('#change-confirmation')).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(page.locator('#design-save')).to_be_enabled()
+    assert json.loads(target.read_text(encoding='utf-8'))['logo'] == logo
+    expect(page.locator('#design-issuer-logo')).to_have_attribute('src', logo)
+    page.locator('#design-logo-file').set_input_files({'name': 'replacement.svg', 'mimeType': 'image/svg+xml', 'buffer': replacement})
+    page.locator('#change-confirm-button').click()
+    expect(page.locator('#design-issuer-logo')).to_have_attribute('src', 'data:image/svg+xml;base64,' + base64.b64encode(replacement).decode())
+    page.locator('#design-close').click()
+    expect(page.frame_locator('#preview-frame').locator('.brand-mark')).to_have_count(0 if other_issuer else 1)
+    page.locator('#design-open').click()
+    if other_issuer:
+        page.locator('#design-issuer').select_option(identity)
+    page.locator('#design-logo-remove').click()
+    page.locator('#change-confirm-button').click()
+    expect(page.locator('#design-logo-empty')).to_be_visible()
+    expect(page.locator('#design-logo-remove')).to_be_hidden()
+    expect(page.locator('#design-logo-preview')).to_have_value('issuer')
+    assert not json.loads(target.read_text(encoding='utf-8')).get('logo')
+    page.locator('#design-close').click()
+    expect(page.frame_locator('#preview-frame').locator('.brand-mark')).to_have_count(0)
+    if other_issuer:
+        assert m.SELLER_FILE.read_bytes() == original
+    else:
+        expect(page.locator('#settings-form [name="seller_revision"]')).to_have_value(m.seller_revision(json.loads(target.read_text(encoding='utf-8'))))
+
+
 def test_designer_letterhead_options_preview_save_and_reload(live_page):
     from playwright.sync_api import expect
 
@@ -236,7 +312,9 @@ def test_designer_letterhead_options_preview_save_and_reload(live_page):
     page.locator('#design-header-line').select_option('bottom')
     page.locator('[data-property="recipient_align"][data-value="bottom"]').click()
     expect(preview.locator('body')).to_have_attribute('data-design-recipient-align', 'bottom')
+    page.locator('#design-back').click()
     page.locator('#design-logo-preview').select_option('wide')
+    page.locator('[data-module="header"]').click()
     for alignment in ('left', 'center', 'right'):
         page.locator(f'[data-property="logo_align"][data-value="{alignment}"]').click()
         expect(preview.locator('body')).to_have_attribute('data-design-logo-align', alignment)
@@ -534,7 +612,9 @@ def test_designer_split_header_keeps_alignment_choices_and_saves(live_page, lang
     expect(page.locator('#design-sender-alignment')).to_be_visible()
     expect(page.locator('#design-recipient-alignment')).to_be_hidden()
     expect(page.locator('#design-recipient-position')).to_be_visible()
+    page.locator('#design-back').click()
     page.locator('#design-logo-preview').select_option('wide')
+    page.locator('[data-module="header"]').click()
     page.locator('[data-property="sender_align"][data-value="right"]').click()
     preview = page.frame_locator('#design-frame')
     expect(preview.locator('body')).to_have_attribute('data-design-header', 'split')

@@ -3,11 +3,15 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import re
 import secrets
 from functools import lru_cache
 from pathlib import Path
+from xml.etree import ElementTree
+
+from PIL import Image, UnidentifiedImageError
 
 FILE_NAME = "invoice_designs.json"
 LINE_BLOCKS = ("header", "details", "page_footer")
@@ -104,6 +108,35 @@ class DesignError(ValueError):
         self.code = code
         self.status = status
         super().__init__(code)
+
+
+def validate_logo(value) -> str:
+    if value == "":
+        return ""
+    if not isinstance(value, str):
+        raise DesignError("design_logo_invalid")
+    if len(value) > 700_000:
+        raise DesignError("design_logo_too_large")
+    match = re.fullmatch(r"data:image/(png|jpeg|svg\+xml);base64,([A-Za-z0-9+/=]+)", value)
+    if not match:
+        raise DesignError("design_logo_invalid")
+    try:
+        data = base64.b64decode(match[2], validate=True)
+        if len(data) > 512 * 1024:
+            raise DesignError("design_logo_too_large")
+        if match[1] == "svg+xml":
+            if ElementTree.fromstring(data).tag not in {"svg", "{http://www.w3.org/2000/svg}svg"}:
+                raise ValueError()
+        else:
+            with Image.open(io.BytesIO(data)) as image:
+                if image.format != {"png": "PNG", "jpeg": "JPEG"}[match[1]]:
+                    raise ValueError()
+                image.verify()
+    except DesignError:
+        raise
+    except (ValueError, ElementTree.ParseError, UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise DesignError("design_logo_invalid") from exc
+    return value
 
 
 def preview_logo(choice="issuer") -> str | None:

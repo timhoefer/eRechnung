@@ -634,7 +634,7 @@ def _lock_data_changes():
         "settings", "settings_autosave", "customers_autosave",
         "customers_items_save", "customers_save", "customers_delete",
         "generate", "archive_delete", "archive_revise", "data_dir_set", "whats_new_seen", "issuer_create", "issuer_delete",
-        "issuer_set_default", "issuer_restore", "design_save",
+        "issuer_set_default", "issuer_restore", "design_save", "design_logo_save",
         "validate", "settings_panel",
     }) or (request.method in {"GET", "HEAD", "POST"} and request.endpoint in ARCHIVE_READ_ENDPOINTS):
         DATA_LOCK.acquire()
@@ -1615,6 +1615,12 @@ def preview_html():
     return html
 
 
+def _design_issuer():
+    seller = load_seller()
+    return {"id": current_issuer(), "has_logo": bool(seller.get("logo")),
+            "logo": seller.get("logo", ""), "revision": seller_revision(seller)}
+
+
 def _design_response(state):
     profiles = issuer_profiles(include_deleted=True)
     ui = translate(get_ui_lang(request))
@@ -1627,9 +1633,8 @@ def _design_response(state):
             {"id": profile["id"], "label": profile["label"]} for profile in profiles
             if state["assignments"].get(profile["id"]) == identity
         ]})
-    seller = invoice_seller()
     return {"templates": templates, "assigned": state["assignments"].get(current_issuer(), "standard"),
-            "issuer": {"id": current_issuer(), "has_logo": bool(seller.get("logo"))},
+            "issuer": _design_issuer(),
             "revision": invoice_design.revision(state), "scope": issuer_scope()}
 
 
@@ -1660,6 +1665,27 @@ def design_save():
         code = "design_delete_failed" if payload.get("action") == "delete" else "design_save_failed"
         raise invoice_design.DesignError(code, 500) from exc
     return _design_response(updated)
+
+
+@app.route("/designs/logo", methods=["POST"])
+def design_logo_save():
+    """Change only the selected issuer's logo, independently of its template."""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        raise invoice_design.DesignError()
+    seller = load_seller()
+    if payload.get("scope") != issuer_scope() or payload.get("revision") != seller_revision(seller):
+        raise invoice_design.DesignError("design_conflict", 409)
+    logo = invoice_design.validate_logo(payload.get("logo"))
+    if logo != seller.get("logo", ""):
+        updated = seller | {"logo": logo}
+        ui = translate(get_ui_lang(request))
+        confirm_change(ui["design_logo_issuer"], ui["design_logo_change"], seller, updated, change_details(seller, updated))
+        try:
+            save_seller(updated)
+        except OSError as exc:
+            raise invoice_design.DesignError("design_logo_save_failed", 500) from exc
+    return {"issuer": _design_issuer()}
 
 
 @app.route("/designs/preview", methods=["POST"])

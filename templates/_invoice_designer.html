@@ -117,6 +117,17 @@
         </div>
         <div class="design-options" data-options="global">
           <h3 class="design-panel-title">{{ t.design_general }}</h3>
+          {% call group(t.design_logo_issuer) %}
+          <img id="design-issuer-logo" class="design-issuer-logo" alt="{{ t.design_logo_issuer }}" hidden>
+          <p id="design-logo-empty" class="design-hint">{{ t.design_logo_no_issuer }}</p>
+          <div class="design-logo-actions">
+            <button type="button" id="design-logo-upload" class="btn-secondary" aria-describedby="design-logo-upload-hint">{{ t.design_logo_choose }}</button>
+            <button type="button" id="design-logo-remove" class="btn-secondary" hidden>{{ t.design_logo_remove }}</button>
+          </div>
+          <input type="file" id="design-logo-file" accept="image/png,image/jpeg,image/svg+xml" hidden>
+          <p id="design-logo-upload-hint" class="design-hint">{{ t.design_logo_upload_hint }}</p>
+          <p id="design-logo-status" class="design-hint" role="status"></p>
+          {% endcall %}
           {% call group(t.design_font) %}
           {{ variants('font', [('sans', 'sans'), ('serif', 'serif')]) }}
           <p id="design-legacy-font" class="design-hint" hidden>{{ t.design_legacy_font }}</p>
@@ -143,6 +154,16 @@
             <select id="design-sample"><option value="short">{{ t.design_short }}</option><option value="long">{{ t.design_long }}</option><option value="current">{{ t.design_current }}</option></select>
             <p id="design-sample-issuer-hint" class="design-hint" hidden>{{ t.design_sample_other_issuer }}</p>
             <label class="design-checkbox" title="{{ t.design_sample_extra_hint }}"><input type="checkbox" id="design-sample-extra" aria-label="{{ t.design_sample_extra }}" aria-description="{{ t.design_sample_extra_hint }}">{{ t.design_sample_extra }}</label>
+            <label for="design-logo-preview">{{ t.design_logo_preview }}</label>
+            <select id="design-logo-preview" aria-describedby="design-logo-hint">
+              <option value="issuer">{{ t.design_logo_issuer if seller.logo else t.design_logo_no_issuer }}</option>
+              <option value="none">{{ t.design_logo_none }}</option>
+              <option value="square">{{ t.design_logo_square }}</option>
+              <option value="wide">{{ t.design_logo_wide }}</option>
+              <option value="tall">{{ t.design_logo_tall }}</option>
+            </select>
+            <p id="design-logo-hint" class="design-hint">{{ t.design_logo_hint }}</p>
+            <p id="design-logo-notice" class="design-logo-notice" role="status" hidden>{{ t.design_logo_notice }}</p>
             <button type="button" id="design-pdf" class="btn-secondary">{{ t.design_pdf }}</button>
             <p class="design-hint">{{ t.design_preview_hint }}</p>
           </div>
@@ -175,16 +196,6 @@
           </div>
           <h5>{{ t.design_logo_size }}</h5>
           {{ variants('logo_size', [('small', 'small'), ('standard', 'standard_size'), ('large', 'large')]) }}
-          <label for="design-logo-preview">{{ t.design_logo_preview }}</label>
-          <select id="design-logo-preview" aria-describedby="design-logo-hint">
-            <option value="issuer">{{ t.design_logo_issuer if seller.logo else t.design_logo_no_issuer }}</option>
-            <option value="square">{{ t.design_logo_square }}</option>
-            <option value="wide">{{ t.design_logo_wide }}</option>
-            <option value="tall">{{ t.design_logo_tall }}</option>
-            {% if seller.logo %}<option value="none">{{ t.design_logo_none }}</option>{% endif %}
-          </select>
-          <p id="design-logo-hint" class="design-hint">{{ t.design_logo_hint }}</p>
-          <p id="design-logo-notice" class="design-logo-notice" role="status" hidden>{{ t.design_logo_notice }}</p>
           {% endcall %}
           <div class="design-control-group">{{ lines('header') }}</div>
         </div>
@@ -285,7 +296,7 @@
 </dialog>
 <script>
 window.INVOICE_DESIGNER = {
-  stateUrl: {{ url_for('design_state')|tojson }}, saveUrl: {{ url_for('design_save')|tojson }}, previewUrl: {{ url_for('design_preview')|tojson }},
+  stateUrl: {{ url_for('design_state')|tojson }}, saveUrl: {{ url_for('design_save')|tojson }}, previewUrl: {{ url_for('design_preview')|tojson }}, logoUrl: {{ url_for('design_logo_save')|tojson }},
   issuer: {{ issuer_id|tojson }}, scope: {{ issuer_scope|tojson }},
   text: { {% for key, value in t.items() if key.startswith('design_') %}{{ key|tojson }}: {{ value|tojson }}{{ ',' if not loop.last else '' }}{% endfor %} }
 };

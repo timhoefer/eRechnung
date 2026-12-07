@@ -75,7 +75,14 @@
     const other = designIssuer !== config.issuer;
     $('sample').querySelector('[value="current"]').disabled = other;
     $('sample-issuer-hint').hidden = !other;
-    if (state) $('logo-preview').querySelector('[value="issuer"]').textContent = text(state.issuer.has_logo ? 'logo_issuer' : 'logo_no_issuer');
+    if (state) {
+      const logo = state.issuer.logo || '';
+      $('logo-preview').querySelector('[value="issuer"]').textContent = text(logo ? 'logo_issuer' : 'logo_no_issuer');
+      $('issuer-logo').hidden = !logo;
+      if (logo) $('issuer-logo').src = logo; else $('issuer-logo').removeAttribute('src');
+      $('logo-empty').hidden = !!logo; $('logo-remove').hidden = !logo;
+      $('logo-upload').textContent = text(logo ? 'logo_replace' : 'logo_choose');
+    }
   }
   function error(message, conflict = false) {
     $('error').hidden = !message; $('error-text').textContent = message || '';
@@ -248,6 +255,7 @@
   });
   async function load() {
     loading = true; setBusy(true); state = null; error('');
+    $('logo-status').textContent = ''; $('logo-file').value = '';
     if (loadAbort) loadAbort.abort();
     const ctrl = new AbortController(); loadAbort = ctrl;
     try {
@@ -659,6 +667,49 @@
   $('logo-preview').addEventListener('change', () => {
     $('logo-notice').hidden = $('logo-preview').value === 'issuer'; showHtml(); preview();
   });
+  async function changeLogo(file) {
+    if (!state || busy || pendingDiscard) return;
+    setBusy(true); error(''); $('logo-status').textContent = '';
+    try {
+      let logo = '';
+      if (file) {
+        if (!['image/png', 'image/jpeg', 'image/svg+xml'].includes(file.type)) throw new Error(text('logo_invalid'));
+        if (file.size > 512 * 1024) throw new Error(text('logo_too_large'));
+        logo = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error(text('logo_invalid')));
+          reader.readAsDataURL(file);
+        });
+      }
+      const before = state.issuer.revision;
+      const result = await readResponse(await window.ChangeConfirmation.fetch(issuerUrl(config.logoUrl), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ logo, revision: before, scope: state.scope })
+      }), 'logo_save_failed');
+      state.issuer = result.issuer;
+      // Only advance this tab's master-data revision when it still describes
+      // the same saved details. Unsaved fields are preserved, never posted here.
+      if (designIssuer === config.issuer) {
+        const revision = document.querySelector('#settings-form [name="seller_revision"]');
+        if (revision?.value === before) revision.value = result.issuer.revision;
+        if (typeof window.updatePreview === 'function') window.updatePreview(true);
+      }
+      $('logo-preview').value = 'issuer'; $('logo-notice').hidden = true;
+      previewCache.clear(); showHtml(); preview();
+      $('logo-status').textContent = text(logo ? 'logo_saved' : 'logo_removed');
+    } catch (e) {
+      if (e.name !== 'AbortError') error(e instanceof TypeError ? text('logo_save_failed') : e.message, e.conflict);
+    } finally {
+      $('logo-file').value = ''; setBusy(false); $('logo-upload').focus();
+    }
+  }
+  $('logo-upload').addEventListener('click', () => $('logo-file').click());
+  $('logo-file').addEventListener('change', () => {
+    const file = $('logo-file').files?.[0];
+    if (file) changeLogo(file);
+  });
+  $('logo-remove').addEventListener('click', () => changeLogo(null));
   $('pdf').addEventListener('click', () => {
     if (!state) return;
     if (pdfVisible) showHtml(); else { clearTimeout(previewTimer); render(true); }
