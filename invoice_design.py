@@ -50,7 +50,8 @@ DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333
 BUNDLED = {
     "standard": DEFAULT,
     "clear-v1": DEFAULT | {"accent": "#315c85", "details": "row", "details_align": "left",
-                           "details_vertical_align": "middle", "total": "line", "footer": "columns"},
+                           "details_vertical_align": "middle", "table": "band", "total": "accent",
+                           "footer": "columns", "footer_position": "page", "page_footer_style": "columns"},
     "editorial-v1": DEFAULT | {"font": "serif", "accent": "#635444", "header": "center",
                                "logo_align": "center", "header_line": "bottom", "header_line_weight": "0.5",
                                "total": "line", "footer": "compact"},

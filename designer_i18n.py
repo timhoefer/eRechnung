@@ -24,7 +24,7 @@ STRINGS = {
     "design_clear": ("Klar", "Clear"),
     "design_editorial": ("Editorial", "Editorial"),
     "design_preset_standard": ("Der vertraute Aufbau mit dezenten grauen Flächen.", "The familiar layout with subtle gray backgrounds."),
-    "design_preset_clear": ("Klare Spalten, blaue Akzente und ein ruhiger Abschluss.", "Clear columns, blue accents and a balanced closing."),
+    "design_preset_clear": ("Blaue Flächen für Tabellenkopf und Gesamtbetrag, dreispaltige Fußzeile.", "Blue fills for the table header and total, with a three-column footer."),
     "design_preset_editorial": ("Serifenschrift, zentrierter Briefkopf und feine Linien.", "Serif type, a centered letterhead and fine lines."),
     "design_preset_compact": ("Platzsparender Kopf, Zeilenstreifen und zweispaltige Fußzeile.", "A compact header, striped rows and a two-column footer."),
     "design_reset_section": ("Bereich zurücksetzen", "Reset section"),

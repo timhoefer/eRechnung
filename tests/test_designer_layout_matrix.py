@@ -641,7 +641,8 @@ def test_two_column_signoff_keeps_right_edge_without_bank_details(payment_terms)
     edges = []
     for with_bank in (True, False):
         seller, buyer, inv, items = curated_invoice('clear-v1', 'short', 'de')
-        inv = inv | {'payment_terms': payment_terms}
+        inv = inv | {'payment_terms': payment_terms,
+                     'design': inv['design'] | {'footer_position': 'flow'}}
         if not with_bank:
             seller = {key: value for key, value in seller.items()
                       if key not in ('iban', 'bic', 'bank_name', 'account_name')}
