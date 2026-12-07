@@ -10,6 +10,7 @@ Download, Voraussetzungen, Installation und App-Build stehen zusammen in der
 - [Sprache](#sprache-deutsch--englisch)
 - [Rechnungsformate](#was-erzeugt-wird)
 - [Käuferreferenz und Bestellnummer](#käuferreferenz-und-bestellnummer)
+- [Rechnungsdesign und Logo](#rechnungsdesign-und-logo)
 - [Mehrere Rechnungsaussteller](#mehrere-rechnungsaussteller)
 - [Änderungen bestätigen](#änderungen-bestätigen)
 - [Rechnungen überarbeiten oder korrigieren](#rechnungen-überarbeiten-oder-korrigieren)
@@ -69,6 +70,50 @@ Beim Laden einer Vorlage, Korrektur, eines Stornos oder einer Überarbeitung wir
 eine gespeicherte Bestellnummer übernommen und das Feld automatisch eingeblendet.
 **Entfernen** leert das Feld und klappt es ein. Ganz neue Rechnungen starten ohne
 Bestellnummer. Alte Werte aus der Käuferreferenz werden nicht automatisch verschoben.
+
+## Rechnungsdesign und Logo
+
+Öffne **Anpassen** in der Kopfzeile der Live-Vorschau. Der Designer bearbeitet das
+Layout für den oben ausgewählten Rechnungsaussteller.
+
+1. Wähle unter **Vorlagen** einen Ausgangspunkt: **Original** bewahrt das bisherige
+   Layout, **Klar** kombiniert blaue Akzente und Zeilenstreifen, **Editorial** nutzt
+   Serifenschrift und einen zentrierten Absender, **Kompakt** eine schmale Kopfzeile,
+   engere Abstände und gelbe Akzente.
+2. In den **Allgemeinen Einstellungen** wählst du Schrift, Akzentfarbe und Abstände.
+   Hier kannst du auch das Logo des Ausstellers hochladen, ersetzen oder entfernen
+   (PNG, JPG oder SVG, bis 512 KB). Logoänderungen werden separat bestätigt und sofort
+   gespeichert. **Speichern und verwenden** ist dafür nicht erforderlich; das
+   Verwerfen von Designänderungen nimmt eine bestätigte Logoänderung nicht zurück.
+3. Klicke einen Bereich in der Vorschau oder seine Schaltfläche links an. Dort
+   änderst du etwa Anordnung, Ausrichtung, Linien oder Tabellenkopf. **Zeilenstreifen**
+   lassen sich unabhängig vom Tabellenkopf einschalten. **Zurück zu allgemeinen
+   Einstellungen** führt zur Gesamtansicht. Rückgängig und Wiederholen beziehen sich
+   auf die noch nicht gespeicherten Designänderungen.
+4. Unter **Allgemeine Einstellungen → Live-Vorschau** prüfst du den aktuellen Entwurf
+   oder Beispiele mit drei bzw. 32 Positionen. **Mit Zusatzangaben** ergänzt lange
+   Adressen und Referenzen. Vorschau-Logos dienen nur zum Ausprobieren; sie werden
+   weder als Logo gespeichert noch in echte Rechnungen übernommen. **PDF-Ansicht
+   öffnen** zeigt das Ergebnis zusätzlich als PDF.
+5. Mit **Speichern und verwenden** übernimmst du das Design. **Als neue Vorlage
+   speichern** erstellt eine unabhängige Kopie. Bei Änderungen einer gemeinsam
+   genutzten Vorlage werden die betroffenen Aussteller vor der Bestätigung genannt.
+
+Unter **Vorlagen** kannst du eigene Vorlagen über **Vorlage löschen** entfernen.
+Die Bestätigung nennt die betroffenen Aussteller; sie erhalten danach das
+Original-Layout. Das Löschen ist sofort wirksam und nicht rückgängig zu machen.
+Mitgelieferte Vorlagen lassen sich nicht löschen. Das Logo bleibt dem Aussteller
+zugeordnet und wird durch einen Vorlagenwechsel nicht ausgetauscht.
+
+Die Seitenfußzeile lässt sich auf **Aus**, **Drei Spalten**, **Zwei Spalten** oder
+**Kompakt** setzen. Auch ausgeschaltet bleibt ihr Bereich in der Designer-Vorschau
+anwählbar. Bei mehreren Seiten erscheint die Seitenzählung; im kompakten Fuß folgt
+sie der gewählten Ausrichtung. Vorschau und Export verwenden dieselben Seitenumbrüche.
+
+Das Design gilt für neue Exporte. Archivierte PDFs werden nicht nachträglich
+umgestaltet. Layoutvorlagen werden im Datenordner in `invoice_designs.json`
+gespeichert und beim Wechsel des Datenordners mitgenommen. Sie sind von den
+Rechnungsvorlagen für wiederkehrende Kunden und Positionen getrennt.
 
 ## Mehrere Rechnungsaussteller
 

@@ -1,5 +1,17 @@
 # Änderungen
 
+## 1.5.0
+
+- Neuer Rechnungsdesigner direkt aus der Live-Vorschau: die mitgelieferten Vorlagen Original, Klar, Editorial und Kompakt lassen sich mit Schrift, Akzentfarbe, Abständen und Einstellungen für einzelne Rechnungsbereiche anpassen.
+- Benannte Layoutvorlagen können kopiert, mehreren Ausstellern zugeordnet und gelöscht werden. Gemeinsam verwendete Vorlagen und ungespeicherte Änderungen sind durch Rückfragen geschützt. Das Original-Layout bleibt jederzeit verfügbar; archivierte Rechnungen bleiben unverändert.
+- Logo-Upload, Ersetzen und Entfernen liegen in den allgemeinen Einstellungen des Designers. Das Logo gehört zum Aussteller; Größe und Anordnung zur Vorlage. Vorschau-Logos werden weder gespeichert noch exportiert.
+- Kopfzeilen mit Logo links und Stammdaten rechts, kompakte Absenderzeilen sowie ausrichtbare Rechnungsdetails. Unten ausgerichtete Rechnungsnummer und Datumsangaben teilen sich die letzte Textgrundlinie.
+- Vier Tabellenkopf-Stile und separat zuschaltbare Zeilenstreifen; Rechnungsbeträge mit Linie, heller Fläche oder Akzentfläche. Text auf Akzentflächen erhält automatisch eine kontrastreiche Farbe.
+- Wiederholte Seitenfußzeilen mit zwei oder drei Spalten oder kompakter Anordnung, horizontaler und vertikaler Ausrichtung. Linien bieten Stärke, Stil und Abstand; im kompakten Fuß folgt die Seitenzahl der Ausrichtung.
+- Einheitliche Typografie mit 7, 8, 10 und 14 pt sowie eingebetteten Offline-Schriften IBM Plex Sans und Serif. Lange Angaben brechen um; mehrseitige Vorschau und PDF verwenden dieselben Seitenumbrüche.
+- Einheitliche Designer-Bedienelemente, Zurück-Navigation, Rückgängig/Wiederholen, synchronisierte Hervorhebung zwischen Bereichsauswahl und Vorschau sowie kurze Zoom-Übergänge. Vorschau-Einstellungen sind Teil der allgemeinen Einstellungen.
+- Erweiterte Prüfungen für Vorlagen, lange Inhalte, Seitenumbrüche, PDF/XML-Exporte und Tastaturbedienung. Windows bleibt eine separat gekennzeichnete Beta.
+
 ## 1.4.0
 
 - Korrekturen lassen sich im Archiv oder über die Originalrechnung im Editor starten. Kunde, Positionen, Rabatte, Anzahlung, Bestellnummer, Leistungszeitraum und ursprüngliche Fälligkeit werden übernommen; die Korrektur erhält eine neue Nummer und einen festen Originalbezug.

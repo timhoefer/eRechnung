@@ -54,11 +54,12 @@ The build does not require Finder or AppleScript automation.
 ### New-feature announcements
 
 `whats_new.py` contains the curated “What's new in eRechnung” highlights in German
-and English. Update the `id`, associated `version` and short descriptions together.
+and English. Update the `id` and short descriptions together. The displayed version comes
+automatically from `version.py`.
 Set `auto_open: True` **only for selected major feature releases**. For smaller
 features and fixes, keep it `False`; omitting the field also makes the dialog
-manual-only. A new ID or version alone does not open it automatically. The archive
-and CSV highlights in 1.3.0 appear automatically once. `ANNOUNCEMENT = None`
+manual-only. A new ID or version alone does not open it automatically. The invoice
+designer highlights in 1.5.0 appear automatically once. `ANNOUNCEMENT = None`
 disables both the dialog and menu entry entirely.
 
 Read announcement IDs are stored in the app's local `config.json`, independently
@@ -132,8 +133,8 @@ Before publishing, also:
    app version and installer SHA-256 checksum. Do not rename an older installer or
    upload the upgrade baseline or UI test tools.
 3. Add the tested installer, its `.exe.sha256` and `README-Beta.txt` to the shared
-   release draft. For 1.4.0 the installer is named
-   `eRechnung-1.4.0-windows-x64-beta.1-setup.exe`. Download labels and release notes
+   release draft. For 1.5.0 the installer is named
+   `eRechnung-1.5.0-windows-x64-beta.1-setup.exe`. Download labels and release notes
    must explicitly say **Windows Beta**.
 
 **Release verification** automatically checks the macOS files. Windows run results

@@ -16,7 +16,7 @@ No account or cloud subscription required.
 | Your option | Availability |
 | --- | --- |
 | [Install the ready-made macOS app](#macos-download) | Signed and notarized DMG for Apple Silicon |
-| [Windows installer](#windows-download) | Beta 1.4.0 for Windows 10/11 x64 (unsigned) |
+| [Windows installer](#windows-download) | Beta 1.5.0 for Windows 10/11 x64 (unsigned) |
 | [Build the macOS app](#build-macos) | On a Mac with Apple Silicon |
 | [Build the Windows app](#build-windows) | Experimental beta from source |
 | [Run the local web app](#local-web-app) | macOS, including Intel Macs, and Linux |
@@ -44,9 +44,9 @@ Releases up to and including **v1.2.1** provide only the ZIP; **v1.3.0** adds th
 
 ### 1b. Windows: download and install the beta
 
-**[Download eRechnung for Windows (Beta 1.4.0, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.4.0/eRechnung-1.4.0-windows-x64-beta.1-setup.exe)**
+**[Download eRechnung for Windows (Beta 1.5.0, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.5.0/eRechnung-1.5.0-windows-x64-beta.1-setup.exe)**
 
-The Windows download remains explicitly **beta** within the shared **1.4.0** release.
+The Windows download remains explicitly **beta** within the shared **1.5.0** release.
 
 For **Windows 10 and 11 (x64)**. Windows 11 on ARM is supported through x64 emulation;
 there is no native ARM64 build yet. Python, PDF generation and XML validation are included.
@@ -61,7 +61,7 @@ If Microsoft WebView2 is missing, Setup downloads Microsoft's runtime, which req
 an internet connection. The beta uses its own default data folder.
 An update replaces the existing beta installation; uninstalling preserves your data.
 
-[Release details and checksum](https://github.com/timhoefer/eRechnung/releases/tag/v1.4.0)
+[Release details and checksum](https://github.com/timhoefer/eRechnung/releases/tag/v1.5.0)
 · [Beta guide and tested systems (German)](docs/windows-beta.md).
 
 ### 2. Build or run from source
@@ -123,7 +123,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-pango
 Then create a separate checkout and build environment in **PowerShell**:
 
 ```powershell
-git clone --branch v1.4.0 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
+git clone --branch v1.5.0 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
 cd eRechnung-windows-beta
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-build-windows.txt
@@ -304,85 +304,58 @@ See the [user guide](docs/user-guide.en.md#usage-and-retention-notes) for retent
 
 ## Invoice designer and reusable templates
 
-**Customize**, in the live preview header, opens the invoice designer for the
-current issuer. It offers modular header, invoice details, table, total and closing
-layouts, address alignment, proportional logo sizes, accent colors, spacing and
-bundled IBM Plex Sans and Serif fonts. Existing Mono templates remain readable
-and can switch typefaces in the designer. Square, wide and tall preview logos
-are for testing only; exported invoices always use the saved issuer logo.
-The preview fills the right side down to the bottom action bar. The collapsible
-**Live preview** panel belongs to **General settings** on the left and scrolls
-with them. It contains preview content, extra details and the PDF view, and is
-hidden while editing an individual section. Selecting a section in the
-sidebar or on the invoice opens its options and automatically focuses it in the
-preview. The back arrow returns to the overall view. The close button remains
-in the top-right corner.
-Logo alignment can be left, centered or right independently of the header layout.
-The compact header fits a single line using a readable font size of at least 7 pt.
-If the content does not fit, the company name moves above the other details;
-very long details can wrap further without being clipped.
+**Customize** in the live preview header opens the designer for the current issuer.
+Four included templates provide a starting point: **Original**, **Clear**,
+**Editorial** and **Compact**. Name, copy and share your own layout templates between
+issuers, or delete them after confirmation. The [user guide](docs/user-guide.en.md#invoice-design-and-logo)
+explains saving, switching templates, managing logos and checking the preview.
 
-The **Header** can show a return-address line above the customer address, using
-the issuer's saved name and address. **Page footer** is a separate section with
-an enable checkbox and three-column, two-column and compact styles. Company
-details, the selected payment account and contact details appear on every PDF page,
-including single-page invoices;
-page numbers appear only on multi-page invoices. The payment account matches the
-XML, and a hidden tax number remains hidden.
-Header, invoice details and page footer each offer **None**, **Line above**,
-**Line below** and **Lines above and below**. Invoice details also offer line
-width and thickness. Older templates retain their previous line placement.
-There is no fixed divider under the logo.
+- **General settings:** IBM Plex Sans or Serif, accent color and spacing, plus logo
+  upload for the selected issuer. Confirmed logo changes are saved immediately;
+  design edits are applied with **Save and use**.
+- **Header:** right block, centered, compact line or logo left with sender details
+  right. Logos retain their proportions. Long compact headers wrap at a fixed 8 pt;
+  **Justified** keeps the company name left and the remaining details right.
+- **Invoice details:** left aligned, placed right or side by side, with block and
+  date-column alignment. Bottom-aligned columns share their final text baseline.
+- **Item table:** classic gray header, subtle lines, light accent fill or colored
+  header. Row stripes can be enabled independently for every header style.
+- **Invoice total:** light fill, line or accent fill. Text on accent fills
+  automatically uses a contrasting color.
+- **Closing and page footer:** sign-off, bank and contact details; page footer off,
+  three columns, two columns or compact. Horizontal and vertical alignment and line
+  style, weight and spacing are configurable. Multi-page invoices show page numbers,
+  following the text alignment in compact footers. The payment account matches the XML.
 
-In the **Right block** header, sender text can be left or right aligned independently
-of its placement. Right-placed invoice details offer both alignments too; left-aligned
-details start at the same column edge as the company name and address above.
-**Side by side** groups the invoice number, purchase order and references on the left,
-with the invoice date, due date and date of supply on the right. The date column
-can also be left aligned to the sender's details column or right aligned.
+Typography uses **7, 8, 10 and 14 pt**. Bundled fonts are embedded in PDFs.
+Existing templates using IBM Plex Mono, Geist Mono or DM Mono remain readable and
+can switch to Sans or Serif. Preview and export work offline. The preview shows the
+same pages, breaks and repeated table headers as the PDF. Click a section to edit
+it and use Back to return to the overall view. Undo, redo, keyboard navigation and
+linked highlighting between section buttons and preview support editing.
 
-**With extra details** adds sample purchase order, buyer reference, invoice reference
-and supply period to both the three-item and 32-item previews. **Current draft**
-always displays its own data. Sample choices do not change the invoice or template.
+**Live preview** belongs to General settings and scrolls with them. Use the current
+draft or examples with three or 32 items; **With extra details** adds long addresses
+and references. Square, wide and tall preview logos are temporary only. Your own
+PNG, JPG or SVG logo, up to 512 KB, still belongs to the issuer; its size and position
+belong to the template.
 
-The **Invoice closing** section offers a custom **sign-off** per template, such as
-“Kind regards”. Leave it empty for the default in the invoice language. The issuer
-name follows automatically. The limit is 120 characters; HTML is plain text.
-The optional **note below the invoice total** belongs to the individual invoice
-and is entered under **Notes** in the invoice form. It appears before the payment
-terms in PDF and XML, with a limit of 500 characters and six lines. Notes in older
-templates are prefilled visibly in the form and can be edited or cleared there.
+An optional note below the invoice total belongs to the individual invoice. Enter
+it under **Notes** in the form; it is saved in PDF and XML. Templates do not change
+invoice amounts or archived PDFs. New exports preserve a snapshot of their design.
+Layout templates live in `invoice_designs.json` and move with the data folder.
+Concurrent edits from an outdated designer cannot overwrite a newer saved state.
 
-Edits remain local until **Save and use**. Templates can be shared between issuers,
-copied or edited; changing a shared template requires confirmation for the listed
-issuers. The immutable original layout is always available. New exports archive
-a snapshot of the design and note; editing a template leaves existing documents
-unchanged. Templates are stored in `invoice_designs.json` and move with the data folder.
-To remove a custom template, select it under **Templates** and choose **Delete template**.
-The confirmation lists the affected issuers, who will use the original layout afterwards.
-Deletion takes effect immediately and cannot be undone. Included templates cannot be
-deleted, and archived invoices remain unchanged.
-
-Click invoice sections in the preview to edit them. Preview the current draft or
-short/long samples on individual pages with the same page breaks, table headers
-and footers as the PDF. Sections remain clickable on every page. **Open PDF view**
-opens the normal PDF viewer. All fonts and the preview renderer work offline.
-PDFs reserve space for the actual footer height and keep totals, notes and payment
-details together where possible. When space is tight, bounded spacing adjustments,
-9 pt metadata and a standard-size logo prevent unnecessary pages on short invoices
-and help the first line items stay on the first page.
-If long letterheads and added dividers still leave too little room, the entire
-item table uses a consistent 9 pt size and tighter row spacing.
-
-Layout tests cover every pair of offered options, plus all combinations of font,
-spacing and header and of font, footer visibility and footer style. Short and long
-multi-page examples check margins, text collisions, large amounts, complete content
-and the closing section; browser tests check the same variants in the live preview.
-
-For an isolated test with fictional data, run:
+For an isolated test with two fictional issuers:
 
 ```sh
-.venv/bin/python scripts/preview_designer.py
+.venv/bin/python scripts/preview_designer.py --multi-issuer
 # Or run a local browser preview:
-.venv/bin/python scripts/preview_designer.py --browser
+.venv/bin/python scripts/preview_designer.py --browser --multi-issuer
 ```
+
+The script always enables test mode and uses a fresh temporary data folder.
+`tests/test_designer_layout_matrix.py` covers pairs of offered options, fonts,
+spacing and header/footer layouts. Short and long examples check margins, text
+collisions, large amounts and complete content. Freely draggable elements, custom
+CSS and font uploads are outside the designer’s scope.

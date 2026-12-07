@@ -8,15 +8,15 @@ Es ist eine x64-App, kein nativer ARM64-Build. Windows 11 auf ARM wird zusätzli
 
 ## Download und Installation
 
-**[Windows-Beta 1.4.0 herunterladen (EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.4.0/eRechnung-1.4.0-windows-x64-beta.1-setup.exe)**
+**[Windows-Beta 1.5.0 herunterladen (EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.5.0/eRechnung-1.5.0-windows-x64-beta.1-setup.exe)**
 
-Der gemeinsame [Release 1.4.0](https://github.com/timhoefer/eRechnung/releases/tag/v1.4.0)
+Der gemeinsame [Release 1.5.0](https://github.com/timhoefer/eRechnung/releases/tag/v1.5.0)
 enthält neben den stabilen macOS-Downloads den **Windows-Beta-Installer**,
 seine SHA-256-Prüfsumme und die Beta-Hinweise.
 Für den Download ist keine GitHub-Anmeldung erforderlich. Der Funktionsstand entspricht
-der App-Version 1.4.0; der Windows-Installer ist weiterhin eine Beta.
+der App-Version 1.5.0; der Windows-Installer ist weiterhin eine Beta.
 
-1. `eRechnung-1.4.0-windows-x64-beta.1-setup.exe` herunterladen und öffnen.
+1. `eRechnung-1.5.0-windows-x64-beta.1-setup.exe` herunterladen und öffnen.
 2. Setup installiert für das aktuelle Benutzerkonto; Administratorrechte sind nicht erforderlich.
 3. „eRechnung Beta“ über das Startmenü starten und einen Datenordner wählen.
 
@@ -88,14 +88,14 @@ Dateien. Kann der Umfang nicht zuverlässig bestimmt werden, läuft die volle Pr
 **Vor einem Windows-Release:** Unter **Actions → Windows Beta → Run workflow** den
 gewünschten Quellstand wählen und **Run complete Windows 10/11 VM validation**
 aktiviert lassen (Standard). Erst nach Erfolg aller Prüfungen genau den getesteten
-Installer veröffentlichen. Pushes von Release-Tags (`v*`, einschließlich `v1.4.0`) lösen
+Installer veröffentlichen. Pushes von Release-Tags (`v*`, einschließlich `v1.5.0`) lösen
 zusätzlich immer die vollständige Prüfung aus. Ein manueller Lauf ohne diese
 Option ist ein schneller Entwicklungstest und keine vollständige Release-Prüfung.
 Auch für einen gemeinsamen Release sind erfolgreiche Windows-10/11-Jobs Pflicht;
 übersprungene Jobs reichen dafür nicht aus. Die macOS-Prüfung **Release verification**
 ersetzt diese Windows-Prüfung nicht. Der ältere Veröffentlichungsablauf
 `publish-windows-1.3.2-beta.yml` ist auf die separate Beta 1.3.2 festgelegt und darf
-nicht für 1.4.0 verwendet werden.
+nicht für 1.5.0 verwendet werden.
 
 Der gemeinsame Abschluss **Windows checks** prüft alle für den jeweiligen Lauf
 verlangten Ergebnisse. Fehlgeschlagene, abgebrochene oder unerwartet übersprungene
