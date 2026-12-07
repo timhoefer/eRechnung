@@ -11,7 +11,7 @@
     src: url("static/fonts/IBMPlexSans-600.woff2") format("woff2"); }
   @page { size: A4; margin: 22mm 18mm 24mm 18mm;
     @bottom-center { content: "{{ ti.invoice }} {{ inv.number }} · {{ ti.pdf_page }} " counter(page) " {{ ti.pdf_of }} " counter(pages);
-      font-family: "IBM Plex Sans", sans-serif; font-size: 8pt; color: #888; } }
+      font-family: "IBM Plex Sans", sans-serif; font-size: 7pt; color: #666; } }
   * { box-sizing: border-box; }
   body { font-family: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
     font-size: 10pt; color: #1a1a1a; line-height: 1.45; }
@@ -57,7 +57,7 @@
   .totals > div { display: flex; justify-content: space-between; padding: 1mm 3mm; }
   .totals .amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .totals .rc { color: #444; }
-  .totals .grand { font-weight: 700; font-size: 12pt; margin-top: 2mm;
+  .totals .grand { font-weight: 700; font-size: 10pt; margin-top: 2mm;
     border-top: 1px solid #222; padding: 3mm; background: #eaeaea;
     align-items: baseline; break-inside: avoid; }
   .totals .grand .amt { font-size: 14pt; }
@@ -100,11 +100,22 @@
     body.mini::after { content: ""; position: fixed; left: 0; right: 0; bottom: 0;
       height: 24mm; background: #fff; pointer-events: none; z-index: 2; }
   }
+  {% include "_invoice_design_css.html" %}
 </style>
 </head>
-<body class="{{ body_class }}">
-  {% if seller.logo %}<div class="brand-mark"><img src="{{ seller.logo }}" alt=""></div>{% endif %}
+{% from "_invoice_bank.html" import bank_table %}
+  {% set acct = bank if bank else {'iban': seller.iban, 'bic': seller.bic, 'bank_name': seller.bank_name, 'account_name': seller.account_name, 'account_number': seller.account_number, 'routing': seller.routing, 'swift': seller.swift, 'kind': seller.bank_kind} %}
+  {% set akind = acct.kind or ('intl' if acct.account_number else 'iban') %}
+  {% set has_payment_account = (akind == 'intl' and acct.account_number) or (akind != 'intl' and acct.iban) %}
+<body class="{{ body_class }}" data-design-font="{{ design.font }}" data-design-header="{{ design.header }}" data-design-sender-align="{{ design.sender_align }}" data-design-recipient-align="{{ design.recipient_align }}" data-design-logo-size="{{ design.logo_size }}" data-design-details="{{ design.details }}" data-design-details-align="{{ design.details_align }}" data-design-table="{{ design.table }}" data-design-table-stripes="{{ design.table_stripes }}" data-design-total="{{ design.total }}" data-design-footer="{{ design.footer }}" data-design-density="{{ design.density }}" data-design-footer-position="{{ design.footer_position }}">
+  {% if design.footer_position == 'page' %}{% include "_invoice_page_footer.html" %}{% endif %}
+  {% macro brand_mark() %}
+  {% if seller.logo %}<div class="brand-mark" data-align="{{ design.logo_align }}"><img src="{{ seller.logo }}" alt=""></div>{% endif %}
+  {% endmacro %}
+  <section data-design-module="header">
+  {% if design.header != 'split' %}{{ brand_mark() }}{% endif %}
   <div class="head">
+    {% if design.header == 'split' %}{{ brand_mark() }}<div class="recipient-row">{% endif %}
     <div class="recipient">
       <div class="addr-label">{{ ti.pdf_bill_to }}</div>
       <div class="name">{{ buyer.name }}</div>
@@ -113,42 +124,48 @@
       {% if buyer.vat_id %}<div>{{ ti.vat_id }}: {{ buyer.vat_id }}</div>{% endif %}
       {% if buyer.email %}<div class="email">{{ ti.email }}: {{ buyer.email }}</div>{% endif %}
     </div>
+    {% if design.header == 'split' %}</div>{% endif %}
     <div class="sender">
+      {% if design.header == 'line' %}
+      <div class="compact-sender" data-inline="{{ 'true' if compact_header.inline else 'false' }}">
+        <div class="compact-name">{{ seller.name }}</div>
+        <div class="compact-facts">{% for fact in compact_facts %}<span>{{ fact }}</span>{% endfor %}</div>
+      </div>
+      {% else %}
       <div class="addr-label" aria-hidden="true" style="margin:0">&nbsp;</div>
+      {% macro sender_fact(label, value, spacing='') %}
+      <tr>{% if design.header in ['right', 'split'] and design.sender_align == 'right' %}
+        <td colspan="2" class="sender-fact-cell{% if spacing %} {{ spacing }}{% endif %}"><div class="sender-fact"><span class="sender-fact-label">{{ label }}</span><span class="sender-fact-value">{{ value }}</span></div></td>
+      {% else %}
+        <td class="k{% if spacing %} {{ spacing }}{% endif %}">{{ label }}</td><td class="v{% if spacing %} {{ spacing }}{% endif %}">{{ value }}</td>
+      {% endif %}</tr>
+      {% endmacro %}
       <table class="contact">
         <tr><td class="k"></td><td class="v name">{{ seller.name }}</td></tr>
         {% if seller.subtitle %}<tr><td class="k"></td><td class="v subtitle">{{ seller.subtitle }}</td></tr>{% endif %}
         <tr><td class="k"></td><td class="v gap">{{ seller.address_line }}</td></tr>
         <tr><td class="k"></td><td class="v{% if not seller_country %} block-end{% endif %}">{{ seller.postcode }} {{ seller.city }}</td></tr>
         {% if seller_country %}<tr><td class="k"></td><td class="v block-end">{{ seller_country }}</td></tr>{% endif %}
-        {% if seller.phone %}<tr><td class="k">{{ ti.phone }}</td><td class="v">{{ seller.phone }}</td></tr>{% endif %}
-        {% if seller.email %}<tr><td class="k">{{ ti.email }}</td><td class="v">{{ seller.email }}</td></tr>{% endif %}
-        {% if seller.web %}<tr><td class="k">{{ ti.web.split(' ')[0] }}</td><td class="v">{{ seller.web }}</td></tr>{% endif %}
-        {% if seller.vat_id %}<tr><td class="k taxgap">{{ ti.vat_id }}</td><td class="v taxgap">{{ seller.vat_id }}</td></tr>{% endif %}
-        {% if seller.tax_number and seller.get('show_tax_number', True) %}<tr><td class="k{% if not seller.vat_id %} taxgap{% endif %}">{{ ti.tax_number }}</td><td class="v{% if not seller.vat_id %} taxgap{% endif %}">{{ seller.tax_number }}</td></tr>{% endif %}
+        {% if seller.phone %}{{ sender_fact(ti.phone, seller.phone) }}{% endif %}
+        {% if seller.email %}{{ sender_fact(ti.email, seller.email) }}{% endif %}
+        {% if seller.web %}{{ sender_fact(ti.web.split(' ')[0], seller.web) }}{% endif %}
+        {% if design.footer_position != 'page' %}
+        {% if seller.vat_id %}{{ sender_fact(ti.vat_id, seller.vat_id, 'taxgap') }}{% endif %}
+        {% if seller.tax_number and seller.get('show_tax_number', True) %}{{ sender_fact(ti.tax_number, seller.tax_number, 'taxgap' if not seller.vat_id else '') }}{% endif %}
+        {% endif %}
       </table>
+      {% endif %}
     </div>
   </div>
 
-  {% set doc_title = ti.pdf_cancel if inv.doc_type == '381' else (ti.pdf_correction if inv.doc_type == '384' else (ti.pdf_prepayment if inv.doc_type == '386' else ti.pdf_invoice)) %}
-  <div class="invoice-line">
-    <div class="no">{{ doc_title }} {{ ti.pdf_no }} {{ inv.number }}</div>
-    <div class="date">{{ ti.pdf_date }}: {{ inv.issue_date|datefmt }}{% if inv.due_date %} &middot; {{ ti.pdf_due }}: {{ inv.due_date|datefmt }}{% endif %}</div>
-    {% if inv.ref_number %}<div class="ref">{{ ti.pdf_ref_to }}: {{ inv.ref_number }}{% if inv.ref_date %} ({{ inv.ref_date|datefmt }}){% endif %}</div>{% endif %}
-    {% set ns = namespace(line_periods=false) %}
-    {% for it in items %}{% if it.item_start and it.item_end %}{% set ns.line_periods = true %}{% endif %}{% endfor %}
-    {% if inv.service_start and inv.service_end %}<div class="ref">{{ ti.pdf_service_period }}: {{ inv.service_start|datefmt }} – {{ inv.service_end|datefmt }}</div>
-    {% elif inv.doc_type == '386' %}<div class="ref">{{ ti.pdf_prepayment_note }}</div>
-    {% elif not ns.line_periods %}<div class="ref">{{ ti.pdf_service_eq_issue }}</div>{% endif %}
-    {% if buyer.reference %}<div class="ref">{{ ti.pdf_reference }}: {{ buyer.reference }}</div>{% endif %}
-    {% if inv.order_reference %}<div class="ref">{{ ti.pdf_order_reference }}: {{ inv.order_reference }}</div>{% endif %}
-  </div>
+  </section>
+  {% include "_invoice_details.html" %}
 
   <div class="intro">
     <p>{% if inv.note %}{{ inv.note }}{% else %}{{ ti.letter_intro }}{% endif %}</p>
   </div>
 
-  <table class="items">
+  <table class="items" data-design-module="table">
     <thead>
       <tr>
         <th>{{ ti.description }}</th>
@@ -169,7 +186,8 @@
     </tbody>
   </table>
 
-  <div class="totals">
+  <section class="invoice-end">
+  <div class="totals" data-design-module="total">
     {% if discount and discount > 0 %}
     <div><span>{{ ti.pdf_subtotal }}</span><span class="amt">{{ inv.currency }} {{ line_total|money(inv.language) }}</span></div>
     <div><span>{{ ti.pdf_discount }}{% if inv.discount_reason %} ({{ inv.discount_reason }}){% endif %}</span><span class="amt">− {{ inv.currency }} {{ discount|money(inv.language) }}</span></div>
@@ -194,40 +212,24 @@
     {% endif %}
   </div>
 
-  {% if inv.note and treatment_note and treatment.rate == 0 %}
-    {# Hinweis bereits oben in den Summen gezeigt #}
-  {% endif %}
+  {% if inv.closing_note %}<div class="closing-note" data-design-module="footer">{{ inv.closing_note }}</div>{% endif %}
 
-  <div class="payment-end">
+  <div class="payment-end" data-design-module="footer">
   {% if inv.payment_terms %}
   <div class="closing">
     <p style="margin:0">{{ inv.payment_terms }}</p>
   </div>
   {% endif %}
 
-  {% set acct = bank if bank else {'iban': seller.iban, 'bic': seller.bic, 'bank_name': seller.bank_name, 'account_name': seller.account_name, 'account_number': seller.account_number, 'routing': seller.routing, 'swift': seller.swift, 'kind': seller.bank_kind} %}
-  {% set akind = acct.kind or ('intl' if acct.account_number else 'iban') %}
-  {% if (akind == 'intl' and acct.account_number) or (akind != 'intl' and acct.iban) %}
-  <div class="pay">
-    <table>
-      <tr><td class="k">{{ ti.pdf_payable_to }}</td><td class="v">{{ acct.account_name or seller.name }}</td></tr>
-      {% if acct.bank_name %}<tr><td class="k">{{ ti.bank_name.split(' ')[0] }}</td><td class="v">{{ acct.bank_name }}</td></tr>{% endif %}
-      {% if akind == 'intl' %}
-        <tr><td class="k">{{ ti.pdf_account_number }}</td><td class="v">{{ acct.account_number }}</td></tr>
-        {% if acct.routing %}<tr><td class="k">{{ ti.pdf_routing }}</td><td class="v">{{ acct.routing }}</td></tr>{% endif %}
-        {% if acct.swift %}<tr><td class="k">{{ ti.pdf_swift }}</td><td class="v">{{ acct.swift }}</td></tr>{% endif %}
-      {% else %}
-        <tr><td class="k">{{ ti.iban }}</td><td class="v">{{ acct.iban }}</td></tr>
-        {% if acct.bic %}<tr><td class="k">{{ ti.bic }}</td><td class="v">{{ acct.bic }}</td></tr>{% endif %}
-      {% endif %}
-    </table>
-  </div>
+  {% if design.footer_position != 'page' and has_payment_account %}
+  <div class="pay">{{ bank_table(acct, akind, seller, ti) }}</div>
   {% endif %}
 
   <div class="signoff">
-    <div>{{ ti.letter_greeting }}</div>
+    <div>{{ design.signoff or ti.letter_greeting }}</div>
     <div class="name">{{ seller.name }}</div>
   </div>
   </div>
+  </section>
 </body>
 </html>

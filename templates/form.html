@@ -6,6 +6,7 @@
   <title>{{ t.app_title }}</title>
   {% include "_theme_script.html" %}
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ asset_version('style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='invoice_designer.css') }}?v={{ asset_version('invoice_designer.css') }}">
 </head>
 <body>
 <div id="a11y-live" class="sr-only" aria-live="polite" role="status"></div>
@@ -195,17 +196,6 @@
         {% endfor %}
       </select>
     </label>
-
-    <div class="wide logo-field">
-      <span class="logo-label">{{ t.logo }}</span>
-      <div class="logo-row">
-        <img id="logo-preview" class="logo-preview" alt="" src="{{ seller.logo or '' }}" {% if not seller.logo %}hidden{% endif %}>
-        <label class="logo-pick"><input type="file" id="logo-file" accept="image/png,image/jpeg,image/svg+xml">{{ t.logo_choose }}</label>
-        <button type="button" class="link danger-link" id="logo-remove" {% if not seller.logo %}hidden{% endif %}>{{ t.logo_remove }}</button>
-      </div>
-      <input type="hidden" name="logo" id="logo-data" value="{{ seller.logo or '' }}">
-      <p class="hint" style="margin:6px 0 0">{{ t.logo_hint }}</p>
-    </div>
 
     <h3 class="form-section">{{ t.sec_contact }}</h3>
     <label><span class="label-row"><span class="lbl">{{ t.phone }}</span><span class="req-mark" hidden> *</span></span><input name="phone" value="{{ seller.phone or '' }}" placeholder="+49 …" data-xr-mark></label>
@@ -412,7 +402,11 @@
 
   <div class="card">
     <h2>{{ t.note_section }}</h2>
-    <label class="wide">{{ t.extra_note }}<input name="note" placeholder="{{ t.extra_note_ph }}"></label>
+    <div class="grid">
+      <label class="wide">{{ t.extra_note }}<input name="note" placeholder="{{ t.extra_note_ph }}"></label>
+      <label class="wide">{{ t.closing_note }}<textarea name="closing_note" rows="3" maxlength="500" aria-describedby="closing-note-hint">{{ defaults.closing_note }}</textarea></label>
+    </div>
+    <p id="closing-note-hint" class="hint">{{ t.closing_note_hint }}</p>
   </div>
 
   <div class="card">
@@ -517,9 +511,12 @@
 <aside class="preview-pane">
   <div class="preview-head">
     <span><span id="preview-label">{{ t.live_preview }}</span><span id="preview-pages-hint" class="preview-pages-hint" hidden></span></span>
-    <button type="button" id="preview-expand" class="preview-expand" title="{{ t.preview_expand }}" aria-label="{{ t.preview_expand }}">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
-    </button>
+    <div class="preview-head-actions">
+      {% if not issuer_deleted %}<button type="button" id="design-open" class="btn-secondary design-open" aria-haspopup="dialog" aria-controls="invoice-designer">{{ t.design_open }}</button>{% endif %}
+      <button type="button" id="preview-expand" class="preview-expand" title="{{ t.preview_expand }}" aria-label="{{ t.preview_expand }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+      </button>
+    </div>
   </div>
   <div class="preview-frame-wrap">
     <div class="preview-frame-inner">
@@ -552,6 +549,8 @@
   </div>
 </div>
 
+{% if not issuer_deleted %}{% include "_invoice_designer.html" %}{% endif %}
+
 <script>
   window.ISSUER_ID = {{ issuer_id|tojson }};
   window.FORM_URL = {{ url_for('index')|tojson }};
@@ -574,8 +573,6 @@
   window.SETTINGS_DEPINFO_URL = {{ url_for('settings_depinfo')|tojson }};
   window.DATA_DIR_BROWSE_URL = {{ url_for('data_dir_browse')|tojson }};
   window.IS_DESKTOP = {{ is_desktop|tojson }};
-  window.MSG_LOGO_TYPE = {{ t['logo_type_err']|tojson }};
-  window.MSG_LOGO_SIZE = {{ t['logo_size_err']|tojson }};
   window.FLASHES = {{ get_flashed_messages(with_categories=true)|tojson }};
   window.MSG_CONFIRM_DELETE = {{ t['confirm_delete_text']|tojson }};
   window.MSG_LIVE_PREVIEW = {{ t['live_preview']|tojson }};
@@ -610,5 +607,6 @@
 <script src="{{ url_for('static', filename='archive_selection.js') }}?v={{ asset_version('archive_selection.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}?v={{ asset_version('app.js') }}"></script>
 {% include "_whats_new.html" %}
+<script src="{{ url_for('static', filename='invoice_designer.js') }}?v={{ asset_version('invoice_designer.js') }}"></script>
 </body>
 </html>

@@ -28,8 +28,8 @@ def acknowledge(client):
 
 
 @pytest.mark.parametrize("language,title,feature", [
-    ("de", "Neu in eRechnung", "Korrekturen direkt aus dem Archiv"),
-    ("en", "What's new in eRechnung", "Create corrections from the archive"),
+    ("de", "Neu in eRechnung", "Rechnungen selbst gestalten"),
+    ("en", "What's new in eRechnung", "Design your invoices"),
 ])
 def test_unseen_announcement_is_localized_but_not_acknowledged_on_load(client, language, title, feature):
     client.set_cookie("lang", language)

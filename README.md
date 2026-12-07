@@ -16,7 +16,7 @@ Du brauchst weder ein Konto noch ein Cloud-Abo.
 | Dein Weg | Verfügbarkeit |
 | --- | --- |
 | [Fertige macOS-App installieren](#macos-download) | Signiertes und notarisiertes DMG für Apple Silicon |
-| [Windows-Installer](#windows-download) | Beta 1.4.0 für Windows 10/11 x64 (unsigniert) |
+| [Windows-Installer](#windows-download) | Beta 1.5.0 für Windows 10/11 x64 (unsigniert) |
 | [macOS-App selbst bauen](#macos-selbst-bauen) | Auf einem Mac mit Apple Silicon |
 | [Windows-App selbst bauen](#windows-selbst-bauen) | Experimentelle Beta aus dem Quellcode |
 | [Lokale Web-App starten](#lokale-web-app) | macOS, einschließlich Intel-Macs, und Linux |
@@ -45,9 +45,9 @@ Bis einschließlich **v1.2.1** gibt es nur das ZIP; seit **v1.3.0** zusätzlich 
 
 ### 1b. Windows: Beta herunterladen und installieren
 
-**[eRechnung für Windows herunterladen (Beta 1.4.0, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.4.0/eRechnung-1.4.0-windows-x64-beta.1-setup.exe)**
+**[eRechnung für Windows herunterladen (Beta 1.5.0, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.5.0/eRechnung-1.5.0-windows-x64-beta.1-setup.exe)**
 
-Im gemeinsamen Release **1.4.0** bleibt der Windows-Download ausdrücklich **Beta**.
+Im gemeinsamen Release **1.5.0** bleibt der Windows-Download ausdrücklich **Beta**.
 
 Für **Windows 10 und 11 (x64)**. Windows 11 auf ARM wird über die x64-Emulation
 unterstützt; es gibt noch keinen nativen ARM64-Build. Python, PDF-Erzeugung und
@@ -63,7 +63,7 @@ Fehlt Microsoft WebView2, lädt Setup die Microsoft-Runtime nach; dafür ist ein
 Internetverbindung erforderlich. Die Beta verwendet einen eigenen Standarddatenordner.
 Ein Update ersetzt die vorhandene Beta-Installation; die Deinstallation erhält deine Daten.
 
-[Release-Details und Prüfsumme](https://github.com/timhoefer/eRechnung/releases/tag/v1.4.0)
+[Release-Details und Prüfsumme](https://github.com/timhoefer/eRechnung/releases/tag/v1.5.0)
 · [Beta-Anleitung und getestete Systeme](docs/windows-beta.md).
 
 <a id="voraussetzungen"></a>
@@ -130,7 +130,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-pango
 Danach in **PowerShell** einen eigenen Checkout und die Build-Umgebung anlegen:
 
 ```powershell
-git clone --branch v1.4.0 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
+git clone --branch v1.5.0 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
 cd eRechnung-windows-beta
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-build-windows.txt
@@ -311,3 +311,68 @@ deiner Steuerberatung klären.
 
 Die App ist ein Rechnungs-Generator, **kein revisionssicheres Archiv**.
 Hinweise zur Aufbewahrung stehen in der [Bedienungsanleitung](docs/user-guide.de.md#hinweise).
+
+## Rechnungsdesign und Layoutvorlagen
+
+**Anpassen** in der Kopfzeile der Live-Vorschau öffnet den Designer für den
+aktuellen Aussteller. Vier mitgelieferte Vorlagen bilden den Ausgangspunkt:
+**Original**, **Klar**, **Editorial** und **Kompakt**. Eigene Layoutvorlagen lassen
+sich benennen, kopieren, mehreren Ausstellern zuordnen und nach Bestätigung löschen.
+Die [Bedienungsanleitung](docs/user-guide.de.md#rechnungsdesign-und-logo) erklärt
+Speichern, Vorlagenwechsel, Logo-Verwaltung und Vorschau Schritt für Schritt.
+
+- **Allgemeine Einstellungen:** IBM Plex Sans oder Serif, Akzentfarbe und Abstände.
+  Hier liegt auch der Logo-Upload für den gewählten Aussteller. Bestätigte Logoänderungen
+  werden sofort gespeichert; Designänderungen erst mit **Speichern und verwenden**.
+- **Kopfzeile:** Block rechts, zentriert, kompakte Zeile oder Logo links mit Stammdaten
+  rechts. Logos bleiben proportional. Lange kompakte Zeilen umbrechen bei festen 8 pt;
+  der Firmenname bleibt bei **Verteilt** links, die übrigen Angaben rechts.
+- **Rechnungsdetails:** linksbündig, rechts angeordnet oder nebeneinander, mit
+  Ausrichtung der Blöcke und Datumsspalte. Bei unterer Ausrichtung teilen sich die
+  letzten Textzeilen eine Grundlinie.
+- **Positionstabelle:** klassischer grauer Kopf, dezente Linien, helle Akzentfläche
+  oder farbiger Kopf. Zeilenstreifen sind für jeden Kopf separat zuschaltbar.
+- **Rechnungsbetrag:** helle Fläche, Linie oder Akzentfläche. Die Textfarbe auf
+  Akzentflächen wird automatisch für guten Kontrast gewählt.
+- **Rechnungsabschluss und Seitenfuß:** Grußformel, Bank- und Kontaktdaten;
+  Seitenfuß wahlweise aus, dreispaltig, zweispaltig oder kompakt. Horizontale und
+  vertikale Ausrichtung sowie Linienart, Stärke und Abstand sind einstellbar.
+  Seitenzahlen erscheinen bei mehrseitigen Rechnungen und folgen im kompakten Fuß
+  der Textausrichtung. Das Zahlungskonto entspricht dem der XML.
+
+Die Schriftgrößen sind auf **7, 8, 10 und 14 pt** vereinheitlicht. Schriften werden
+mitgeliefert und im PDF eingebettet. Bestehende Vorlagen mit IBM Plex Mono, Geist
+Mono oder DM Mono bleiben lesbar und können auf Sans oder Serif umgestellt werden.
+Vorschau und Export funktionieren offline. Die Vorschau zeigt dieselben Seiten,
+Umbrüche und wiederholten Tabellenköpfe wie das PDF. Ein Klick auf einen Bereich
+öffnet seine Optionen; Zurück führt zur Gesamtansicht. Rückgängig und Wiederholen,
+Tastaturbedienung und die Hervorhebung zwischen Bereichsauswahl und Vorschau
+unterstützen die Bearbeitung.
+
+**Live-Vorschau** liegt in den allgemeinen Einstellungen und scrollt mit ihnen.
+Der aktuelle Entwurf oder Beispiele mit drei bzw. 32 Positionen helfen bei der
+Prüfung; **Mit Zusatzangaben** ergänzt lange Adressen und Referenzen. Quadratische,
+breite und hohe Vorschau-Logos sind rein temporär. Eigene PNG-, JPG- und SVG-Logos
+bis 512 KB gehören weiterhin zum Aussteller, ihre Größe und Position zur Vorlage.
+
+Eine optionale Bemerkung unter dem Rechnungsbetrag gehört zur einzelnen Rechnung:
+Sie wird unter **Anmerkungen** im Formular eingegeben und in PDF und XML gespeichert.
+Vorlagen ändern keine Rechnungsbeträge oder archivierten PDFs. Neue Exporte bewahren
+einen Schnappschuss des verwendeten Designs. Layoutvorlagen liegen in
+`invoice_designs.json` im Datenordner und ziehen mit diesem um. Gleichzeitige
+Änderungen aus einem veralteten Designer überschreiben keinen neueren Stand.
+
+Für einen isolierten lokalen Test mit zwei fiktiven Ausstellern:
+
+```sh
+.venv/bin/python scripts/preview_designer.py --multi-issuer
+# Alternativ als lokaler Server für einen Browser:
+.venv/bin/python scripts/preview_designer.py --browser --multi-issuer
+```
+
+Der Start aktiviert immer den Testmodus und verwendet einen frischen temporären
+Datenordner. Die Layoutprüfung in `tests/test_designer_layout_matrix.py` deckt
+Optionspaare, Schriften, Abstände und Kopf-/Fußzeilen ab. Kurze und lange Beispiele
+prüfen Seitenränder, Textkollisionen, große Beträge und vollständige Inhalte.
+Frei verschiebbare Elemente, eigene CSS-Regeln und Schrift-Uploads sind nicht Teil
+des Designers.

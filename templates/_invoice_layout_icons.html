@@ -1,0 +1,17 @@
+{# Shared controls use one SVG per motif. Colors follow the designer theme. #}
+{% macro layout_icon(property, value) -%}
+  {% set prefix = {
+    'sender_align': 'align',
+    'details_align': 'align',
+    'compact_align': 'align',
+    'page_footer_align': 'align',
+    'recipient_position': 'block-position',
+    'details_position': 'block-position',
+    'signoff_position': 'block-position',
+    'recipient_align': 'vertical-align',
+    'details_vertical_align': 'vertical-align',
+    'page_footer_vertical_align': 'vertical-align'
+  }.get(property, property|replace('_', '-')) %}
+  {% set motif = {'classic': 'neutral', 'plain': 'classic'}.get(value, value) if property == 'table' else value %}
+  {% include 'designer_icons/' ~ prefix ~ '-' ~ motif|replace('_', '-') ~ '.svg' %}
+{%- endmacro %}

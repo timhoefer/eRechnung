@@ -606,6 +606,120 @@ def verify_customer_actions(page, root):
     print("PASS: new customer draft/save, dirty states, named delete/cancel, DE/EN identity and SVG add actions", flush=True)
 
 
+def verify_designer_keyboard(page):
+    """Use keyboard input from the launch button through edit/save/delete.
+
+    Shared by browser regressions and the installed Windows WebView2 checks.
+    All template data belongs to the caller's isolated fictional test profile.
+    This verifies keyboard behavior and accessible names, not screen-reader
+    speech; VoiceOver still requires a separate native acceptance check.
+    """
+    from playwright.sync_api import expect
+
+    # WebKit on macOS follows the platform's default of tabbing through text
+    # fields only. Option-Tab includes links and buttons without changing the
+    # user's system-wide keyboard navigation preference.
+    tab_key = 'Alt+Tab' if page.context.browser.browser_type.name == 'webkit' else 'Tab'
+
+    def tab_to(selector):
+        target = page.locator(selector)
+        for _ in range(100):
+            if target.evaluate('el => el === el.ownerDocument.activeElement'):
+                expect(target).to_have_accessible_name(re.compile(r'\S'))
+                return target
+            page.keyboard.press(tab_key)
+            assert page.evaluate('''() => {
+                const active = document.activeElement;
+                return active === document.body || !!active.closest('#invoice-designer');
+            }'''), 'Keyboard focus escaped the modal into the invoice form'
+        raise AssertionError(f'Cannot reach {selector} using Tab')
+
+    launcher = page.locator('#design-open')
+    launcher.focus()  # Start at the entry point; all subsequent actions use keys.
+    page.keyboard.press('Enter')
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready', timeout=30000)
+    expect(page.locator('#design-close')).to_be_focused()
+    extra_details = page.locator('#design-sample-extra')
+    expect(extra_details).to_have_accessible_name(extra_details.locator('..').inner_text().strip())
+    tab_to('#design-editor-tab')
+    page.keyboard.press('ArrowRight')
+    expect(page.locator('#design-manage')).to_be_focused()
+    expect(page.locator('#design-manage')).to_have_attribute('aria-selected', 'true')
+    page.keyboard.press('ArrowLeft')
+    expect(page.locator('#design-editor-tab')).to_have_attribute('aria-selected', 'true')
+    tab_to('[data-module="footer"]')
+    page.keyboard.press('Enter')
+    expect(page.locator('#design-back')).to_be_focused()
+    tab_to('#design-signoff')
+    page.keyboard.type('Technical keyboard check')
+    tab_to('#design-undo')
+    page.keyboard.press('Enter')
+    expect(page.locator('#design-signoff')).to_have_value('')
+    tab_to('#design-redo')
+    page.keyboard.press('Enter')
+    expect(page.locator('#design-signoff')).to_have_value('Technical keyboard check')
+    page.keyboard.press('Escape')
+    expect(page.locator('#design-keep')).to_be_focused()
+    page.keyboard.press('Space')
+    expect(page.locator('#design-discard')).to_be_hidden()
+    tab_to('#design-preview-back')
+    page.keyboard.press('Enter')
+    expect(page.locator('[data-property="font"][aria-pressed="true"]')).to_be_focused()
+    # Preview regions are also keyboard-reachable, including the disabled footer.
+    # Undo/redo may still be replacing the iframe on a slower runner. Wait for
+    # the current generation, not an already-ready document about to be replaced.
+    expect(page.locator('#design-preview-status')).to_be_empty(timeout=30000)
+    expect(page.locator('#design-paper')).to_have_attribute('data-scale-state', 'ready')
+    region = preview.locator('[data-design-module="page_footer"]').last
+    for _ in range(100):
+        if region.evaluate('el => el === el.ownerDocument.activeElement'):
+            break
+        page.keyboard.press(tab_key)
+    expect(region).to_be_focused()
+    expect(region).to_have_accessible_name(re.compile(r'\S'))
+    page.keyboard.press('Enter')
+    expect(page.locator('#design-back')).to_be_focused()
+    expect(page.locator('[data-options="page_footer"]')).to_be_visible()
+    tab_to('#design-editor-tab')
+    page.keyboard.press('ArrowRight')
+    tab_to('#design-name')
+    page.keyboard.press('ControlOrMeta+a')
+    page.keyboard.press('Backspace')
+    tab_to('#design-save')
+    page.keyboard.press('Enter')
+    expect(page.locator('#design-name')).to_be_focused()
+    expect(page.locator('#design-name')).to_have_attribute('aria-invalid', 'true')
+    page.keyboard.type('Keyboard acceptance')
+    tab_to('#design-save')
+    page.keyboard.press('Enter')
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    expect(launcher).to_be_focused()
+    page.keyboard.press('Enter')
+    expect(page.locator('#design-save')).to_be_enabled()
+    tab_to('[data-module="footer"]')
+    page.keyboard.press('Enter')
+    expect(page.locator('#design-signoff')).to_have_value('Technical keyboard check')
+    tab_to('#design-editor-tab')
+    page.keyboard.press('ArrowRight')
+    tab_to('#design-delete')
+    page.keyboard.press('Enter')
+    expect(page.locator('#design-delete-cancel')).to_be_focused()
+    page.keyboard.press('Escape')
+    expect(page.locator('#design-delete-dialog')).not_to_be_visible()
+    expect(page.locator('#design-delete')).to_be_focused()
+    page.keyboard.press('Enter')
+    page.keyboard.press(tab_key)
+    expect(page.locator('#design-delete-confirm')).to_be_focused()
+    page.keyboard.press('Enter')
+    expect(page.locator('#design-delete-dialog')).not_to_be_visible()
+    expect(page.locator('[data-template-id="standard"]')).to_be_focused()
+    page.keyboard.press('Escape')
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    expect(launcher).to_be_focused()
+    print('PASS: designer keyboard navigation, edit, undo/redo, save/reopen, delete/cancel, focus return', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("phase", choices=["seed", "upgrade", "preserved"])
@@ -642,6 +756,7 @@ def main():
                 verify_saved_ui(page, root, manifest["next"], manifest["numbers"])
                 verify_settings_loading(page)
                 verify_customer_actions(page, root)
+                verify_designer_keyboard(page)
                 page.locator("#settings-toggle").click()
                 choose_folder(page, app, root / "Rechnungen ä", settings=True)
                 page.locator("#settings-toggle").click()

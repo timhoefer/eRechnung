@@ -4,6 +4,7 @@ echten seller/customers/output-Dateien werden NICHT angefasst.
 Der volle /generate-Roundtrip ruft build_pdf (WeasyPrint/Pango) auf und wird
 übersprungen, wenn WeasyPrint nicht verfügbar ist (z. B. in der CI)."""
 import json
+import mimetypes
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -35,6 +36,23 @@ def client(tmp_path, monkeypatch):
 
 def test_index_ok(client):
     assert client.get("/").status_code == 200
+
+
+@pytest.mark.parametrize("filename", [
+    "invoice_designer.js", "vendor/pdfjs/pdf.mjs", "vendor/pdfjs/pdf.worker.mjs",
+])
+def test_static_javascript_ignores_os_mime_registry(client, monkeypatch, filename):
+    # Windows registry entries can override Python's JavaScript MIME defaults.
+    mimetypes.init()
+    monkeypatch.setitem(mimetypes.types_map, ".js", "text/plain")
+    monkeypatch.setitem(mimetypes.types_map, ".mjs", "text/plain")
+    response = client.get("/static/" + filename)
+    assert response.status_code == 200
+    assert response.mimetype == "text/javascript"
+    assert response.headers.get("ETag")
+    missing = client.get("/static/missing-module.mjs")
+    assert missing.status_code == 404
+    assert missing.mimetype == "text/html"
 
 
 def test_preview_html_renders(client):

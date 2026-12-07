@@ -16,7 +16,7 @@ No account or cloud subscription required.
 | Your option | Availability |
 | --- | --- |
 | [Install the ready-made macOS app](#macos-download) | Signed and notarized DMG for Apple Silicon |
-| [Windows installer](#windows-download) | Beta 1.4.0 for Windows 10/11 x64 (unsigned) |
+| [Windows installer](#windows-download) | Beta 1.5.0 for Windows 10/11 x64 (unsigned) |
 | [Build the macOS app](#build-macos) | On a Mac with Apple Silicon |
 | [Build the Windows app](#build-windows) | Experimental beta from source |
 | [Run the local web app](#local-web-app) | macOS, including Intel Macs, and Linux |
@@ -44,9 +44,9 @@ Releases up to and including **v1.2.1** provide only the ZIP; **v1.3.0** adds th
 
 ### 1b. Windows: download and install the beta
 
-**[Download eRechnung for Windows (Beta 1.4.0, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.4.0/eRechnung-1.4.0-windows-x64-beta.1-setup.exe)**
+**[Download eRechnung for Windows (Beta 1.5.0, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.5.0/eRechnung-1.5.0-windows-x64-beta.1-setup.exe)**
 
-The Windows download remains explicitly **beta** within the shared **1.4.0** release.
+The Windows download remains explicitly **beta** within the shared **1.5.0** release.
 
 For **Windows 10 and 11 (x64)**. Windows 11 on ARM is supported through x64 emulation;
 there is no native ARM64 build yet. Python, PDF generation and XML validation are included.
@@ -61,7 +61,7 @@ If Microsoft WebView2 is missing, Setup downloads Microsoft's runtime, which req
 an internet connection. The beta uses its own default data folder.
 An update replaces the existing beta installation; uninstalling preserves your data.
 
-[Release details and checksum](https://github.com/timhoefer/eRechnung/releases/tag/v1.4.0)
+[Release details and checksum](https://github.com/timhoefer/eRechnung/releases/tag/v1.5.0)
 · [Beta guide and tested systems (German)](docs/windows-beta.md).
 
 ### 2. Build or run from source
@@ -123,7 +123,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-pango
 Then create a separate checkout and build environment in **PowerShell**:
 
 ```powershell
-git clone --branch v1.4.0 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
+git clone --branch v1.5.0 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
 cd eRechnung-windows-beta
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-build-windows.txt
@@ -301,3 +301,61 @@ every invoice yourself and consult your tax adviser about tax treatment when nee
 
 The app is an invoice generator, **not an audit-proof archive**.
 See the [user guide](docs/user-guide.en.md#usage-and-retention-notes) for retention notes.
+
+## Invoice designer and reusable templates
+
+**Customize** in the live preview header opens the designer for the current issuer.
+Four included templates provide a starting point: **Original**, **Clear**,
+**Editorial** and **Compact**. Name, copy and share your own layout templates between
+issuers, or delete them after confirmation. The [user guide](docs/user-guide.en.md#invoice-design-and-logo)
+explains saving, switching templates, managing logos and checking the preview.
+
+- **General settings:** IBM Plex Sans or Serif, accent color and spacing, plus logo
+  upload for the selected issuer. Confirmed logo changes are saved immediately;
+  design edits are applied with **Save and use**.
+- **Header:** right block, centered, compact line or logo left with sender details
+  right. Logos retain their proportions. Long compact headers wrap at a fixed 8 pt;
+  **Justified** keeps the company name left and the remaining details right.
+- **Invoice details:** left aligned, placed right or side by side, with block and
+  date-column alignment. Bottom-aligned columns share their final text baseline.
+- **Item table:** classic gray header, subtle lines, light accent fill or colored
+  header. Row stripes can be enabled independently for every header style.
+- **Invoice total:** light fill, line or accent fill. Text on accent fills
+  automatically uses a contrasting color.
+- **Closing and page footer:** sign-off, bank and contact details; page footer off,
+  three columns, two columns or compact. Horizontal and vertical alignment and line
+  style, weight and spacing are configurable. Multi-page invoices show page numbers,
+  following the text alignment in compact footers. The payment account matches the XML.
+
+Typography uses **7, 8, 10 and 14 pt**. Bundled fonts are embedded in PDFs.
+Existing templates using IBM Plex Mono, Geist Mono or DM Mono remain readable and
+can switch to Sans or Serif. Preview and export work offline. The preview shows the
+same pages, breaks and repeated table headers as the PDF. Click a section to edit
+it and use Back to return to the overall view. Undo, redo, keyboard navigation and
+linked highlighting between section buttons and preview support editing.
+
+**Live preview** belongs to General settings and scrolls with them. Use the current
+draft or examples with three or 32 items; **With extra details** adds long addresses
+and references. Square, wide and tall preview logos are temporary only. Your own
+PNG, JPG or SVG logo, up to 512 KB, still belongs to the issuer; its size and position
+belong to the template.
+
+An optional note below the invoice total belongs to the individual invoice. Enter
+it under **Notes** in the form; it is saved in PDF and XML. Templates do not change
+invoice amounts or archived PDFs. New exports preserve a snapshot of their design.
+Layout templates live in `invoice_designs.json` and move with the data folder.
+Concurrent edits from an outdated designer cannot overwrite a newer saved state.
+
+For an isolated test with two fictional issuers:
+
+```sh
+.venv/bin/python scripts/preview_designer.py --multi-issuer
+# Or run a local browser preview:
+.venv/bin/python scripts/preview_designer.py --browser --multi-issuer
+```
+
+The script always enables test mode and uses a fresh temporary data folder.
+`tests/test_designer_layout_matrix.py` covers pairs of offered options, fonts,
+spacing and header/footer layouts. Short and long examples check margins, text
+collisions, large amounts and complete content. Freely draggable elements, custom
+CSS and font uploads are outside the designer’s scope.

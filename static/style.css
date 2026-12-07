@@ -228,11 +228,12 @@ label.new-row { grid-column: 1; }  /* erzwingt Zeilenumbruch im Grid */
   color: var(--ink); padding-bottom: 7px; border-bottom: 1px solid var(--line);
 }
 .form-section:first-child { margin-top: 4px; }
-input, select {
+input, select, textarea {
   font: inherit; font-size: var(--text-base); color: var(--ink); padding: 8px 10px;
   border: 1px solid var(--line); border-radius: 8px; background: var(--card); width: 100%;
 }
-input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+textarea { resize: vertical; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 /* justify-content: flex-start hebt das globale flex-end der Labels auf – bei
    row-Richtung würde es den Inhalt sonst nach RECHTS schieben statt nach unten. */
 label.check { flex-direction: row; justify-content: flex-start; align-items: center; gap: 8px; font-size: var(--text-sm); color: var(--ink); cursor: pointer; align-self: end; padding-bottom: 8px; }
@@ -520,15 +521,6 @@ button.secondary:hover { background: var(--surface-2-h); }
    International-Modus füllt SWIFT/Bank/Inhaber die Reihe bereits.) */
 .acct-head[data-kind="iban"] .f-bank { grid-column: span 2; }
 .bank-select[hidden] { display: none; }
-/* Logo-Upload (Briefkopf) */
-.logo-label { display: block; font-size: var(--text-sm); color: var(--muted); margin-bottom: 4px; }
-.logo-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.logo-preview { max-height: 48px; max-width: 180px; border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; background: #fff; }
-.logo-pick { display: inline-flex; align-items: center; cursor: pointer; padding: calc(8px - var(--button-label-offset)) 14px calc(8px + var(--button-label-offset));
-  border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2);
-  color: var(--ink); font-size: var(--text-sm); font-weight: 600; }
-.logo-pick:hover { background: var(--surface-2-h); }
-.logo-pick input[type="file"] { display: none; }
 .bank-select .unitsel { display: block; }
 .actions { display: flex; align-items: center; gap: 12px; margin: 20px auto; }
 .result-note { max-width: 1080px; margin: 0 auto 10px; padding: 0 23px; box-sizing: border-box; }
@@ -788,8 +780,9 @@ input[type="file"] { border: 1px dashed var(--line); padding: 14px; width: 100%;
 .preview-head {
   padding: 12px 16px; font-size: var(--text-sm); font-weight: 600; color: var(--muted);
   border-bottom: 1px solid var(--line); background: var(--surface); flex: 0 0 auto;
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
+.preview-head-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .preview-expand {
   display: inline-flex; align-items: center; justify-content: center;
   width: 26px; height: 26px; padding: 0; border: 1px solid var(--line);
@@ -863,7 +856,7 @@ body.drawer-open { overflow: hidden; }
 .draft-import-table th:nth-child(n+2), .draft-import-table td:nth-child(n+2) { text-align: right; white-space: nowrap; }
 
 /* Export validation remains visible while the user corrects the retained draft. */
-.export-field-error input, .export-field-error select { border-color: var(--err); }
+.export-field-error input, .export-field-error select, .export-field-error textarea { border-color: var(--err); }
 .input-error-message { display: block; color: var(--err); font-size: .85rem; margin-top: 6px; }
 
 .archive-pagination { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 20px; }

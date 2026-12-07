@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" class="design-layout-icon" aria-hidden="true" focusable="false">
+  <path d="M3 9H7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="design-icon-primary" />
+  <path d="M3 13H7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="design-icon-primary" />
+  <path d="M10 9H14" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="design-icon-primary" />
+  <path d="M10 13H14" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="design-icon-primary" />
+  <path d="M17 9H21" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="design-icon-primary" />
+  <path d="M17 13H21" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="design-icon-primary" />
+  <path d="M3 20H21" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor" />
+</svg>

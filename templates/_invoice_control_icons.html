@@ -1,0 +1,12 @@
+{# Shared UI symbols use the same square grid and strokes as the layout icons. #}
+{% macro icon(name) -%}
+{% set paths = {
+  'back': 'M17.25 12H6.75M11.25 7.5l-4.5 4.5 4.5 4.5',
+  'undo': 'M9.75 6 6 9.75l3.75 3.75M6 9.75h7.5a4.5 4.5 0 0 1 0 9',
+  'close': 'M7 7l10 10M17 7 7 17',
+  'check': 'm6 12 4 4 8-8',
+  'chevron': 'm8 10 4 4 4-4',
+  'warning': 'M12 3 22 21H2ZM12 9v5M12 17v.01'
+} %}
+<svg class="design-control-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="{{ paths['undo' if name == 'redo' else name] }}"{% if name == 'redo' %} transform="translate(24 0) scale(-1 1)"{% endif %}/></svg>
+{%- endmacro %}

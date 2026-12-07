@@ -30,12 +30,20 @@ Notes:
 
 ## Bundled data artefacts
 
+The interactive, paginated designer preview uses Mozilla PDF.js 6.5.438
+(legacy build), bundled unmodified in `static/vendor/pdfjs/` under the
+Apache License 2.0. Source: https://github.com/mozilla/pdf.js/tree/v6.5.438.
+Its license is included in `static/vendor/pdfjs/LICENSE`; the bundled scripts
+retain the upstream notices. No CDN is contacted when displaying invoices.
+
 | File | License | Source / Copyright |
 |---|---|---|
 | `schematron/EN16931-CII-validation.xslt` | **EUPL-1.2** | ConnectingEurope/eInvoicing-EN16931 — © European Union |
 | `schematron/XRechnung-CII-validation.xsl` | Apache-2.0 | itplr-kosit/validator-configuration-xrechnung — © KoSIT |
 | Factur-X EN16931 XSD (loaded from the `drafthorse` package) | per FNFE-MPE Factur-X specification | © FNFE-MPE |
-| `static/fonts/IBMPlexSans-*.woff2`, `static/fonts/IBMPlexMono-*.woff2` | **SIL Open Font License 1.1** | © IBM Corp., Reserved Font Name "IBM Plex" |
+| `static/fonts/IBMPlexSans-*.woff2`, `static/fonts/IBMPlexMono-*.woff2`, `static/fonts/IBMPlexSerif-*.ttf` | **SIL Open Font License 1.1** | © IBM Corp., Reserved Font Name "IBM Plex" |
+| `static/fonts/GeistMono-*.woff2` | **SIL Open Font License 1.1** | © 2026 The Geist Project Authors |
+| `static/fonts/DMMono-*.ttf` | **SIL Open Font License 1.1** | © 2020 The DM Mono Project Authors |
 
 Notes:
 - **EN16931 XSLT (EUPL-1.2):** the EUPL copyleft applies to this file and its
@@ -46,3 +54,15 @@ Notes:
   commercially) but may not be sold on their own; the Reserved Font Name
   "IBM Plex" may not be used for modified versions. The full OFL text must
   accompany the font files.
+
+IBM Plex Serif regular and semibold are bundled unmodified from
+https://github.com/google/fonts/tree/main/ofl/ibmplexserif.
+Their OFL license is included in `static/fonts/OFL-Serif.txt`.
+
+Geist Mono Regular and Medium are bundled unmodified from
+https://github.com/vercel/geist-font/tree/ef2597cfc42f4797676df105517ccc0a1cfa6569/fonts/GeistMono/webfonts.
+Their OFL license is included in `static/fonts/OFL-GeistMono.txt`.
+
+DM Mono Regular and Medium are bundled unmodified from
+https://github.com/google/fonts/tree/986a8089ce76db1064d1baf745dcde8cde756f45/ofl/dmmono.
+Their OFL license is included in `static/fonts/OFL-DMMono.txt`.

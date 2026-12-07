@@ -1,0 +1,303 @@
+{% import '_invoice_line_samples.html' as line_samples %}
+{% import '_invoice_layout_icons.html' as layout_icons %}
+{% from '_invoice_control_icons.html' import icon as control_icon %}
+{% macro variants(property, values) %}
+<div class="design-variants{% if values|length == 2 %} design-variants-two{% endif %}{% if property == 'font' %} design-variants-font{% endif %}" role="group" aria-label="{{ t['design_' + property] if property != 'density' else t.design_density }}">
+  {% for value, label in values %}
+  <button type="button" class="design-variant" data-property="{{ property }}" data-value="{{ value }}" aria-pressed="false">
+    {% if property == 'font' %}<span class="design-font-sample design-font-{{ value }}" aria-hidden="true">Aa</span>
+    {% else %}{{ layout_icons.layout_icon(property, value) }}{% endif %}
+    <span>{{ t['design_' + label] }}</span><span class="design-check">{{ control_icon('check') }}</span>
+  </button>
+  {% endfor %}
+</div>
+{% endmacro %}
+{% macro group(title, id='') %}
+<section class="design-control-group" aria-label="{{ title }}"{% if id %} id="{{ id }}"{% endif %}>
+  <h4>{{ title }}</h4>
+  {{ caller() }}
+</section>
+{% endmacro %}
+{% macro lines(block) %}
+<label for="design-{{ block|replace('_', '-') }}-line">{{ t.design_lines }}</label>
+<select id="design-{{ block|replace('_', '-') }}-line" data-line-property="{{ block }}_line" aria-label="{{ t['design_' + block] }}: {{ t.design_lines }}">
+  {% for value in ['none', 'top', 'bottom', 'both'] %}<option value="{{ value }}">{{ t['design_lines_' + value] }}</option>{% endfor %}
+</select>
+<div id="design-{{ block|replace('_', '-') }}-line-controls" class="design-line-controls" data-line-controls="{{ block }}" hidden>
+  <div class="design-line-weight"><label for="design-{{ block|replace('_', '-') }}-line-weight">{{ t.design_line_weight }}</label>
+    <select id="design-{{ block|replace('_', '-') }}-line-weight" data-line-property="{{ block }}_line_weight" disabled>
+      {% for value, label in [('0.5', 'thin'), ('1', 'normal'), ('2', 'bold')] %}<option value="{{ value }}">{{ t['design_line_' + label] }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="design-line-gap"><label for="design-{{ block|replace('_', '-') }}-line-gap">{{ t.design_line_gap }}</label>
+    <select id="design-{{ block|replace('_', '-') }}-line-gap" data-line-property="{{ block }}_line_gap" disabled>
+      {% for value in ['near', 'balanced', 'far'] %}<option value="{{ value }}">{{ t['design_line_' + value] }}</option>{% endfor %}
+    </select>
+  </div>
+  {% if block == 'details' %}
+  <div class="design-line-width"><label for="design-details-line-width">{{ t.design_details_line_width }}</label>
+    <select id="design-details-line-width" data-line-property="details_line_width" disabled>{% for width in ['25', '50', '75', '100'] %}<option value="{{ width }}">{{ width }} %</option>{% endfor %}</select>
+  </div>
+  <div id="design-details-line-alignment" hidden><label for="design-details-line-align">{{ t.design_details_line_align }}</label>
+    <select id="design-details-line-align" data-line-property="details_line_align" disabled>
+      {% for value in ['left', 'center', 'right'] %}<option value="{{ value }}">{{ t['design_align_' + value] }}</option>{% endfor %}
+    </select>
+  </div>
+  {% endif %}
+  <div class="design-line-full">
+    <h5 id="design-{{ block|replace('_', '-') }}-line-style-label">{{ t.design_line_style }}</h5>
+    <div class="design-variants" id="design-{{ block|replace('_', '-') }}-line-style" role="group" aria-labelledby="design-{{ block|replace('_', '-') }}-line-style-label">
+      {% for value in ['solid', 'dashed', 'dotted', 'hatched'] %}
+      <button type="button" class="design-variant" data-property="{{ block }}_line_style" data-value="{{ value }}" aria-pressed="false" disabled>
+        {{ line_samples.sample(value, block) }}<span>{{ t['design_line_' + value] }}</span><span class="design-check">{{ control_icon('check') }}</span>
+      </button>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endmacro %}
+<dialog id="invoice-designer" aria-labelledby="design-title">
+  <dialog id="design-delete-dialog" class="modal" aria-labelledby="design-delete-title" aria-describedby="design-delete-hint">
+    <h3 id="design-delete-title">{{ t.design_delete_title }}</h3>
+    <p><strong id="design-delete-name"></strong></p>
+    <p id="design-delete-usage"></p>
+    <ul id="design-delete-users"></ul>
+    <p id="design-delete-unsaved" hidden>{{ t.design_delete_unsaved }}</p>
+    <p id="design-delete-hint">{{ t.design_delete_hint }}</p>
+    <div class="modal-actions">
+      <button type="button" id="design-delete-cancel" class="btn-secondary" autofocus>{{ t.cancel }}</button>
+      <button type="button" id="design-delete-confirm" class="danger">{{ t.design_delete }}</button>
+    </div>
+  </dialog>
+  <template id="design-check-icon">{{ control_icon('check') }}</template>
+  <div class="design-shell">
+    <button type="button" id="design-close" class="btn-secondary" aria-label="{{ t.close }}">{{ control_icon('close') }}</button>
+    <div class="design-workspace">
+      <aside class="design-sidebar" aria-label="{{ t.design_title }}">
+        <header class="design-head">
+          <h2 id="design-title" class="sr-only">{{ t.design_title }}</h2>
+          <div class="design-tabs" role="tablist" aria-label="{{ t.design_title }}">
+            <button type="button" id="design-editor-tab" role="tab" data-design-tab="editor" aria-selected="true" aria-controls="design-editor-panel">{{ t.design_title }}</button>
+            <button type="button" id="design-manage" role="tab" data-design-tab="templates" aria-selected="false" aria-controls="design-templates-panel" tabindex="-1">{{ t.design_templates }}</button>
+          </div>
+          {% if issuers|length > 1 and not issuer_deleted and not revision_mode %}
+          <label for="design-issuer" class="design-issuer-label">{{ t.issuer }}</label>
+          <select id="design-issuer">
+            {% for p in issuers %}<option value="{{ p.id }}" {{ 'selected' if p.id == issuer_id else '' }}>{{ p.label }}</option>{% endfor %}
+          </select>
+          {% else %}
+          <p title="{{ issuer_name }}">{{ t.design_for }} <strong>{{ issuer_name }}</strong></p>
+          {% endif %}
+        </header>
+        <div class="design-controls">
+        <div id="design-templates-panel" class="design-template-controls" role="tabpanel" aria-labelledby="design-manage" hidden>
+          <h3 id="design-bundled-title" class="design-panel-title">{{ t.design_bundled_templates }}</h3>
+          <div id="design-bundled-templates" class="design-template-list" role="group" aria-labelledby="design-bundled-title"></div>
+          <p id="design-template-description" class="design-hint" hidden></p>
+          <h3 id="design-own-title">{{ t.design_own_templates }}</h3>
+          <div id="design-own-templates" class="design-template-list" role="group" aria-labelledby="design-own-title"></div>
+          <p id="design-empty-templates" class="design-hint">{{ t.design_empty_templates }}</p>
+          <div id="design-delete-row" class="design-template-delete" hidden>
+            <button type="button" id="design-delete" class="secondary danger" aria-haspopup="dialog" aria-controls="design-delete-dialog">{{ t.design_delete }}</button>
+          </div>
+          {% call group(t.design_template_settings) %}
+          <label for="design-name">{{ t.design_name }}</label><input id="design-name" maxlength="80" autocomplete="off">
+          <label class="design-checkbox"><input type="checkbox" id="design-copy">{{ t.design_copy }}</label>
+          <p id="design-used-by" class="design-hint"></p>
+          <label id="design-shared-row" class="design-checkbox design-shared" hidden><input type="checkbox" id="design-shared">{{ t.design_shared }}</label>
+          <div class="design-original">
+            <p id="design-original-hint" class="design-hint">{{ t.design_original_hint }}</p>
+            <button type="button" id="design-reset" class="btn-secondary">{{ control_icon('undo') }}<span>{{ t.design_reset }}</span></button>
+          </div>
+          {% endcall %}
+        </div>
+        <div id="design-editor-panel" role="tabpanel" aria-labelledby="design-editor-tab">
+        <div id="design-section-navigation" class="design-section-navigation" hidden>
+          <button type="button" id="design-back" class="btn-secondary">{{ control_icon('back') }}<span>{{ t.design_back_settings }}</span></button>
+        </div>
+        <div class="design-options" data-options="global">
+          <h3 class="design-panel-title">{{ t.design_general }}</h3>
+          {% call group(t.design_logo_issuer) %}
+          <img id="design-issuer-logo" class="design-issuer-logo" alt="{{ t.design_logo_issuer }}" hidden>
+          <p id="design-logo-empty" class="design-hint">{{ t.design_logo_no_issuer }}</p>
+          <div class="design-logo-actions">
+            <button type="button" id="design-logo-upload" class="btn-secondary" aria-describedby="design-logo-upload-hint">{{ t.design_logo_choose }}</button>
+            <button type="button" id="design-logo-remove" class="btn-secondary" hidden>{{ t.design_logo_remove }}</button>
+          </div>
+          <input type="file" id="design-logo-file" accept="image/png,image/jpeg,image/svg+xml" hidden>
+          <p id="design-logo-upload-hint" class="design-hint">{{ t.design_logo_upload_hint }}</p>
+          <p id="design-logo-status" class="design-hint" role="status"></p>
+          {% endcall %}
+          {% call group(t.design_font) %}
+          {{ variants('font', [('sans', 'sans'), ('serif', 'serif')]) }}
+          <p id="design-legacy-font" class="design-hint" hidden>{{ t.design_legacy_font }}</p>
+          {% endcall %}
+          <div class="design-control-group">
+          <label for="design-color">{{ t.design_accent }}</label>
+          <div class="design-color-row"><input type="color" id="design-color" value="#333333"><input id="design-color-text" aria-label="{{ t.design_color_hint }}" pattern="#[0-9a-fA-F]{6}" maxlength="7" spellcheck="false"></div>
+          <div class="design-swatches" role="group" aria-label="{{ t.design_accent }}">
+            {% for color in ['#333333', '#315C85', '#367E86', '#356859', '#815B80', '#AD6578', '#A14C35', '#E7BF4F'] %}<button type="button" data-color="{{ color }}" style="--swatch:{{ color }}" aria-label="{{ color }}"></button>{% endfor %}
+          </div>
+          </div>
+          {% call group(t.design_density) %}
+          {{ variants('density', [('standard', 'standard_spacing'), ('compact', 'compact'), ('airy', 'airy')]) }}
+          {% endcall %}
+        <nav class="design-modules" aria-label="{{ t.design_layout }}">
+          {% for key, label in [('header', t.design_header), ('details', t.design_details), ('table', t.design_table), ('total', t.design_total), ('footer', t.design_footer), ('page_footer', t.design_page_footer)] %}
+          <button type="button" data-module="{{ key }}" aria-pressed="false"><span class="design-module-dot" aria-hidden="true"></span>{{ label }}</button>
+          {% endfor %}
+        </nav>
+        <details class="design-control-group design-preview-controls" open>
+          <summary>{{ control_icon('chevron') }}<span>{{ t.design_preview }}</span></summary>
+          <div class="design-preview-tools">
+            <label for="design-sample">{{ t.design_sample }}</label>
+            <select id="design-sample"><option value="short">{{ t.design_short }}</option><option value="long">{{ t.design_long }}</option><option value="current">{{ t.design_current }}</option></select>
+            <p id="design-sample-issuer-hint" class="design-hint" hidden>{{ t.design_sample_other_issuer }}</p>
+            <label class="design-checkbox" title="{{ t.design_sample_extra_hint }}"><input type="checkbox" id="design-sample-extra" aria-label="{{ t.design_sample_extra }}" aria-description="{{ t.design_sample_extra_hint }}">{{ t.design_sample_extra }}</label>
+            <label for="design-logo-preview">{{ t.design_logo_preview }}</label>
+            <select id="design-logo-preview" aria-describedby="design-logo-hint">
+              <option value="issuer">{{ t.design_logo_issuer if seller.logo else t.design_logo_no_issuer }}</option>
+              <option value="none">{{ t.design_logo_none }}</option>
+              <option value="square">{{ t.design_logo_square }}</option>
+              <option value="wide">{{ t.design_logo_wide }}</option>
+              <option value="tall">{{ t.design_logo_tall }}</option>
+            </select>
+            <p id="design-logo-hint" class="design-hint">{{ t.design_logo_hint }}</p>
+            <p id="design-logo-notice" class="design-logo-notice" role="status" hidden>{{ t.design_logo_notice }}</p>
+            <button type="button" id="design-pdf" class="btn-secondary">{{ t.design_pdf }}</button>
+            <p class="design-hint">{{ t.design_preview_hint }}</p>
+          </div>
+        </details>
+        </div>
+        <div class="design-options" data-options="header" hidden>
+          <h3>{{ t.design_header }}</h3>
+          {% call group(t.design_layout) %}
+          {{ variants('header', [('right', 'right'), ('center', 'center'), ('line', 'line'), ('split', 'header_split')]) }}
+          <div id="design-sender-alignment">
+            <h5>{{ t.design_sender_align }}</h5>
+            {{ variants('sender_align', [('left', 'text_left'), ('right', 'text_right')]) }}
+          </div>
+          <div id="design-compact-alignment" hidden>
+            <h5>{{ t.design_compact_align }}</h5>
+            {{ variants('compact_align', [('left', 'text_left'), ('center', 'text_center'), ('right', 'text_right'), ('justify', 'text_justify')]) }}
+          </div>
+          {% endcall %}
+          {% call group(t.design_recipient, 'design-recipient-alignment') %}
+          <h5>{{ t.design_recipient_align }}</h5>
+          {{ variants('recipient_align', [('top', 'top'), ('middle', 'middle'), ('bottom', 'bottom')]) }}
+          {% endcall %}
+          {% call group(t.design_recipient_position, 'design-recipient-position') %}
+          {{ variants('recipient_position', [('left', 'align_left'), ('center', 'align_center'), ('right', 'align_right')]) }}
+          {% endcall %}
+          {% call group(t.design_logo) %}
+          <div id="design-logo-alignment">
+          <h5>{{ t.design_logo_align }}</h5>
+          {{ variants('logo_align', [('left', 'align_left'), ('center', 'align_center'), ('right', 'align_right')]) }}
+          </div>
+          <h5>{{ t.design_logo_size }}</h5>
+          {{ variants('logo_size', [('small', 'small'), ('standard', 'standard_size'), ('large', 'large')]) }}
+          {% endcall %}
+          <div class="design-control-group">{{ lines('header') }}</div>
+        </div>
+        <div class="design-options" data-options="details" hidden>
+          <h3>{{ t.design_details }}</h3>
+          {% call group(t.design_layout) %}
+          {{ variants('details', [('left', 'left'), ('right', 'text_right'), ('row', 'row')]) }}
+          <div id="design-details-position" hidden>
+            <h5>{{ t.design_details_position }}</h5>
+            {{ variants('details_position', [('left', 'align_left'), ('center', 'align_center'), ('right', 'align_right')]) }}
+          </div>
+          <div id="design-details-alignment" hidden>
+            <h5 id="design-details-alignment-title">{{ t.design_details_align }}</h5>
+            {{ variants('details_align', [('left', 'text_left'), ('right', 'text_right')]) }}
+            <p id="design-details-alignment-hint" class="design-hint" hidden>{{ t.design_details_align_hint }}</p>
+          </div>
+          <div id="design-details-vertical-alignment" hidden>
+            <h5>{{ t.design_details_vertical_align }}</h5>
+            {{ variants('details_vertical_align', [('top', 'top'), ('middle', 'middle'), ('bottom', 'bottom')]) }}
+          </div>
+          {% endcall %}
+          <div class="design-control-group">
+          {{ lines('details') }}
+          </div>
+        </div>
+        <div class="design-options" data-options="table" hidden>
+          <h3>{{ t.design_table }}</h3>
+          {% call group(t.design_table_header) %}
+          {{ variants('table', [('classic', 'classic'), ('plain', 'rule'), ('tint', 'light_accent_fill'), ('band', 'band')]) }}
+          <p class="design-hint">{{ t.design_table_hint }}</p>
+          {% endcall %}
+          <div class="design-control-group">
+            <label class="design-checkbox"><input type="checkbox" id="design-table-stripes">{{ t.design_table_stripes }}</label>
+          </div>
+        </div>
+        <div class="design-options" data-options="total" hidden><h3>{{ t.design_total }}</h3>{{ variants('total', [('classic', 'highlight'), ('line', 'rule'), ('accent', 'accent_fill')]) }}<p class="design-hint">{{ t.design_total_hint }}</p></div>
+        <div class="design-options" data-options="footer" hidden>
+          <h3>{{ t.design_footer }}</h3>
+          {% call group(t.design_layout, 'design-closing-layout') %}
+          {{ variants('footer', [('stacked', 'stacked'), ('columns', 'columns'), ('compact', 'compact')]) }}
+          {% endcall %}
+          <p id="design-closing-layout-hint" class="design-hint" hidden>{{ t.design_footer_page_hint }}</p>
+          <div class="design-control-group">
+          <label for="design-signoff">{{ t.design_signoff }}</label>
+          <input id="design-signoff" maxlength="120" placeholder="{{ t.letter_greeting }}" aria-describedby="design-signoff-hint">
+          <p id="design-signoff-hint" class="design-hint">{{ t.design_signoff_hint }}</p>
+          <div id="design-signoff-position">
+            <h5>{{ t.design_signoff_position }}</h5>
+            {{ variants('signoff_position', [('left', 'align_left'), ('center', 'align_center'), ('right', 'align_right')]) }}
+          </div>
+          </div>
+        </div>
+        <div class="design-options" data-options="page_footer" hidden>
+          <h3>{{ t.design_page_footer }}</h3>
+          {% call group(t.design_page_footer_style) %}
+          {{ variants('page_footer_style', [('off', 'off'), ('columns', 'three_columns'), ('two_columns', 'columns'), ('compact', 'compact')]) }}
+          <p class="design-hint">{{ t.design_page_footer_hint }}</p>
+          <div id="design-page-footer-alignment" hidden>
+            <h5>{{ t.design_page_footer_align }}</h5>
+            {{ variants('page_footer_align', [('left', 'text_left'), ('center', 'text_center'), ('right', 'text_right')]) }}
+          </div>
+          <div id="design-page-footer-vertical-alignment" hidden>
+            <h5>{{ t.design_page_footer_vertical_align }}</h5>
+            {{ variants('page_footer_vertical_align', [('top', 'top'), ('middle', 'middle'), ('bottom', 'bottom')]) }}
+          </div>
+          {% endcall %}
+          <div id="design-page-footer-settings" class="design-control-group" hidden>{{ lines('page_footer') }}</div>
+        </div>
+        <div class="design-control-group design-section-reset">
+          <button type="button" id="design-reset-section" class="btn-secondary" aria-describedby="design-reset-section-hint" disabled>{{ t.design_reset_general }}</button>
+          <p id="design-reset-section-hint" class="design-hint">{{ t.design_reset_general_hint }}</p>
+          <span id="design-section-reset-status" class="sr-only" role="status"></span>
+        </div>
+        </div>
+        </div>
+      </aside>
+      <section class="design-stage" aria-label="{{ t.design_preview }}">
+        <button type="button" id="design-preview-back" class="btn-secondary" aria-label="{{ t.design_back_settings }}" title="{{ t.design_back_settings }}" hidden disabled>{{ control_icon('back') }}</button>
+        <div id="design-canvas" class="design-canvas"><div id="design-paper"><iframe id="design-frame" title="{{ t.design_preview }}" scrolling="no"></iframe></div><iframe id="design-pdf-frame" title="{{ t.pdf_preview }}" hidden></iframe></div>
+        <div id="design-preview-status" class="design-preview-status" role="status" aria-live="polite"></div>
+      </section>
+    </div>
+    <div id="design-error" class="design-error" role="alert" hidden>{{ control_icon('warning') }}<span id="design-error-text"></span><button type="button" id="design-reload" class="btn-secondary" hidden>{{ t.design_reload }}</button></div>
+    <footer class="design-bottom">
+      <div class="design-history" role="group" aria-label="{{ t.design_history }}">
+        {% for direction in ('undo', 'redo') %}
+        <button type="button" id="design-{{ direction }}" class="btn-secondary" aria-label="{{ t['design_' ~ direction] }}" title="{{ t['design_' ~ direction] }}" aria-keyshortcuts="{{ 'Control+z Meta+z' if direction == 'undo' else 'Control+Shift+z Meta+Shift+z Control+y' }}" disabled>
+          {{ control_icon(direction) }}
+        </button>
+        {% endfor %}
+        <span id="design-history-status" class="sr-only" role="status" aria-live="polite"></span>
+      </div>
+      <span id="design-status" role="status" aria-live="polite"></span>
+      <div id="design-discard" hidden><span>{{ t.design_discard_question }}</span><button type="button" id="design-keep" class="btn-secondary">{{ t.design_keep }}</button><button type="button" id="design-discard-confirm" class="btn-danger">{{ t.design_discard }}</button></div>
+      <button type="button" id="design-save">{{ t.design_apply }}</button>
+    </footer>
+  </div>
+</dialog>
+<script>
+window.INVOICE_DESIGNER = {
+  stateUrl: {{ url_for('design_state')|tojson }}, saveUrl: {{ url_for('design_save')|tojson }}, previewUrl: {{ url_for('design_preview')|tojson }}, logoUrl: {{ url_for('design_logo_save')|tojson }},
+  issuer: {{ issuer_id|tojson }}, scope: {{ issuer_scope|tojson }},
+  text: { {% for key, value in t.items() if key.startswith('design_') %}{{ key|tojson }}: {{ value|tojson }}{{ ',' if not loop.last else '' }}{% endfor %} }
+};
+</script>

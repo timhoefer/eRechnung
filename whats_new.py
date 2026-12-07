@@ -8,31 +8,31 @@ manuell erreichbar. ANNOUNCEMENT = None deaktiviert auch den Menüeintrag.
 from typing import Any
 
 ANNOUNCEMENT: dict[str, Any] | None = {
-    "id": "invoice-corrections-and-order-reference",
+    "id": "invoice-designer",
     "auto_open": True,
     "items": [
         {
+            "icon": "invoice",
+            "title": {"de": "Rechnungen selbst gestalten", "en": "Design your invoices"},
+            "text": {
+                "de": "Öffne Anpassen in der Live-Vorschau. Wähle Original, Klar, Editorial oder Kompakt und passe Schrift, Farben, Abstände und einzelne Rechnungsbereiche an.",
+                "en": "Open Customize in the live preview. Choose Original, Clear, Editorial or Compact, then adjust fonts, colors, spacing and individual invoice sections.",
+            },
+        },
+        {
             "icon": "archive",
-            "title": {"de": "Korrekturen direkt aus dem Archiv", "en": "Create corrections from the archive"},
+            "title": {"de": "Eigene Vorlagen für jeden Aussteller", "en": "Your own templates for each issuer"},
             "text": {
-                "de": "Starte über das Rechnungsmenü eine Korrektur. Kundendaten, Positionen und Leistungszeiträume werden übernommen – mit neuer Rechnungsnummer und Bezug zum Original.",
-                "en": "Start a correction from an invoice’s menu. Customer details, line items and service periods are prefilled, with a new invoice number and a reference to the original.",
+                "de": "Speichere dein Design als benannte Vorlage und ordne es einem oder mehreren Ausstellern zu. Das Logo verwaltest du in den allgemeinen Einstellungen des Designers; es gehört weiterhin zum Aussteller.",
+                "en": "Save your design as a named template and assign it to one or more issuers. Manage the logo in the designer’s general settings; it still belongs to the issuer.",
             },
         },
         {
             "icon": "invoice",
-            "title": {"de": "Tippfehler vor dem Versand beheben", "en": "Fix typos before sending"},
+            "title": {"de": "Seitenumbrüche direkt prüfen", "en": "Check page breaks as you design"},
             "text": {
-                "de": "Bestätige im Archiv, dass die Rechnung noch nicht versendet oder verbucht wurde. Dann kannst du sie mit derselben Nummer neu erzeugen. Die vorherige Fassung bleibt im Versionsverlauf erhalten.",
-                "en": "Confirm in the archive that the invoice has not been sent or booked. You can then regenerate it with the same number. The previous version stays in the version history.",
-            },
-        },
-        {
-            "icon": "invoice",
-            "title": {"de": "Bestellnummer separat ergänzen", "en": "Add a separate purchase order number"},
-            "text": {
-                "de": "Ergänze bei Bedarf eine Bestellnummer (BT-13) direkt im Formular. Sie bleibt von der Käuferreferenz (BT-10) getrennt und wird bei Korrekturen übernommen.",
-                "en": "Add a purchase order number (BT-13) directly in the form when needed. It stays separate from the buyer reference (BT-10) and is carried over to corrections.",
+                "de": "Die Vorschau zeigt dieselben Seitenumbrüche wie das PDF. Probiere kurze und lange Beispiele aus, springe per Klick in einen Bereich und nimm Änderungen zurück. Archivierte Rechnungen bleiben unverändert.",
+                "en": "The preview shows the same page breaks as the PDF. Try short and long examples, click a section to edit it and undo changes. Archived invoices remain unchanged.",
             },
         },
     ],
