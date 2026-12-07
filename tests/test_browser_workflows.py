@@ -355,8 +355,8 @@ def test_designer_live_pages_switch_samples_and_select_later_pages(live_page, th
     expect(page.locator('#design-preview-back')).to_be_visible()
     page.wait_for_function("document.getElementById('design-canvas').scrollTop > 0")
     expect(table).to_be_in_viewport()
-    page.locator('[data-property="table"][data-value="zebra"]').click()
-    expect(preview.locator('body')).to_have_attribute('data-design-table', 'zebra')
+    page.locator('[data-property="table"][data-value="plain"]').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-table', 'plain')
     expect(page.locator('#design-preview-status')).to_be_empty()
     expect(table).to_be_in_viewport()
     # Last-page canvas actually paints; the hit areas are not empty HTML pages.
@@ -372,7 +372,7 @@ def test_designer_live_pages_switch_samples_and_select_later_pages(live_page, th
     page.locator('#design-sample').select_option('short')
     expect(preview.locator('.designer-page')).to_have_count(1)
     expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
-    expect(preview.locator('body')).to_have_attribute('data-design-table', 'zebra')
+    expect(preview.locator('body')).to_have_attribute('data-design-table', 'plain')
     expect(preview.locator('[data-design-module="page_footer"]')).to_have_count(1)
     assert not [url for url in requests if not url.startswith((live_page[1] + '/', 'blob:' + live_page[1] + '/'))]
 
@@ -476,6 +476,83 @@ def test_designer_long_combination_previews_stay_inside_paper(live_page):
         assert not result, (case, result)
 
 
+@pytest.mark.parametrize('language', ('de', 'en'))
+def test_designer_table_header_and_stripes_are_independent_and_saved(live_page, language):
+    from playwright.sync_api import expect
+
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    page.emulate_media(reduced_motion='reduce')
+    page.locator('#design-open').click()
+    page.locator('[data-module="table"]').click()
+    preview = page.frame_locator('#design-frame')
+    stripes = page.get_by_role('checkbox', name='Zeilenstreifen' if language == 'de' else 'Striped rows', exact=True)
+    expect(stripes).not_to_be_checked()
+    stripes.focus()
+    stripes.press('Space')
+    expect(preview.locator('body')).to_have_attribute('data-design-table-stripes', 'on')
+    for header in ('plain', 'tint', 'band', 'classic'):
+        page.locator(f'[data-property="table"][data-value="{header}"]').click()
+        expect(preview.locator('body')).to_have_attribute('data-design-table', header)
+        expect(preview.locator('body')).to_have_attribute('data-design-table-stripes', 'on')
+        expect(stripes).to_be_checked()
+    page.locator('[data-property="table"][data-value="tint"]').click()
+    stripes.uncheck()
+    expect(preview.locator('body')).to_have_attribute('data-design-table-stripes', 'off')
+    page.locator('#design-undo').click()
+    expect(stripes).to_be_checked()
+    expect(page.locator('[data-property="table"][data-value="tint"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-reset-section').click()
+    expect(stripes).not_to_be_checked()
+    expect(page.locator('[data-property="table"][data-value="classic"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-undo').click()
+    expect(stripes).to_be_checked()
+    page.locator('#design-save').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    page.locator('#design-open').click()
+    page.locator('[data-module="table"]').click()
+    expect(stripes).to_be_checked()
+    expect(page.locator('[data-property="table"][data-value="tint"]')).to_have_attribute('aria-pressed', 'true')
+    expect(preview.locator('body')).to_have_attribute('data-design-table', 'tint')
+    expect(preview.locator('body')).to_have_attribute('data-design-table-stripes', 'on')
+
+
+@pytest.mark.parametrize('language', ('de', 'en'))
+def test_designer_split_header_keeps_alignment_choices_and_saves(live_page, language):
+    from playwright.sync_api import expect
+
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    page.emulate_media(reduced_motion='reduce')
+    page.locator('#design-open').click()
+    page.locator('[data-module="header"]').click()
+    page.locator('[data-property="logo_align"][data-value="center"]').click()
+    page.locator('[data-property="header"][data-value="split"]').click()
+    expect(page.locator('#design-logo-alignment')).to_be_hidden()
+    expect(page.locator('#design-sender-alignment')).to_be_visible()
+    expect(page.locator('#design-recipient-alignment')).to_be_hidden()
+    expect(page.locator('#design-recipient-position')).to_be_visible()
+    page.locator('#design-logo-preview').select_option('wide')
+    page.locator('[data-property="sender_align"][data-value="right"]').click()
+    preview = page.frame_locator('#design-frame')
+    expect(preview.locator('body')).to_have_attribute('data-design-header', 'split')
+    expect(preview.locator('body')).to_have_attribute('data-design-sender-align', 'right')
+    expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
+    page.locator('[data-property="header"][data-value="right"]').click()
+    expect(page.locator('#design-logo-alignment')).to_be_visible()
+    expect(page.locator('[data-property="logo_align"][data-value="center"]')).to_have_attribute('aria-pressed', 'true')
+    page.locator('#design-undo').click()
+    expect(page.locator('#design-logo-alignment')).to_be_hidden()
+    page.locator('#design-save').click()
+    expect(page.locator('#invoice-designer')).not_to_be_visible()
+    page.locator('#design-open').click()
+    page.locator('[data-module="header"]').click()
+    expect(page.locator('[data-property="header"][data-value="split"]')).to_have_attribute('aria-pressed', 'true')
+    expect(preview.locator('body')).to_have_attribute('data-design-header', 'split')
+
+
 def test_designer_variant_switches_keep_gaps_and_use_full_preview_height(live_page):
     from playwright.sync_api import expect
 
@@ -523,7 +600,7 @@ def test_designer_variant_switches_keep_gaps_and_use_full_preview_height(live_pa
     assert_gaps(changed)
     for section, prop, values in [('header', 'header', ('center', 'line', 'right')),
                                   ('details', 'details', ('right', 'row', 'left')),
-                                  ('table', 'table', ('band', 'zebra', 'classic')),
+                                  ('table', 'table', ('band', 'tint', 'plain', 'classic')),
                                   ('total', 'total', ('line', 'accent', 'classic')),
                                   ('footer', 'footer', ('columns', 'compact', 'stacked'))]:
         preview.locator(f'[data-design-module="{section}"]').first.click()
@@ -1941,8 +2018,8 @@ def test_designer_overview_centers_full_page_keeps_scrolling_and_zoom_fits_regio
     assert_overview()
     table.click()
     assert_fits(table)
-    page.locator('[data-property="table"][data-value="zebra"]').click()
-    expect(preview.locator('body')).to_have_attribute('data-design-table', 'zebra')
+    page.locator('[data-property="table"][data-value="plain"]').click()
+    expect(preview.locator('body')).to_have_attribute('data-design-table', 'plain')
     expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
     assert_fits(table)
     page.locator('#design-back').click()

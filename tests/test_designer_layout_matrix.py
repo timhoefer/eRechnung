@@ -239,6 +239,37 @@ def curated_invoice(identity, scenario, language):
     return seller, buyer, inv, items
 
 
+@pytest.mark.parametrize('logo', ('none', 'square', 'wide', 'tall'))
+@pytest.mark.parametrize('size', design.CHOICES['logo_size'])
+@pytest.mark.parametrize('alignment', ('left', 'right'))
+def test_split_header_places_logo_and_sender_above_customer(logo, size, alignment):
+    settings = design.DEFAULT | {'header': 'split', 'logo_size': size,
+                                 'logo_align': 'right', 'sender_align': alignment}
+    seller, buyer, inv, items = spacing_invoice(settings)
+    items = [item | {'description': f'POSITION-{index:02} {item["description"]}'}
+             for index, item in enumerate(items)]
+    seller = seller | {'logo': design.preview_logo(logo),
+                       'address_line': 'An der Alten Musterwerkstatt 123–125, Hinterhaus, 3. Obergeschoss'}
+    document = _render_pdf_document(render_invoice_preview(seller, buyer, inv, items)[0])
+    assert len(document.pages) == 1
+    assert not (errors := inspect_document(document, len(items))), errors
+    boxes = list(document.pages[0]._page_box.descendants())
+    def block(name):
+        return next(b for b in boxes if b.element is not None and b.element.get('class') == name)
+    head, sender, recipient = (block(name) for name in ('head', 'sender', 'recipient'))
+    assert sender.border_box_x() + sender.border_width() == pytest.approx(head.content_box_x() + head.width, abs=.2)
+    assert recipient.border_box_x() == pytest.approx(head.content_box_x(), abs=.2)
+    assert recipient.border_box_y() >= sender.border_box_y() + sender.border_height() + 5.9 * MM
+    if logo != 'none':
+        brand = block('brand-mark')
+        image = next(b for b in brand.descendants() if b.element_tag == 'img')
+        assert image.border_box_x() == pytest.approx(head.content_box_x(), abs=.2)
+        assert image.border_box_x() + image.border_width() < sender.border_box_x()
+        assert recipient.border_box_y() >= image.border_box_y() + image.border_height() + 5.9 * MM
+    else:
+        assert not any(b.element is not None and b.element.get('class') == 'brand-mark' for b in boxes)
+
+
 @pytest.mark.parametrize('identity', design.BUNDLED)
 @pytest.mark.parametrize('scenario', ('short', 'long', 'long_details'))
 @pytest.mark.parametrize('language', ('de', 'en'))
@@ -536,7 +567,7 @@ def test_footer_vertical_alignment_moves_shorter_columns_on_every_page(style, fo
 def test_decorative_choices_do_not_move_other_invoice_content(font):
     base = design.DEFAULT | {'font': font}
     original = spacing_boxes(base)
-    choices = [('accent', '#315c85')] + [(key, value) for key in ('table', 'total') for value in design.CHOICES[key]]
+    choices = [('accent', '#315c85')] + [(key, value) for key in ('table', 'table_stripes', 'total') for value in design.CHOICES[key]]
     for key, value in choices:
         changed = spacing_boxes(base | {key: value})
         for region, geometry in original.items():
@@ -582,6 +613,12 @@ def test_variants_keep_section_boundaries_and_gaps(key, value):
     scale = {'compact': .75, 'standard': 1, 'airy': 1.25}[settings['density']]
     for before, after, gap in [('brand-mark', 'head', 5), ('header', 'details', 10), ('details', 'intro', 12),
                                ('intro', 'table', 5), ('table', 'total', 0), ('total', 'footer', 6), ('no', 'date', 1)]:
+        if settings['header'] == 'split' and (before, after) == ('brand-mark', 'head'):
+            assert boxes['brand-mark'][1] == pytest.approx(boxes['head'][1], abs=.1)
+            upper_bottom = max(boxes[part][1] + boxes[part][3] for part in ('brand-mark', 'sender'))
+            # The address's first text line may add its own small outer margin.
+            assert 6 * scale * MM - .1 <= boxes['recipient'][1] - upper_bottom <= (6 * scale + .3) * MM + .1
+            continue
         if settings['details'] == 'row' and (before, after) == ('no', 'date'):
             assert boxes['no'][1] == pytest.approx(boxes['date'][1], abs=.1)
             continue

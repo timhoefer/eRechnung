@@ -19,7 +19,7 @@ LINE_APPEARANCE = {key: values for block in LINE_BLOCKS for key, values in (
 CHOICES = {
     "font": ("sans", "serif"),
     "density": ("standard", "compact", "airy"),
-    "header": ("right", "center", "line"),
+    "header": ("right", "center", "line", "split"),
     "sender_align": ("left", "right"),
     "compact_align": ("left", "center", "right", "justify"),
     "header_line": ("none", "top", "bottom", "both"),
@@ -34,7 +34,8 @@ CHOICES = {
     "details_line": ("none", "top", "bottom", "both"),
     "details_line_width": ("100", "75", "50", "25"),
     "details_line_align": ("left", "center", "right"),
-    "table": ("classic", "band", "zebra"),
+    "table": ("classic", "plain", "tint", "band"),
+    "table_stripes": ("off", "on"),
     "total": ("classic", "line", "accent"),
     "footer": ("stacked", "columns", "compact"),
     "footer_position": ("flow", "page"),
@@ -57,7 +58,7 @@ BUNDLED = {
                                "total": "line", "footer": "compact"},
     "compact-v1": DEFAULT | {"accent": "#365c50", "density": "compact", "header": "line",
                              "compact_align": "justify", "logo_align": "left", "logo_size": "small",
-                             "details": "row", "table": "zebra", "total": "accent", "footer_position": "page",
+                             "details": "row", "table": "plain", "table_stripes": "on", "total": "accent", "footer_position": "page",
                              "page_footer_style": "two_columns", "page_footer_line_weight": "0.5"},
 }
 FONT_FAMILIES = {"sans": "IBM Plex Sans", "serif": "IBM Plex Serif", "mono": "IBM Plex Mono",
@@ -133,6 +134,12 @@ def validate_settings(value) -> dict:
     if set(value) - set(DEFAULT):
         raise DesignError()
     result = DEFAULT | value
+    # The former striped style combined a plain header and striped rows. Read
+    # it as two independent choices without rewriting templates or archives.
+    if result["table"] == "zebra":
+        result["table"] = "plain"
+        if "table_stripes" not in value:
+            result["table_stripes"] = "on"
     # Read older snapshots without changing their line placement or rewriting
     # the stored template. New saves use the explicit positions.
     for key, position in (("header_line", "bottom"), ("details_line", "top"), ("page_footer_line", "top")):

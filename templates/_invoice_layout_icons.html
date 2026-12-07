@@ -12,5 +12,6 @@
     'details_vertical_align': 'vertical-align',
     'page_footer_vertical_align': 'vertical-align'
   }.get(property, property|replace('_', '-')) %}
-  {% include 'designer_icons/' ~ prefix ~ '-' ~ value|replace('_', '-') ~ '.svg' %}
+  {% set motif = {'classic': 'neutral', 'plain': 'classic'}.get(value, value) if property == 'table' else value %}
+  {% include 'designer_icons/' ~ prefix ~ '-' ~ motif|replace('_', '-') ~ '.svg' %}
 {%- endmacro %}

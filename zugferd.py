@@ -613,6 +613,7 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
             .sender .contact .gap, .sender .contact .taxgap { padding-top: 1mm !important; }
             .sender .contact .block-end { padding-bottom: 1mm !important; }
             .brand-mark { margin-bottom: 3mm !important; }
+            [data-design-header="split"] .recipient-row { margin-top: 3mm !important; }
             [data-design-logo-size="large"] .brand-mark img { max-height: 18mm !important; max-width: 45mm !important; }
             .recipient { line-height: 1.35 !important; }
             .invoice-line .date, .invoice-line .ref { line-height: 1.35 !important; }

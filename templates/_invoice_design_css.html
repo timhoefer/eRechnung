@@ -61,7 +61,9 @@ body { font-family: "{{ design.family }}"; margin: 0; }
 .head { gap: 8mm; }
 .sender { max-width: 83mm; min-width: 0; flex: 1; line-height: {{ 1.4 + design.leading_adjustment }}; }
 .sender .contact { width: 100%; table-layout: fixed; border-spacing: 2px; }
-[data-design-header="right"][data-design-sender-align="right"] .sender .contact .v { text-align: right; }
+{% if design.header in ['right', 'split'] %}
+[data-design-sender-align="right"] .sender .contact .v { text-align: right; }
+{% endif %}
 .sender-fact { text-align: right; overflow-wrap: anywhere; }
 .sender-fact-label { white-space: nowrap; margin-right: 2mm; color: #666; }
 .sender .contact .k { width: 22mm; white-space: normal; }
@@ -122,6 +124,12 @@ table.items { margin-top: {{ space(5) }}; }
 {% if design.header != 'right' %}
 .recipient { width: 90mm; max-width: 100%; {{ position(design.recipient_position) }} }
 {% endif %}
+[data-design-header="split"] .head { flex-wrap: wrap; column-gap: 8mm; row-gap: 0; }
+[data-design-header="split"] .brand-mark { order: 0; flex: 1 1 0; min-width: 0; margin: 0; }
+[data-design-header="split"] .brand-mark img { margin-left: 0; margin-right: auto; }
+[data-design-header="split"] .sender { order: 1; flex: 0 0 83mm; margin-left: auto; }
+[data-design-header="split"] .sender .addr-label { display: none; }
+[data-design-header="split"] .recipient-row { order: 2; flex: 0 0 100%; min-width: 0; margin-top: {{ space(6) }}; }
 [data-design-header="center"] .sender { order: -1; width: 100%; max-width: none; text-align: center; margin-bottom: {{ space(6) }}; }
 [data-design-header="center"] .sender .contact { margin: auto; }
 [data-design-header="center"] .sender .addr-label { display: none; }
@@ -148,9 +156,13 @@ table.items { margin-top: {{ space(5) }}; }
 [data-design-details="right"][data-design-details-align="left"] .invoice-details-block { display: block; width: 83mm; text-align: left; }
 /* Match the sender value column, including the contact table's outer/inner
    2px cell spacing. The invoice title and references share this same edge. */
-[data-design-header="right"][data-design-details="right"][data-design-details-align="left"] .invoice-details-block { width: 61mm; padding-left: 4px; padding-right: 2px; }
+{% if design.header in ['right', 'split'] %}
+[data-design-details="right"][data-design-details-align="left"] .invoice-details-block { width: 61mm; padding-left: 4px; padding-right: 2px; }
+{% endif %}
 [data-design-details-align="left"] .invoice-dates { text-align: left; }
-[data-design-header="right"][data-design-details-align="left"] .invoice-dates-content { margin-left: 22mm; padding-left: 4px; padding-right: 2px; }
+{% if design.header in ['right', 'split'] %}
+[data-design-details-align="left"] .invoice-dates-content { margin-left: 22mm; padding-left: 4px; padding-right: 2px; }
+{% endif %}
 .invoice-line .date > span { display: block; }
 .invoice-line .due-date { margin-top: {{ space(0.5) }}; }
 .invoice-details-columns { display: flex; gap: 8mm; align-items: {{ {'top': 'flex-start', 'middle': 'center', 'bottom': 'flex-end'}[design.details_vertical_align] }}; }
@@ -158,9 +170,10 @@ table.items { margin-top: {{ space(5) }}; }
 .invoice-dates { text-align: right; }
 .invoice-dates .date { margin-top: 0; }
 [data-design-table="band"] table.items th { background: {{ design.accent }}; color: {{ design.on_accent }}; border-color: {{ design.accent }}; font-weight: 600; }
-[data-design-table="zebra"] table.items th { background: white; border-bottom-color: {{ design.accent }}; }
-[data-design-table="zebra"] table.items tbody tr:nth-child(odd) td { background: {{ design.tint }}; }
-[data-design-table="zebra"] table.items td { border-bottom-color: transparent; }
+[data-design-table="tint"] table.items th { background: {{ design.tint }}; color: #333; border-bottom-color: {{ design.accent }}; }
+[data-design-table="plain"] table.items th { background: white; border-bottom-color: {{ design.accent }}; }
+[data-design-table-stripes="on"] table.items tbody tr:nth-child(odd) td { background: {{ design.tint }}; }
+[data-design-table-stripes="on"] table.items td { border-bottom-color: transparent; }
 [data-design-footer="columns"][data-design-footer-position="flow"] .payment-end { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: {{ space(4) }} {{ space(3) }}; }
 [data-design-footer="columns"][data-design-footer-position="flow"] .payment-end > * { margin-top: 0; }
 [data-design-footer="columns"][data-design-footer-position="flow"] .closing { width: 100%; }

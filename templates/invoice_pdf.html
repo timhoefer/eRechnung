@@ -107,11 +107,15 @@
   {% set acct = bank if bank else {'iban': seller.iban, 'bic': seller.bic, 'bank_name': seller.bank_name, 'account_name': seller.account_name, 'account_number': seller.account_number, 'routing': seller.routing, 'swift': seller.swift, 'kind': seller.bank_kind} %}
   {% set akind = acct.kind or ('intl' if acct.account_number else 'iban') %}
   {% set has_payment_account = (akind == 'intl' and acct.account_number) or (akind != 'intl' and acct.iban) %}
-<body class="{{ body_class }}" data-design-font="{{ design.font }}" data-design-header="{{ design.header }}" data-design-sender-align="{{ design.sender_align }}" data-design-recipient-align="{{ design.recipient_align }}" data-design-logo-size="{{ design.logo_size }}" data-design-details="{{ design.details }}" data-design-details-align="{{ design.details_align }}" data-design-table="{{ design.table }}" data-design-total="{{ design.total }}" data-design-footer="{{ design.footer }}" data-design-density="{{ design.density }}" data-design-footer-position="{{ design.footer_position }}">
+<body class="{{ body_class }}" data-design-font="{{ design.font }}" data-design-header="{{ design.header }}" data-design-sender-align="{{ design.sender_align }}" data-design-recipient-align="{{ design.recipient_align }}" data-design-logo-size="{{ design.logo_size }}" data-design-details="{{ design.details }}" data-design-details-align="{{ design.details_align }}" data-design-table="{{ design.table }}" data-design-table-stripes="{{ design.table_stripes }}" data-design-total="{{ design.total }}" data-design-footer="{{ design.footer }}" data-design-density="{{ design.density }}" data-design-footer-position="{{ design.footer_position }}">
   {% if design.footer_position == 'page' %}{% include "_invoice_page_footer.html" %}{% endif %}
-  <section data-design-module="header">
+  {% macro brand_mark() %}
   {% if seller.logo %}<div class="brand-mark" data-align="{{ design.logo_align }}"><img src="{{ seller.logo }}" alt=""></div>{% endif %}
+  {% endmacro %}
+  <section data-design-module="header">
+  {% if design.header != 'split' %}{{ brand_mark() }}{% endif %}
   <div class="head">
+    {% if design.header == 'split' %}{{ brand_mark() }}<div class="recipient-row">{% endif %}
     <div class="recipient">
       <div class="addr-label">{{ ti.pdf_bill_to }}</div>
       <div class="name">{{ buyer.name }}</div>
@@ -120,6 +124,7 @@
       {% if buyer.vat_id %}<div>{{ ti.vat_id }}: {{ buyer.vat_id }}</div>{% endif %}
       {% if buyer.email %}<div class="email">{{ ti.email }}: {{ buyer.email }}</div>{% endif %}
     </div>
+    {% if design.header == 'split' %}</div>{% endif %}
     <div class="sender">
       {% if design.header == 'line' %}
       <div class="compact-sender" data-inline="{{ 'true' if compact_header.inline else 'false' }}">
@@ -129,7 +134,7 @@
       {% else %}
       <div class="addr-label" aria-hidden="true" style="margin:0">&nbsp;</div>
       {% macro sender_fact(label, value, spacing='') %}
-      <tr>{% if design.header == 'right' and design.sender_align == 'right' %}
+      <tr>{% if design.header in ['right', 'split'] and design.sender_align == 'right' %}
         <td colspan="2" class="sender-fact-cell{% if spacing %} {{ spacing }}{% endif %}"><div class="sender-fact"><span class="sender-fact-label">{{ label }}</span><span class="sender-fact-value">{{ value }}</span></div></td>
       {% else %}
         <td class="k{% if spacing %} {{ spacing }}{% endif %}">{{ label }}</td><td class="v{% if spacing %} {{ spacing }}{% endif %}">{{ value }}</td>

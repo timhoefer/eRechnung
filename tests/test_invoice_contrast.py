@@ -32,14 +32,16 @@ def _text_contrasts(box, background=(1, 1, 1)):
 
 @pytest.mark.parametrize('font', ('sans', 'serif'))
 @pytest.mark.parametrize('footer', ('flow', 'page'))
+@pytest.mark.parametrize('stripes', ('off', 'on'))
 @pytest.mark.parametrize('table,accent', [
     ('classic', '#b78b36'), ('zebra', '#b78b36'), ('band', '#b78b36'),
     ('band', '#315c85'), ('band', '#ff6b00'), ('band', '#777777'), ('band', '#ffffff'),
+    ('tint', '#315c85'), ('tint', '#000000'), ('tint', '#ffffff'), ('tint', '#e7bf4f'),
 ])
-def test_invoice_text_contrast_includes_headers_labels_and_page_counters(font, footer, table, accent):
+def test_invoice_text_contrast_includes_headers_labels_and_page_counters(font, footer, stripes, table, accent):
     inv = {'number': 'CONTRAST-1', 'issue_date': '2026-12-07', 'language': 'en',
            'currency': 'EUR', 'tax_treatment': 'de_19',
-           'design': design.DEFAULT | {'font': font, 'table': table, 'accent': accent,
+           'design': design.DEFAULT | {'font': font, 'table': table, 'table_stripes': stripes, 'accent': accent,
                                        'total': 'accent', 'footer_position': footer}}
     items = [{'description': 'Design', 'quantity': '1', 'unit': 'HUR', 'unit_price': '100'}]
     html, _ = render_invoice_preview(SELLER, BUYER, inv, items)

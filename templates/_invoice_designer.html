@@ -151,7 +151,7 @@
         <div class="design-options" data-options="header" hidden>
           <h3>{{ t.design_header }}</h3>
           {% call group(t.design_layout) %}
-          {{ variants('header', [('right', 'right'), ('center', 'center'), ('line', 'line')]) }}
+          {{ variants('header', [('right', 'right'), ('center', 'center'), ('line', 'line'), ('split', 'header_split')]) }}
           <div id="design-sender-alignment">
             <h5>{{ t.design_sender_align }}</h5>
             {{ variants('sender_align', [('left', 'text_left'), ('right', 'text_right')]) }}
@@ -169,8 +169,10 @@
           {{ variants('recipient_position', [('left', 'align_left'), ('center', 'align_center'), ('right', 'align_right')]) }}
           {% endcall %}
           {% call group(t.design_logo) %}
+          <div id="design-logo-alignment">
           <h5>{{ t.design_logo_align }}</h5>
           {{ variants('logo_align', [('left', 'align_left'), ('center', 'align_center'), ('right', 'align_right')]) }}
+          </div>
           <h5>{{ t.design_logo_size }}</h5>
           {{ variants('logo_size', [('small', 'small'), ('standard', 'standard_size'), ('large', 'large')]) }}
           <label for="design-logo-preview">{{ t.design_logo_preview }}</label>
@@ -208,7 +210,16 @@
           {{ lines('details') }}
           </div>
         </div>
-        <div class="design-options" data-options="table" hidden><h3>{{ t.design_table }}</h3>{{ variants('table', [('classic', 'classic'), ('band', 'band'), ('zebra', 'zebra')]) }}<p class="design-hint">{{ t.design_table_hint }}</p></div>
+        <div class="design-options" data-options="table" hidden>
+          <h3>{{ t.design_table }}</h3>
+          {% call group(t.design_table_header) %}
+          {{ variants('table', [('classic', 'classic'), ('plain', 'rule'), ('tint', 'light_accent_fill'), ('band', 'band')]) }}
+          <p class="design-hint">{{ t.design_table_hint }}</p>
+          {% endcall %}
+          <div class="design-control-group">
+            <label class="design-checkbox"><input type="checkbox" id="design-table-stripes">{{ t.design_table_stripes }}</label>
+          </div>
+        </div>
         <div class="design-options" data-options="total" hidden><h3>{{ t.design_total }}</h3>{{ variants('total', [('classic', 'highlight'), ('line', 'rule'), ('accent', 'accent_fill')]) }}<p class="design-hint">{{ t.design_total_hint }}</p></div>
         <div class="design-options" data-options="footer" hidden>
           <h3>{{ t.design_footer }}</h3>

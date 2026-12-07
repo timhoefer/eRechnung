@@ -48,6 +48,29 @@ def test_rejects_arbitrary_style_input(value):
         design.validate_settings(value)
 
 
+def test_legacy_striped_table_keeps_its_appearance_without_rewriting_storage(client):
+    identity = 'c' * 32
+    settings = design.DEFAULT | {'table': 'zebra', 'accent': '#315c85'}
+    settings.pop('table_stripes')
+    path = m.SELLER_FILE.parent / design.FILE_NAME
+    m._write_json(path, {'version': 1, 'templates': {
+        identity: {'name': 'Legacy stripes', 'settings': settings}},
+        'assignments': {'default': identity}})
+    before = path.read_bytes()
+    state = client.get('/designs').json
+    restored = next(t['settings'] for t in state['templates'] if t['id'] == identity)
+    assert restored == design.DEFAULT | {'table': 'plain', 'table_stripes': 'on', 'accent': '#315c85'}
+    inv = {'number': 'STRIPES-1', 'issue_date': '2026-12-07', 'language': 'en',
+           'currency': 'EUR', 'tax_treatment': 'de_19'}
+    items = [{'description': 'Design', 'quantity': '1', 'unit': 'HUR', 'unit_price': '100'}] * 3
+    old_html, _ = render_invoice_preview(SELLER, BUYER, inv | {'design': settings}, items)
+    new_html, _ = render_invoice_preview(SELLER, BUYER, inv | {'design': restored}, items)
+    assert old_html == new_html
+    assert path.read_bytes() == before
+    assert save(client, action='update', id=identity, settings=restored).status_code == 200
+    assert json.loads(path.read_text(encoding='utf-8'))['templates'][identity]['settings'] == restored
+
+
 @pytest.mark.parametrize('block', design.LINE_BLOCKS)
 @pytest.mark.parametrize('key,value', [('style', 'url(https://example.com)'), ('style', 'double'), ('weight', '8'), ('gap', '100')])
 def test_rejects_unoffered_line_appearances(block, key, value):
@@ -694,6 +717,7 @@ def test_payment_and_footer_contact_labels_keep_section_alignment(position, styl
 @pytest.mark.parametrize("font", ['serif', 'geist_mono', 'dm_mono'])
 def test_saved_style_reaches_export_with_snapshot_and_unchanged_xml(client, profile, font):
     settings = design.DEFAULT | {'font': font, 'header': 'line', 'compact_align': 'justify', 'details': 'row', 'details_vertical_align': 'middle',
+                                'table': 'tint', 'table_stripes': 'on',
                                 'details_line': 'top', 'details_line_width': '50', 'details_line_weight': '2',
                                 'header_line': 'bottom', 'header_line_style': 'dashed', 'header_line_weight': '0.5',
                                 'details_line_style': 'dotted', 'footer_position': 'page', 'page_footer_style': 'compact',

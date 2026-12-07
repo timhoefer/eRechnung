@@ -105,7 +105,10 @@
       button.disabled = draft.header !== 'right';
     });
     $('recipient-alignment').hidden = draft.header !== 'right';
-    $('sender-alignment').hidden = draft.header !== 'right';
+    const senderBlock = ['right', 'split'].includes(draft.header);
+    $('sender-alignment').hidden = !senderBlock;
+    $('logo-alignment').hidden = draft.header === 'split';
+    dialog.querySelectorAll('[data-property="logo_align"]').forEach(button => { button.disabled = draft.header === 'split'; });
     $('recipient-position').hidden = draft.header === 'right';
     dialog.querySelectorAll('[data-property="recipient_position"]').forEach(button => { button.disabled = draft.header === 'right'; });
     $('compact-alignment').hidden = draft.header !== 'line';
@@ -116,7 +119,7 @@
     $('details-vertical-alignment').hidden = draft.details !== 'row';
     dialog.querySelectorAll('[data-property="details_vertical_align"]').forEach(button => { button.disabled = draft.details !== 'row'; });
     $('details-alignment-title').textContent = text(draft.details === 'row' ? 'dates_align' : 'details_align');
-    $('details-alignment-hint').hidden = draft.header !== 'right' || draft.sender_align !== 'left' || draft.details_align !== 'left' || (draft.details === 'right' && draft.details_position !== 'right');
+    $('details-alignment-hint').hidden = !senderBlock || draft.sender_align !== 'left' || draft.details_align !== 'left' || (draft.details === 'right' && draft.details_position !== 'right');
     dialog.querySelectorAll('[data-line-property]').forEach(control => { control.value = draft[control.dataset.lineProperty]; });
     $('legacy-font').hidden = ['sans', 'serif'].includes(draft.font);
     $('page-footer-line').disabled = draft.footer_position !== 'page';
@@ -148,6 +151,7 @@
     $('signoff-position').hidden = !positionedSignoff;
     dialog.querySelectorAll('[data-property="signoff_position"]').forEach(button => { button.disabled = !positionedSignoff; });
     if ($('signoff').value !== draft.signoff) $('signoff').value = draft.signoff;
+    $('table-stripes').checked = draft.table_stripes === 'on';
     $('color').value = draft.accent; $('color-text').value = draft.accent;
     dialog.querySelectorAll('[data-color]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.color.toLowerCase() === draft.accent.toLowerCase())));
     const others = current().used_by.filter(p => p.id !== designIssuer);
@@ -324,6 +328,7 @@
   $('color').addEventListener('input', e => edit('accent', e.target.value, 'color'));
   dialog.querySelectorAll('[data-line-property]').forEach(control => control.addEventListener('change', e => edit(control.dataset.lineProperty, e.target.value)));
   $('signoff').addEventListener('input', e => edit('signoff', e.target.value, 'signoff'));
+  $('table-stripes').addEventListener('change', e => edit('table_stripes', e.target.checked ? 'on' : 'off'));
   $('color-text').addEventListener('input', e => {
     if (/^#[0-9a-f]{6}$/i.test(e.target.value)) edit('accent', e.target.value.toLowerCase(), 'color-text');
     else e.target.setAttribute('aria-invalid', 'true');
@@ -357,6 +362,7 @@
       .map(control => control.dataset.property || control.dataset.lineProperty));
     if (section === 'global') properties.add('accent');
     if (section === 'footer') properties.add('signoff');
+    if (section === 'table') properties.add('table_stripes');
     if (section === 'page_footer') properties.add('footer_position');
     return [...properties];
   }

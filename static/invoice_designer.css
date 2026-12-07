@@ -52,6 +52,7 @@ html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow:
 .design-controls textarea { resize: vertical; min-height: 100px; font: inherit; font-size: 13px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; }
 .design-checkbox { display: flex; gap: 9px; align-items: flex-start; font-size: 13px; line-height: 1.5; margin: 14px 0 0; color: var(--ink); }
 .design-checkbox input { width: 16px; height: 16px; flex-shrink: 0; margin: 2px 0 0; }
+.design-control-group > .design-checkbox:first-child { margin-top: 0; }
 .design-shared { border: 1px solid var(--warn-border); background: var(--warn-bg); border-radius: 8px; padding: 10px; }
 .design-hint { color: var(--muted); font-size: 12px; line-height: 1.55; margin: 8px 0; }
 .design-modules { margin: 16px calc(-1 * var(--design-sidebar-padding)) 0; padding: 12px var(--design-sidebar-padding); display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: var(--design-control-gap); border-block: 1px solid var(--line); background: var(--surface); }
