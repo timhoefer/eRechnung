@@ -667,6 +667,10 @@ def verify_designer_keyboard(page):
     page.keyboard.press('Enter')
     expect(page.locator('[data-property="font"][aria-pressed="true"]')).to_be_focused()
     # Preview regions are also keyboard-reachable, including the disabled footer.
+    # Undo/redo may still be replacing the iframe on a slower runner. Wait for
+    # the current generation, not an already-ready document about to be replaced.
+    expect(page.locator('#design-preview-status')).to_be_empty(timeout=30000)
+    expect(page.locator('#design-paper')).to_have_attribute('data-scale-state', 'ready')
     region = preview.locator('[data-design-module="page_footer"]').last
     for _ in range(100):
         if region.evaluate('el => el === el.ownerDocument.activeElement'):

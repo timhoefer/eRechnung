@@ -1846,7 +1846,7 @@ def test_designer_sidebar_leaves_full_height_preview_and_focuses_selected_sectio
     expect(page.locator('#design-preview-back')).to_be_hidden()
     expect(controls).to_be_visible()
     page.wait_for_function("document.getElementById('design-canvas').scrollTop < 1")
-    page.wait_for_function("document.getElementById('design-paper').getAnimations().length === 0")
+    expect(page.locator('#design-paper')).to_have_attribute('data-scale-state', 'ready')
     preview.locator('[data-design-module="header"]').click()
     expect(page.locator('[data-options="header"]')).to_be_visible()
     expect(page.locator('#design-preview-back')).to_be_visible()
