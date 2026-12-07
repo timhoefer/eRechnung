@@ -1961,15 +1961,22 @@ window.addEventListener("resize", scaleMiniPreview);
 // (Settle nach (Sprach-)Reload, Fonts) – nicht nur bei window.resize.
 // WICHTIG: die STABILE Spalte (.preview-col) beobachten, nicht .preview-frame-wrap –
 // deren Größe wird von der Skalierung beeinflusst (Rückkopplung -> Zittern).
-// Zusätzlich per rAF drosseln, damit kein ResizeObserver-Loop entsteht.
+// Only width changes matter. Suspend observation while applying the fit: WebKit
+// can otherwise report a resize loop as the initial iframe height settles.
 const previewColEl = previewFrameEl && previewFrameEl.closest(".preview-col");
 if (previewColEl && window.ResizeObserver) {
-  let roPending = false;
-  new ResizeObserver(() => {
-    if (roPending) return;
-    roPending = true;
-    requestAnimationFrame(() => { roPending = false; scaleMiniPreview(); });
-  }).observe(previewColEl);
+  let observedWidth = -1;
+  const previewSizeObserver = new ResizeObserver(entries => {
+    const width = entries[0].contentRect.width;
+    if (width === observedWidth) return;
+    observedWidth = width;
+    previewSizeObserver.unobserve(previewColEl);
+    requestAnimationFrame(() => {
+      scaleMiniPreview();
+      previewSizeObserver.observe(previewColEl);
+    });
+  });
+  previewSizeObserver.observe(previewColEl);
 }
 // Nach dem Laden der Schriften erneut skalieren (Layout kann sich noch verschieben).
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(scaleMiniPreview);

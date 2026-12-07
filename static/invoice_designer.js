@@ -197,6 +197,9 @@
   function cancelDelete() {
     if (busy) return;
     pendingDelete = null; $('delete-dialog').close();
+    // WebKit does not focus buttons clicked with a pointer, so the native
+    // dialog cannot reliably restore focus to its opener on its own.
+    $('delete').focus();
   }
   $('delete').addEventListener('click', () => {
     if (busy || !state || pendingDiscard || current().bundled) return;
@@ -459,6 +462,7 @@
     const frame = $('frame'), doc = frame.contentDocument, canvas = $('canvas'), paper = $('paper');
     const pages = [...(doc?.querySelectorAll('.designer-page') || [])];
     if (!pages.length) return;
+    paper.dataset.scaleState = 'pending';
     const padding = getComputedStyle(canvas);
     const width = Math.max(1, canvas.clientWidth - parseFloat(padding.paddingLeft) - parseFloat(padding.paddingRight));
     const height = Math.max(1, canvas.clientHeight - parseFloat(padding.paddingTop) - parseFloat(padding.paddingBottom));
@@ -505,29 +509,37 @@
       if (shouldAnimate) paper.style.transform = fromPrevious(paper.getBoundingClientRect());
       requestAnimationFrame(() => {
         if (!valid()) return;
-        paper.style.transform = '';
-        const paperBox = paper.getBoundingClientRect(), canvasBox = canvas.getBoundingClientRect();
-        if (anchor) {
-          canvas.scrollTo({ top: Math.max(0, canvas.scrollTop + paperBox.top - canvasBox.top
-            + anchor.getBoundingClientRect().top * ratio - retained.offset), left: 0, behavior: 'instant' });
-        } else if (bounds) {
-          canvas.scrollTo({
-            top: Math.max(0, canvas.scrollTop + paperBox.top - canvasBox.top + (bounds.top + bounds.height / 2) * ratio - canvas.clientHeight / 2),
-            left: 0,
-            behavior: 'instant'
-          });
-        } else canvas.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-        if (shouldAnimate) {
-          zoomAnimation = paper.animate([
-            { transform: fromPrevious(paper.getBoundingClientRect()) },
-            { transform: 'translate(0, 0) scale(1)' }
-          ], { duration: 240, easing: 'cubic-bezier(.4, 0, .2, 1)' });
-          const animation = zoomAnimation;
-          animation.onfinish = () => {
-            animation.cancel();
-            if (zoomAnimation === animation) zoomAnimation = null;
-          };
-        }
+        // Commit the new scrollable range before scrolling: newer Chromium clamps
+        // a last-page target to the old overview range, outside the viewport.
+        requestAnimationFrame(() => {
+          if (!valid()) return;
+          paper.style.transform = '';
+          const paperBox = paper.getBoundingClientRect(), canvasBox = canvas.getBoundingClientRect();
+          if (anchor) {
+            canvas.scrollTo({ top: Math.max(0, canvas.scrollTop + paperBox.top - canvasBox.top
+              + anchor.getBoundingClientRect().top * ratio - retained.offset), left: 0, behavior: 'instant' });
+          } else if (bounds) {
+            canvas.scrollTo({
+              top: Math.max(0, canvas.scrollTop + paperBox.top - canvasBox.top + (bounds.top + bounds.height / 2) * ratio - canvas.clientHeight / 2),
+              left: 0,
+              behavior: 'instant'
+            });
+          } else canvas.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+          if (shouldAnimate) {
+            zoomAnimation = paper.animate([
+              { transform: fromPrevious(paper.getBoundingClientRect()) },
+              { transform: 'translate(0, 0) scale(1)' }
+            ], { duration: 240, easing: 'cubic-bezier(.4, 0, .2, 1)' });
+            const animation = zoomAnimation;
+            animation.onfinish = () => {
+              animation.cancel();
+              if (zoomAnimation === animation) {
+                zoomAnimation = null;
+                paper.dataset.scaleState = 'ready';
+              }
+            };
+          } else paper.dataset.scaleState = 'ready';
+        });
       });
     });
   }

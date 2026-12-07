@@ -662,7 +662,7 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
                 # cover. Reduce only excess insets after the ordinary fitting
                 # and row-fragmentation fallbacks have both failed. Keep the
                 # footer and the user's normal layouts at their chosen spacing.
-                insets = {}
+                insets: dict[str, Any] = {}
                 for page in document.pages:
                     for box in page._page_box.descendants():
                         if box.element is not None and box.element.get('data-design-module') in ('header', 'details'):

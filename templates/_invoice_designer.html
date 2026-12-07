@@ -142,7 +142,7 @@
             <label for="design-sample">{{ t.design_sample }}</label>
             <select id="design-sample"><option value="short">{{ t.design_short }}</option><option value="long">{{ t.design_long }}</option><option value="current">{{ t.design_current }}</option></select>
             <p id="design-sample-issuer-hint" class="design-hint" hidden>{{ t.design_sample_other_issuer }}</p>
-            <label class="design-checkbox" title="{{ t.design_sample_extra_hint }}"><input type="checkbox" id="design-sample-extra">{{ t.design_sample_extra }}</label>
+            <label class="design-checkbox" title="{{ t.design_sample_extra_hint }}"><input type="checkbox" id="design-sample-extra" aria-label="{{ t.design_sample_extra }}" aria-description="{{ t.design_sample_extra_hint }}">{{ t.design_sample_extra }}</label>
             <button type="button" id="design-pdf" class="btn-secondary">{{ t.design_pdf }}</button>
             <p class="design-hint">{{ t.design_preview_hint }}</p>
           </div>

@@ -1,6 +1,7 @@
 """Real DOM/navigation regressions; only fictional data in pytest's isolated store.
 
 CI installs Chromium. Locally, ERECHNUNG_BROWSER_CHANNEL=chrome can use Chrome.
+ERECHNUNG_BROWSER_ENGINE=webkit exercises the macOS browser engine.
 Set ERECHNUNG_REQUIRE_BROWSER=1 to require these checks instead of skipping when
 Playwright or its browser is unavailable.
 """
@@ -21,20 +22,27 @@ import app as m
 @pytest.fixture(scope='module')
 def browser():
     try:
-        from playwright.sync_api import sync_playwright
+        from playwright.sync_api import expect, sync_playwright
     except ImportError:
         if os.environ.get('ERECHNUNG_REQUIRE_BROWSER') == '1':
             pytest.fail('Playwright is required for browser regression tests')
         pytest.skip('Install requirements-browser.txt to run browser tests')
     with sync_playwright() as runtime:
+        # A PDF-backed preview may take more than five seconds on shared CI
+        # runners, especially while superseded render requests are finishing.
+        expect.set_options(timeout=15000)
         try:
-            instance = runtime.chromium.launch(channel=os.environ.get('ERECHNUNG_BROWSER_CHANNEL') or None)
+            engine = os.environ.get('ERECHNUNG_BROWSER_ENGINE', 'chromium')
+            browser_type = getattr(runtime, engine)
+            options = {'channel': os.environ['ERECHNUNG_BROWSER_CHANNEL']} if os.environ.get('ERECHNUNG_BROWSER_CHANNEL') else {}
+            instance = browser_type.launch(**options)
         except Exception as exc:
             if os.environ.get('ERECHNUNG_REQUIRE_BROWSER') == '1':
                 pytest.fail(f'Browser launch failed: {exc}')
-            pytest.skip('Chromium unavailable; run python -m playwright install chromium')
+            pytest.skip(f'{engine} unavailable; run python -m playwright install {engine}')
         yield instance
         instance.close()
+        expect.set_options(timeout=5000)
 
 
 @pytest.fixture
@@ -61,6 +69,16 @@ def open_editor(live_page, path='/'):
     page.goto(base + path)
     page.keyboard.press('Escape')  # Dismiss release notes in the fresh test session.
     return page
+
+
+@pytest.mark.parametrize('language', ('de', 'en'))
+def test_designer_keyboard_only_edit_save_reopen_and_delete(live_page, language):
+    from scripts.windows_ui_test import verify_designer_keyboard
+
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    verify_designer_keyboard(page)
 
 
 @pytest.mark.parametrize('language', ('de', 'en'))
@@ -377,6 +395,7 @@ def test_designer_off_page_footer_is_selectable_without_enabling_it(live_page, l
     expect(placeholders).to_have_count(count)
     target = placeholders.last
     expect(target).to_have_accessible_name(label)
+    expect(page.locator('#design-paper')).to_have_attribute('data-scale-state', 'ready')
     target.click()
     expect(page.locator('[data-options="page_footer"]')).to_be_visible()
     expect(page.locator('[data-property="page_footer_style"][data-value="off"]')).to_have_attribute('aria-pressed', 'true')
@@ -1851,6 +1870,7 @@ def test_designer_overview_centers_full_page_keeps_scrolling_and_zoom_fits_regio
     expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
 
     def assert_fits(locator):
+        expect(page.locator('#design-paper')).to_have_attribute('data-scale-state', 'ready')
         page.wait_for_function('''node => {
             const f = document.getElementById('design-frame');
             const frame = f.getBoundingClientRect();
@@ -1936,7 +1956,7 @@ def test_designer_zoom_animates_continuously_and_can_reverse(live_page):
     page.locator('#design-open').click()
     preview = page.frame_locator('#design-frame')
     expect(preview.locator('body')).to_have_attribute('data-render-state', 'ready')
-    page.wait_for_function("document.getElementById('design-frame').style.transform !== ''")
+    expect(page.locator('#design-paper')).to_have_attribute('data-scale-state', 'ready')
     result = page.evaluate('''async () => {
         const paper = document.getElementById('design-paper');
         const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
@@ -1947,15 +1967,26 @@ def test_designer_zoom_animates_continuously_and_can_reverse(live_page):
         await frame(); await frame();
         const before = box();
         document.querySelector('[data-module="footer"]').click();
-        await frame(); await frame();
-        const start = box(), animation = paper.getAnimations()[0];
+        let animation;
+        for (let i = 0; i < 10 && !animation; i++) {
+            await frame(); animation = paper.getAnimations()[0];
+        }
+        if (animation) { animation.pause(); animation.currentTime = 0; }
+        const start = box();
         if (!animation) return {missingAnimation: true};
         const timing = animation.effect.getTiming();
-        await new Promise(resolve => setTimeout(resolve, 85));
+        animation.currentTime = 85;
+        await frame();
         const middle = box();
         document.getElementById('design-preview-back').click();
-        await frame(); await frame();
-        const reversed = box(), active = paper.getAnimations();
+        let active = [];
+        for (let i = 0; i < 10; i++) {
+            await frame(); active = paper.getAnimations();
+            if (active.length && active[0] !== animation) break;
+        }
+        active.forEach(a => { a.pause(); a.currentTime = 0; });
+        const reversed = box();
+        active.forEach(a => a.finish());
         await Promise.all(active.map(a => a.finished.catch(() => {})));
         await frame();
         return {before, start, middle, reversed, after:box(), timing, count:active.length};

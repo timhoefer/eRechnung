@@ -67,7 +67,7 @@ html:has(#invoice-designer[open]), body:has(#invoice-designer[open]) { overflow:
 .design-check { display: flex; flex: none; margin-left: auto; color: var(--accent); visibility: hidden; }
 .design-variant[aria-pressed=true] .design-check { visibility: visible; }
 .design-font-sample { flex: none; display: grid; place-items: center; width: 24px; height: 24px; font-size: 20px; line-height: 24px; }
-.design-font-serif { font-family: 'IBM Plex Serif'; }
+.design-font-serif { font-family: 'IBM Plex Serif'; font-weight: 400; }
 .design-layout-icon { flex: none; width: 24px; height: 24px; color: var(--muted); }
 .design-icon-primary { stroke: var(--accent); }
 .design-icon-fill { fill: var(--accent); stroke: none; }
