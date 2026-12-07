@@ -587,6 +587,13 @@ def test_footer_styles_fit_long_company_and_contact_details(font, style, alignme
         if box.element is not None:
             blocks.setdefault(box.element.get("class"), box)
     company, bank, contact = (blocks[key] for key in ("footer-company", "footer-bank", "footer-contact"))
+    footer_block = next(box for box in footer.descendants()
+                        if box.element is not None and box.element.get('id') == 'invoice-page-footer')
+    counter = next(box for box in footer.descendants()
+                   if getattr(box, 'text', '') == ('Seite 1 von 1' if language == 'de' else 'Page 1 of 1'))
+    fraction = {'left': 0, 'center': .5, 'right': 1}[alignment] if style == 'compact' else 1
+    assert counter.position_x + counter.width * fraction == pytest.approx(
+        footer_block.content_box_x() + footer_block.width * fraction, abs=.2)
     if style == "compact":
         assert company.position_y + company.height <= bank.position_y + .1
         assert bank.position_y + bank.height <= contact.position_y + .1

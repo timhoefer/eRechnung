@@ -200,6 +200,7 @@ table.items { margin-top: {{ space(5) }}; }
 {# Keep the aligned outer edge flush, including when inline entries wrap. #}
 {% set compact_margins = {'left': (0, 3), 'center': (1.5, 1.5), 'right': (3, 0)}[design.page_footer_align] %}
 .page-footer[data-style="compact"] { text-align: {{ design.page_footer_align }}; }
+.page-footer[data-style="compact"]::after { text-align: inherit; }
 .page-footer[data-style="compact"] .footer-columns,
 .page-footer[data-style="compact"] .footer-columns > tbody,
 .page-footer[data-style="compact"] .footer-columns > tbody > tr,

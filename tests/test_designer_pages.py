@@ -63,7 +63,7 @@ def test_paginated_route_is_local_read_only_and_escapes_invoice_text(client, lan
     assert len(pdf.pages) == len(pages)
     placeholders = tree.xpath('//button[@data-placeholder="true"]')
     assert len(placeholders) == len(pages)
-    assert all(button.get('aria-label') == label and button.text_content() == label for button in placeholders)
+    assert all(button.get('aria-label') == label and not button.text_content() for button in placeholders)
     assert all(label not in page.extract_text() for page in pdf.pages)
     # Preview-only controls never alter the downloadable PDF or pagination.
     plain_pdf = PdfReader(io.BytesIO(client.post('/designs/preview', data=payload | {'design_pdf': '1'}).data))
