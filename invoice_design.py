@@ -55,15 +55,16 @@ DEFAULT = {key: values[0] for key, values in CHOICES.items()} | {"accent": "#333
 BUNDLED = {
     "standard": DEFAULT,
     "clear-v1": DEFAULT | {"accent": "#315c85", "details": "row", "details_align": "left",
-                           "details_vertical_align": "middle", "table": "band", "total": "accent",
+                           "details_vertical_align": "bottom", "table": "plain", "table_stripes": "on", "total": "accent",
                            "footer": "columns", "footer_position": "page", "page_footer_style": "columns"},
     "editorial-v1": DEFAULT | {"font": "serif", "accent": "#635444", "header": "center",
-                               "logo_align": "center", "header_line": "bottom", "header_line_weight": "0.5",
-                               "total": "line", "footer": "compact"},
-    "compact-v1": DEFAULT | {"accent": "#365c50", "density": "compact", "header": "line",
+                               "logo_align": "center", "header_line": "bottom", "header_line_weight": "0.5", "header_line_gap": "far",
+                               "details": "row", "total": "line", "footer": "compact",
+                               "footer_position": "page", "page_footer_style": "compact"},
+    "compact-v1": DEFAULT | {"accent": "#e7bf4f", "density": "compact", "header": "line",
                              "compact_align": "justify", "logo_align": "left", "logo_size": "small",
-                             "details": "row", "table": "plain", "table_stripes": "on", "total": "accent", "footer_position": "page",
-                             "page_footer_style": "two_columns", "page_footer_line_weight": "0.5"},
+                             "details": "row", "details_vertical_align": "bottom", "table": "plain", "table_stripes": "on",
+                             "total": "accent", "footer_position": "page", "page_footer_style": "columns", "page_footer_line": "none"},
 }
 FONT_FAMILIES = {"sans": "IBM Plex Sans", "serif": "IBM Plex Serif", "mono": "IBM Plex Mono",
                  "geist_mono": "Geist Mono", "dm_mono": "DM Mono"}

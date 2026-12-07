@@ -401,13 +401,14 @@ def test_compact_header_alignment_uses_available_width_without_overflow(alignmen
 
 
 @pytest.mark.parametrize('font', design.CHOICES['font'])
+@pytest.mark.parametrize('density', design.CHOICES['density'])
 @pytest.mark.parametrize('language', ('de', 'en'))
 @pytest.mark.parametrize('text_align', ('left', 'right'))
-@pytest.mark.parametrize('content', ('number', 'extra', 'long'))
-def test_side_by_side_vertical_alignment_moves_shorter_column_without_moving_other_sections(font, language, text_align, content):
+@pytest.mark.parametrize('content', ('number', 'wrapped_number', 'extra', 'long'))
+def test_side_by_side_vertical_alignment_matches_last_baselines_and_keeps_columns(font, density, language, text_align, content):
     original = None
     for alignment in design.CHOICES['details_vertical_align']:
-        settings = design.DEFAULT | {'details': 'row', 'details_align': text_align, 'details_vertical_align': alignment, 'font': font}
+        settings = design.DEFAULT | {'details': 'row', 'details_align': text_align, 'details_vertical_align': alignment, 'font': font, 'density': density}
         seller, buyer, inv, items = spacing_invoice(settings)
         inv['language'] = language
         if content == 'extra':
@@ -418,6 +419,8 @@ def test_side_by_side_vertical_alignment_moves_shorter_column_without_moving_oth
             inv.update(number='2026-PROJECT-' + '1234567890' * 3, order_reference='ORDER-' + 'ABCDEFG' * 8)
             buyer['reference'] = 'BUYER-' + '1234567890' * 5
             items *= 32
+        elif content == 'wrapped_number':
+            inv['number'] = '2026-PROJECT-' + '1234567890' * 5
         html, _ = render_invoice_preview(seller, buyer, inv, items)
         document = _render_pdf_document(html)
         boxes = {}
@@ -427,13 +430,21 @@ def test_side_by_side_vertical_alignment_moves_shorter_column_without_moving_oth
         row, identifiers, dates = (boxes[key] for key in ('invoice-details-columns', 'invoice-identifiers', 'invoice-dates'))
         if content == 'number':
             assert dates.height > identifiers.height + 1
-        else:
+        elif content != 'wrapped_number':
             assert identifiers.height > dates.height + 1
-        for column in (identifiers, dates):
-            free = row.height - column.height
-            expected = row.content_box_y() + free * {'top': 0, 'middle': .5, 'bottom': 1}[alignment]
-            assert column.border_box_y() == pytest.approx(expected, abs=.1)
-        # All other sections keep their position and pagination across the choices.
+        if alignment == 'bottom':
+            def last_baseline(column):
+                lines = [box for box in column.descendants() if type(box).__name__ == 'LineBox']
+                return lines[-1].position_y + lines[-1].baseline
+            assert last_baseline(identifiers) == pytest.approx(last_baseline(dates), abs=.1)
+        else:
+            for column in (identifiers, dates):
+                free = row.height - column.height
+                expected = row.content_box_y() + free * {'top': 0, 'middle': .5}[alignment]
+                assert column.border_box_y() == pytest.approx(expected, abs=.1)
+        edges = [(column.content_box_x(), column.width) for column in (identifiers, dates)]
+        # A larger final line may extend slightly below the shared baseline.
+        # Only that extra depth should move following content on the same page.
         geometry = []
         for page in document.pages:
             geometry.append([(b.element.get('class'), b.border_box_y(), b.border_height())
@@ -441,10 +452,20 @@ def test_side_by_side_vertical_alignment_moves_shorter_column_without_moving_oth
                              if b.element is not None and b.element.get('class') in ('invoice-line', 'intro', 'items', 'totals', 'payment-end')])
         if original is None:
             original = geometry
-        for before_page, after_page in zip(original, geometry, strict=True):
+            original_height, original_edges = row.height, edges
+        for edge, original_edge in zip(edges, original_edges, strict=True):
+            assert edge == pytest.approx(original_edge, abs=.1)
+        extra_depth = row.height - original_height
+        for page_index, (before_page, after_page) in enumerate(zip(original, geometry, strict=True)):
             for before, after in zip(before_page, after_page, strict=True):
                 assert after[0] == before[0]
-                assert after[1:] == pytest.approx(before[1:], abs=.1)
+                expected_y, expected_height = before[1:]
+                if page_index == 0:
+                    if before[0] == 'invoice-line':
+                        expected_height += extra_depth
+                    else:
+                        expected_y += extra_depth
+                assert after[1:] == pytest.approx((expected_y, expected_height), abs=.1)
 
 
 @pytest.mark.parametrize('font', design.CHOICES['font'])

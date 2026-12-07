@@ -647,22 +647,9 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
             stylesheets.append(compact_table)
             document = source.render(stylesheets=stylesheets, **kwargs)
             if not item_rows(document.pages[0]) and any(item_rows(page) for page in document.pages[1:]):
-                # Exception for an unusually tall letterhead: let only the
-                # first position continue on the next page rather than leave
-                # the cover empty. Restore normal row type and spacing for a
-                # readable continuation; subsequent positions stay together.
-                stylesheets = [*regular_stylesheets, weasyprint.CSS(string="""
-                    table.items tbody tr:first-child { break-inside: auto !important; }
-                    table.items tbody tr:first-child td {
-                        break-inside: auto !important; orphans: 1 !important; widows: 1 !important;
-                    }
-                """)]
-                document = source.render(stylesheets=stylesheets, **kwargs)
-            if not item_rows(document.pages[0]) and any(item_rows(page) for page in document.pages[1:]):
                 # Large divider insets can consume the last space on a dense
-                # cover. Reduce only excess insets after the ordinary fitting
-                # and row-fragmentation fallbacks have both failed. Keep the
-                # footer and the user's normal layouts at their chosen spacing.
+                # cover. Try bounded spacing reductions before splitting a
+                # position. Keep the footer and ordinary layouts unchanged.
                 insets: dict[str, Any] = {}
                 for page in document.pages:
                     for box in page._page_box.descendants():
@@ -674,16 +661,36 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
                         if getattr(box, f'padding_{edge}') > 2 * 96 / 25.4:
                             rules.append(f'[data-design-module="{module}"] {{ padding-{edge}: 2mm !important; }}')
                 if rules:
-                    stylesheets.extend([compact_table, weasyprint.CSS(string='\n'.join(rules))])
+                    inset_style = weasyprint.CSS(string='\n'.join(rules))
+                    stylesheets.append(inset_style)
+                    regular_stylesheets.append(inset_style)
                     document = source.render(stylesheets=stylesheets, **kwargs)
             if not item_rows(document.pages[0]) and any(item_rows(page) for page in document.pages[1:]):
                 # Fixed type sizes can leave just too little room for the first
                 # row below long, narrow metadata. Tighten only these three
                 # section gaps as a final fit; keep fonts and the footer intact.
-                stylesheets.append(weasyprint.CSS(string="""
+                gap_style = weasyprint.CSS(string="""
                     .invoice-line, .intro, table.items { margin-top: 2mm !important; }
-                """))
+                """)
+                stylesheets.append(gap_style)
+                regular_stylesheets.append(gap_style)
                 document = source.render(stylesheets=stylesheets, **kwargs)
+            if not item_rows(document.pages[0]) and any(item_rows(page) for page in document.pages[1:]):
+                # Only after the spacing reductions fail, let the first
+                # position continue instead of leaving the cover empty.
+                # Restore normal row type/spacing for readable continuation.
+                stylesheets = [*regular_stylesheets, weasyprint.CSS(string="""
+                    table.items tbody tr:first-child { break-inside: auto !important; }
+                    table.items tbody tr:first-child td {
+                        break-inside: auto !important; orphans: 1 !important; widows: 1 !important;
+                    }
+                """)]
+                document = source.render(stylesheets=stylesheets, **kwargs)
+                if not item_rows(document.pages[0]) and any(item_rows(page) for page in document.pages[1:]):
+                    # Restoring ordinary leading may use up the gained space
+                    # again on an extreme cover. Retain the compact fit then.
+                    stylesheets.append(compact_table)
+                    document = source.render(stylesheets=stylesheets, **kwargs)
     if len(document.pages) == 1 and '<footer id="invoice-page-footer"' in html:
         # Business details remain on a single page; only omit its page counter.
         no_counter = weasyprint.CSS(string=".page-footer::after { content: none !important; }")

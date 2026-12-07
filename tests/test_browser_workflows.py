@@ -2259,6 +2259,36 @@ def test_designer_curated_template_and_section_reset_preserve_other_edits(live_p
     assert saved == design.BUNDLED['clear-v1'] | {'signoff': 'Warm regards', 'details_align': 'right'}
 
 
+@pytest.mark.parametrize('font', ('sans', 'serif'))
+@pytest.mark.parametrize('density', ('standard', 'compact', 'airy'))
+def test_invoice_details_bottom_alignment_shares_last_text_baseline(live_page, font, density):
+    from test_designer_layout_matrix import spacing_invoice
+
+    import invoice_design as design
+
+    page, base = live_page
+    for content in ('number', 'wrapped_number', 'references'):
+        data = spacing_invoice(design.DEFAULT | {
+            'details': 'row', 'details_vertical_align': 'bottom', 'font': font, 'density': density,
+        })
+        if content == 'wrapped_number':
+            data[2]['number'] = '2026-PROJECT-' + '1234567890' * 5
+        elif content == 'references':
+            data[2].update(order_reference='ORDER-2026-0187', ref_number='2026-042', ref_date='2026-11-02')
+        html, _ = m.render_invoice_preview(*data, mode='mini')
+        page.set_content(html.replace('<head>', f'<head><base href="{base}/">'))
+        page.evaluate('document.fonts.ready')
+        baselines = page.evaluate('''() => [
+            '.invoice-identifiers > :last-child', '.invoice-dates-content > :last-child'
+        ].map(selector => {
+            const marker = document.createElement('span');
+            marker.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+            document.querySelector(selector).append(marker);
+            return marker.getBoundingClientRect().top;
+        })''')
+        assert baselines[0] == pytest.approx(baselines[1], abs=.2), content
+
+
 def test_designer_edits_preserve_scrolled_overview_and_section_zoom(live_page):
     from playwright.sync_api import expect
 

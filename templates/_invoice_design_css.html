@@ -169,6 +169,15 @@ table.items { margin-top: {{ space(5) }}; }
 .invoice-details-columns > div { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
 .invoice-dates { text-align: right; }
 .invoice-dates .date { margin-top: 0; }
+{% if design.details_vertical_align == 'bottom' %}
+/* Inline blocks expose their last text baseline in both the browser and PDF
+   renderer. Flex-end only aligns box edges; last-baseline flex alignment is
+   not implemented by the PDF renderer. Keep the same columns and 8mm gap. */
+.invoice-details-columns { display: block; font-size: 0; text-align: left; }
+.invoice-details-columns > div { display: inline-block; vertical-align: baseline; width: 50%; font-size: 10pt; }
+.invoice-identifiers { padding-right: 4mm; }
+.invoice-dates { padding-left: 4mm; }
+{% endif %}
 [data-design-table="band"] table.items th { background: {{ design.accent }}; color: {{ design.on_accent }}; border-color: {{ design.accent }}; font-weight: 600; }
 [data-design-table="tint"] table.items th { background: {{ design.tint }}; color: #333; border-bottom-color: {{ design.accent }}; }
 [data-design-table="plain"] table.items th { background: white; border-bottom-color: {{ design.accent }}; }
