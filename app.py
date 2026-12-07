@@ -455,6 +455,18 @@ app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.jinja_env.auto_reload = True
 
+
+@app.after_request
+def static_javascript_mimetype(response):
+    # Windows registry entries can map .mjs/.js to text/plain. Module scripts
+    # require a JavaScript MIME type, regardless of the machine's file mappings.
+    filename = (request.view_args or {}).get("filename", "")
+    if (request.endpoint == "static" and response.status_code in {200, 206}
+            and filename.endswith((".js", ".mjs"))):
+        response.mimetype = "text/javascript"
+    return response
+
+
 # Die App ist ein rein lokales Tool (127.0.0.1). Hostnamen, die als „lokal"
 # gelten – schützt gegen DNS-Rebinding und Cross-Site-Zugriffe von Webseiten.
 DATA_LOCK = threading.RLock()

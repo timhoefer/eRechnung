@@ -6,6 +6,7 @@ Set ERECHNUNG_REQUIRE_BROWSER=1 to require these checks instead of skipping when
 Playwright or its browser is unavailable.
 """
 import json
+import mimetypes
 import os
 import threading
 
@@ -72,9 +73,12 @@ def open_editor(live_page, path='/'):
 
 
 @pytest.mark.parametrize('language', ('de', 'en'))
-def test_designer_keyboard_only_edit_save_reopen_and_delete(live_page, language):
+def test_designer_keyboard_only_edit_save_reopen_and_delete(live_page, language, monkeypatch):
     from scripts.windows_ui_test import verify_designer_keyboard
 
+    # Exercise module loading with the incorrect Windows MIME registry mapping.
+    mimetypes.init()
+    monkeypatch.setitem(mimetypes.types_map, '.mjs', 'text/plain')
     page, base = live_page
     page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
     page = open_editor(live_page)
