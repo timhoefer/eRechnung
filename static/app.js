@@ -355,7 +355,7 @@ function addRow() {
   syncAllUnitDisplays(cloneRow);
   const clone = cloneRow.querySelector(".item");
   showExtras(clone, false); // neue Position startet ohne Zusatzfelder
-  updateDiscTypeLabels();
+  updateDiscTypeLabels(cloneRow);
 }
 
 // Inhalt einer Position leeren (für die letzte/einzige Position statt Entfernen).
@@ -419,14 +419,14 @@ function syncItemExtras() {
 function currencySymbol(code) {
   return { EUR: "€", USD: "$", GBP: "£", CHF: "CHF", JPY: "¥" }[code] || code || "€";
 }
-function updateDiscTypeLabels() {
+function updateDiscTypeLabels(scope = document) {
   const curEl = document.querySelector("[name='currency']");
   const sym = currencySymbol((curEl ? curEl.value : "EUR").trim().toUpperCase());
   // €-Option am Währungssymbol ausrichten und Button-Label neu setzen.
-  document.querySelectorAll('.disc-type option[value="abs"]').forEach((o) => {
+  scope.querySelectorAll('.disc-type option[value="abs"]').forEach((o) => {
     o.text = sym;
   });
-  document.querySelectorAll(".disc-type").forEach(syncUnitDisplay);
+  scope.querySelectorAll(".disc-type").forEach(syncUnitDisplay);
 }
 
 // Formularzustand sichern/wiederherstellen (z. B. beim Sprachwechsel).

@@ -52,8 +52,15 @@ def digest(path):
 
 
 def dismiss_news(page):
-    if page.locator("#whats-new-dialog[open]").count():
-        page.locator('#whats-new-dialog button[type="submit"]').click()
+    # The editor and onboarding transition can precede the deferred news script.
+    page.wait_for_load_state("domcontentloaded")
+    dialog = page.locator("#whats-new-dialog")
+    if (dialog.count() and dialog.get_attribute("data-auto-open") == "true"
+            and dialog.get_attribute("data-seen") != "true"):
+        dialog.wait_for(state="visible")
+    if dialog.is_visible():
+        dialog.locator('button[type="submit"]').click()
+        dialog.wait_for(state="hidden")
 
 
 def snapshot(root):
