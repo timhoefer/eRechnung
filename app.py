@@ -51,6 +51,7 @@ from invoice_archive import (
     archive_created_at,
     archive_documents,
     archive_invoice,
+    archive_row_revision,
     archived_number_files,
     copy_new_file,
     correction_revision,
@@ -944,30 +945,10 @@ def issuer_scope() -> str:
     return issuer_store.issuer_scope(SELLER_FILE.parent)
 
 
-def _archive_row_revision(document: Path, issuer: str) -> str:
-    """Detect replaced archive rows without loading the PDF or XML for the list.
-
-    App writes replace files atomically. Use both file identity and timestamps,
-    including sidecar changes. Confirmation still verifies full content hashes.
-    """
-    versions: list[tuple[int, ...] | None] = []
-    for suffix in (".pdf", ".xml", ".json"):
-        path = document if document.suffix.lower() == suffix else document.with_suffix(suffix)
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            versions.append(None)
-        except OSError:
-            return ""
-        else:
-            versions.append((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
-    return digest(json.dumps([issuer, document.stem, versions]).encode())
-
-
 def _archive_action(document: Path, issuer: str, scope: str) -> dict[str, str]:
     revision = g.get("archive_revisions", {}).get(document)
     if revision is None:
-        revision = _archive_row_revision(document, issuer)
+        revision = archive_row_revision(document, issuer)
     return {"issuer": issuer, "scope": scope, "archive_revision": revision}
 
 
@@ -988,7 +969,7 @@ def _guard_archive_action() -> None:
         return
     if (revision and request.args.get("scope") == issuer_scope() and filename and "\0" not in filename
             and Path(filename).name == filename and Path(filename).suffix.lower() in {".pdf", ".xml"}
-            and revision == _archive_row_revision(output_dir() / filename, current_issuer())):
+            and revision == archive_row_revision(output_dir() / filename, current_issuer())):
         return
     ui = translate(get_ui_lang(request))
     message = ui["archive_changed"]
@@ -1731,7 +1712,7 @@ def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]
         # replace a file while we validate the inventory or paginate rows.
         revisions = g.setdefault("archive_revisions", {})
         for document in archive_documents(directory):
-            revisions[document] = _archive_row_revision(document, issuer or current_issuer())
+            revisions[document] = archive_row_revision(document, issuer or current_issuer())
             sidecar = document.with_suffix(".json")
             data = None
             try:
@@ -2308,7 +2289,7 @@ def generate():
 
     return render_template(
         "result.html",
-        action=_archive_action(output_dir() / filename, current_issuer(), issuer_scope()),
+        action={"issuer": current_issuer(), "scope": issuer_scope(), "archive_revision": archived["archive_revision"]},
         filename=filename,
         xml_filename=xml_filename,
         is_xrechnung=is_xr,
@@ -2378,6 +2359,7 @@ def download_zip(filename):
     if not data or data["invoice"].get("profile") != "xrechnung":
         raise ArchiveError("revision_conflict", "Invalid XRechnung metadata.", filename=path.with_suffix(".json").name)
     contents = _verified_documents(path, data, current_issuer())
+    _guard_archive_action()
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for name, raw in contents.items():
@@ -2412,6 +2394,7 @@ def reveal(filename):
     """Datei im Finder zeigen. In der Desktop-App ersetzt das den Download –
     die Belege liegen ohnehin schon im output/-Ordner."""
     path = _archive_file(filename)
+    _guard_archive_action()
     if not reveal_in_finder(path):
         return {"ok": False, "error": "failed"}
     return {"ok": True}
@@ -2429,7 +2412,7 @@ def archive_preview(filename):
     """Original PDF or inert XML text, independent of current invoice templates."""
     path = _archive_file(filename)
     if path.suffix.lower() == ".xml":
-        raw = path.read_bytes()
+        raw = _read_archive_file(path)
         encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
         response = app.make_response(render_template("archive_xml.html", filename=path.name,
                                                      xml=raw.decode(encoding, errors="replace")))
@@ -2538,12 +2521,23 @@ def archive_version_reveal(filename, version, extension):
     return {"ok": True}
 
 
+def _read_archive_file(path: Path) -> bytes:
+    """A sync client can replace a document between the request guard and the read."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        _guard_archive_action()
+        abort(404)
+    _guard_archive_action()
+    return raw
+
+
 def _serve(filename, inline):
     path = _archive_file(filename)
     disp = "inline" if inline else "attachment"
     mime = "application/xml" if path.suffix.lower() == ".xml" else "application/pdf"
     return Response(
-        path.read_bytes(),
+        _read_archive_file(path),
         mimetype=mime,
         headers={"Content-Disposition": f'{disp}; filename="{filename}"'},
     )
@@ -2922,7 +2916,7 @@ def export_csv():
                 return abort(409)
             if len(entry) == 3:
                 revision = entry[2]
-                if not revision or revision != _archive_row_revision(canonical, identity):
+                if not revision or revision != archive_row_revision(canonical, identity):
                     raise JournalConflict(filename, "changed")
                 selected_revisions[canonical] = revision
             filename = canonical.name
@@ -2965,7 +2959,7 @@ def export_csv():
         try:
             record = _journal_record(d)
             snapshots.update(verify_csv_source(p, d, sidecar_bytes, record, identity))
-            if p in selected_revisions and selected_revisions[p] != _archive_row_revision(p, identity):
+            if p in selected_revisions and selected_revisions[p] != archive_row_revision(p, identity):
                 raise JournalConflict(p.name, "changed")
             issue = record["date"]
             treatment = TAX_TREATMENTS[d["invoice"].get("tax_treatment") or "de_19"]
@@ -3016,6 +3010,7 @@ def export_csv():
     data = ("\ufeff" + buf.getvalue()).encode("utf-8")  # BOM -> Umlaute in Excel
     verify_csv_snapshots(snapshots)
     if only:
+        _guard_archive_action()
         name = f"{Path(only).stem}.csv"
     else:
         base = "rechnungen" if de else "invoices"

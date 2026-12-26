@@ -520,11 +520,51 @@ def comparison_fingerprint(identity: dict, previous_invoice: object) -> str:
     return digest(canonical(dict(identity, invoice=invoice)))
 
 
+def archive_row_revision(document: Path, issuer: str) -> str:
+    """Detect replaced archive rows without loading the PDF or XML for the list.
+
+    App writes replace files atomically. Use both file identity and timestamps,
+    including sidecar changes. Confirmation still verifies full content hashes.
+    """
+    versions: list[tuple[int, ...] | None] = []
+    for suffix in (".pdf", ".xml", ".json"):
+        path = document if document.suffix.lower() == suffix else document.with_suffix(suffix)
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            versions.append(None)
+        except OSError:
+            return ""
+        else:
+            versions.append((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+    return digest(json.dumps([issuer, document.stem, versions]).encode())
+
+
+def published_revision(output: Path, stem: str, issuer: str, payloads: dict[str, bytes]) -> str:
+    """Bind the receipt to the published files after the journal links are removed.
+
+    A sync may have replaced a target even before cleanup finished. Keep the
+    committed success in that case, but make its links fail closed.
+    """
+    document = output / (stem + ".pdf")
+    revision = archive_row_revision(document, issuer)
+    try:
+        for name, content in payloads.items():
+            path = output / name
+            if path.is_symlink() or path.read_bytes() != content:
+                return ""
+    except OSError:
+        return ""
+    return revision if revision == archive_row_revision(document, issuer) else ""
+
+
 def _verified_retry(output: Path, stem: str, identity: dict) -> dict | None:
     """Reuse only a complete, unchanged record of this exact invoice."""
     sidecar_path = output / (stem + ".json")
     if not sidecar_path.exists():
         return None
+    document = output / (stem + ".pdf")
+    revision = archive_row_revision(document, identity["issuer_id"])
     stored = _read(sidecar_path)
     receipt = stored.get("_archive", {})
     if not isinstance(receipt, dict):
@@ -544,9 +584,10 @@ def _verified_retry(output: Path, stem: str, identity: dict) -> dict | None:
     stored_identity["issuer_id"] = stored.get("issuer_id", "default")
     stored_identity["seller"] = seller_details(stored_identity["seller"])
     if (set(hashes) != expected or digest(canonical(stored_identity)) != expected_fingerprint
-            or not all(_matches(output / name, checksum) for name, checksum in hashes.items())):
+            or not all(_matches(output / name, checksum) for name, checksum in hashes.items())
+            or not revision or revision != archive_row_revision(document, identity["issuer_id"])):
         raise ArchiveError("changed_archive", "An archived invoice file changed; no files were overwritten.")
-    return {"reused": True, "filename": stem + ".pdf",
+    return {"reused": True, "filename": stem + ".pdf", "archive_revision": revision,
             "files": [str(output / name) for name in [stem + ".json", *sorted(hashes)]]}
 
 
@@ -605,4 +646,5 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
         # On an I/O failure the durable journal stays intact for the next attempt.
         recover_archive(output, seller_file)
         return {"reused": False, "filename": stem + ".pdf",
+                "archive_revision": published_revision(output, stem, sidecar["issuer_id"], payloads),
                 "files": [str(output / name) for name in payloads]}

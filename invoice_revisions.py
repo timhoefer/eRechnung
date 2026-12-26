@@ -20,12 +20,14 @@ from invoice_archive import (
     _sync_dir,
     _write,
     archive_bundle_names,
+    archive_row_revision,
     archived_number_files,
     canonical,
     comparison_fingerprint,
     data_lock,
     digest,
     invoice_stems,
+    published_revision,
     recover_archive,
     seller_details,
 )
@@ -211,19 +213,20 @@ def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file
         if data["invoice"]["number"] != original["invoice"]["number"]:
             _fail()
         identity = dict(sidecar, seller=seller_details(sidecar["seller"]))
+        document = output / (stem + ".pdf")
+        revision = archive_row_revision(document, sidecar["issuer_id"])
         current = _read(output / (stem + ".json"))
         expected_fingerprint = comparison_fingerprint(identity, current.get("invoice"))
-        if current.get("_archive", {}).get("revision_id") == grant["id"]:
-            if current["_archive"].get("fingerprint") != expected_fingerprint:
-                _fail()
-            snapshot(output, stem + ".pdf", sidecar["issuer_id"])
-            return {"reused": True, "filename": stem + ".pdf"}
-        # Check again under the write lock; the browser's earlier check is not enough.
-        _, hashes = snapshot(output, grant["source"], sidecar["issuer_id"])
-        if hashes != grant["sha256"]:
+        retry = current.get("_archive", {}).get("revision_id") == grant["id"]
+        # The document version must cover both the fingerprint and the verified files.
+        verified, hashes = snapshot(output, document.name if retry else grant["source"], sidecar["issuer_id"])
+        if (not revision or revision != archive_row_revision(document, sidecar["issuer_id"])
+                or current != verified or (not retry and hashes != grant["sha256"])):
             _fail()
         if current["_archive"].get("fingerprint") == expected_fingerprint:
-            return {"reused": True, "filename": stem + ".pdf"}
+            return {"reused": True, "filename": document.name, "archive_revision": revision}
+        if retry:
+            _fail()
         payloads = {stem + ".pdf": pdf}
         if data["invoice"]["profile"] == "xrechnung":
             payloads[stem + ".xml"] = xml
@@ -258,7 +261,8 @@ def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file
             if stage.exists():
                 shutil.rmtree(stage)
         recover_archive(output, seller_file)
-        return {"reused": False, "filename": stem + ".pdf"}
+        return {"reused": False, "filename": stem + ".pdf",
+                "archive_revision": published_revision(output, stem, sidecar["issuer_id"], payloads)}
 
 
 def versions(output: Path, source: str) -> list[dict]:

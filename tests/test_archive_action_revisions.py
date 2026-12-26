@@ -11,6 +11,7 @@ from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app
+import invoice_archive
 
 FETCH = {"X-Requested-With": "fetch"}
 
@@ -156,3 +157,100 @@ def test_csv_selection_rejects_replaced_invoice_and_keeps_direct_api(client, fas
     assert "Content-Disposition" not in result.headers
     current = client.post("/export/csv", json={"entries": [entry[:2] for entry in entries]})
     assert current.status_code == 200 and b"Replacement" in current.data
+
+
+def replacement(client, profile="en16931"):
+    """Prepare a complete, valid invoice with the same name for a simulated sync."""
+    issue(client, buyer_name="Beta", unit_price="777", profile=profile)
+    pdf = app.OUTPUT_DIR / SOURCE
+    files = [pdf, pdf.with_suffix(".json")]
+    if profile == "xrechnung":
+        files.append(pdf.with_suffix(".xml"))
+    bundle = {path: path.read_bytes() for path in files}
+    for path in files:
+        path.unlink()
+
+    def sync():
+        for path, raw in bundle.items():
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(raw)
+            tmp.replace(path)
+
+    return sync
+
+
+@pytest.mark.parametrize("operation", ["commit", "issue", "retry", "revise", "unchanged", "revision_retry"])
+def test_receipt_must_not_link_to_replacement(client, fast_generation, monkeypatch, operation):
+    sync = replacement(client)
+    if operation not in {"issue", "commit"}:
+        issue(client, buyer_name="Alpha")
+    revision = operation in {"revise", "unchanged", "revision_retry"}
+    if revision:
+        editor = begin(client)
+        changes = dict(buyer_name="Alpha", description="Updated" if operation != "unchanged" else FORM["description"])
+        if operation == "revision_retry":
+            assert save(client, editor, **changes).status_code == 200
+    # Reused files skip validation status, but still save reviewed customer data.
+    hook = "_remember_validation" if operation in {"issue", "revise"} else "_save_reviewed_customer"
+    module = app
+    if operation == "commit":
+        module, hook = invoice_archive, "_remember_number"
+    original = getattr(module, hook)
+
+    def replace_before_result(*args, **kwargs):
+        result = original(*args, **kwargs)
+        sync()
+        return result
+
+    monkeypatch.setattr(module, hook, replace_before_result)
+    if revision:
+        response = save(client, editor, **changes)
+        assert response.status_code == 200
+        page = html.fromstring(response.data)
+    else:
+        page = issue(client, buyer_name="Alpha")
+    assert "Alpha" in page.text_content()
+    assert "Beta" in archive_row(client).text_content()
+    links = page.xpath('//a[starts-with(@href, "/download/") or starts-with(@href, "/view/")]/@href')
+    assert len(links) == 2
+    for link in links:
+        assert client.get(link).status_code == 409
+
+
+@pytest.mark.parametrize("kind", ["download", "view", "preview", "single_csv", "selection", "xml", "zip", "reveal"])
+def test_swap_after_first_revision_check(client, fast_generation, monkeypatch, kind):
+    profile = "xrechnung" if kind in {"xml", "zip"} else "en16931"
+    sync = replacement(client, profile)
+    result = issue(client, buyer_name="Alpha", profile=profile)
+    monkeypatch.setitem(app.app.config, "DESKTOP", kind == "reveal")
+    page = html.fromstring(client.get("/settings/panel").data)
+    row = page.xpath('//tr[@class="arch-row"]')[0]
+    scan = app.archive_documents
+    done = False
+
+    def replace_once(*args, **kwargs):
+        nonlocal done
+        if not done:
+            done = True
+            sync()
+        return scan(*args, **kwargs)
+
+    monkeypatch.setattr(app, "archive_documents", replace_once)
+    monkeypatch.setattr(app, "reveal_in_finder", lambda path: pytest.fail(f"Revealed {path}"))
+    if kind == "selection":
+        entries = [json.loads(v) for v in page.xpath('//*[@data-archive-entry]/@value')]
+        response = client.post(page.get_element_by_id("archive-selection").get("action"), json={"entries": entries})
+    elif kind == "reveal":
+        response = client.post(row.xpath('.//button[contains(@class, "reveal-btn")]/@data-url')[0])
+    elif kind == "download":
+        response = client.get(row.xpath('.//a[starts-with(@href,"/download/")]/@href')[0])
+    elif kind == "zip":
+        response = client.get(result.xpath('//a[starts-with(@href,"/download-zip/")]/@href')[0])
+    elif kind in {"view", "preview"}:
+        response = client.get(row.get(f"data-{kind}-url"))
+    else:
+        label = "XML" if kind == "xml" else "CSV"
+        response = client.get(row.xpath('.//a[text()=$label]/@href', label=label)[0])
+    assert done
+    assert response.status_code == 409
+    assert "Content-Disposition" not in response.headers
