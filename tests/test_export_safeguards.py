@@ -5,11 +5,12 @@ import pytest
 from helpers import export_invoice
 from lxml import html
 from test_invoice_revisions import SOURCE
-from test_issuer_profiles import FORM, SELLER
+from test_issuer_profiles import FORM, SELLER, YEAR
 from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app as m
+import invoice_archive as archive
 
 
 def during_render(monkeypatch, sync):
@@ -59,6 +60,69 @@ def test_seller_sync_aborts_before_publication(client, fast_generation, monkeypa
     assert export_invoice(client, data=FORM).status_code == 409
     assert not list(m.OUTPUT_DIR.glob("*")) and not m.CUSTOMERS_FILE.exists()
     assert m.load_seller() == changed
+
+
+@pytest.mark.parametrize("key", ["last_invoice_number", "iban"])
+def test_invalid_issuer_during_render(client, fast_generation, monkeypatch, key):
+    invalid = {**SELLER, key: 123}
+    during_render(monkeypatch, lambda: m.save_seller(invalid))
+    response = export_invoice(client, data=FORM)
+    following = client.post("/settings/autosave", data={"name": "Test"})
+    for result in (response, following):
+        assert result.status_code == 409 and b"seller.json" in result.data
+    assert not list(m.OUTPUT_DIR.iterdir()) and not m.CUSTOMERS_FILE.exists()
+    assert m._read_master(m.SELLER_FILE, None) == invalid
+
+
+def test_newer_counter_during_render_survives_export(client, fast_generation, monkeypatch):
+    updated = dict(SELLER, last_invoice_number=f"{YEAR}-050")
+    during_render(monkeypatch, lambda: m.save_seller(updated))
+    assert export_invoice(client, data=FORM).status_code == 200
+    assert (m.OUTPUT_DIR / SOURCE).is_file() and m.load_seller() == updated
+
+
+def test_pending_invoice_waits_for_counter_repair(client, fast_generation, monkeypatch):
+    pending = m.OUTPUT_DIR / ".archive-pending"
+    invalid = dict(SELLER, last_invoice_number=123)
+    remember = archive._remember_number
+
+    def sync_before_counter_update(path, number):
+        m.save_seller(invalid)
+        remember(path, number)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "_remember_number", sync_before_counter_update)
+        result = export_invoice(client, data=FORM)
+    assert result.status_code == 409 and b"seller.json" in result.data
+    assert (pending / "manifest.json").is_file()
+    pdf = (pending / SOURCE).read_bytes()
+    # Simulate resuming from the journal before the PDF has been published.
+    (m.OUTPUT_DIR / SOURCE).unlink()
+    form = {"seller_revision": m.seller_revision(SELLER)}
+    result = client.post("/settings/autosave", data=form, headers={"X-Requested-With": "fetch"})
+    assert result.status_code == 409 and "seller.json" in result.json["message"]
+    assert not (m.OUTPUT_DIR / SOURCE).exists() and (pending / SOURCE).read_bytes() == pdf
+    assert m._read_master(m.SELLER_FILE, None) == invalid
+    m.save_seller(SELLER)
+    assert client.post("/settings/autosave", data=form).status_code == 204
+    assert (m.OUTPUT_DIR / SOURCE).read_bytes() == pdf and not pending.exists()
+    assert m.load_seller()["last_invoice_number"] == FORM["number"]
+
+
+def test_committed_invoice_still_shows_success(client, fast_generation, monkeypatch):
+    remember = m._remember_validation
+
+    def sync_after_commit(*args, **kwargs):
+        result = remember(*args, **kwargs)
+        m.save_seller(dict(m.load_seller(), iban=123, name="Another seller"))
+        return result
+
+    monkeypatch.setattr(m, "_remember_validation", sync_after_commit)
+    response = export_invoice(client, data=FORM)
+    assert (m.OUTPUT_DIR / SOURCE).is_file()
+    assert m._read_master(m.SELLER_FILE, None)["last_invoice_number"] == FORM["number"]
+    assert response.status_code == 200 and FORM["number"].encode() in response.data
+    assert SELLER["name"].encode() in response.data and b"Another seller" not in response.data
 
 
 @pytest.mark.parametrize("event", ["language", "pending", "duplicate"])

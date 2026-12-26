@@ -4,6 +4,29 @@ import json
 import re
 from pathlib import Path
 
+from seller_legal import LEGAL_FIELDS
+
+ACCOUNT_FIELDS = ("iban", "bic", "bank_name", "account_name", "account_number", "routing", "swift")
+SELLER_FIELDS = (
+    "profile_label", "name", "subtitle", "address_line", "postcode", "city", "country", "vat_id",
+    *LEGAL_FIELDS,
+    "tax_number", "email", "phone", "web", "bank_kind", *ACCOUNT_FIELDS,
+)
+
+
+def valid_seller(seller: object) -> bool:
+    """Check the stored profile and counter before displaying or updating them."""
+    def valid_text(record, fields):
+        # Older profiles may omit optional fields or store null. Never coerce
+        # numeric account identifiers that may already have lost leading zeros.
+        return all(record.get(key) is None or isinstance(record[key], str) for key in fields)
+
+    return (isinstance(seller, dict) and valid_text(seller, (*SELLER_FIELDS, "logo"))
+            and isinstance(seller.get("last_invoice_number", ""), str)
+            and isinstance(seller.get("accounts", []), list)
+            and all(isinstance(a, dict) and valid_text(a, ("kind", *ACCOUNT_FIELDS))
+                    for a in seller.get("accounts", [])))
+
 
 class IssuerError(ValueError):
     def __init__(self, code: str, message: str):
@@ -39,7 +62,7 @@ def issuer_profiles(root: Path) -> list[dict]:
         try:
             issuer_directory(root, issuer)
             seller = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-            if not isinstance(seller, dict):
+            if not valid_seller(seller):
                 raise ValueError("Invalid issuer data")
             profiles.append({"id": issuer, "label": seller.get("profile_label") or seller.get("name") or "",
                              "name": seller.get("name") or "", "deleted": seller.get("_deleted") is True,

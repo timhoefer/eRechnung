@@ -23,6 +23,7 @@ from pathlib import Path
 
 from invoice_core import safe_name
 from invoice_design import design_for_comparison
+from issuer_store import valid_seller
 
 
 class ArchiveError(Exception):
@@ -176,8 +177,19 @@ def _write(path: Path, content: bytes) -> None:
         os.fsync(stream.fileno())
 
 
+def _read_seller(path: Path) -> dict:
+    try:
+        seller = _read(path)
+    except (OSError, ArchiveError) as exc:
+        raise ArchiveError("invalid_seller", "Cannot read issuer details.") from exc
+    if not valid_seller(seller):
+        raise ArchiveError("invalid_seller", "Invalid issuer details.")
+    return seller
+
+
 def _remember_number(seller_file: Path, number: str) -> None:
-    seller = _read(seller_file)
+    # Sync may have advanced the counter since the pre-publication check.
+    seller = _read_seller(seller_file)
     previous = seller.get("last_invoice_number", "")
     # A delayed/older invoice must not move the normal YYYY-NNN counter back.
     old = re.fullmatch(r"(\d{4})-(\d+)", previous or "")
@@ -477,6 +489,8 @@ def recover_archive(output: Path, seller_file: Path) -> None:
         target = output / name
         if (target.exists() or target.is_symlink()) and not _matches(target, checksum):
             raise ArchiveError("changed_archive", f"Archive recovery conflict: {name}.")
+    # An interrupted transaction can outlive the profile checked at staging.
+    _read_seller(seller_file)
     for name in sorted(checksums, key=lambda name: name.endswith(".pdf")):
         target = output / name
         if not target.exists():
@@ -553,7 +567,7 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
     stems = invoice_stems(number, data["invoice"].get("language", "de"))
     with data_lock(lock_directory or seller_file.parent):
         recover_archive(output, seller_file)
-        current_seller = _read(seller_file)
+        current_seller = _read_seller(seller_file)
         if current_seller.get("_deleted") is True and not allow_inactive:
             raise ArchiveError("issuer_inactive", "This issuer is inactive. Reactivate it in the app before creating invoices.")
         if expected_seller is not None and seller_details(current_seller) != seller_details(expected_seller):

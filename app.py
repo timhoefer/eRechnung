@@ -91,6 +91,7 @@ from invoice_journal import (
 )
 from invoice_validation import DOCUMENT_TYPES, PROFILES, input_number, invoice_input_errors
 from invoice_validation import normalize_number as _num_str
+from issuer_store import SELLER_FIELDS, valid_seller
 from issuer_store import seller_revision as seller_revision
 from seller_legal import LEGAL_FIELDS
 from version import __version__ as APP_VERSION
@@ -1014,7 +1015,9 @@ def default_issuer(profiles: list[dict] | None = None) -> str:
 def _issuer_context():
     if not g.get("issuer_id"):
         return {}
-    seller = invoice_seller()
+    seller = g.get("receipt_seller")
+    if seller is None:
+        seller = invoice_seller()
     return {"issuer_id": current_issuer(), "issuer_name": issuer_label(seller),
             "issuer_deleted": seller.get("_deleted") is True,
             "correction_source": g.get("correction_source", ""),
@@ -1221,27 +1224,9 @@ def _read_master(path: Path, missing):
         raise MasterDataError(path) from exc
 
 
-ACCOUNT_FIELDS = ("iban", "bic", "bank_name", "account_name", "account_number", "routing", "swift")
-SELLER_FIELDS = (
-    "profile_label", "name", "subtitle", "address_line", "postcode", "city", "country", "vat_id",
-    *LEGAL_FIELDS,
-    "tax_number", "email", "phone", "web", "bank_kind", *ACCOUNT_FIELDS,
-)
-
-
 def load_seller() -> dict:
-    def valid_text(record, fields):
-        # Older profiles may omit optional fields or store null. Never coerce
-        # numeric account identifiers that may already have lost leading zeros.
-        return isinstance(record, dict) and all(
-            record.get(key) is None or isinstance(record[key], str) for key in fields
-        )
-
     seller = _read_master(seller_file(), {"country": "DE"})
-    if (not valid_text(seller, (*SELLER_FIELDS, "logo"))
-            or not isinstance(seller.get("last_invoice_number", ""), str)
-            or not isinstance(seller.get("accounts", []), list)
-            or any(not valid_text(a, ("kind", *ACCOUNT_FIELDS)) for a in seller.get("accounts", []))):
+    if not valid_seller(seller):
         raise MasterDataError(seller_file())
     return seller
 
@@ -2285,6 +2270,8 @@ def generate():
     except (OSError, ValueError) as exc:
         logger.exception("Invoice could not be archived")
         raise ArchiveError("archive_io", str(exc)) from exc
+    # A later profile sync must not change the issuer or hide a committed receipt.
+    g.receipt_seller = verified_seller
     filename = archived["filename"]
     reused = archived["reused"]
     xml_filename = str(Path(filename).with_suffix(".xml")) if is_xr else None
@@ -2320,6 +2307,8 @@ def generate():
 
 @app.errorhandler(ArchiveError)
 def archive_error(error):
+    if error.code == "invalid_seller":
+        return master_data_error(MasterDataError(seller_file()))
     if error.code == "stale_seller" and request.endpoint == "generate":
         return index(submitted_form=request.form, master_conflict=True), 409
     ui = translate(get_ui_lang(request))
