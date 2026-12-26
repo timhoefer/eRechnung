@@ -2855,8 +2855,8 @@ def export_csv():
     frm = (request.args.get("from") or "").strip()
     to = (request.args.get("to") or "").strip()
     try:
-        for key, value in (("from", frm), ("to", to)):
-            if len(request.args.getlist(key)) > 1 or (value and date.fromisoformat(value).isoformat() != value):
+        for field, value in (("from", frm), ("to", to)):
+            if len(request.args.getlist(field)) > 1 or (value and date.fromisoformat(value).isoformat() != value):
                 raise ValueError
         if frm and to and frm > to:
             raise ValueError
