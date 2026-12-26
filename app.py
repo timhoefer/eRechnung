@@ -60,6 +60,7 @@ from invoice_archive import (
     digest,
     has_alternate_invoice,
     is_sync_conflict,
+    lower_suffix_alias,
     number_from_stem,
     publish_csv,
     recover_archive,
@@ -424,11 +425,22 @@ def _move_bundle_conflict(old: Path, target: Path, source: set[Path], existing: 
             data = json.loads(path.read_bytes())
             if not isinstance(data, dict):
                 return True
-            expected = invoice_revisions.receipt_hashes(data, next(iter(documents)).name, issuer)
+            # Receipts use lowercase extensions. A differently spelled name
+            # must resolve to the same file, including after a cross-volume copy.
+            actual: dict[str, Path] = {}
             for document in documents:
                 path = (old if document in source else target) / document
-                if expected.get(document.name) != _file_hash(path):
+                alias = lower_suffix_alias(path)
+                if alias is None or alias.name in actual:
                     return True
+                dst = target / document
+                if (alias.name != path.name and document in source and dst.exists()
+                        and lower_suffix_alias(dst) is None):
+                    return True
+                actual[alias.name] = path
+            expected = invoice_revisions.receipt_hashes(data, next(iter(actual)), issuer)
+            if any(expected.get(name) != _file_hash(path) for name, path in actual.items()):
+                return True
         except (ArchiveError, ValueError, TypeError):
             return True
     return False
@@ -2690,12 +2702,17 @@ def _read_archive_file(path: Path) -> bytes:
     try:
         if path.suffix.lower() == ".xml":
             data = correction_original(path.name)
-            if data is not None and csv_source(path, data) == path:
+            source = csv_source(path, data) if data is not None else None
+            if data is not None and source is not None:
+                # Path equality can ignore case on Windows. Verify the actual
+                # file before using the canonical name from an XRechnung receipt.
+                if source.name != path.name and lower_suffix_alias(path) != source:
+                    abort(404)
                 # The XML is the invoice. An annotated PDF view copy must not
                 # prevent downloading the original, independently verified XML.
                 if data["invoice"].get("profile") != "xrechnung" and path.with_suffix(".pdf").exists():
                     abort(404)
-                raw = _verified_documents(path, data, current_issuer(), include_view_copy=False)[path.name]
+                raw = _verified_documents(source, data, current_issuer(), include_view_copy=False)[source.name]
             else:
                 # Only a genuinely standalone legacy XML may lack metadata.
                 # A rejected or unreadable sidecar is not evidence of its absence.
@@ -2873,9 +2890,9 @@ def _settings_context() -> dict:
             # Ohne Sidecar: Nummer aus dem Tool-Namensschema ableiten (wie
             # used_invoice_numbers); fremde Dateien zeigen den Dateinamen.
             number = number_from_stem(p.stem)
-        # A known XRechnung always checks its XML, even if it went missing.
-        # A stray XML beside a known ZUGFeRD PDF must not replace the checked PDF.
-        check_xml = profile_kind == "xrechnung" or (not profile_kind and p.with_suffix(".xml").exists())
+        # Only a known XRechnung maps a PDF row to its XML. With missing or
+        # conflicting metadata, check the displayed file itself.
+        check_xml = profile_kind == "xrechnung" and p.suffix.lower() == ".pdf"
         checked_file = p.with_suffix(".xml") if check_xml else p
         if exportable and d is not None:
             journal_file = csv_source(p, d)

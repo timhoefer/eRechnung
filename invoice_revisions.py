@@ -16,6 +16,7 @@ from typing import NoReturn
 
 from invoice_archive import (
     ArchiveError,
+    _finish_journal,
     _matches,
     _read,
     _sync_dir,
@@ -228,14 +229,7 @@ def recover_revision(output: Path, manifest: dict) -> None:
             target.unlink()
             _sync_dir(output)
     # The number is unchanged; never rewind or consume the next number.
-    completed = output / ".archive-completed"
-    if completed.is_symlink():
-        _fail()
-    if completed.exists():
-        shutil.rmtree(completed)
-    pending.rename(completed)
-    _sync_dir(output)
-    shutil.rmtree(completed)
+    _finish_journal(output, manifest)
 
 
 def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file: Path,
