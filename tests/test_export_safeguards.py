@@ -145,3 +145,49 @@ def test_malformed_data_offers_recovery_without_rewrite(client, fast_generation,
         response = client.get("/", query_string={"from": SOURCE})
     assert response.status_code == 409 and path.name in response.get_data(as_text=True)
     assert m._read_master(path, None) == data
+
+
+@pytest.mark.parametrize("fields", [
+    {"discount": "10", "discount_type": "absolute"},
+    {"item_discount": "10", "item_discount_type": "absolute"},
+])
+def test_unsupported_discount_mode_cannot_change_total(client, fast_generation, fields):
+    response = export_invoice(client, data={**FORM, "unit_price": "500", **fields})
+    assert response.status_code == 422
+    assert not list(m.OUTPUT_DIR.glob("*"))
+
+
+@pytest.mark.parametrize("fields, gross", [
+    ({"discount": "10"}, "535.50"),
+    ({"item_discount": "10", "item_discount_type": ""}, "535.50"),
+    ({"discount": "10", "discount_type": "abs"}, "583.10"),
+    ({"item_discount": "10", "item_discount_type": "pct"}, "535.50"),
+    ({"discount": "0", "discount_type": "unused", "item_discount_type": "unused"}, "595.00"),
+])
+def test_legacy_or_unused_discount_mode_keeps_existing_total(client, fast_generation, fields, gross):
+    response = export_invoice(client, data={**FORM, "unit_price": "500", **fields})
+    assert response.status_code == 200
+    data = m._read_master((m.OUTPUT_DIR / SOURCE).with_suffix(".json"), None)
+    assert str(m._journal_record(data)["gross"]) == gross
+
+
+@pytest.mark.parametrize("fields", [
+    {"name": 123}, {"address_line": 123}, {"bank_name": 123}, {"register_number": ["HRB"]},
+    {"accounts": [{"iban": 123}]}, {"accounts": [{"kind": "intl", "account_number": 123}]},
+])
+def test_nontext_seller_details_require_recovery_before_export(client, fast_generation, fields):
+    m.save_seller({**SELLER, **fields})
+    original = m.SELLER_FILE.read_bytes()
+    for response in (client.get("/"), client.post("/generate", data=FORM)):
+        assert response.status_code == 409 and b"seller.json" in response.data
+    assert m.SELLER_FILE.read_bytes() == original
+    assert not list(m.OUTPUT_DIR.glob("*"))
+
+
+def test_nullable_legacy_fields_do_not_prevent_using_a_saved_account(client, fast_generation):
+    legacy = dict(SELLER, iban=None, subtitle=None, show_tax_number=False,
+                  accounts=[{"kind": "intl", "account_number": None}, {"iban": SELLER["iban"]}])
+    m.save_seller(legacy)
+    assert client.get("/").status_code == 200
+    assert export_invoice(client, data=FORM).status_code == 200
+    assert m.load_seller()["accounts"] == legacy["accounts"]

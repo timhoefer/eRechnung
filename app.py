@@ -1221,11 +1221,27 @@ def _read_master(path: Path, missing):
         raise MasterDataError(path) from exc
 
 
+ACCOUNT_FIELDS = ("iban", "bic", "bank_name", "account_name", "account_number", "routing", "swift")
+SELLER_FIELDS = (
+    "profile_label", "name", "subtitle", "address_line", "postcode", "city", "country", "vat_id",
+    *LEGAL_FIELDS,
+    "tax_number", "email", "phone", "web", "bank_kind", *ACCOUNT_FIELDS,
+)
+
+
 def load_seller() -> dict:
+    def valid_text(record, fields):
+        # Older profiles may omit optional fields or store null. Never coerce
+        # numeric account identifiers that may already have lost leading zeros.
+        return isinstance(record, dict) and all(
+            record.get(key) is None or isinstance(record[key], str) for key in fields
+        )
+
     seller = _read_master(seller_file(), {"country": "DE"})
-    if (not isinstance(seller, dict) or not isinstance(seller.get("accounts", []), list)
+    if (not valid_text(seller, (*SELLER_FIELDS, "logo"))
             or not isinstance(seller.get("last_invoice_number", ""), str)
-            or any(not isinstance(a, dict) for a in seller.get("accounts", []))):
+            or not isinstance(seller.get("accounts", []), list)
+            or any(not valid_text(a, ("kind", *ACCOUNT_FIELDS)) for a in seller.get("accounts", []))):
         raise MasterDataError(seller_file())
     return seller
 
@@ -1256,17 +1272,6 @@ def save_seller_form() -> tuple[dict, int]:
         save_seller(updated)
     return {"ok": True, "revision": updated_revision,
             "message": translate(get_ui_lang(request))["master_saved"]}, 200
-
-
-SELLER_FIELDS = [
-    "profile_label", "name", "subtitle", "address_line", "postcode", "city", "country", "vat_id",
-    *LEGAL_FIELDS,
-    "tax_number", "email", "phone", "web", "iban", "bic", "bank_name",
-    "account_name",
-    # Hauptkonto-Kontotyp + Nicht-IBAN-Felder (International): Kontonummer,
-    # Routing/ABA und SWIFT stehen neben den flachen IBAN-Feldern.
-    "bank_kind", "account_number", "routing", "swift",
-]
 
 
 def apply_seller_form(seller: dict, form) -> dict:

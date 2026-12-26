@@ -60,6 +60,12 @@ def invoice_input_errors(form, *, items_only=False) -> list[dict]:
             error(field, "input_number_invalid", index)
         return parsed
 
+    def check_discount(amount, mode, field, index=0):
+        # Older forms omit the mode or leave it empty (percentage). A mode
+        # cannot change the amount when no discount was entered.
+        if amount and mode and mode not in ("pct", "abs"):
+            error(field, "input_option_invalid", index)
+
     def checked_date(field, value, index=0):
         try:
             if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
@@ -92,8 +98,9 @@ def invoice_input_errors(form, *, items_only=False) -> list[dict]:
         if len(note) > 500 or len(note.splitlines()) > 6 or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", note):
             error("closing_note", "input_closing_note_invalid")
 
-        for field in ("discount", "prepaid"):
-            number(field, form.get(field, "0"))
+        discount = number("discount", form.get("discount", "0"))
+        check_discount(discount, form.get("discount_type"), "discount_type")
+        number("prepaid", form.get("prepaid", "0"))
         period("service_start", "service_end", form.get("service_start"), form.get("service_end"))
         checked_date("issue_date", form.get("issue_date", ""))
         if form.get("due_date") and form.get("doc_type") != "381":
@@ -128,6 +135,7 @@ def invoice_input_errors(form, *, items_only=False) -> list[dict]:
         quantity = number("quantity", value("quantity", "1"), index, required=bool(description))
         price = number("unit_price", value("unit_price", "0"), index, required=bool(description))
         discount = number("item_discount", value("item_discount", "0"), index)
+        check_discount(discount, value("item_discount_type"), "item_discount_type", index)
         start, end = value("item_start"), value("item_end")
         period("item_start", "item_end", start, end, index)
         # A fresh empty row has quantity 1 and price/discount 0. Never discard a
