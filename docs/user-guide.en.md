@@ -152,6 +152,8 @@ additional profiles, for example for freelance work and a separate company. Each
 profile has its own sender and tax details, logo, bank accounts, invoice numbers
 and archive. The profile name only identifies it in the app; the invoice uses the
 name saved in the sender details. Customers and their saved line items are shared.
+If you rename a saved customer, select **Save customer** to confirm the new name
+before saving line items under that name.
 
 Open **Company details** in the sender details to enter the legal form, registered
 office, register court, registration number (e.g. `HRB 123456`) and full names of
@@ -323,8 +325,8 @@ Sorting and page navigation preserve selection mode and selected invoices. Chang
 issuer clears the selection. Files without accounting data remain visible but
 cannot be selected for CSV export. If the archive is incomplete, a warning
 appears before selection. **Select all** includes only available invoices.
-You can still export individual intact invoices. Missing documents or issuer
-profiles in the selected archive block full and date-range exports.
+You can still export individual intact invoices. Missing documents and missing
+or unreadable issuer profiles in the selected archive block full and date-range exports.
 Date-range exports require valid dates in YYYY-MM-DD format, earlier date first.
 
 Before every CSV export, saved accounting data is compared with the actual invoice
@@ -353,6 +355,8 @@ You can open the file there without exporting it again.
 Moving the data folder includes these CSV files. Conflicting files with
 the same name at the destination abort the move without overwriting anything.
 Originals are removed only after copying succeeds and the new location is saved.
+Before copying, the app checks each issuer for invoice numbers that appear in
+both folders under different filenames. If it finds a conflict, it stops the move.
 
 ## Invoice storage and validation status
 

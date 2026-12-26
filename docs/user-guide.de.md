@@ -161,7 +161,9 @@ anlegen, etwa für deine freiberufliche Tätigkeit und eine Gesellschaft. Jedes 
 hat eigene Stammdaten, Steuerangaben, Logo, Bankverbindungen, Rechnungsnummern und
 ein eigenes Archiv. Der Profilname dient nur zur Unterscheidung in der App; auf der
 Rechnung steht der in den Stammdaten hinterlegte Name. Die Kundenliste und deren
-gespeicherte Positionen werden gemeinsam genutzt.
+gespeicherte Positionen werden gemeinsam genutzt. Wenn du einen gespeicherten
+Kunden umbenennst, bestätige den neuen Namen zuerst mit **Kunde speichern**.
+Danach kannst du die Positionen unter dem neuen Namen speichern.
 
 Unter **Stammdaten → Gesellschaftsangaben** kannst du für jeden Aussteller
 Rechtsform, Sitz, Registergericht, Registernummer (z. B. `HRB 123456`) und die
@@ -352,7 +354,8 @@ Buchungsdaten bleibt eine Datei sichtbar, kann aber nicht als CSV ausgewählt we
 Bei einem unvollständigen Archiv warnt die App vor der Auswahl. Auch **Alle
 auswählen** erfasst nur verfügbare Rechnungen. Einzelne intakte Rechnungen
 können weiterhin exportiert werden. Der Gesamt- und Zeitraumexport wird
-abgebrochen, wenn im gewählten Archiv Rechnungen oder Ausstellerprofile fehlen.
+abgebrochen, wenn im gewählten Archiv Rechnungen oder Ausstellerprofile fehlen
+oder die App ein Profil nicht lesen kann.
 Der Zeitraumexport erwartet gültige Daten im Format JJJJ-MM-TT, beginnend
 mit dem früheren Datum.
 
@@ -385,7 +388,9 @@ Speicherort. Du musst den Export in diesem Fall nicht wiederholen.
 Beim Wechsel des Datenordners werden diese CSV-Dateien mitgenommen. Abweichende
 gleichnamige CSV-Dateien im Zielordner brechen den Umzug ab; keine Datei wird
 überschrieben. Die Originale werden erst nach erfolgreichem Kopieren und Speichern
-des neuen Speicherorts entfernt.
+des neuen Speicherorts entfernt. Vor dem Kopieren prüft die App für jeden
+Aussteller, ob dieselbe Rechnungsnummer in beiden Ordnern unter verschiedenen
+Dateinamen vorkommt. In diesem Fall bricht sie den Wechsel ab.
 
 ## Rechnungsablage und Prüfstatus
 
