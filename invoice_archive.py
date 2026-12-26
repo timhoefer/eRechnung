@@ -297,6 +297,22 @@ def _rename_exclusive(source: Path, target: Path) -> None:
         raise OSError(error, os.strerror(error), target)
 
 
+def publish_csv(directory: Path, name: str, data: bytes) -> Path:
+    """Finish writing on the destination volume before exposing a CSV filename."""
+    with tempfile.TemporaryDirectory(prefix=".csv-stage-", dir=directory) as folder:
+        staged = Path(folder) / "journal.tmp"
+        _write(staged, data)
+        target = directory / name
+        count = 2
+        while True:
+            try:
+                _rename_exclusive(staged, target)
+                return target
+            except FileExistsError:
+                target = directory / f"{Path(name).stem} ({count}).csv"
+                count += 1
+
+
 def copy_new_file(source: Path, target: Path, checksum: str) -> None:
     """Stage a verified copy on the target volume. Never expose a partial file."""
     fd, name = tempfile.mkstemp(prefix=".erechnung-copy-", dir=target.parent)

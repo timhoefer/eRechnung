@@ -1,11 +1,14 @@
 """Check journal values against the archived document, without changing invoices."""
 from __future__ import annotations
 
+import json
+import re
+from collections.abc import Iterable
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from invoice_archive import digest
+from invoice_archive import digest, is_sync_conflict, number_from_stem
 from zugferd import _safe_parser, extract_xml_from_pdf, has_doctype
 
 NS = {"rsm": "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100",
@@ -23,6 +26,58 @@ def _read(path: Path) -> bytes:
     if path.is_symlink() or not path.is_file():
         raise ValueError("Missing or linked document")
     return path.read_bytes()
+
+
+def _invoice_file(path: Path) -> bool:
+    if number_from_stem(path.stem) is not None:
+        return True
+    # Legacy invoices may not follow the current filename convention.
+    if path.suffix.lower() == ".json" and not path.is_symlink() and path.is_file():
+        try:
+            data = json.loads(path.read_bytes())
+        except ValueError:
+            return False
+        return isinstance(data, dict) and ("invoice" in data or "_archive" in data)
+    return False
+
+
+def verify_csv_inventory(root: Path, available: set[str], documents: Iterable[tuple[str, Path]],
+                         issuer: str | None) -> None:
+    """Check for omissions before filtering a full journal. None means all issuers."""
+    known = {(identity, path.stem) for identity, path in documents}
+    additional = root / "issuers"
+    try:
+        # A profile with a missing seller.json is absent even from issuer_profiles.
+        if issuer != "default" and additional.is_symlink():
+            raise JournalConflict("issuers", "issuer")
+        identities = [issuer] if issuer is not None else ["default"]
+        if issuer is None and additional.exists():
+            identities.extend(p.name for p in additional.iterdir()
+                              if re.fullmatch(r"[a-f0-9]{32}", p.name) and (p.is_symlink() or p.is_dir()))
+        for identity in identities:
+            directory = root if identity == "default" else additional / identity
+            output = directory / "output"
+            seller = directory / "seller.json"
+            if (identity != "default" and directory.is_symlink()) or output.is_symlink() or seller.is_symlink() or (
+                identity not in available and (identity != "default" or seller.exists())
+            ):
+                raise JournalConflict(str(seller.relative_to(root)), "issuer")
+            if not output.exists():
+                continue
+            pending = output / ".archive-pending"
+            if pending.is_symlink() or (pending.exists() and any(pending.iterdir())):
+                raise JournalConflict(identity, "pending")
+            for path in output.iterdir():
+                if path.suffix.lower() not in {".pdf", ".xml", ".json"} or is_sync_conflict(path):
+                    continue
+                if identity not in available:
+                    # An empty default profile is normal during initial setup.
+                    if _invoice_file(path):
+                        raise JournalConflict(str(seller.relative_to(root)), "issuer")
+                elif (identity, path.stem) not in known and _invoice_file(path):
+                    raise JournalConflict(path.name, "unreadable")
+    except OSError as exc:
+        raise JournalConflict(Path(exc.filename or "output").name, "unreadable") from exc
 
 
 def _record(xml: bytes) -> dict:
@@ -94,6 +149,16 @@ def verify_document(document: Path, raw: bytes, expected: dict) -> None:
         raise JournalConflict(document.name)
 
 
+def csv_source(document: Path, data: dict) -> Path | None:
+    """A loose XML may represent XRechnung or legacy data, never a known ZUGFeRD invoice."""
+    profile = data["invoice"].get("profile")
+    if profile == "xrechnung":
+        return document.with_suffix(".xml")
+    if document.suffix.lower() == ".pdf" or (profile is None and data.get("_archive") is None):
+        return document
+    return None
+
+
 def verify_csv_source(document: Path, data: dict, sidecar_bytes: bytes,
                       expected: dict, issuer: str) -> dict[Path, str]:
     """Return snapshots for a final recheck, or refuse the entire export.
@@ -105,7 +170,9 @@ def verify_csv_source(document: Path, data: dict, sidecar_bytes: bytes,
     try:
         if data.get("issuer_id", issuer) != issuer:
             raise ValueError("Wrong issuer")
-        source = document.with_suffix(".xml") if data["invoice"].get("profile") == "xrechnung" else document
+        source = csv_source(document, data)
+        if source is None:
+            raise ValueError("Missing ZUGFeRD PDF")
         contents = {document: _read(document)}
         if source not in contents:
             contents[source] = _read(source)

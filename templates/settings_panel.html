@@ -110,6 +110,11 @@
     <span class="hint">{{ t.issuer_restore_hint }}</span>
   </form>
   {% endif %}
+  {% if archive_csv_problem %}
+  <p class="status warn" role="alert" data-archive-csv-incomplete>
+    {{ t.archive_csv_incomplete }} <code>{{ archive_csv_problem }}</code>
+  </p>
+  {% endif %}
   {% if archive %}
   {% if inplace %}<p class="hint" style="margin:0 0 10px" data-archive-hint data-preview-label="{{ t.archive_preview_hint }}" data-select-label="{{ t.archive_select_hint }}">{{ t.archive_preview_hint }}</p>{% endif %}
   <script type="application/json" data-archive-candidates>{{ archive_candidates|tojson }}</script>

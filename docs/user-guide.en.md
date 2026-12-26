@@ -321,8 +321,11 @@ or Space on a focused row, selects it. Action buttons remain independent.
 **Export CSV** exports exactly the selection, up to 10,000 invoices per export.
 Sorting and page navigation preserve selection mode and selected invoices. Changing the year or
 issuer clears the selection. Files without accounting data remain visible but
-cannot be selected for CSV export. The existing per-invoice CSV links and date-range
-export endpoints remain technically available.
+cannot be selected for CSV export. If the archive is incomplete, a warning
+appears before selection. **Select all** includes only available invoices.
+You can still export individual intact invoices. Missing documents or issuer
+profiles in the selected archive block full and date-range exports.
+Date-range exports require valid dates in YYYY-MM-DD format, earlier date first.
 
 Before every CSV export, saved accounting data is compared with the actual invoice
 XML: embedded XML for ZUGFeRD, standalone XML for XRechnung. Differences in amounts,

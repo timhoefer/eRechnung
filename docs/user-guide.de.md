@@ -349,8 +349,12 @@ mit bis zu 10.000 Belegen pro Export. Beim
 Sortieren und beim Seitenwechsel bleiben Auswahlmodus und markierte Rechnungen erhalten. Beim Wechsel
 von Jahr oder Aussteller wird die Auswahl geleert. Ohne
 Buchungsdaten bleibt eine Datei sichtbar, kann aber nicht als CSV ausgewählt werden.
-Die bisherigen CSV-Links je Rechnung und der Export per Datumsbereich bleiben
-technisch verfügbar.
+Bei einem unvollständigen Archiv warnt die App vor der Auswahl. Auch **Alle
+auswählen** erfasst nur verfügbare Rechnungen. Einzelne intakte Rechnungen
+können weiterhin exportiert werden. Der Gesamt- und Zeitraumexport wird
+abgebrochen, wenn im gewählten Archiv Rechnungen oder Ausstellerprofile fehlen.
+Der Zeitraumexport erwartet gültige Daten im Format JJJJ-MM-TT, beginnend
+mit dem früheren Datum.
 
 Vor jedem CSV-Export werden die gespeicherten Buchungsdaten mit der tatsächlichen
 Rechnungs-XML abgeglichen: bei ZUGFeRD mit dem eingebetteten XML, bei XRechnung

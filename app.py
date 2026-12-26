@@ -60,6 +60,7 @@ from invoice_archive import (
     has_alternate_invoice,
     is_sync_conflict,
     number_from_stem,
+    publish_csv,
     recover_archive,
     recover_interrupted_deletion,
 )
@@ -82,6 +83,8 @@ from invoice_core import safe_name as safe_name
 from invoice_core import seller_accounts as seller_accounts
 from invoice_journal import (
     JournalConflict,
+    csv_source,
+    verify_csv_inventory,
     verify_csv_snapshots,
     verify_csv_source,
     verify_document,
@@ -2557,6 +2560,13 @@ def _settings_context() -> dict:
     selected = [p for p in profiles if p["available"] and (all_issuers or p["id"] == current_issuer())]
     files = [(profile["id"], p, profile, data)
              for profile in selected for p, data in archive_records(profile["id"])]
+    csv_problem = ""
+    try:
+        verify_csv_inventory(SELLER_FILE.parent, {p["id"] for p in selected},
+                             ((identity, p) for identity, p, _, _ in files),
+                             None if all_issuers else current_issuer())
+    except JournalConflict as exc:
+        csv_problem = exc.filename
     for identity, p, profile, d in files:
         # Nummer, Kunde + Rechnungsbetrag aus dem Sidecar (fehlt/defekt: ohne).
         number, buyer_name, amount, currency = None, None, None, "EUR"
@@ -2595,6 +2605,12 @@ def _settings_context() -> dict:
         # A stray XML beside a known ZUGFeRD PDF must not replace the checked PDF.
         check_xml = profile_kind == "xrechnung" or (not profile_kind and p.with_suffix(".xml").exists())
         checked_file = p.with_suffix(".xml") if check_xml else p
+        if exportable and d is not None:
+            journal_file = csv_source(p, d)
+            exportable = journal_file is not None and (
+                journal_file == p or (not journal_file.is_symlink() and journal_file.is_file()))
+        if not exportable and (problem or number is not None):
+            csv_problem = csv_problem or p.name
         # Old files never acquired a reliable archive time. Their invoice date is
         # an explicitly labelled fallback; filesystem mtime is not a creation date.
         sort_date = created_at or (datetime.combine(issue_date, datetime.min.time(), tzinfo=UTC) if issue_date else None)
@@ -2671,6 +2687,7 @@ def _settings_context() -> dict:
                     _dec(inv.get("discount") or "0"), inv.get("discount_type") or "abs",
                 )
             except (ValueError, ArithmeticError, KeyError, TypeError, AttributeError):
+                csv_problem = csv_problem or row["filename"]
                 row.update(data_error=True, can_export=False, can_correct=False, can_revise=False, has_draft=False)
         checked_file = issuer_output_dir(row["issuer_id"]) / row["validation_file"]
         row["validation"] = validation_status.read(checked_file, ruleset, row["profile_kind"])
@@ -2682,6 +2699,7 @@ def _settings_context() -> dict:
         "archive_page": page,
         "archive_pages": pages,
         "archive_candidates": candidates,
+        "archive_csv_problem": csv_problem,
         "archive_validation_unsaved": any(row["validation"] and not row["validation"]["saved"] for row in archive),
         "archive_quarters": quarters,
         "archive_scope": issuer_store.issuer_scope(DATA_DIR),
@@ -2763,6 +2781,14 @@ def export_csv():
     de = lang != "en"
     frm = (request.args.get("from") or "").strip()
     to = (request.args.get("to") or "").strip()
+    try:
+        for key, value in (("from", frm), ("to", to)):
+            if len(request.args.getlist(key)) > 1 or (value and date.fromisoformat(value).isoformat() != value):
+                raise ValueError
+        if frm and to and frm > to:
+            raise ValueError
+    except ValueError:
+        return {"ok": False, "message": translate(lang)["csv_invalid_range"]}, 400
     only = request.args.get("file")
     selection = request.method == "POST"
     all_issuers = g.get("archive_all", False)
@@ -2806,6 +2832,10 @@ def export_csv():
         sources = [(identity, p) for identity in identities for p in archive_documents(issuer_output_dir(identity))
                    if not only or (Path(only).name == only and p.stem == Path(only).stem
                                    and Path(only).suffix.lower() in {".pdf", ".xml"})]
+
+        if not only:
+            verify_csv_inventory(SELLER_FILE.parent, set(profiles), sources,
+                                 None if all_issuers else current_issuer())
 
     def fnum(value):
         s = f"{value:.2f}"
@@ -2883,19 +2913,14 @@ def export_csv():
     if only:
         name = f"{Path(only).stem}.csv"
     else:
-        # Datumsbereich in den Dateinamen (nur echte ISO-Daten: der Name wird im
-        # Desktop-Modus als Datei geschrieben -> keine freien Strings zulassen).
-        def iso(s: str) -> str:
-            return s if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s) else ""
-
         base = "rechnungen" if de else "invoices"
         ab, bis = ("_ab_", "_bis_") if de else ("_from_", "_to_")
         rng = ""
-        if iso(frm) and iso(to):
+        if frm and to:
             rng = f"_{frm}{bis}{to}"
-        elif iso(frm):
+        elif frm:
             rng = f"{ab}{frm}"
-        elif iso(to):
+        elif to:
             rng = f"{bis}{to}"
         name = f"{base}{'_auswahl' if selection and de else '_selection' if selection else ''}{rng}.csv"
     if app.config.get("DESKTOP") and sys.platform in ("darwin", "win32"):
@@ -2904,17 +2929,11 @@ def export_csv():
         directory = DATA_DIR / "exports" if all_issuers else output_dir()
         if directory.is_symlink():
             abort(400)
-        directory.mkdir(parents=True, exist_ok=True)
-        out = directory / name
-        count = 2
-        while True:
-            try:
-                with out.open("xb") as export:
-                    export.write(data)
-                break
-            except FileExistsError:
-                out = directory / f"{Path(name).stem} ({count}).csv"
-                count += 1
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            out = publish_csv(directory, name, data)
+        except OSError:
+            return {"ok": False, "message": translate(lang)["csv_write_failed"]}, 500
         if not reveal_in_finder(out):
             message = translate(get_ui_lang(request))["csv_reveal_failed"].format(path=out)
             return {"ok": True, "name": out.name, "revealed": False, "message": message}

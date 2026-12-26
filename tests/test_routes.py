@@ -124,9 +124,9 @@ def test_export_csv(client):
     assert 'filename="rechnungen_2026-01-01_bis_2026-12-31.csv"' in r.headers["Content-Disposition"]
     r3 = client.get("/export/csv?from=2026-01-01")
     assert 'filename="rechnungen_ab_2026-01-01.csv"' in r3.headers["Content-Disposition"]
-    # Kein/ungültiger Bereich -> schlichter Name (nichts Ungeprüftes in den Dateinamen)
+    # Ungültigen Bereich vor der Archivprüfung ablehnen.
     r4 = client.get("/export/csv?from=..%2Fevil")
-    assert 'filename="rechnungen.csv"' in r4.headers["Content-Disposition"]
+    assert r4.status_code == 400 and "Content-Disposition" not in r4.headers
 
 
 _FORM = {
