@@ -66,6 +66,36 @@ def test_adjustment_is_bound_to_the_actual_document_and_data_folder(client, fast
     assert response.status_code == 409 and files(m.DATA_DIR) == before
 
 
+@pytest.mark.parametrize("extension", [".xml", ".json"])
+def test_interrupted_correction_rechecks_source_before_recovery(client, fast_generation, monkeypatch, extension):
+    assert export_invoice(client, data=dict(FORM, profile="xrechnung")).status_code == 200
+    fields = adjustment(client, "384")
+    target = m.OUTPUT_DIR / f"Invoice_{YEAR}-012.pdf"
+
+    def offline(*args, **kwargs):
+        raise OSError("Disk unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "_link_or_copy_checked", offline)
+        assert confirmed_post(client, "/generate", data=fields).status_code == 409
+    assert (m.OUTPUT_DIR / ".archive-pending/manifest.json").is_file()
+    source = (m.OUTPUT_DIR / SOURCE).with_suffix(extension)
+    original = source.read_bytes()
+    if extension == ".json":
+        record = json.loads(original)
+        record["buyer"]["name"] = "Different customer"
+        source.write_bytes(archive.canonical(record))
+    else:
+        source.write_bytes(b"<another-invoice/>")
+    with pytest.raises(archive.ArchiveError) as error:
+        archive.recover_archive(m.OUTPUT_DIR, m.SELLER_FILE)
+    assert error.value.code == "revision_conflict"
+    assert not target.exists() and not target.with_suffix(".json").exists()
+    source.write_bytes(original)
+    archive.recover_archive(m.OUTPUT_DIR, m.SELLER_FILE)
+    assert target.is_file() and not (m.OUTPUT_DIR / ".archive-pending").exists()
+
+
 def duplicate(source, suffix):
     copy = source.with_name(source.stem + suffix + ".pdf")
     for ext in (".pdf", ".json"):

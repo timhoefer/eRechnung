@@ -38,6 +38,71 @@ def publish(source, data):
     return archive.archive_invoice(data, b"%PDF-test", b"<xml/>", source / "output", source / "seller.json")
 
 
+def test_renamed_uppercase_metadata_also_reserves_filename(setup):
+    source, data = setup
+    stem, _ = archive.invoice_stems(data["invoice"]["number"])
+    sidecar = source / "output" / (stem + ".JSON")
+    raw = archive.canonical({"invoice": {"number": "OTHER"}})
+    sidecar.write_bytes(raw)
+    with pytest.raises(archive.ArchiveError) as error:
+        publish(source, data)
+    assert error.value.code == "number_conflict"
+    assert list(sidecar.parent.iterdir()) == [sidecar] and sidecar.read_bytes() == raw
+
+
+def test_sidecar_extension_case_never_creates_two_number_owners(setup):
+    source, data = setup
+    output = source / "output"
+    number = data["invoice"]["number"]
+    metadata = (output / publish(source, data)["filename"]).with_suffix(".json")
+    mixed = metadata.with_suffix(".JsOn")
+    metadata.rename(mixed)
+    owners = archive.archived_number_files(output, strict=True)
+    assert list(owners) == [number] and len(owners[number]) == 1
+    if metadata.exists():
+        assert publish(source, data)["reused"]
+    else:
+        # Two distinct metadata files on a case-sensitive filesystem.
+        metadata.write_bytes(mixed.read_bytes())
+        with pytest.raises(archive.ArchiveError, match="Cannot check invoice numbers"):
+            publish(source, data)
+        assert metadata.read_bytes() == mixed.read_bytes()
+
+
+def test_staging_cleanup_keeps_a_synced_file_that_prevented_creation(setup, monkeypatch):
+    source, data = setup
+    write = archive._write
+
+    def arrive_first(path, content):
+        if path.suffix == ".pdf":
+            path.write_bytes(content)  # Identical bytes alone don't prove ownership.
+        write(path, content)
+
+    monkeypatch.setattr(archive, "_write", arrive_first)
+    with pytest.raises(FileExistsError):
+        publish(source, data)
+    synced, = (source / "output").glob(".archive-stage-*/*.pdf")
+    assert synced.read_bytes() == b"%PDF-test"
+
+
+def test_changed_pdf_during_sidecar_commit_is_not_published(setup, monkeypatch):
+    source, data = setup
+    output = source / "output"
+    link = archive._link_or_copy_checked
+
+    def sync_after_link(src, dst, checksum, **kwargs):
+        link(src, dst, checksum, **kwargs)
+        if dst.suffix == ".json":
+            src.with_suffix(".pdf").write_bytes(b"other document")
+
+    monkeypatch.setattr(archive, "_link_or_copy_checked", sync_after_link)
+    with pytest.raises(archive.ArchiveError, match="pending invoice file changed"):
+        publish(source, data)
+    assert not list(output.glob("*.pdf"))
+    assert list(output.glob("*.json")) and (output / ".archive-pending").is_dir()
+    assert "last_invoice_number" not in read_seller(source)
+
+
 def test_empty_pending_folder_does_not_block_exports_or_change_saved_invoices(setup):
     source, data = setup
     output = source / "output"

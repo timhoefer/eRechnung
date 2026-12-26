@@ -107,7 +107,7 @@
     };
   }
 
-  var api = { parseNumber: parseNumber, num: num, q: q, lineNet: lineNet, totals: totals, totalsCents: totalsCents };
+  var api = { numericText: numericText, parseNumber: parseNumber, num: num, q: q, lineNet: lineNet, totals: totals, totalsCents: totalsCents };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.InvoiceCalc = api;
 })(typeof self !== "undefined" ? self : this);

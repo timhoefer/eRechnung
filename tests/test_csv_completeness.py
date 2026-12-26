@@ -68,6 +68,20 @@ def test_unavailable_issuer_only_blocks_affected_journal(client, missing):
     assert csv(client, issuer="default").status_code == 200
 
 
+def test_missing_additional_output_warns_only_for_affected_issuer(client):
+    other, directory = add_issuer(client)
+    assert csv(client, issuer="all").status_code == 200 and not warning(client, issuer=other)
+    (directory / "output").rmdir()
+    for issuer in ("all", other):
+        assert warning(client, issuer=issuer)
+        assert csv(client, issuer=issuer, **{"from": "2000-01-01"}).status_code == 409
+    assert not warning(client, issuer="default")
+    assert csv(client, issuer="default").status_code == 200
+    (directory / "output").mkdir()
+    assert not warning(client, issuer="all")
+    assert csv(client, issuer=other).status_code == 200
+
+
 def test_failed_new_issuer_does_not_break_csv_for_existing_issuers(client, monkeypatch):
     issue(client)
     add_issuer(client)

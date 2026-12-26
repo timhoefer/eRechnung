@@ -109,7 +109,7 @@ def test_transaction_starting_during_scan_does_not_expose_partial_invoice(archiv
 @pytest.mark.parametrize("endpoint", ["/view/", "/archive/preview/"])
 def test_xml_preview_is_inert_original_text_and_download_keeps_original_bytes(archive, endpoint):
     client, folders = archive
-    document = xml_only(folders["default"])
+    document = xml_only(folders["default"], sidecar=False)
     raw = b'<?xml-stylesheet href="https://example.com/leak"?><invoice><script>alert(1)</script></invoice>'
     document.write_bytes(raw)
     response = client.get(endpoint + document.name)
@@ -119,6 +119,27 @@ def test_xml_preview_is_inert_original_text_and_download_keeps_original_bytes(ar
     assert page.xpath("//pre/text()") == [raw.decode()]
     assert "default-src 'none'" in response.headers["Content-Security-Policy"]
     assert client.get("/download/" + document.name).data == raw
+
+
+@pytest.mark.parametrize("damage", ["json", "buyer", "xml"])
+def test_legacy_xml_with_metadata_must_match_its_record(archive, damage):
+    client, folders = archive
+    document = xml_only(folders["default"])
+    sidecar = document.with_suffix(".json")
+    download = "/download/" + document.name
+    assert client.get(download).data == document.read_bytes()
+    if damage == "json":
+        sidecar.write_text("{")
+    elif damage == "buyer":
+        record = json.loads(sidecar.read_bytes())
+        record.pop("buyer")
+        sidecar.write_text(json.dumps(record))
+    else:
+        document.write_bytes(xml_only(folders[COMPANY]).read_bytes())
+    for url in (download, "/archive/preview/" + document.name):
+        response = client.get(url)
+        assert response.status_code in {404, 409}
+        assert response.data != document.read_bytes()
 
 
 def test_xml_delete_still_requires_confirmation_and_stays_within_issuer(archive, validator):
