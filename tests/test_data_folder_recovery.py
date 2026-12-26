@@ -40,6 +40,28 @@ def test_known_duplicate_number_rejected_before_copy(client, fast_generation, tm
 
 
 @pytest.mark.parametrize("with_metadata", [False, True])
+def test_open_existing_archive_without_adding_a_number_owner(client, fast_generation, with_metadata):
+    assert export_invoice(client, data=FORM).status_code == 200
+    m.BASE.mkdir(exist_ok=True)
+    output = m.BASE / "output"
+    m.OUTPUT_DIR.rename(output)
+    m.OUTPUT_DIR.mkdir()
+    m.SELLER_FILE.rename(m.BASE / "seller.json")
+    m.CUSTOMERS_FILE.rename(m.BASE / "customers.json")
+    pdf = output / SOURCE
+    legacy = pdf.with_name(pdf.stem + " (2).pdf")
+    shutil.copyfile(pdf, legacy)
+    if with_metadata:
+        shutil.copyfile(pdf.with_suffix(".json"), legacy.with_suffix(".json"))
+    expected = {p: p.read_bytes() for p in output.iterdir() if p.is_file()}
+    assert not list(m.OUTPUT_DIR.iterdir()) and not m.SELLER_FILE.exists()
+    result = client.post("/data-dir", data={"data_dir": str(m.BASE), "origin": "onboarding"},
+                         headers={"X-Requested-With": "fetch"}).json
+    assert result["ok"] and m.DATA_DIR == m.BASE
+    assert {p: p.read_bytes() for p in output.iterdir() if p.is_file()} == expected
+
+
+@pytest.mark.parametrize("with_metadata", [False, True])
 def test_move_preserves_legacy_copies_from_source(client, fast_generation, with_metadata):
     assert export_invoice(client, data=FORM).status_code == 200
     pdf = m.OUTPUT_DIR / SOURCE
@@ -90,6 +112,29 @@ def test_move_rechecks_existing_target_metadata_after_copy(client, fast_generati
     monkeypatch.setattr(m, "copy_new_file", copy_and_sync)
     assert m.set_data_dir("") == (False, "issuer_move_conflict")
     assert m.DATA_DIR == old and (m.OUTPUT_DIR / SOURCE).exists()
+
+
+def test_move_rejects_changed_owners_of_existing_target_duplicate(client, monkeypatch):
+    old = m.DATA_DIR
+    out = m.BASE / "output"
+    out.mkdir(parents=True)
+    first, second, third = (out / name for name in ("First.json", "Second.json", "Third.json"))
+    for path in (first, second):
+        m._write_json(path, {"invoice": {"number": "A"}})
+    m._write_json(third, {"invoice": {"number": "B"}})
+    copy = m.copy_new_file
+
+    def copy_and_sync(src, dest, checksum):
+        copy(src, dest, checksum)
+        if src == m.SELLER_FILE:
+            # The number of owners did not change, but a new document now shares A.
+            m._write_json(second, {"invoice": {"number": "B"}})
+            m._write_json(third, {"invoice": {"number": "A"}})
+
+    monkeypatch.setattr(m, "copy_new_file", copy_and_sync)
+    assert m.set_data_dir("") == (False, "issuer_move_conflict")
+    assert m.DATA_DIR == old and m.SELLER_FILE.exists()
+    assert json.loads(third.read_text())["invoice"]["number"] == "A"
 
 
 def test_move_allows_completing_identical_partial_invoice(client, fast_generation, tmp_path):

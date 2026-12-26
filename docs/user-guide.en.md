@@ -52,6 +52,11 @@ A saved item supplies its quantity, unit and price only when you explicitly choo
 it from the suggestion list. Editing the description alone leaves these values
 unchanged, including when correcting an invoice.
 
+If a template contains a valid unit code missing from the list, the form and
+PDF keep the code on the original line item, for example `KGM`. If the app
+doesn't recognize the invoice format, choose ZUGFeRD or XRechnung at the top
+of the form before exporting.
+
 PNG/JPEG logos and self-contained SVG logos are embedded locally. External images,
 fonts or stylesheets referenced within an SVG are not loaded during PDF export.
 
@@ -303,6 +308,12 @@ number sequence. Invoices with version history cannot be deleted through the app
 The feature requires complete invoice records saved by the app; a standalone
 imported PDF is not enough.
 
+You can download the unchanged XRechnung XML separately even if you have
+annotated the PDF. Before downloading a ZIP or deleting both files together,
+the app checks that the PDF and XML belong to the same invoice. If the app
+cannot establish this or a file has changed, it stops the operation. Check
+the files in the archive folder.
+
 You can also start a correction in the editor: select the document type and the
 original invoice in the reference field. A known number loads the customer, items,
 discounts, service periods and original payment deadline. A supply date previously
@@ -356,8 +367,8 @@ Moving the data folder includes these CSV files. Conflicting files with
 the same name at the destination abort the move without overwriting anything.
 Originals are removed only after copying succeeds and the new location is saved.
 The app checks invoice numbers for each issuer before and after copying.
-You can move existing copies together into an empty folder. If the destination
-adds another file with the same invoice number, the move stops. If the app
+Existing copies can move together or already be in the destination folder.
+The move stops if it would create a new invoice number conflict. If the app
 cannot read the invoice number in a JSON file, it tells you which file to check.
 
 ## Invoice storage and validation status

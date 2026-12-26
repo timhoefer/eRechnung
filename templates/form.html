@@ -14,6 +14,7 @@
   <div class="header-row">
     <div>
       <h1><span class="brand-logo" aria-hidden="true"></span>{{ t.app_title_base }} <button type="button" id="format-trigger" class="title-format" aria-haspopup="listbox" aria-expanded="false"><span class="fmt-name">ZUGFeRD</span><svg class="title-caret" width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M1.5 2l4.5 4 4.5-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></h1>
+      <span id="format-error" role="alert" data-prompt="{{ t.fmt_choose }}" hidden>{{ t.fmt_unknown }}</span>
       <div id="format-menu" class="combo-menu" role="listbox" hidden>
         <div class="combo-opt" role="option" data-profile="en16931"><span class="combo-opt-desc">ZUGFeRD</span><span class="combo-opt-price">{{ t.fmt_zugferd_desc }}</span></div>
         <div class="combo-opt" role="option" data-profile="xrechnung"><span class="combo-opt-desc">XRechnung</span><span class="combo-opt-price">{{ t.fmt_xrechnung_desc }}</span></div>
@@ -569,7 +570,7 @@
     </div>
   </div>
   <div class="preview-actions">
-    <button type="submit" form="invoice-form" id="generate-btn" data-zug="{{ t.revision_export if revision_mode else t.generate }}" data-xr="{{ t.revision_export if revision_mode else t.generate_xr }}">{{ t.revision_export if revision_mode else t.generate }}</button>
+    <button type="submit" form="invoice-form" id="generate-btn" data-check="{{ t.check }}" data-zug="{{ t.revision_export if revision_mode else t.generate }}" data-xr="{{ t.revision_export if revision_mode else t.generate_xr }}">{{ t.revision_export if revision_mode else t.generate }}</button>
     <button type="button" id="settings-toggle" class="btn-secondary" aria-expanded="false" aria-controls="settings-pane" data-open="{{ t.settings }}" data-close="{{ t.settings_close }}">{{ t.settings }}</button>
   </div>
 </aside>

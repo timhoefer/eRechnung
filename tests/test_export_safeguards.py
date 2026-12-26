@@ -1,6 +1,7 @@
 """Regression cases for review, publication, retries and external sync changes."""
 import errno
 import shutil
+from pathlib import Path
 
 import pytest
 from helpers import export_invoice
@@ -98,6 +99,98 @@ def test_staging_rechecks_changed_issuer(client, fast_generation, monkeypatch, c
     assert export_invoice(client, data=FORM).status_code == 409
     assert not list(m.OUTPUT_DIR.iterdir())
     assert m.load_seller() == changed and not m.CUSTOMERS_FILE.exists()
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+@pytest.mark.parametrize("event", ["between_scans", "journal_rename"])
+@pytest.mark.parametrize("renamed", [False, True])
+def test_other_language_arrives_during_publication(client, fast_generation, monkeypatch, language, event, renamed):
+    other = dict(FORM, language="de" if language == "en" else "en", buyer_name="Beta", unit_price="777")
+    assert export_invoice(client, data=other).status_code == 200
+    bundle = {p: p.read_bytes() for p in m.OUTPUT_DIR.iterdir() if p.suffix in {".pdf", ".json"}}
+    for path in bundle:
+        path.unlink()
+    if renamed:
+        bundle = {p.with_stem("Other"): data for p, data in bundle.items()}
+    m.save_seller(SELLER)
+    arrived = False
+
+    def arrive():
+        nonlocal arrived
+        if not arrived:
+            for path, data in bundle.items():
+                tmp = path.with_suffix(".sync")
+                tmp.write_bytes(data)
+                tmp.replace(path)
+            arrived = True
+
+    if event == "between_scans":
+        original = archive.archive_documents
+
+        def sync_before_document_scan(directory):
+            if directory == m.OUTPUT_DIR:
+                arrive()
+            return original(directory)
+
+        monkeypatch.setattr(archive, "archive_documents", sync_before_document_scan)
+    else:
+        rename = Path.rename
+
+        def sync_before_rename(path, target):
+            if Path(target) == m.OUTPUT_DIR / ".archive-pending":
+                arrive()
+            return rename(path, target)
+
+        monkeypatch.setattr(Path, "rename", sync_before_rename)
+    response = export_invoice(client, data=dict(FORM, language=language, buyer_name="Alpha"))
+    pdfs = sorted(p.name for p in m.OUTPUT_DIR.glob("*.pdf"))
+    assert arrived
+    assert response.status_code == 409, (response.status_code, pdfs)
+    assert len(pdfs) == 1 and all(p.read_bytes() == raw for p, raw in bundle.items())
+    assert m.load_seller()["last_invoice_number"] == SELLER["last_invoice_number"]
+    assert not (m.OUTPUT_DIR / ".archive-pending").exists()
+    assert not list(m.OUTPUT_DIR.glob(".archive-stage-*"))
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_changed_sidecar_during_rename_rechecks_owner(client, fast_generation, monkeypatch, conflict):
+    sidecar = m.OUTPUT_DIR / "Other.json"
+    m._write_json(sidecar, {"invoice": {"number": f"{YEAR}-013"}})
+    incoming = {"invoice": {"number": FORM["number"] if conflict else f"{YEAR}-012"}}
+    rename = Path.rename
+
+    def sync_after_rename(path, target):
+        result = rename(path, target)
+        if target == m.OUTPUT_DIR / ".archive-pending":
+            m._write_json(sidecar, incoming)
+        return result
+
+    monkeypatch.setattr(Path, "rename", sync_after_rename)
+    assert export_invoice(client, data=FORM).status_code == (409 if conflict else 200)
+    assert (m.OUTPUT_DIR / SOURCE).exists() != conflict
+    assert archive._read(sidecar) == incoming
+    assert not (m.OUTPUT_DIR / ".archive-pending").exists()
+
+
+def test_publication_conflict_leaves_foreign_journal_files_intact(client, fast_generation, monkeypatch):
+    pending = m.OUTPUT_DIR / ".archive-pending"
+    rename = Path.rename
+
+    def sync_after_rename(path, target):
+        result = rename(path, target)
+        if target == pending:
+            (pending / "Foreign.pdf").write_bytes(b"synced")
+            m._write_json(m.OUTPUT_DIR / "Other.json", {"invoice": {"number": FORM["number"]}})
+        return result
+
+    monkeypatch.setattr(Path, "rename", sync_after_rename)
+    assert export_invoice(client, data=FORM).status_code == 409
+    (m.OUTPUT_DIR / "Other.json").unlink()
+    with pytest.raises(archive.ArchiveError, match="unexpected files"):
+        archive.recover_archive(m.OUTPUT_DIR, m.SELLER_FILE)
+    assert (pending / "Foreign.pdf").read_bytes() == b"synced"
+    assert (pending / SOURCE).is_file() and not (m.OUTPUT_DIR / SOURCE).exists()
+    assert m.load_seller() == SELLER
 
 
 @pytest.mark.parametrize("partial", [False, True])

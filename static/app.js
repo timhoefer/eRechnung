@@ -215,10 +215,22 @@ function currentProfile() {
 }
 // Format-Tabs, Hinweis, Pflichtfelder und Labels an das gewählte Format anpassen.
 function applyProfile() {
-  const xr = currentProfile() === "xrechnung";
+  const profile = currentProfile();
+  const xr = profile === "xrechnung";
+  const known = xr || profile === "en16931";
   // Titel-Schalter beschriften (ggf. nach Wiederherstellung).
-  const name = document.querySelector("#format-trigger .fmt-name");
-  if (name) name.textContent = xr ? "XRechnung" : "ZUGFeRD";
+  const trigger = document.getElementById("format-trigger");
+  const error = document.getElementById("format-error");
+  if (!trigger || !error) return;
+  error.hidden = known;
+  trigger.querySelector(".fmt-name").textContent = known ? (xr ? "XRechnung" : "ZUGFeRD") : error.dataset.prompt;
+  if (known) {
+    trigger.removeAttribute("aria-invalid");
+    trigger.removeAttribute("aria-describedby");
+  } else {
+    trigger.setAttribute("aria-invalid", "true");
+    trigger.setAttribute("aria-describedby", error.id);
+  }
   const hint = document.getElementById("profile-hint");
   if (hint) hint.hidden = !xr;
   // Pflichtfelder (native required) + Markierung
@@ -238,10 +250,10 @@ function applyProfile() {
   });
   // Erzeugen-Button beschriften
   const gen = document.getElementById("generate-btn");
-  if (gen && gen.dataset.xr) gen.textContent = xr ? gen.dataset.xr : gen.dataset.zug;
+  if (gen && gen.dataset.xr) gen.textContent = known ? (xr ? gen.dataset.xr : gen.dataset.zug) : gen.dataset.check;
   // Hinweis unter der Vorschau: XRechnung = XML + PDF (kein eingebettetes XML).
   const note = document.querySelector(".preview-note");
-  if (note && note.dataset.xr) note.textContent = xr ? note.dataset.xr : note.dataset.zug;
+  if (note && note.dataset.xr) note.textContent = known ? (xr ? note.dataset.xr : note.dataset.zug) : "";
 }
 
 // Format-Dropdown im Titel (gestylt wie die Combobox).
@@ -526,7 +538,9 @@ function restoreForm(form, data) {
   repeating.forEach((name) => {
     const els = form.querySelectorAll(`[name="${name}"]`);
     (data[name] || []).forEach((val, i) => {
-      if (els[i]) els[i].value = name === "item_discount_type" ? restoredDiscountMode(val) : val;
+      if (!els[i]) return;
+      if (name === "unit") restoreItemUnit(els[i], val);
+      else els[i].value = name === "item_discount_type" ? restoredDiscountMode(val) : val;
     });
   });
   Object.keys(data).forEach((name) => {
@@ -624,7 +638,7 @@ function applyDraft() {
   if (inv.tax_treatment !== undefined) {
     form.querySelector("#tax_treatment").value = inv.tax_treatment ?? "";
   }
-  set("profile", inv.profile);
+  if (inv.profile !== undefined) form.querySelector("#profile").value = inv.profile ?? "";
   const orderReference = form.querySelector('[name="order_reference"]');
   if (orderReference) {
     orderReference.value = inv.order_reference || "";
@@ -815,7 +829,7 @@ function chooseComboItem(input, it) {
   if (it.unit_price) clearInvoiceInputError(row.querySelector(".price"));
   if (it.quantity) row.querySelector(".qty").value = it.quantity;
   const u = row.querySelector(".unit");
-  if (u && it.unit) u.value = it.unit;
+  if (u && it.unit != null) restoreItemUnit(u, it.unit);
   syncUnitDisplay(u);
   if (it.unit_price) row.querySelector(".price").value = it.unit_price;
   closeComboMenu();
@@ -986,6 +1000,18 @@ function chooseRef(r) {
 // ---- Eigenes Einheiten-Dropdown -----------------------------------------
 // The native select remains the value holder for forms and exports.
 function closeUnitMenu() { unitDropdown.close(); }
+
+// A valid archived code (e.g. KGM) may be absent from the editor's short list.
+// Keep it in this row so FormData never shifts subsequent units to earlier rows.
+function restoreItemUnit(select, code) {
+  select.value = code;
+  if (select.selectedIndex === -1) {
+    select.querySelector("option[hidden]")?.remove();
+    const saved = new Option(code || "—", code, false, true);
+    saved.hidden = true;
+    select.add(saved);
+  }
+}
 // Sichtbares Label aus der aktuellen Auswahl des versteckten <select> übernehmen.
 function syncUnitDisplay(select) {
   if (!select) return;
@@ -2822,6 +2848,11 @@ function clearInvoiceInputErrors(scope) {
 function showInvoiceInputErrors(errors, focus = true) {
   let first = null;
   errors.forEach((error) => {
+    // applyProfile displays the error at the visible control for the hidden field.
+    if (error.field === "profile") {
+      first ||= document.getElementById("format-trigger");
+      return;
+    }
     const input = document.querySelectorAll(`[name="${error.field}"]`)[error.index || 0];
     const label = input && input.closest("label");
     if (!input || !label) return;

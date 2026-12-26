@@ -1,4 +1,5 @@
 """Complete journals must account for records absent from the archive picker."""
+import errno
 import json
 from types import SimpleNamespace
 
@@ -65,6 +66,58 @@ def test_unavailable_issuer_only_blocks_affected_journal(client, missing):
     assert other.encode() in client.get("/settings/panel?issuer=all").data
     assert not warning(client, issuer="default")
     assert csv(client, issuer="default").status_code == 200
+
+
+def test_failed_new_issuer_does_not_break_csv_for_existing_issuers(client, monkeypatch):
+    issue(client)
+    add_issuer(client)
+    before = csv(client, issuer="all")
+    assert before.status_code == 200
+    existing = set((m.DATA_DIR / "issuers").iterdir())
+
+    def full(*args):
+        raise OSError(errno.ENOSPC, "disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(m, "_write_json", full)
+        with pytest.raises(OSError, match="disk full"):
+            m._create_issuer({"country": "DE", "profile_label": "Failed"})
+    assert set((m.DATA_DIR / "issuers").iterdir()) == existing
+    response = csv(client, issuer="all")
+    assert response.status_code == 200 and response.data == before.data
+    assert not warning(client, issuer="all")
+
+
+@pytest.mark.parametrize("change", ["document", "linked", "replaced"])
+def test_failed_new_issuer_preserves_synchronized_data(client, tmp_path, monkeypatch, change):
+    outside = tmp_path / "elsewhere"
+    output = outside / "output"
+    output.mkdir(parents=True)
+
+    def sync_then_fail(path, data):
+        directory = path.parent
+        if change != "document":
+            directory.rename(tmp_path / "moved")
+            if change == "linked":
+                directory.symlink_to(outside, target_is_directory=True)
+            else:
+                (directory / "output").mkdir(parents=True)
+        else:
+            (directory / "output" / "Invoice_1.pdf").write_bytes(b"synced")
+        raise OSError(errno.ENOSPC, "disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(m, "_write_json", sync_then_fail)
+        with pytest.raises(OSError, match="disk full"):
+            m._create_issuer({"country": "DE", "profile_label": "Failed"})
+    profile, = (m.DATA_DIR / "issuers").iterdir()
+    if change == "linked":
+        assert profile.is_symlink() and output.is_dir()
+    elif change == "replaced":
+        assert (profile / "output").is_dir()
+    else:
+        assert (profile / "output" / "Invoice_1.pdf").read_bytes() == b"synced"
+    assert csv(client, issuer="all").status_code == 409
 
 
 @pytest.mark.parametrize("language", ["de", "en"])

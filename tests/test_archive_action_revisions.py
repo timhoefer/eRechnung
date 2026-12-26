@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from helpers import configure_test_store, confirmed_post, export_invoice
 from lxml import html
+from test_invoice_inputs import injected
 from test_invoice_revisions import SOURCE, begin, save
 from test_issuer_profiles import FORM, SELLER
 from test_issuer_profiles import client as client
@@ -13,6 +14,7 @@ from test_issuer_profiles import fast_generation as fast_generation
 
 import app
 import invoice_archive
+import invoice_revisions
 
 FETCH = {"X-Requested-With": "fetch"}
 
@@ -213,6 +215,78 @@ def test_xml_download_never_supplies_a_different_invoice(client, fast_generation
     for url in [*links, "/download/" + xml.name]:
         response = client.get(url)
         assert response.status_code in {404, 409} and response.data != foreign
+
+
+def test_download_verified_xrechnung_with_modified_view_copy(client):
+    issue(client, profile="xrechnung", buyer_name="Alpha")
+    pdf = app.OUTPUT_DIR / SOURCE
+    xml = pdf.with_suffix(".xml")
+    original = xml.read_bytes()
+    with pdf.open("ab") as stream:
+        stream.write(b"\n% Test annotation\n")
+    # Reload so the link covers the modified PDF. A previous link is stale.
+    link = archive_row(client).xpath('.//a[text()="XML"]/@href')[0]
+    response = client.get(link)
+    assert response.status_code == 200 and response.data == original
+    assert client.get("/download-zip/" + pdf.name).status_code == 409
+    pdf.unlink()
+    control = client.get("/download/" + xml.name)
+    assert control.status_code == 200 and control.data == original
+    assert confirmed_post(client, "/archive/delete", data={"filename": xml.name}).status_code == 302
+    assert not xml.exists() and not xml.with_suffix(".json").exists()
+
+
+def test_legacy_pair_without_receipt_cannot_be_deleted_together(client, fast_generation):
+    issue(client, profile="xrechnung")
+    pdf = app.OUTPUT_DIR / SOURCE
+    sidecar = pdf.with_suffix(".json")
+    data = json.loads(sidecar.read_bytes())
+    del data["_archive"]
+    app._write_json(sidecar, data)
+    before = {p: p.read_bytes() for p in (pdf, sidecar, pdf.with_suffix(".xml"))}
+    for path in (pdf, pdf.with_suffix(".xml")):
+        assert client.post("/archive/delete", data={"filename": path.name}, headers=FETCH).status_code == 409
+        assert all(p.read_bytes() == raw for p, raw in before.items())
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_deletion_does_not_remove_an_unrelated_xrechnung(client, profile):
+    issue(client, profile="xrechnung", buyer_name="Beta", unit_price="777")
+    pdf = app.OUTPUT_DIR / SOURCE
+    xml = pdf.with_suffix(".xml")
+    foreign = xml.read_bytes()
+    assert b"Beta" in foreign
+    for path in (pdf, xml, pdf.with_suffix(".json")):
+        path.unlink()
+    issue(client, buyer_name="Alpha", profile=profile)
+    xml.write_bytes(foreign)
+    before = {p: p.read_bytes() for p in app.OUTPUT_DIR.iterdir() if p.is_file()}
+    url = archive_row(client).xpath('.//button[contains(@class,"js-delete")]/@data-url')[0]
+    for source in (pdf, xml):
+        response = confirmed_post(client, url, data={"filename": source.name}, headers=FETCH)
+        assert response.status_code == 409 and response.json["message"]
+        assert all(p.read_bytes() == raw for p, raw in before.items())
+
+
+def test_revision_editor_only_loads_approved_data(client, fast_generation, monkeypatch):
+    sync = replacement(client)
+    issue(client, buyer_name="Alpha")
+    url = begin(client)
+    verify = invoice_revisions._verify_files
+
+    def replace_after_verification(*args):
+        verify(*args)
+        sync()
+
+    monkeypatch.setattr(invoice_revisions, "_verify_files", replace_after_verification)
+    response = client.get(url)
+    if response.status_code == 200:
+        draft = injected(response, "DRAFT")
+        assert draft["buyer"]["name"] == "Alpha"
+        assert draft["items"][0]["unit_price"] == FORM["unit_price"]
+    else:
+        assert response.status_code == 409
+    assert client.get(url).status_code == 409
 
 
 @pytest.mark.parametrize("extension", ["pdf", "xml"])

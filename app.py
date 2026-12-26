@@ -47,7 +47,6 @@ from i18n import LANGUAGES, get_ui_lang, localize_rule
 from i18n import t as translate
 from invoice_archive import (
     ArchiveError,
-    archive_bundle_names,
     archive_created_at,
     archive_documents,
     archive_invoice,
@@ -387,11 +386,15 @@ def _invoice_number_stems(directory: Path) -> dict[str, set[str]]:
             for number, names in archived_number_files(directory, strict=True).items()}
 
 
-def _move_number_conflict(source: dict[str, set[str]], destination: Path) -> bool:
-    """Preserve existing legacy copies, but never add a new owner of a number."""
-    for number, target_stems in _invoice_number_stems(destination).items():
+def _move_number_conflict(source: dict[str, set[str]], target: dict[str, set[str]],
+                          *, before: dict[str, set[str]] | None = None) -> bool:
+    """A duplicate is safe only if all its owners already coexisted in one archive."""
+    if before is None:
+        before = target
+    for number, target_stems in target.items():
         original = source.get(number, set())
-        if len(original | target_stems) > max(1, len(original)):
+        combined = original | target_stems
+        if len(combined) > 1 and not (combined <= original or combined <= before.get(number, set())):
             return True
     return False
 
@@ -450,7 +453,9 @@ def _set_data_dir(raw: str):
                         return False, "data_dir_err_customer_conflict"
                     return False, "data_dir_err_export_conflict" if relative in exports else "issuer_move_conflict"
             source_numbers = {d: _invoice_number_stems(old / d) for d in archive_dirs}
-            if any(_move_number_conflict(numbers, target / d) for d, numbers in source_numbers.items()):
+            target_dirs = archive_dirs | {p.parent for p in existing_target if p.parent.name == "output"}
+            target_numbers = {d: _invoice_number_stems(target / d) for d in target_dirs}
+            if any(_move_number_conflict(numbers, target_numbers[d]) for d, numbers in source_numbers.items()):
                 return False, "issuer_move_conflict"
             # Only start copying after every shared and per-issuer file passed.
             for relative in destination_dirs:
@@ -470,7 +475,8 @@ def _set_data_dir(raw: str):
             if any(_file_hash(old / p) != checksum or _file_hash(target / p) != checksum
                    for p, checksum in hashes.items()):
                 return False, "data_dir_err_write"
-            if any(_move_number_conflict(numbers, target / d) for d, numbers in source_numbers.items()):
+            if any(_move_number_conflict(source_numbers.get(d, {}), _invoice_number_stems(target / d),
+                                         before=numbers) for d, numbers in target_numbers.items()):
                 return False, "issuer_move_conflict"
         except OSError:
             return False, "data_dir_err_write"
@@ -1038,9 +1044,25 @@ def _create_issuer(seller: dict) -> str:
     if root.is_symlink():
         abort(400)
     directory = root / issuer
-    directory.mkdir(parents=True, exist_ok=False)
-    (directory / "output").mkdir()
-    _write_json(directory / "seller.json", seller)
+    output = directory / "output"
+    created = []
+    try:
+        for folder in (directory, output):
+            folder.mkdir(parents=folder == directory)
+            created.append((folder, folder.lstat()))
+        _write_json(directory / "seller.json", seller)
+    except OSError:
+        # A failed first write must not leave a phantom issuer in the CSV
+        # inventory. Only remove our own empty directories, never synced data.
+        try:
+            if (created and not root.is_symlink()
+                    and all(not p.is_symlink() and os.path.samestat(info, p.lstat()) for p, info in created)
+                    and set(directory.iterdir()) <= {output}):
+                for folder, _ in reversed(created):
+                    folder.rmdir()
+        except OSError:
+            pass
+        raise
     return issuer
 
 
@@ -1561,7 +1583,7 @@ def _journal_record(data: dict) -> dict:
     }
 
 
-def _verified_documents(document: Path, data: dict, issuer: str) -> dict[str, bytes]:
+def _verified_documents(document: Path, data: dict, issuer: str, *, include_view_copy: bool = True) -> dict[str, bytes]:
     """Capture exactly the verified bytes, also for an XML-only XRechnung."""
     checking = document.with_suffix(".json")
     try:
@@ -1570,7 +1592,7 @@ def _verified_documents(document: Path, data: dict, issuer: str) -> dict[str, by
         primary = document.with_suffix(".xml") if data["invoice"].get("profile") == "xrechnung" else document
         paths = {document, primary}
         pdf = document.with_suffix(".pdf")
-        if pdf.exists() or pdf.is_symlink():
+        if include_view_copy and (pdf.exists() or pdf.is_symlink()):
             paths.add(pdf)
         expected = invoice_revisions.receipt_hashes(data, document.name, issuer) if "_archive" in data else None
         contents = {}
@@ -2441,15 +2463,14 @@ def archive_preview(filename):
     return _serve(filename, inline=True)
 
 
-def _archive_delete_message(filename: str, ui: dict) -> str:
+def _archive_delete_message(data: dict, ui: dict) -> str:
     warning = ui["change_archive_warning"]
     try:
-        data = load_draft(filename)
         if not data:
             return warning
         record = _journal_record(data)
         total = money_filter(record["gross"], get_ui_lang(request))
-    except (MasterDataError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
+    except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
         return warning  # Legacy documents can lack usable invoice metadata.
     return (f'{ui["invoice_no"]}: {record["number"]} · {ui["customer"]}: {record["buyer"]} · '
             f'{ui["amount"]}: {record["currency"]} {total} · {ui["issuer"]}: {record["seller"]}\n\n{warning}')
@@ -2465,20 +2486,20 @@ def archive_delete():
             and not path.is_symlink() and path.is_file()):
         if invoice_revisions.versions(output_dir(), filename):
             return translate(get_ui_lang(request))["revision_delete_protected"], 409
-        files = [path, *(path.parent / name for name in sorted(archive_bundle_names(path.stem) - {path.name}))]
-        if any(p.is_symlink() or (p.exists() and not p.is_file()) for p in files):
-            abort(409)
         ui = translate(get_ui_lang(request))
         try:
-            hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files if p.exists()}
-            confirm_change(ui["confirm_delete_title"], _archive_delete_message(filename, ui), hashes, None,
+            data, hashes = invoice_revisions.capture_bundle(path.parent, filename, current_issuer(), for_deletion=True)
+            _guard_archive_action()
+            confirm_change(ui["confirm_delete_title"], _archive_delete_message(data, ui), hashes, None,
                            [{"label": name, "before": ui["change_exists"], "after": ui["change_deleted"]}
                             for name in hashes])
             delete_archive_bundle(path, hashes)
-        except (OSError, ArchiveError):
+        except (OSError, ArchiveError) as exc:
+            conflict = isinstance(exc, ArchiveError) and exc.code == "revision_conflict"
+            message = ui["archive_delete_conflict" if conflict else "archive_delete_failed"]
             if request.headers.get("X-Requested-With") == "fetch":
-                return {"ok": False, "message": ui["archive_delete_failed"]}, 409
-            flash(ui["archive_delete_failed"], "err")
+                return {"ok": False, "message": message}, 409
+            flash(message, "err")
             return render_template("validate.html", result=None, depinfo={}, **_settings_context()), 409
         flash(ui["invoice_deleted"], "ok")
     return redirect(url_for("validate"))
@@ -2548,7 +2569,9 @@ def _read_archive_file(path: Path) -> bytes:
         if path.suffix.lower() == ".xml":
             data = correction_original(path.name)
             if data and data["invoice"].get("profile") == "xrechnung":
-                raw = _verified_documents(path, data, current_issuer())[path.name]
+                # The XML is the invoice. An annotated PDF view copy must not
+                # prevent downloading the original, independently verified XML.
+                raw = _verified_documents(path, data, current_issuer(), include_view_copy=False)[path.name]
             elif path.with_suffix(".pdf").exists() or (data and "_archive" in data):
                 # A loose XML next to a PDF has no verified association with it.
                 abort(404)

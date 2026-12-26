@@ -416,6 +416,7 @@ def test_archive_preview_download_csv_template_and_delete_are_scoped(client, fas
         export_invoice(client, data=dict(FORM, issuer=selected, buyer_name=buyer, profile="xrechnung"))
     filename = f"Invoice_{YEAR}-011.pdf"
     assert client.get(f"/download-zip/{filename}?issuer={issuer}").status_code == 200
+    original = (directory / "output" / filename).read_bytes()
     (directory / "output" / filename).write_bytes(b"%PDF-company-original")
     assert client.get(f"/archive/preview/{filename}?issuer={issuer}").data == b"%PDF-company-original"
     assert client.get(f"/download/{filename}?issuer={issuer}").data == b"%PDF-company-original"
@@ -436,7 +437,11 @@ def test_archive_preview_download_csv_template_and_delete_are_scoped(client, fas
     # The chosen issuer's view PDF was replaced. The other archive is unaffected.
     assert client.get(f"/download-zip/{filename}?issuer={issuer}").status_code == 409
     assert client.get(f"/download-zip/{filename}?issuer=default").status_code == 200
-    confirmed_post(client, f"/archive/delete?issuer={issuer}", data={"filename": filename})
+    delete_url = f"/archive/delete?issuer={issuer}"
+    assert confirmed_post(client, delete_url, data={"filename": filename}).status_code == 409
+    assert (directory / "output" / filename).read_bytes() == b"%PDF-company-original"
+    (directory / "output" / filename).write_bytes(original)
+    assert confirmed_post(client, delete_url, data={"filename": filename}).status_code == 302
     assert not (directory / "output" / filename).exists()
     assert not (directory / "output" / filename.replace(".pdf", ".xml")).exists()
     assert (appmod.OUTPUT_DIR / filename).exists()

@@ -39,6 +39,79 @@ def test_stale_option_cannot_default_after_retry(live_page, client, field, inval
     assert exported["invoice"][field] == valid
 
 
+@pytest.mark.parametrize("legacy,choice", [("legacy-mode", "en16931"), ("", "xrechnung")])
+def test_unknown_profile_gets_actionable_visible_feedback(client, live_page, legacy, choice):
+    assert export_invoice(client, data=FORM).status_code == 200
+    path = (app.OUTPUT_DIR / SOURCE).with_suffix(".json")
+    draft = json.loads(path.read_bytes())
+    draft["invoice"]["profile"] = legacy
+    app._write_json(path, draft)
+    page = open_editor(live_page, f"/?from={SOURCE}")
+    number = f"{YEAR}-022"
+    page.locator('[name="number"]').fill(number)
+    trigger = page.locator("#format-trigger")
+    error = page.locator("#format-error")
+    assert trigger.inner_text() == app.translate("de")["fmt_choose"]
+    assert error.is_visible() and error.inner_text() == app.translate("de")["fmt_unknown"]
+    assert submit_invoice(page) == 422
+    assert page.locator("#profile").input_value() == legacy
+    assert trigger.get_attribute("aria-invalid") == "true"
+    assert trigger.get_attribute("aria-describedby") == "format-error"
+    assert error.is_visible()
+    assert list(app.OUTPUT_DIR.glob("*.pdf")) == [app.OUTPUT_DIR / SOURCE]
+    with page.expect_navigation():
+        page.locator(".langswitch a").filter(has_text="EN").click()
+    assert trigger.inner_text() == app.translate("en")["fmt_choose"]
+    assert error.inner_text() == app.translate("en")["fmt_unknown"]
+    trigger.click()
+    page.locator(f'#format-menu [data-profile="{choice}"]').click()
+    assert error.is_hidden() and trigger.get_attribute("aria-invalid") is None
+    assert submit_invoice(page) == 200
+    exported = json.loads((app.OUTPUT_DIR / f"Invoice_{number}.json").read_bytes())
+    assert exported["invoice"]["profile"] == choice
+    assert json.loads(path.read_bytes()) == draft
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_unknown_unit_never_shifts_subsequent_lump_sum(client, live_page, replace):
+    data = dict(FORM, description=["First", "Second"], quantity=["5", "1"],
+                unit=["KGM", "LS"], unit_price=["100", "50"])
+    assert export_invoice(client, data=data).status_code == 200
+    preview = confirmed_post(client, "/preview-html", data=data)
+    assert "5 KGM" in html.fromstring(preview.data).text_content()
+    page = open_editor(live_page, f"/?from={SOURCE}")
+    number = f"{YEAR}-022"
+    page.locator('[name="number"]').fill(number)
+    form = page.locator("#invoice-form")
+    unit = page.locator('[name="unit"] + button').first
+    quantity = page.locator('[name="quantity"]')
+    assert page.locator("#t-grand").inner_text() == "654,50"
+    # A rejected export must keep both row identities through restoration.
+    price = page.locator('[name="unit_price"]').first
+    price.fill("invalid")
+    assert submit_invoice(page) == 422
+    price.fill("100")
+    for language, total in (("de", "654,50"), ("en", "654.50")):
+        if language == "en":
+            with page.expect_navigation():
+                page.locator(".langswitch a").filter(has_text="EN").click()
+        assert form.evaluate("el => new FormData(el).getAll('unit')") == ["KGM", "LS"]
+        assert unit.inner_text() == "KGM"
+        assert quantity.first.input_value() == "5" and quantity.first.is_editable()
+        assert quantity.last.input_value() == "1" and not quantity.last.is_editable()
+        assert page.locator("#t-grand").inner_text() == total
+    if replace:
+        unit.click()
+        page.locator(".combo-menu:visible .combo-opt").get_by_text("Day", exact=True).click()
+        assert unit.inner_text() == "Days"
+    assert submit_invoice(page) == 200
+    exported = json.loads((app.OUTPUT_DIR / f"Invoice_{number}.json").read_bytes())
+    assert [(it["unit"], Decimal(it["quantity"])) for it in exported["items"]] == [
+        ("DAY" if replace else "KGM", 5), ("LS", 1)]
+    xml = etree.fromstring(extract_xml_from_pdf((app.OUTPUT_DIR / f"Invoice_{number}.pdf").read_bytes()))
+    assert xml.xpath('//*[local-name()="GrandTotalAmount"]/text()') == ["654.50"]
+
+
 @pytest.mark.parametrize("also_bad_discount", [False, True])
 def test_unknown_tax_in_template_blocks_export(client, live_page, also_bad_discount):
     assert export_invoice(client, data=dict(FORM, unit_price="500", discount="10", discount_type="abs")).status_code == 200
