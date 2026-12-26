@@ -524,6 +524,13 @@ function revealInvoiceExtras(form) {
     }
   }
 }
+// HTML number inputs reject a leading plus and a trailing decimal point.
+// Keep all the original digits and leave an empty draft field empty.
+function quantityInputValue(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  return InvoiceCalc.numericText(text)?.replace(/^\+/, "").replace(/\.(?=[eE]|$)/, "") ?? text;
+}
 function restoreForm(form, data) {
   if (!form || !data) return;
   if (data.issuer && data.issuer[0] !== window.ISSUER_ID) return;
@@ -540,6 +547,7 @@ function restoreForm(form, data) {
     (data[name] || []).forEach((val, i) => {
       if (!els[i]) return;
       if (name === "unit") restoreItemUnit(els[i], val);
+      else if (name === "quantity") els[i].value = quantityInputValue(val);
       else els[i].value = name === "item_discount_type" ? restoredDiscountMode(val) : val;
     });
   });
@@ -827,7 +835,7 @@ function chooseComboItem(input, it) {
   clearInvoiceInputError(input);
   if (it.quantity) clearInvoiceInputError(row.querySelector(".qty"));
   if (it.unit_price) clearInvoiceInputError(row.querySelector(".price"));
-  if (it.quantity) row.querySelector(".qty").value = it.quantity;
+  if (it.quantity) row.querySelector(".qty").value = quantityInputValue(it.quantity);
   const u = row.querySelector(".unit");
   if (u && it.unit != null) restoreItemUnit(u, it.unit);
   syncUnitDisplay(u);

@@ -66,6 +66,10 @@ def verify_csv_inventory(root: Path, available: set[str], documents: Iterable[tu
             ):
                 raise JournalConflict(str(seller.relative_to(root)), "issuer")
             if not output.exists():
+                # Creating an additional issuer always creates its output folder.
+                # A partially synced profile cannot stand in for an empty archive.
+                if identity != "default":
+                    raise JournalConflict(str(output.relative_to(root)), "issuer")
                 continue
             pending = output / ".archive-pending"
             if pending.is_symlink() or (pending.exists() and any(pending.iterdir())):

@@ -13,10 +13,9 @@ import sys
 import tempfile
 import threading
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
@@ -55,12 +54,13 @@ from invoice_archive import (
     archive_row_revision,
     archived_number_files,
     copy_new_file,
-    correction_revision,
+    correction_snapshot,
     data_lock,
     delete_archive_bundle,
     digest,
     has_alternate_invoice,
     is_sync_conflict,
+    lower_suffix_alias,
     number_from_stem,
     publish_csv,
     recover_archive,
@@ -401,6 +401,51 @@ def _move_number_conflict(source: dict[str, set[str]], target: dict[str, set[str
     return False
 
 
+def _move_bundle_conflict(old: Path, target: Path, source: set[Path], existing: set[Path]) -> bool:
+    """Do not combine unrelated documents just because their stems match."""
+    groups: dict[Path, set[Path]] = {}
+    for path in source | existing:
+        if path.parent.name == "output" and path.suffix.lower() in {".pdf", ".json", ".xml"}:
+            groups.setdefault(path.with_suffix(""), set()).add(path)
+    for parts in groups.values():
+        if parts <= source or parts <= existing:
+            continue  # Already together. Shared files are compared byte for byte.
+        # Both folders contribute unique files. Only a verified receipt can
+        # establish that the previously separate parts belong together.
+        metadata = [p for p in parts if p.suffix.lower() == ".json"]
+        if len(metadata) != 1:
+            return True
+        sidecar = metadata[0]
+        documents = parts - {sidecar}
+        issuer = sidecar.parts[1] if sidecar.parts[0] == "issuers" else "default"
+        try:
+            path = (old if sidecar in source else target) / sidecar
+            if path.is_symlink():
+                return True
+            data = json.loads(path.read_bytes())
+            if not isinstance(data, dict):
+                return True
+            # Receipts use lowercase extensions. A differently spelled name
+            # must resolve to the same file, including after a cross-volume copy.
+            actual: dict[str, Path] = {}
+            for document in documents:
+                path = (old if document in source else target) / document
+                alias = lower_suffix_alias(path)
+                if alias is None or alias.name in actual:
+                    return True
+                dst = target / document
+                if (alias.name != path.name and document in source and dst.exists()
+                        and lower_suffix_alias(dst) is None):
+                    return True
+                actual[alias.name] = path
+            expected = invoice_revisions.receipt_hashes(data, next(iter(actual)), issuer)
+            if any(expected.get(name) != _file_hash(path) for name, path in actual.items()):
+                return True
+        except (ArchiveError, ValueError, TypeError):
+            return True
+    return False
+
+
 def _set_data_dir(raw: str):
     """Datenordner umstellen: prüfen, vorhandene Daten in den neuen Ordner
     verschieben (ohne zu überschreiben; Original erst nach verifizierter
@@ -459,6 +504,8 @@ def _set_data_dir(raw: str):
             target_numbers = {d: _invoice_number_stems(target / d) for d in target_dirs}
             if any(_move_number_conflict(numbers, target_numbers[d]) for d, numbers in source_numbers.items()):
                 return False, "issuer_move_conflict"
+            if _move_bundle_conflict(old, target, set(files), existing_target):
+                return False, "issuer_move_conflict"
             # Only start copying after every shared and per-issuer file passed.
             for relative in destination_dirs:
                 (target / relative).mkdir(parents=True, exist_ok=True)
@@ -479,6 +526,8 @@ def _set_data_dir(raw: str):
                 return False, "data_dir_err_write"
             if any(_move_number_conflict(source_numbers.get(d, {}), _invoice_number_stems(target / d),
                                          before=numbers) for d, numbers in target_numbers.items()):
+                return False, "issuer_move_conflict"
+            if _move_bundle_conflict(old, target, set(files), existing_target):
                 return False, "issuer_move_conflict"
         except OSError:
             return False, "data_dir_err_write"
@@ -512,7 +561,8 @@ def _activate_data_dir(target: Path) -> bool:
     SELLER_FILE = target / "seller.json"
     CUSTOMERS_FILE = target / "customers.json"
     OUTPUT_DIR = target / "output"
-    _archive_summary.cache_clear()
+    with _summary_lock:
+        _summary_cache.clear()
     return True
 
 
@@ -1749,7 +1799,11 @@ def _summary_key(path: Path) -> tuple[int, ...] | None:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-@lru_cache(maxsize=2048)
+_SUMMARY_LIMIT = 2048
+_summary_lock = threading.Lock()
+_summary_cache: OrderedDict[Path, tuple[tuple[int, ...], dict | None]] = OrderedDict()
+
+
 def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
     """Read-only display fields. Never use these for publishing or checking a document."""
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -1779,6 +1833,20 @@ def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
     return data
 
 
+def _summary_for_scan(path: Path, additions: dict) -> dict | None:
+    key = _summary_key(path)
+    if key is None:
+        return None
+    with _summary_lock:
+        cached = _summary_cache.get(path)
+        if cached is not None and cached[0] == key:
+            _summary_cache.move_to_end(path)
+            return cached[1]
+    data = _archive_summary(path, key)
+    additions[path] = (key, data)
+    return data
+
+
 # --- Routen ----------------------------------------------------------------
 def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]:
     """Rescan the directory on each request, reusing unchanged summaries."""
@@ -1789,19 +1857,26 @@ def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]
         # Snapshot before reading the displayed data. External sync can
         # replace a file while we validate the inventory or paginate rows.
         revisions = g.setdefault("archive_revisions", {})
+        # Defer eviction until every hit has been consumed. Inserting a miss
+        # immediately would evict the next row on every scan of a large archive.
+        additions: dict[Path, tuple[tuple[int, ...], dict | None]] = {}
         for document in archive_documents(directory):
             revisions[document] = archive_row_revision(document, issuer or current_issuer())
             sidecar = document.with_suffix(".json")
             data = None
             try:
-                key = _summary_key(sidecar)
-                if key is not None:
-                    data = _archive_summary(sidecar, key)
+                data = _summary_for_scan(sidecar, additions)
             except FileNotFoundError:
                 pass
             except (ValueError, OSError):
                 logger.warning("Cannot read archive metadata: %s", sidecar.name)
             rows.append((document, data))
+        with _summary_lock:
+            for path, entry in additions.items():
+                _summary_cache[path] = entry
+                _summary_cache.move_to_end(path)
+                if len(_summary_cache) > _SUMMARY_LIMIT:
+                    _summary_cache.popitem(last=False)
         cache[directory] = rows
     return cache[directory]
 
@@ -1853,7 +1928,7 @@ def _correction_revision() -> str:
         try:
             path = output_dir() / g.correction_source
             contents = _verified_documents(path, g.correction_original, current_issuer())
-            g.correction_revision = correction_revision(
+            g.correction_revision, g.correction_files = correction_snapshot(
                 path, g.correction_original, current_issuer(), issuer_scope(), contents,
             )
         except (OSError, ValueError) as exc:
@@ -2342,6 +2417,7 @@ def generate():
         archived = archive_invoice(dict(data, issuer_id=current_issuer()), pdf, xml, output_dir(), seller_file(),
                                    lock_directory=SELLER_FILE.parent, expected_seller=expected_seller,
                                    allow_inactive=bool(g.get("correction_original")),
+                                   correction_files=g.get("correction_files"),
                                    revision=g.get("revision_grant"))
     except ArchiveError:
         raise
@@ -2558,16 +2634,24 @@ def archive_delete():
 @app.route("/archive/revise", methods=["POST"])
 def archive_revise():
     source = request.form.get("filename", "")
+    # Keep the selected row even if sync replaces it during the ownership scan.
+    # Direct requests without a row token must also bind to the initial files.
+    document = output_dir() / source
+    revision = request.args.get("archive_revision")
+    if revision is None and Path(source).name == source and document.suffix in {".pdf", ".xml"} and "\0" not in source:
+        revision = archive_row_revision(document, current_issuer())
     try:
         original, hashes = invoice_revisions.snapshot(output_dir(), source, current_issuer())
     except (OSError, ValueError, KeyError) as exc:
         raise ArchiveError("revision_conflict", "Cannot revise this archive entry.") from exc
+    if not revision or revision != archive_row_revision(document, current_issuer()):
+        raise ArchiveError("revision_conflict", "The selected archive entry changed.")
     ui = translate(get_ui_lang(request))
     confirm_change(ui["revision_title"] + " · " + original["invoice"]["number"],
                    ui["revision_explain"], hashes, None, [])
     if (request.headers.get("X-Change-Acknowledged") or request.form.get("_change_acknowledged")) != "1":
         destination = url_for("index", correction_source=source, doc_type="384",
-                              **_archive_action(output_dir() / source, current_issuer(), issuer_scope()))
+                              issuer=current_issuer(), scope=issuer_scope(), archive_revision=revision)
         if request.headers.get("X-Requested-With") == "fetch":
             return {"ok": True, "url": destination}
         return redirect(destination, code=303)
@@ -2618,15 +2702,24 @@ def _read_archive_file(path: Path) -> bytes:
     try:
         if path.suffix.lower() == ".xml":
             data = correction_original(path.name)
-            if data and data["invoice"].get("profile") == "xrechnung":
+            source = csv_source(path, data) if data is not None else None
+            if data is not None and source is not None:
+                # Path equality can ignore case on Windows. Verify the actual
+                # file before using the canonical name from an XRechnung receipt.
+                if source.name != path.name and lower_suffix_alias(path) != source:
+                    abort(404)
                 # The XML is the invoice. An annotated PDF view copy must not
                 # prevent downloading the original, independently verified XML.
-                raw = _verified_documents(path, data, current_issuer(), include_view_copy=False)[path.name]
-            elif path.with_suffix(".pdf").exists() or (data and "_archive" in data):
-                # A loose XML next to a PDF has no verified association with it.
-                abort(404)
+                if data["invoice"].get("profile") != "xrechnung" and path.with_suffix(".pdf").exists():
+                    abort(404)
+                raw = _verified_documents(source, data, current_issuer(), include_view_copy=False)[source.name]
             else:
-                raw = path.read_bytes()  # Legacy standalone XML.
+                # Only a genuinely standalone legacy XML may lack metadata.
+                # A rejected or unreadable sidecar is not evidence of its absence.
+                sidecar = path.with_suffix(".json")
+                if data is not None or sidecar.exists() or sidecar.is_symlink() or path.with_suffix(".pdf").exists():
+                    abort(404)
+                raw = path.read_bytes()
         else:
             raw = path.read_bytes()
     except OSError:
@@ -2765,7 +2858,12 @@ def _settings_context() -> dict:
         issue_date = None
         created_at = None
         exportable = False
-        problem = d is None and sidecar.is_file()
+        # A conflicting sidecar must not label a document as another buyer's
+        # invoice or make it selectable for export or editing.
+        if d is not None and (d.get("issuer_id", identity) != identity or (
+                p.suffix.lower() == ".xml" and not _correction_record(d, identity))):
+            d = None
+        problem = d is None and (sidecar.exists() or sidecar.is_symlink())
         profile_kind = None
         has_receipt = False
         if d is not None:
@@ -2792,9 +2890,9 @@ def _settings_context() -> dict:
             # Ohne Sidecar: Nummer aus dem Tool-Namensschema ableiten (wie
             # used_invoice_numbers); fremde Dateien zeigen den Dateinamen.
             number = number_from_stem(p.stem)
-        # A known XRechnung always checks its XML, even if it went missing.
-        # A stray XML beside a known ZUGFeRD PDF must not replace the checked PDF.
-        check_xml = profile_kind == "xrechnung" or (not profile_kind and p.with_suffix(".xml").exists())
+        # Only a known XRechnung maps a PDF row to its XML. With missing or
+        # conflicting metadata, check the displayed file itself.
+        check_xml = profile_kind == "xrechnung" and p.suffix.lower() == ".pdf"
         checked_file = p.with_suffix(".xml") if check_xml else p
         if exportable and d is not None:
             journal_file = csv_source(p, d)

@@ -17,7 +17,8 @@ import shutil
 import sys
 import tempfile
 import threading
-from contextlib import contextmanager
+import uuid
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -137,11 +138,31 @@ def is_sync_conflict(path: Path) -> bool:
     return True
 
 
-def correction_revision(document: Path, original: dict, issuer: str, scope: str,
-                        contents: dict[str, bytes]) -> str:
-    """Bind the form to the same verified bytes used to accept the original."""
+def correction_snapshot(document: Path, original: dict, issuer: str, scope: str,
+                        contents: dict[str, bytes]) -> tuple[str, dict[str, str]]:
+    """Bind both the form and the eventual publication to the verified original."""
     files = {name: digest(raw) for name, raw in contents.items()}
-    return digest(canonical([scope, issuer, document.name, original, files]))
+    revision = digest(canonical([scope, issuer, document.name, original, files]))
+    files[document.with_suffix(".json").name] = digest(canonical(original))
+    return revision, files
+
+
+def _check_correction_source(output: Path, files: dict[str, str]) -> None:
+    """Recheck the source after rendering and on recovery of interrupted exports."""
+    try:
+        if not isinstance(files, dict) or len(files) not in (2, 3):
+            raise ValueError
+        for name, expected in files.items():
+            path = output / name
+            if path.name != name or path.suffix.lower() not in {".json", ".pdf", ".xml"}:
+                raise ValueError
+            if path.suffix == ".json":
+                if not path.is_file() or digest(canonical(_read(path))) != expected:
+                    raise ValueError
+            elif not _matches(path, expected):
+                raise ValueError
+    except (OSError, ValueError, ArchiveError) as exc:
+        raise ArchiveError("revision_conflict", "The correction source changed before publication.") from exc
 
 
 def seller_details(seller: dict) -> dict:
@@ -171,10 +192,23 @@ def _sync_dir(path: Path) -> None:
 
 
 def _write(path: Path, content: bytes) -> None:
-    with path.open("xb") as stream:
-        stream.write(content)
-        stream.flush()
-        os.fsync(stream.fileno())
+    created = None
+    try:
+        with path.open("xb") as stream:
+            created = os.fstat(stream.fileno())
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except OSError:
+        # A failed write can leave a partial invoice. After closing the stream
+        # (required on Windows), remove only our original file with our bytes.
+        if created is not None:
+            with suppress(OSError):
+                current = path.lstat()
+                if (os.path.samestat(created, current) and current.st_size <= len(content)
+                        and content.startswith(path.read_bytes()) and os.path.samestat(created, path.lstat())):
+                    path.unlink()
+        raise
 
 
 def _read_seller(path: Path, expected_revision: str | None = None) -> dict:
@@ -216,28 +250,46 @@ def _remember_number(seller_file: Path, number: str, expected_revision: str) -> 
         temporary.unlink(missing_ok=True)
 
 
+def lower_suffix_alias(path: Path) -> Path | None:
+    """Return the lower-case extension path only if it names the same regular file."""
+    alias = path.with_suffix(path.suffix.lower())
+    return alias if alias.is_file() and not alias.is_symlink() and alias.samefile(path) else None
+
+
 def archived_number_files(output: Path, *, strict: bool = False) -> dict[str, list[str]]:
     numbers: dict[str, list[str]] = {}
-    for path in output.glob("*.json"):
-        if is_sync_conflict(path):
+    sidecars: dict[str, str] = {}
+    for path in output.glob("*"):
+        if path.suffix.lower() != ".json" or is_sync_conflict(path):
             continue
         try:
+            if strict and path.stem in sidecars:
+                raise ValueError("Ambiguous invoice metadata")
             invoice = _read(path).get("invoice")
             if not isinstance(invoice, dict):
                 raise ValueError("Missing invoice data")
             number = invoice.get("number")
             if not isinstance(number, str) or not number.strip():
                 raise ValueError("Missing invoice number")
-            numbers.setdefault(number.strip(), []).append(path.name)
+            # On case-insensitive volumes the receipt's .json path may be
+            # spelled .JSON on disk. Only use that alias for the same file.
+            owner = path if path.suffix == ".json" else lower_suffix_alias(path) or path
+            number = number.strip()
+            sidecars[path.stem] = number
+            numbers.setdefault(number, []).append(owner.name)
         except (OSError, ValueError, ArchiveError) as exc:
             if strict:
                 raise ArchiveError("invalid_archive", f"Cannot check invoice numbers in {path.name}.",
                                    filename=path.name) from exc
     for path in archive_documents(output):
         number = number_from_stem(path.stem)
-        if number is not None and not path.with_suffix(".json").exists():
-            # Older app versions used " (2)", " (3)" for duplicate filenames.
-            number = re.sub(r" \(\d+\)$", "", number)
+        if number is None:
+            continue
+        # Older app versions used " (2)", " (3)" for duplicate filenames.
+        number = re.sub(r" \(\d+\)$", "", number)
+        # A distinct .JSON reserves its own number, but cannot suppress a
+        # different legacy number when the document has no .json sibling.
+        if sidecars.get(path.stem) != number and not path.with_suffix(".json").exists():
             numbers.setdefault(number, []).append(path.name)
     return numbers
 
@@ -350,6 +402,9 @@ def copy_new_file(source: Path, target: Path, checksum: str) -> None:
 
 def _link_or_copy_checked(source: Path, target: Path, checksum: str, *, publishing: bool = False) -> None:
     """Make an exclusive, verified backup, restoration or original invoice."""
+    # Sync can still replace the PDF while we commit its sidecar and XML.
+    if publishing and not _matches(source, checksum):
+        raise ArchiveError("changed_archive", "A pending invoice file changed.")
     try:
         os.link(source, target)
     except FileExistsError:
@@ -366,17 +421,52 @@ def _link_or_copy_checked(source: Path, target: Path, checksum: str, *, publishi
         raise ArchiveError("changed_archive", f"Archive copy conflict: {target.name}.")
 
 
-def _finish_deletion(output: Path) -> None:
-    # The rename, not cleanup, commits the complete deletion or rollback.
+def _finish_journal(output: Path, manifest: dict) -> None:
+    """Commit first, then remove only unchanged files owned by this transaction.
+
+    All callers have already validated the names in their manifest. An earlier
+    completed directory may contain a late sync arrival, even after a restart.
+    """
+    pending = output / ".archive-pending"
     completed = output / ".archive-completed"
-    if completed.is_symlink():
+    if pending.is_symlink() or pending.is_junction() or completed.is_symlink() or completed.is_junction():
         raise ArchiveError("linked_archive", "Linked archive journal.")
     if completed.exists():
-        shutil.rmtree(completed)
+        completed = output / (".archive-completed-" + uuid.uuid4().hex)
+    original = pending.lstat()
+    pending.rename(completed)
     _sync_dir(output)
-    (output / ".archive-pending").rename(completed)
-    _sync_dir(output)
-    shutil.rmtree(completed, ignore_errors=True)
+
+    def remove_known(directory: Path, files: dict[str, str]) -> None:
+        if directory.is_symlink() or directory.is_junction():
+            return
+        for name, checksum in files.items():
+            path = directory / name
+            before = path.lstat()
+            if not _matches(path, checksum):
+                continue
+            # A sync client may replace a file while we read it.
+            after = path.lstat()
+            if (os.path.samestat(before, after) and before.st_mtime_ns == after.st_mtime_ns
+                    and before.st_size == after.st_size):
+                path.unlink()
+
+    # A busy file or a nonempty directory after commit must not turn a
+    # successful export into a failed one. Never sweep up unknown files.
+    with suppress(OSError):
+        if not os.path.samestat(original, completed.lstat()):
+            return
+        if manifest.get("type") == "deletion":
+            backup = completed / "previous"
+            if backup.is_symlink() or backup.is_junction():
+                return
+            remove_known(backup, manifest["sha256"])
+            backup.rmdir()
+            remove_known(completed, {manifest["source"]: digest(b"")})
+        else:
+            remove_known(completed, manifest["sha256"])
+        remove_known(completed, {"manifest.json": digest(canonical(manifest))})
+        completed.rmdir()
 
 
 def _rollback_deletion(output: Path, manifest: dict) -> None:
@@ -395,7 +485,8 @@ def _rollback_deletion(output: Path, manifest: dict) -> None:
     for name, checksum in hashes.items():
         if not (output / name).exists():
             _link_or_copy_checked(backup / name, output / name, checksum)
-    _finish_deletion(output)
+    _sync_dir(output)
+    _finish_journal(output, manifest)
 
 
 def delete_archive_bundle(document: Path, hashes: dict[str, str]) -> None:
@@ -431,7 +522,8 @@ def delete_archive_bundle(document: Path, hashes: dict[str, str]) -> None:
             if not _matches(path, checksum):
                 raise ArchiveError("changed_archive", f"Archive deletion conflict: {name}.")
             path.unlink()
-        _finish_deletion(output)
+        _sync_dir(output)
+        _finish_journal(output, manifest)
     except (OSError, ArchiveError):
         if pending.exists():
             _rollback_deletion(output, manifest)
@@ -498,7 +590,8 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
         raise ArchiveError("invalid_archive", "Invalid pending archive transaction.")
     if "seller_revision" in manifest and not isinstance(manifest["seller_revision"], str):
         raise ArchiveError("invalid_archive", "Invalid pending issuer revision.")
-    for stem in invoice_stems(number):
+    stems = invoice_stems(number)
+    for stem in stems:
         if set(checksums) in ({stem + ".pdf", stem + ".json"},
                               {stem + ".pdf", stem + ".json", stem + ".xml"}):
             break
@@ -517,13 +610,39 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
 
     # A synced invoice may reserve the number under an unrelated filename.
     # Only a resumed export may already own the files verified above.
-    def check_owners() -> None:
+    def check_owners(*, allow_own: bool) -> None:
         owners = archived_number_files(output, strict=True).get(number, [])
-        if owners and (staging is not None or set(owners).difference(checksums)):
+        if owners and (not allow_own or set(owners).difference(checksums)):
             raise ArchiveError("number_conflict", "Another invoice already uses this number.")
 
-    inventory = _number_inventory(output)
-    check_owners()
+    def other_files() -> dict[str, tuple[int, ...]]:
+        # Our own targets will appear during publication. They are checked
+        # separately by checksum, so they need not trigger another JSON scan.
+        entries = _number_inventory(output)
+        for name in checksums:
+            entries.pop(name, None)
+        return entries
+
+    inventory = other_files()
+    check_owners(allow_own=staging is None)
+
+    def recheck_owners(*, allow_own: bool) -> None:
+        nonlocal inventory
+        current = other_files()
+        if current != inventory:
+            check_owners(allow_own=allow_own)
+            if current != other_files():
+                raise ArchiveError("changed_archive", "Archive changed during publication.")
+            inventory = current
+        if has_alternate_invoice(output / (stem + ".pdf")) or (not allow_own and _stem_in_use(output, stem)):
+            raise ArchiveError("number_conflict", "Another invoice already uses this number.")
+        # On case-sensitive volumes a distinct upper-case sibling must not
+        # acquire a second file with the same invoice name.
+        for name in current:
+            base, _, suffix = name.rpartition(".")
+            if base in stems and suffix != suffix.lower() and not lower_suffix_alias(output / name):
+                raise ArchiveError("number_conflict", "Ambiguous archive filename.")
+
     # Bind to the actual profile (including its retired status), not the
     # invoice-specific bank account or historical details of a correction.
     if staging is not None:
@@ -533,25 +652,27 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
         _sync_dir(output)
         if output.is_symlink() or pending.is_symlink():
             raise ArchiveError("linked_archive", "The archive must not be a link.")
+    journal_files = {*checksums, "manifest.json"}
+
+    def check_journal() -> None:
+        if output.is_symlink() or pending.is_symlink():
+            raise ArchiveError("linked_archive", "The archive must not be a link.")
         if _read(pending / "manifest.json") != manifest:
             raise ArchiveError("changed_archive", "The pending invoice manifest changed.")
-    # Older journals lack this revision. Still bind the counter update to
-    # the profile seen during recovery.
-    seller = _read_seller(seller_file, manifest.get("seller_revision"))
-    journal_files = {*checksums, "manifest.json"}
-    if set(os.listdir(pending)) != journal_files:
-        raise ArchiveError("changed_archive", "The pending journal contains unexpected files.")
-    # Sync can add a sidecar between the JSON and document scans, or while
-    # committing the journal. Re-read numbers only on change. If the archive
-    # keeps changing, defer publication rather than trust a mixed snapshot.
+        if not all(_matches(pending / name, checksum) for name, checksum in checksums.items()):
+            raise ArchiveError("changed_archive", "A pending invoice file changed.")
+        if set(os.listdir(pending)) != journal_files:
+            raise ArchiveError("changed_archive", "The pending journal contains unexpected files.")
+
     try:
-        current = _number_inventory(output)
-        if current != inventory:
-            check_owners()
-            if current != _number_inventory(output):
-                raise ArchiveError("changed_archive", "Archive changed during publication.")
-        if has_alternate_invoice(output / (stem + ".pdf")) or (staging is not None and _stem_in_use(output, stem)):
-            raise ArchiveError("number_conflict", "Another invoice already uses this number.")
+        check_journal()
+        # Older journals lack this revision. Still bind the counter update to
+        # the profile seen during recovery.
+        seller = _read_seller(seller_file, manifest.get("seller_revision"))
+        if "correction_files" in manifest:
+            _check_correction_source(output, manifest["correction_files"])
+        # A sync can complete while the manifest or any payload is being read.
+        recheck_owners(allow_own=staging is None)
     except ArchiveError:
         # No files published yet. Reclaim only our own unchanged staging
         # directory, never a resumed transaction or a synced journal.
@@ -564,6 +685,12 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
         raise
     for name in sorted(checksums, key=lambda name: name.endswith(".pdf")):
         target = output / name
+        if name.endswith(".pdf"):
+            # Do not publish the PDF if a number was taken while linking
+            # the sidecar or the standalone XML.
+            recheck_owners(allow_own=True)
+            if "correction_files" in manifest:
+                _check_correction_source(output, manifest["correction_files"])
         if target.exists() or target.is_symlink():
             if not _matches(target, checksums[name]):
                 raise ArchiveError("changed_archive", f"Archive recovery conflict: {name}.")
@@ -571,14 +698,15 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
             # Atomic and exclusive: the PDF cannot be observed half-written.
             _link_or_copy_checked(pending / name, target, checksums[name], publishing=True)
             _sync_dir(output)
+    # Keep a recoverable journal until the complete file set is confirmed.
+    # A missing target must never advance the counter or consume the last copy.
+    check_journal()
+    for name, checksum in checksums.items():
+        if not _matches(output / name, checksum):
+            raise ArchiveError("changed_archive", f"Archive publication conflict: {name}.")
+    recheck_owners(allow_own=True)
     _remember_number(seller_file, number, manifest.get("seller_revision") or seller_revision(seller))
-    # Rename first: a crash during cleanup must not leave half a journal to replay.
-    completed = output / ".archive-completed"
-    if completed.exists():
-        shutil.rmtree(completed)
-    pending.rename(completed)
-    _sync_dir(output)
-    shutil.rmtree(completed)
+    _finish_journal(output, manifest)
 
 
 def comparison_fingerprint(identity: dict, previous_invoice: object) -> str:
@@ -668,6 +796,7 @@ def _verified_retry(output: Path, stem: str, identity: dict) -> dict | None:
 def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
                     seller_file: Path, *, expected_seller: dict | None = None,
                     lock_directory: Path | None = None, allow_inactive: bool = False,
+                    correction_files: dict[str, str] | None = None,
                     revision: dict | None = None) -> dict:
     """Publish already validated invoice files; identical retries reuse originals."""
     if revision is not None:
@@ -694,6 +823,8 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
         if len(occupied) == 1:
             retry = _verified_retry(output, occupied[0], identity)
             if retry is not None and archived_number_files(output, strict=True).get(number) == [occupied[0] + ".json"]:
+                if correction_files is not None:
+                    _check_correction_source(output, correction_files)
                 return retry
         if occupied:
             raise ArchiveError("number_conflict", "The archive already contains this number or filename. Nothing was overwritten.")
@@ -707,12 +838,16 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
         payloads[stem + ".json"] = canonical(sidecar)
         manifest = {"number": number, "seller_revision": seller_revision(current_seller),
                     "sha256": {name: digest(content) for name, content in payloads.items()}}
+        if correction_files is not None:
+            manifest["correction_files"] = correction_files
         staged = {**payloads, "manifest.json": canonical(manifest)}
         staging = Path(tempfile.mkdtemp(prefix=".archive-stage-", dir=output))
         staged_dir = staging.lstat()
+        written = []
         try:
             for name, content in staged.items():
                 _write(staging / name, content)
+                written.append(name)
             _sync_dir(staging)
             # On an I/O failure after rename the journal stays intact for recovery.
             _publish_invoice(output, seller_file, manifest, staging=staging)
@@ -720,9 +855,9 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
             # A sync client can recreate the old staging name or add files
             # while we roll back. Never recursively delete those arrivals.
             if staging.exists() and os.path.samestat(staged_dir, staging.lstat()):
-                for name, content in staged.items():
+                for name in written:
                     path = staging / name
-                    if not path.is_symlink() and path.is_file() and path.read_bytes() == content:
+                    if not path.is_symlink() and path.is_file() and path.read_bytes() == staged[name]:
                         path.unlink()
                 if not any(staging.iterdir()):
                     staging.rmdir()

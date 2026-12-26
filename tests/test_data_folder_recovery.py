@@ -147,6 +147,29 @@ def test_move_allows_completing_identical_partial_invoice(client, fast_generatio
     assert (out / SOURCE).is_file() and (out / SOURCE).with_suffix(".json").is_file()
 
 
+@pytest.mark.parametrize("separate", [(".xml",), (".pdf", ".json"), (".json",)])
+@pytest.mark.parametrize("changed", [False, True])
+def test_move_checks_split_xrechnung_against_receipt(client, fast_generation, separate, changed):
+    issuer, profile = add_issuer(client)
+    m._write_json(profile / "seller.json", SELLER)
+    assert export_invoice(client, data=dict(FORM, issuer=issuer, profile="xrechnung")).status_code == 200
+    old = m.DATA_DIR
+    out = m.BASE / profile.relative_to(old) / "output"
+    out.mkdir(parents=True)
+    for suffix in separate:
+        part = (profile / "output" / SOURCE).with_suffix(suffix)
+        part.rename(out / part.name)
+    if changed:
+        xml = ((out if ".xml" in separate else profile / "output") / SOURCE).with_suffix(".xml")
+        xml.write_bytes(b"<unrelated/>")
+        before = {p: p.read_bytes() for p in out.iterdir()}
+        assert m.set_data_dir("") == (False, "issuer_move_conflict")
+        assert m.DATA_DIR == old and {p: p.read_bytes() for p in out.iterdir()} == before
+    else:
+        assert m.set_data_dir("") == (True, "data_dir_ok")
+        assert all((out / SOURCE).with_suffix(s).is_file() for s in (".pdf", ".json", ".xml"))
+
+
 def test_disconnected_volume_blocks_writes_and_allows_reconnect(client, tmp_path):
     old = m.DATA_DIR
     m.CONFIG_FILE.write_text(json.dumps({"data_dir": str(old), "keep": True}), encoding="utf-8")
