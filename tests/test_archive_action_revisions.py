@@ -104,3 +104,26 @@ def test_xrechnung_links_include_siblings_and_version_history(client, fast_gener
     document.with_suffix(".xml").write_bytes(b"XML changed independently")
     assert client.post(reveal).status_code == 409 and not revealed
     assert all(client.get(link).status_code == 409 for link in [history, *links])
+
+
+def test_sync_during_inventory_cannot_rebind_displayed_archive_actions(client, fast_generation, monkeypatch):
+    issue(client)
+    with app.app.test_request_context("/"):
+        reference = app.archived_invoices()[0]["384"]
+    archive_row(client)  # Also exercise a warmed summary cache.
+    verify = app.verify_csv_inventory
+
+    def replace_before_pagination(*args):
+        path = (app.OUTPUT_DIR / SOURCE).with_suffix(".json")
+        data = json.loads(path.read_bytes())
+        data["buyer"]["name"] = "New customer from sync"
+        app._write_json(path, data)
+        return verify(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "verify_csv_inventory", replace_before_pagination)
+        row = archive_row(client)
+    assert FORM["buyer_name"] in row.text_content()
+    assert client.get(reference).status_code == 409
+    assert client.get(row.get("data-view-url")).status_code == 409
+    assert client.get(archive_row(client).get("data-view-url")).status_code == 200

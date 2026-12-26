@@ -947,7 +947,10 @@ def _archive_row_revision(document: Path, issuer: str) -> str:
 
 
 def _archive_action(document: Path, issuer: str, scope: str) -> dict[str, str]:
-    return {"issuer": issuer, "scope": scope, "archive_revision": _archive_row_revision(document, issuer)}
+    revision = g.get("archive_revisions", {}).get(document)
+    if revision is None:
+        revision = _archive_row_revision(document, issuer)
+    return {"issuer": issuer, "scope": scope, "archive_revision": revision}
 
 
 def _guard_archive_action() -> None:
@@ -1717,7 +1720,11 @@ def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]
     cache = g.setdefault("archive_records", {})
     if directory not in cache:
         rows = []
+        # Snapshot before reading the displayed data. External sync can
+        # replace a file while we validate the inventory or paginate rows.
+        revisions = g.setdefault("archive_revisions", {})
         for document in archive_documents(directory):
+            revisions[document] = _archive_row_revision(document, issuer or current_issuer())
             sidecar = document.with_suffix(".json")
             data = None
             try:
@@ -1754,6 +1761,7 @@ def used_invoice_numbers() -> list[str]:
 def archived_invoices() -> list[dict]:
     """References and complete adjustment-editor links for the selected issuer."""
     rows = []
+    scope = issuer_scope()
     for document, data in archive_records():
         number = _record_number(data)
         if not number or data is None:
@@ -1763,7 +1771,9 @@ def archived_invoices() -> list[dict]:
             continue
         row = {"number": number, "date": issue or ""}
         if _correction_record(data, current_issuer()):
-            row.update({kind: url_for("index", correction_source=document.name, doc_type=kind, revision_ticket=None)
+            action = _archive_action(document, current_issuer(), scope)
+            row.update({kind: url_for("index", correction_source=document.name, doc_type=kind, revision_ticket=None,
+                                      **action)
                         for kind in ("381", "384")})
         rows.append(row)
     # A synced duplicate must never silently select the wrong buyer or amount.
@@ -2419,13 +2429,13 @@ def archive_preview(filename):
 
 def _archive_delete_message(filename: str, ui: dict) -> str:
     warning = ui["change_archive_warning"]
-    data = load_draft(filename)
-    if not data:
-        return warning
     try:
+        data = load_draft(filename)
+        if not data:
+            return warning
         record = _journal_record(data)
         total = money_filter(record["gross"], get_ui_lang(request))
-    except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
+    except (MasterDataError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
         return warning  # Legacy documents can lack usable invoice metadata.
     return (f'{ui["invoice_no"]}: {record["number"]} · {ui["customer"]}: {record["buyer"]} · '
             f'{ui["amount"]}: {record["currency"]} {total} · {ui["issuer"]}: {record["seller"]}\n\n{warning}')
@@ -2631,6 +2641,7 @@ def _settings_context() -> dict:
     selected = [p for p in profiles if p["available"] and (all_issuers or p["id"] == current_issuer())]
     files = [(profile["id"], p, profile, data)
              for profile in selected for p, data in archive_records(profile["id"])]
+    scope = issuer_store.issuer_scope(DATA_DIR)
     csv_problem = ""
     try:
         verify_csv_inventory(SELLER_FILE.parent, {p["id"] for p in selected},
@@ -2690,6 +2701,7 @@ def _settings_context() -> dict:
         archive.append(
             {
                 "filename": p.name,
+                "action": _archive_action(p, identity, scope),
                 "created": display_date,
                 "created_time": created_at.strftime("%Y-%m-%d %H:%M") if created_at else "",
                 "created_source": "archived" if created_at else "invoice" if issue_date else "unknown",
@@ -2747,7 +2759,6 @@ def _settings_context() -> dict:
     pages = max(1, (total + 99) // 100)
     page = max(1, min(request.args.get("page", 1, type=int) or 1, pages))
     archive = archive[(page - 1) * 100:page * 100]
-    scope = issuer_store.issuer_scope(DATA_DIR)
     for row in archive:
         source = row.pop("amount_source")
         if source is not None:
@@ -2762,7 +2773,6 @@ def _settings_context() -> dict:
                 csv_problem = csv_problem or row["filename"]
                 row.update(data_error=True, can_export=False, can_correct=False, can_revise=False, has_draft=False)
         checked_file = issuer_output_dir(row["issuer_id"]) / row["validation_file"]
-        row["action"] = _archive_action(checked_file.parent / row["filename"], row["issuer_id"], scope)
         row["validation"] = validation_status.read(checked_file, ruleset, row["profile_kind"])
     candidates = [[row["issuer_id"], row["filename"], f'{row["year"]}-Q{row["quarter"]}']
                   for row in filtered_rows if row["can_export"]]

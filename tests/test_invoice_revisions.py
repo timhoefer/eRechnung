@@ -592,6 +592,8 @@ def test_reference_picker_links_prefill_full_invoice_and_isolate_issuers(client,
     for kind in ("381", "384"):
         destination = rows[0][kind]
         query = parse_qs(urlparse(destination).query)
+        assert query.pop("scope") == [appmod.issuer_scope()]
+        assert query.pop("archive_revision")
         assert query == {"issuer": ["default"], "correction_source": [SOURCE], "doc_type": [kind]}
         page = html.fromstring(client.get(destination).data)
         script = "".join(page.xpath('//script/text()'))
