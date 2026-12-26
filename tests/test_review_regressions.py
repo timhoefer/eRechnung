@@ -68,7 +68,7 @@ def seed_archive(count):
         }))
 
 
-def test_editor_and_archive_read_each_record_once_per_request(client, monkeypatch):
+def test_editor_and_archive_reuse_only_unchanged_display_metadata(client, monkeypatch):
     seed_archive(5)
     reads = Counter()
     read = Path.read_text
@@ -77,16 +77,29 @@ def test_editor_and_archive_read_each_record_once_per_request(client, monkeypatc
             reads[path.name] += 1
         return read(path, *args, **kwargs)
     monkeypatch.setattr(Path, 'read_text', counted)
-    for endpoint in ['/', '/settings/panel']:
-        reads.clear()
-        assert client.get(endpoint).status_code == 200
-        assert len(reads) == 5 and set(reads.values()) == {1}
+    assert client.get('/').status_code == 200
+    assert len(reads) == 5 and set(reads.values()) == {1}
+    reads.clear()
+    assert client.get('/settings/panel').status_code == 200
+    assert not reads
     # The next request must see filesystem changes, including cloud sync.
     record = m.OUTPUT_DIR / 'Rechnung_TEST-0000.json'
     data = json.loads(record.read_text())
     data['invoice']['number'] = 'CHANGED'
     record.write_text(json.dumps(data))
+    reads.clear()
     assert b'CHANGED' in client.get('/').data
+    assert reads == {record.name: 1}
+    # Replacements may have exactly the same length and modification time.
+    import os
+    old = record.stat()
+    other = record.with_suffix('.tmp')
+    data['invoice']['number'] = 'REVISED'
+    other.write_text(json.dumps(data))
+    os.utime(other, ns=(old.st_atime_ns, old.st_mtime_ns))
+    other.replace(record)
+    assert b'REVISED' in client.get('/').data
+    assert reads == {record.name: 2}
     with m.app.test_request_context('/'):
         assert 'logo' not in m.archive_records()[0][1]['seller']
 

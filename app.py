@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import secrets
+import stat
 import sys
 import tempfile
 import threading
@@ -15,6 +16,7 @@ import time
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
@@ -466,6 +468,7 @@ def _activate_data_dir(target: Path) -> bool:
     SELLER_FILE = target / "seller.json"
     CUSTOMERS_FILE = target / "customers.json"
     OUTPUT_DIR = target / "output"
+    _archive_summary.cache_clear()
     return True
 
 
@@ -755,7 +758,7 @@ def _lock_data_changes():
 
 
 @app.teardown_request
-def _unlock_data_changes(error):
+def _unlock_data_changes(error=None):
     lock = g.pop("archive_lock", None)
     if lock is not None:
         lock.__exit__(None, None, None)
@@ -1618,9 +1621,46 @@ def _assemble(form, *, design_override=None, seller_override=None):
 app.jinja_env.filters.update(price=price_filter, money=money_filter, datefmt=datefmt_filter, qtyfmt=qtyfmt_filter)
 
 
+def _summary_key(path: Path) -> tuple[int, ...] | None:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+@lru_cache(maxsize=2048)
+def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
+    """Read-only display fields. Never use these for publishing or checking a document."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if _summary_key(path) != key:
+        raise OSError("Archive metadata changed during read")
+    if not isinstance(raw, dict):
+        return None
+
+    def fields(record, names):
+        if not isinstance(record, dict):
+            return None
+        return {name: record[name] for name in names if name in record}
+
+    # Keep neither the logo and design snapshot nor free-text line descriptions.
+    items = raw.get("items")
+    data: dict[str, Any] = {
+        "invoice": fields(raw.get("invoice"), ("number", "issue_date", "currency", "profile",
+                                              "tax_treatment", "discount", "discount_type")),
+        "items": [fields(item, ("quantity", "unit_price", "item_discount", "item_discount_type"))
+                  for item in items] if isinstance(items, list) else None,
+        "seller": fields(raw.get("seller"), ("name",)),
+        "buyer": fields(raw.get("buyer"), ("name",)),
+        "_archive": fields(raw.get("_archive"), ("created_at", "fingerprint")),
+    }
+    if "issuer_id" in raw:
+        data["issuer_id"] = raw["issuer_id"]
+    return data
+
+
 # --- Routen ----------------------------------------------------------------
 def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]:
-    """Read UI metadata once per request, never reuse it for export authorization."""
+    """Rescan the directory on each request, reusing unchanged summaries."""
     directory = issuer_output_dir(issuer) if issuer is not None else output_dir()
     cache = g.setdefault("archive_records", {})
     if directory not in cache:
@@ -1629,17 +1669,11 @@ def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]
             sidecar = document.with_suffix(".json")
             data = None
             try:
-                if sidecar.is_file() and not sidecar.is_symlink():
-                    value = json.loads(sidecar.read_text(encoding="utf-8"))
-                    if isinstance(value, dict):
-                        # Archive UI needs identity/totals, never repeated embedded
-                        # logos or bank/contact data from every historical invoice.
-                        data = {key: value.get(key) for key in ("invoice", "items", "_archive")}
-                        if "issuer_id" in value:
-                            data["issuer_id"] = value["issuer_id"]
-                        for party in ("seller", "buyer"):
-                            record = value.get(party)
-                            data[party] = {"name": record.get("name")} if isinstance(record, dict) else None
+                key = _summary_key(sidecar)
+                if key is not None:
+                    data = _archive_summary(sidecar, key)
+            except FileNotFoundError:
+                pass
             except (ValueError, OSError):
                 logger.warning("Cannot read archive metadata: %s", sidecar.name)
             rows.append((document, data))
@@ -2130,7 +2164,8 @@ def generate():
         return invalid_form(ui["input_xml_invalid"])
     # XRechnung: die einreichbare .xml ist der Hauptbeleg; das PDF ist nur ein
     # visuelles Sichtexemplar (kein eingebettetes XML). ZUGFeRD: ein hybrides PDF.
-    pdf = render_html_pdf(html) if is_xr else build_pdf(html, xml)
+    # Only the hybrid container needs to exist before checking its embedded XML.
+    pdf = b"" if is_xr else build_pdf(html, xml)
 
     # Validierung: XSD-Struktur + EN16931/BR-DE-Geschäftsregeln (Schematron).
     # XRechnung direkt aus der standalone-XML, ZUGFeRD aus dem eingebetteten XML.
@@ -2156,6 +2191,9 @@ def generate():
             field_errors.append({"field": "currency", "index": 0, "message": ui["input_currency_invalid"]})
         return index(submitted_form=request.form, form_errors=field_errors,
                      validation_errors=messages or [ui["input_xml_invalid"]]), 422
+
+    if is_xr:
+        pdf = render_html_pdf(html)
 
     validation_save_failed = False
     customer_save_failed = False
@@ -2262,6 +2300,15 @@ def download_zip(filename):
     )
 
 
+def _reveal_committed_file(path: Path) -> bool:
+    # Called only after all file operations have finished. The teardown hook
+    # safely ignores a lock already released here. Do not block autosaves
+    # while Explorer starts up or Finder waits for the selected volume.
+    absolute = path.absolute()
+    _unlock_data_changes()
+    return absolute.is_file() and not absolute.is_symlink() and reveal_in_finder(absolute)
+
+
 def reveal_in_finder(path) -> bool:
     """Datei im Finder oder Windows-Explorer markieren (auch für CSV-Exporte)."""
     if sys.platform not in ("darwin", "win32"):
@@ -2285,7 +2332,7 @@ def reveal(filename):
     """Datei im Finder zeigen. In der Desktop-App ersetzt das den Download –
     die Belege liegen ohnehin schon im output/-Ordner."""
     path = _archive_file(filename)
-    if not reveal_in_finder(path):
+    if not _reveal_committed_file(path):
         return {"ok": False, "error": "failed"}
     return {"ok": True}
 
@@ -2391,7 +2438,7 @@ def archive_version_reveal(filename, version, extension):
         path = invoice_revisions.version_file(output_dir(), filename, version, extension)
     except (OSError, ValueError, ArchiveError):
         abort(404)
-    if not reveal_in_finder(path):
+    if not _reveal_committed_file(path):
         return {"ok": False}, 503
     return {"ok": True}
 
@@ -2868,7 +2915,7 @@ def export_csv():
             except FileExistsError:
                 out = directory / f"{Path(name).stem} ({count}).csv"
                 count += 1
-        if not reveal_in_finder(out):
+        if not _reveal_committed_file(out):
             message = translate(get_ui_lang(request))["csv_reveal_failed"].format(path=out)
             return {"ok": True, "name": out.name, "revealed": False, "message": message}
         return {"ok": True, "name": out.name}
