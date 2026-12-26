@@ -5,6 +5,7 @@ Recovery accepts only the captured old or newly validated bytes at each target.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -20,12 +21,14 @@ from invoice_archive import (
     _sync_dir,
     _write,
     archive_bundle_names,
+    archive_row_revision,
     archived_number_files,
     canonical,
     comparison_fingerprint,
     data_lock,
     digest,
     invoice_stems,
+    published_revision,
     recover_archive,
     seller_details,
 )
@@ -80,44 +83,85 @@ def receipt_hashes(data: dict, source: str, issuer: str) -> dict[str, str]:
     return hashes
 
 
-def snapshot(output: Path, source: str, issuer: str) -> tuple[dict, dict]:
-    """Capture a complete modern archive record, never guess from a loose PDF."""
+def _read_sidecar(path: Path) -> tuple[dict, str]:
+    """Bind the returned data to the hash of the very same read."""
+    if path.is_symlink() or not path.is_file():
+        _fail()
+    raw = path.read_bytes()
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        _fail()
+    if not isinstance(data, dict):
+        _fail()
+    return data, digest(raw)
+
+
+def capture_bundle(output: Path, source: str, issuer: str, *, for_deletion: bool) -> tuple[dict, dict[str, str]]:
+    """Only group documents that the invoice receipt identifies as belonging together."""
     stem = _stem(source)
     if output.is_symlink():
         _fail()
-    data = _read(output / (stem + ".json"))
-    hashes = receipt_hashes(data, source, issuer)
-    _verify_files(output, hashes)
-    inv = data["invoice"]
-    if archived_number_files(output, strict=True).get(inv["number"]) != [stem + ".json"]:
-        _fail()
-    captured = {}
-    for name in archive_bundle_names(stem):
+    data: dict = {}
+    captured: dict[str, str] = {}
+    for name in sorted(archive_bundle_names(stem)):
+        if not for_deletion and name.endswith(".validation"):
+            continue  # Validation receipts may be refreshed during editing.
         path = output / name
         if path.is_symlink() or (path.exists() and not path.is_file()):
             _fail()
         if path.is_file():
-            captured[name] = digest(path.read_bytes())
-    # Validation receipts are disposable and may be refreshed during editing.
-    captured = {n: h for n, h in captured.items() if not n.endswith(".validation")}
+            if name == stem + ".json":
+                data, captured[name] = _read_sidecar(path)
+            else:
+                captured[name] = digest(path.read_bytes())
+    documents = {n: h for n, h in captured.items() if n.endswith((".pdf", ".xml"))}
+    if source not in documents or data.get("issuer_id", issuer) != issuer:
+        _fail()
+    if for_deletion and "_archive" not in data:
+        # A legacy single document can still be removed. Its filename alone
+        # cannot establish ownership of a second document.
+        invoice = data.get("invoice")
+        if len(documents) != 1 or (source.endswith(".xml") and isinstance(invoice, dict)
+                                   and invoice.get("profile") not in (None, "xrechnung")):
+            _fail()
+    else:
+        expected = receipt_hashes(data, source, issuer)
+        # A standalone XRechnung can be deleted without its optional PDF view.
+        if for_deletion and set(documents) == {stem + ".xml"}:
+            expected = {source: expected[source]}
+        if documents != expected:
+            _fail()
+    return data, captured
+
+
+def snapshot(output: Path, source: str, issuer: str) -> tuple[dict, dict]:
+    """Capture a complete modern archive record, never guess from a loose PDF."""
+    data, captured = capture_bundle(output, source, issuer, for_deletion=False)
+    if archived_number_files(output, strict=True).get(data["invoice"]["number"]) != [_stem(source) + ".json"]:
+        _fail()
     return data, captured
 
 
 def source_for_grant(output: Path, grant: dict) -> dict:
     """Read the exact approved original, also after a successful retry."""
     stem = _stem(grant["source"])
-    current = _read(output / (stem + ".json"))
+    sidecar = stem + ".json"
+    original, checksum = _read_sidecar(output / sidecar)
     directory = output
-    if current.get("_archive", {}).get("revision_id") == grant["id"]:
+    if original.get("_archive", {}).get("revision_id") == grant["id"]:
         directory = _history(output, grant["source"], grant["id"])
-    _verify_files(directory, grant["sha256"])
+        original, checksum = _read_sidecar(directory / sidecar)
+    if checksum != grant["sha256"].get(sidecar):
+        _fail()
+    _verify_files(directory, {name: h for name, h in grant["sha256"].items() if name != sidecar})
     # New sibling files arriving while editing also invalidate the approval.
     if directory == output:
         actual = {n for n in archive_bundle_names(stem) if not n.endswith(".validation")
                   and ((output / n).exists() or (output / n).is_symlink())}
         if actual != set(grant["sha256"]):
             _fail()
-    return _read(directory / (stem + ".json"))
+    return original
 
 
 def recover_revision(output: Path, manifest: dict) -> None:
@@ -207,19 +251,20 @@ def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file
         if data["invoice"]["number"] != original["invoice"]["number"]:
             _fail()
         identity = dict(sidecar, seller=seller_details(sidecar["seller"]))
+        document = output / (stem + ".pdf")
+        revision = archive_row_revision(document, sidecar["issuer_id"])
         current = _read(output / (stem + ".json"))
         expected_fingerprint = comparison_fingerprint(identity, current.get("invoice"))
-        if current.get("_archive", {}).get("revision_id") == grant["id"]:
-            if current["_archive"].get("fingerprint") != expected_fingerprint:
-                _fail()
-            snapshot(output, stem + ".pdf", sidecar["issuer_id"])
-            return {"reused": True, "filename": stem + ".pdf"}
-        # Check again under the write lock; the browser's earlier check is not enough.
-        _, hashes = snapshot(output, grant["source"], sidecar["issuer_id"])
-        if hashes != grant["sha256"]:
+        retry = current.get("_archive", {}).get("revision_id") == grant["id"]
+        # The document version must cover both the fingerprint and the verified files.
+        verified, hashes = snapshot(output, document.name if retry else grant["source"], sidecar["issuer_id"])
+        if (not revision or revision != archive_row_revision(document, sidecar["issuer_id"])
+                or current != verified or (not retry and hashes != grant["sha256"])):
             _fail()
         if current["_archive"].get("fingerprint") == expected_fingerprint:
-            return {"reused": True, "filename": stem + ".pdf"}
+            return {"reused": True, "filename": document.name, "archive_revision": revision}
+        if retry:
+            _fail()
         payloads = {stem + ".pdf": pdf}
         if data["invoice"]["profile"] == "xrechnung":
             payloads[stem + ".xml"] = xml
@@ -254,7 +299,8 @@ def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file
             if stage.exists():
                 shutil.rmtree(stage)
         recover_archive(output, seller_file)
-        return {"reused": False, "filename": stem + ".pdf"}
+        return {"reused": False, "filename": stem + ".pdf",
+                "archive_revision": published_revision(output, stem, sidecar["issuer_id"], payloads)}
 
 
 def versions(output: Path, source: str) -> list[dict]:
@@ -273,11 +319,24 @@ def versions(output: Path, source: str) -> list[dict]:
     return sorted(result, key=lambda r: r["saved_at"], reverse=True)
 
 
-def version_file(output: Path, source: str, version: str, extension: str) -> Path:
+def read_version_file(output: Path, source: str, version: str, extension: str) -> tuple[Path, bytes]:
+    """Return the exact bytes verified against the history record."""
     directory = _history(output, source, version)
     record = _read(directory / "version.json")
     name = _stem(source) + "." + extension
-    if extension not in {"pdf", "xml"} or name not in record.get("sha256", {}):
+    hashes = record.get("sha256")
+    if (extension not in {"pdf", "xml"} or record.get("id") != version
+            or _stem(record.get("source", "")) != _stem(source)
+            or not isinstance(hashes, dict) or name not in hashes):
         _fail()
-    _verify_files(directory, {name: record["sha256"][name]})
-    return directory / name
+    path = directory / name
+    if path.is_symlink() or not path.is_file():
+        _fail()
+    raw = path.read_bytes()
+    if digest(raw) != hashes[name]:
+        _fail()
+    return path, raw
+
+
+def version_file(output: Path, source: str, version: str, extension: str) -> Path:
+    return read_version_file(output, source, version, extension)[0]

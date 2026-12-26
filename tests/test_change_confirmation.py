@@ -27,8 +27,11 @@ def post(client, path, fields, token=''):
 
 def change_case(kind):
     if kind == 'archive':
-        for suffix in ('pdf', 'xml', 'json', 'csv'):
-            (m.OUTPUT_DIR / f'Rechnung_1.{suffix}').write_text('original')
+        # A PDF/XML pair needs a receipt linking both files to the same invoice.
+        data = {"seller": m.load_seller(), "buyer": BUYER, "items": [],
+                "invoice": {"number": "1", "profile": "xrechnung"}}
+        m.archive_invoice(data, b"example PDF", b"<invoice/>", m.OUTPUT_DIR, m.SELLER_FILE)
+        (m.OUTPUT_DIR / 'Rechnung_1.csv').write_text('original')
         return '/archive/delete', {'filename': 'Rechnung_1.pdf'}
     if kind == 'issuer':
         add_other()
@@ -124,9 +127,18 @@ def test_confirmation_never_authorizes_another_issuer(client):
 def test_archive_changes_after_review_require_new_confirmation(client):
     path, fields = change_case('archive')
     token = post(client, path, fields).json['confirmation']['token']
-    (m.OUTPUT_DIR / 'Rechnung_1.xml').write_text('newer XML')
+    (m.OUTPUT_DIR / 'Rechnung_1.csv').write_text('newer CSV')
     before = snapshot()
     assert post(client, path, fields, token).status_code == 428
+    assert snapshot() == before
+
+
+def test_replaced_xml_blocks_deletion_even_after_confirmation(client):
+    path, fields = change_case('archive')
+    token = post(client, path, fields).json['confirmation']['token']
+    (m.OUTPUT_DIR / 'Rechnung_1.xml').write_text('newer XML')
+    before = snapshot()
+    assert post(client, path, fields, token).status_code == 409
     assert snapshot() == before
 
 

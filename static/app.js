@@ -1,5 +1,10 @@
 function fmt(n) {
   const locale = window.UI_LANG === "en" ? "en-US" : "de-DE";
+  // BigInt totals are cents. Converting to Number can lose the last cent.
+  if (typeof n === "bigint") {
+    const decimal = window.UI_LANG === "en" ? "." : ",";
+    return (n / 100n).toLocaleString(locale) + decimal + String(n % 100n).padStart(2, "0");
+  }
   return n.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 function num(v) {
@@ -21,7 +26,8 @@ function recalcEls() {
   if (_recalcEls) return _recalcEls;
   const q = (s) => document.querySelector(s);
   _recalcEls = {
-    taxSel: q("#tax_treatment"), discount: q("#discount"),
+    provisional: q("#totals-provisional"),
+    taxSel: q("#tax_treatment"), docType: q("#doc_type"), discount: q("#discount"),
     discountType: q('[name="discount_type"]'), prepaid: q("#prepaid"),
     subRow: q("#t-sub-row"), discRow: q("#t-disc-row"),
     tSub: q("#t-sub"), tDisc: q("#t-disc"),
@@ -32,31 +38,76 @@ function recalcEls() {
   return _recalcEls;
 }
 
+// A select with no matching option is omitted from FormData. Preserve its
+// place even among multiple rows and let the server reject unresolved modes.
+function checkDiscountMode(select, amount, index = 0) {
+  if (!select || !amount) return true;
+  let unresolved = select.querySelector('option[value="invalid"]');
+  if (!unresolved && select.selectedIndex !== -1) return true;
+  const message = window.MSG_DISCOUNT_TYPE_REQUIRED;
+  if (select.selectedIndex === -1) {
+    if (!unresolved) {
+      unresolved = new Option("?", "invalid");
+      unresolved.hidden = true;
+      select.add(unresolved);
+    }
+    select.value = "invalid";
+    syncUnitDisplay(select);
+  }
+  if (select.value === "invalid" && InvoiceCalc.parseNumber(amount.value) !== 0) {
+    if (!amount.validity.customError) {
+      amount.setCustomValidity(message);
+      showInvoiceInputErrors([{field: select.name, index, message}], false);
+    }
+    return false;
+  }
+  if (select.value === "invalid") {
+    select.value = "pct";
+    syncUnitDisplay(select);
+  }
+  unresolved.remove();
+  if (amount.validationMessage === message) amount.setCustomValidity("");
+  clearInvoiceInputError(select);
+  return true;
+}
+
 function recalc() {
   const el = recalcEls();
   const opt = el.taxSel && el.taxSel.options[el.taxSel.selectedIndex];
   const rate = num(opt ? opt.dataset.rate : 0);
   const rows = document.querySelectorAll("#items .item");
   const items = [];
-  rows.forEach((row) => {
+  let provisional = !checkDiscountMode(el.discountType, el.discount);
+  if (el.taxSel?.value === "" || el.docType?.value === "") provisional = true;
+  rows.forEach((row, index) => {
     const extra = itemExtraOf(row);
     const dInp = extra && extra.querySelector(".disc-input");
     const dType = extra && extra.querySelector(".disc-type");
+    if (!checkDiscountMode(dType, dInp, index)) provisional = true;
+    const description = row.querySelector('[name="description"]').value.trim();
+    const qty = row.querySelector(".qty").value;
+    const price = row.querySelector(".price").value.trim();
+    // A blank, untouched row is optional. Only completed rows count in the preview.
+    const complete = !!(description && qty && price);
+    if (!complete && (description || num(qty) !== 1 || num(price) !== 0)) provisional = true;
     items.push({
-      qty: row.querySelector(".qty").value,
-      price: row.querySelector(".price").value,
+      qty: complete ? qty : "",
+      price,
       discVal: dInp ? dInp.value : 0,
       discType: dType ? dType.value : "pct",
     });
   });
-  const t = InvoiceCalc.totals({
+  if (el.provisional) el.provisional.hidden = !provisional;
+  const t = InvoiceCalc.totalsCents({
     items: items,
     rate: rate,
     discount: el.discount ? el.discount.value : 0,
-    discountType: el.discountType ? el.discountType.value : "pct",
+    discountType: el.discountType?.value === "abs" ? "abs" : "pct",
     prepaid: el.prepaid ? el.prepaid.value : 0,
   });
-  rows.forEach((row, i) => { row.querySelector(".line-sum").textContent = fmt(t.lines[i]); });
+  rows.forEach((row, i) => {
+    row.querySelector(".line-sum").textContent = items[i].qty ? fmt(t.lines[i]) : "—";
+  });
 
   if (t.discount > 0) {
     if (el.subRow) el.subRow.hidden = false;
@@ -110,11 +161,11 @@ function showNote() {
   // Erklärung der GEWÄHLTEN Behandlung immer zeigen (auch bei Mismatch);
   // die Warnung erscheint zusätzlich darüber.
   if (explain) {
-    explain.textContent = opt.dataset.explain || "";
-    explain.hidden = !opt.dataset.explain;
+    explain.textContent = opt?.dataset.explain || "";
+    explain.hidden = !opt?.dataset.explain;
   }
   if (warn) {
-    if (ok) {
+    if (!sel.value || ok) {
       warn.hidden = true;
     } else {
       const wantOpt = sel.querySelector('option[value="' + deriveTreatment(country) + '"]');
@@ -142,7 +193,8 @@ function deriveTreatment(country) {
 // Steuerliche Behandlung passend zum Kundenland vorauswählen.
 function autoSelectTreatment(keepCompatible = false) {
   const sel = document.querySelector("#tax_treatment");
-  if (!sel) return;
+  // An unknown saved treatment needs an explicit choice, even after a buyer change.
+  if (!sel || !sel.value) return;
   const country = document.querySelector("[name='buyer_country']")?.value || "DE";
   // Re-selecting a customer must not override a valid non-default rate.
   if (sel.value !== "kleinunternehmer" && !(keepCompatible && isTreatmentCompatible(sel.value, country))) {
@@ -163,10 +215,22 @@ function currentProfile() {
 }
 // Format-Tabs, Hinweis, Pflichtfelder und Labels an das gewählte Format anpassen.
 function applyProfile() {
-  const xr = currentProfile() === "xrechnung";
+  const profile = currentProfile();
+  const xr = profile === "xrechnung";
+  const known = xr || profile === "en16931";
   // Titel-Schalter beschriften (ggf. nach Wiederherstellung).
-  const name = document.querySelector("#format-trigger .fmt-name");
-  if (name) name.textContent = xr ? "XRechnung" : "ZUGFeRD";
+  const trigger = document.getElementById("format-trigger");
+  const error = document.getElementById("format-error");
+  if (!trigger || !error) return;
+  error.hidden = known;
+  trigger.querySelector(".fmt-name").textContent = known ? (xr ? "XRechnung" : "ZUGFeRD") : error.dataset.prompt;
+  if (known) {
+    trigger.removeAttribute("aria-invalid");
+    trigger.removeAttribute("aria-describedby");
+  } else {
+    trigger.setAttribute("aria-invalid", "true");
+    trigger.setAttribute("aria-describedby", error.id);
+  }
   const hint = document.getElementById("profile-hint");
   if (hint) hint.hidden = !xr;
   // Pflichtfelder (native required) + Markierung
@@ -186,10 +250,10 @@ function applyProfile() {
   });
   // Erzeugen-Button beschriften
   const gen = document.getElementById("generate-btn");
-  if (gen && gen.dataset.xr) gen.textContent = xr ? gen.dataset.xr : gen.dataset.zug;
+  if (gen && gen.dataset.xr) gen.textContent = known ? (xr ? gen.dataset.xr : gen.dataset.zug) : gen.dataset.check;
   // Hinweis unter der Vorschau: XRechnung = XML + PDF (kein eingebettetes XML).
   const note = document.querySelector(".preview-note");
-  if (note && note.dataset.xr) note.textContent = xr ? note.dataset.xr : note.dataset.zug;
+  if (note && note.dataset.xr) note.textContent = known ? (xr ? note.dataset.xr : note.dataset.zug) : "";
 }
 
 // Format-Dropdown im Titel (gestylt wie die Combobox).
@@ -474,19 +538,26 @@ function restoreForm(form, data) {
   repeating.forEach((name) => {
     const els = form.querySelectorAll(`[name="${name}"]`);
     (data[name] || []).forEach((val, i) => {
-      if (els[i]) els[i].value = val;
+      if (!els[i]) return;
+      if (name === "unit") restoreItemUnit(els[i], val);
+      else els[i].value = name === "item_discount_type" ? restoredDiscountMode(val) : val;
     });
   });
   Object.keys(data).forEach((name) => {
-    if (["issuer", "seller_revision", "correction_source", "revision_ticket", "_customer_identity"].includes(name) || repeating.includes(name)) return;
+    if (["issuer", "seller_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity"].includes(name) || repeating.includes(name)) return;
     if (window.REVISION_TICKET && ["number", "doc_type", "ref_number", "ref_date"].includes(name)) return;
     if (window.CORRECTION_SOURCE && (["ref_number", "ref_date"].includes(name)
       || (name === "doc_type" && !["381", "384"].includes(data[name][0])))) return;
     const el = form.querySelector(`[name="${name}"]`);
     if (el && name === "bank_account") restoreBankSelection(el, data[name][0]);
-    else if (el) el.value = data[name][0];
+    else if (el) el.value = name === "discount_type" ? restoredDiscountMode(data[name][0]) : data[name][0];
   });
   revealInvoiceExtras(form);
+}
+
+function restoredDiscountMode(value, fallback = "pct") {
+  if (value == null || value === "") return fallback;
+  return value === "abs" || value === "pct" ? value : "invalid";
 }
 
 let lastSavedCustomerName = "";
@@ -522,9 +593,13 @@ function fillCustomer(idx) {
   const own = parseInt(c.payment_term_days, 10);
   const days = own >= 0 ? own : 14;
   if (termEl) termEl.value = days;
-  // Selecting updated customer details must not extend a correction's deadline.
-  if (!window.CORRECTION_SOURCE && !window.REVISION_TICKET) setDueDateFromTerm(days);
+  applyCustomerTerm(days);
   updateCustomerActions();
+}
+
+function applyCustomerTerm(days) {
+  // Selecting, clearing or deleting a customer must not change an archived deadline.
+  if (!window.CORRECTION_SOURCE && !window.REVISION_TICKET) setDueDateFromTerm(days);
 }
 
 // "Fällig am" aus Rechnungsdatum + Zahlungsziel (Tage) berechnen.
@@ -560,8 +635,10 @@ function applyDraft() {
   const closingNote = form.querySelector('[name="closing_note"]');
   if (closingNote) closingNote.value = inv.closing_note || "";
   set("language", inv.language);
-  set("tax_treatment", inv.tax_treatment);
-  set("profile", inv.profile);
+  if (inv.tax_treatment !== undefined) {
+    form.querySelector("#tax_treatment").value = inv.tax_treatment ?? "";
+  }
+  if (inv.profile !== undefined) form.querySelector("#profile").value = inv.profile ?? "";
   const orderReference = form.querySelector('[name="order_reference"]');
   if (orderReference) {
     orderReference.value = inv.order_reference || "";
@@ -588,7 +665,11 @@ function applyDraft() {
   set("discount", inv.discount);
   set("discount_reason", inv.discount_reason);
   const dt = form.querySelector('[name="discount_type"]');
-  if (dt && inv.discount_type) { dt.value = inv.discount_type; syncUnitDisplay(dt); }
+  // Legacy archived totals used a fixed amount, unlike old submitted forms.
+  if (dt) {
+    dt.value = restoredDiscountMode(inv.discount_type, num(inv.discount) ? "abs" : "pct");
+    syncUnitDisplay(dt);
+  }
   // Anzahlung wiederherstellen und ggf. ausklappen.
   set("prepaid", inv.prepaid);
   set("prepaid_ref", inv.prepaid_ref);
@@ -748,7 +829,7 @@ function chooseComboItem(input, it) {
   if (it.unit_price) clearInvoiceInputError(row.querySelector(".price"));
   if (it.quantity) row.querySelector(".qty").value = it.quantity;
   const u = row.querySelector(".unit");
-  if (u && it.unit) u.value = it.unit;
+  if (u && it.unit != null) restoreItemUnit(u, it.unit);
   syncUnitDisplay(u);
   if (it.unit_price) row.querySelector(".price").value = it.unit_price;
   closeComboMenu();
@@ -840,7 +921,7 @@ async function chooseCust(idx) {
       form.querySelector('[name="buyer_payment_term_days"]').value = "14";
       setCustomerIdentity("");
       updateStateField();
-      setDueDateFromTerm(14);
+      applyCustomerTerm(14);
       form.querySelector('[name="buyer_name"]').focus();
       closeCustMenu();
     } else {
@@ -919,6 +1000,18 @@ function chooseRef(r) {
 // ---- Eigenes Einheiten-Dropdown -----------------------------------------
 // The native select remains the value holder for forms and exports.
 function closeUnitMenu() { unitDropdown.close(); }
+
+// A valid archived code (e.g. KGM) may be absent from the editor's short list.
+// Keep it in this row so FormData never shifts subsequent units to earlier rows.
+function restoreItemUnit(select, code) {
+  select.value = code;
+  if (select.selectedIndex === -1) {
+    select.querySelector("option[hidden]")?.remove();
+    const saved = new Option(code || "—", code, false, true);
+    saved.hidden = true;
+    select.add(saved);
+  }
+}
 // Sichtbares Label aus der aktuellen Auswahl des versteckten <select> übernehmen.
 function syncUnitDisplay(select) {
   if (!select) return;
@@ -945,8 +1038,9 @@ function syncAllUnitDisplays(scope) {
 }
 function openUnitMenu(select) {
   const btn = select.parentElement.querySelector(".unitsel-btn");
-  unitDropdown.open(select, [...select.options].map(o => ({label: o.text})),
-    i => chooseUnit(select, i), btn, select.selectedIndex);
+  const options = [...select.options].filter(o => !o.hidden);
+  unitDropdown.open(select, options.map(o => ({label: o.text})),
+    i => chooseUnit(select, options[i].index), btn, options.indexOf(select.selectedOptions[0]));
 }
 function chooseUnit(select, i) {
   select.selectedIndex = i;
@@ -978,9 +1072,11 @@ async function saveCustomerItems() {
   updateCustomerActions();
   try {
     await pendingCustomerSave;
+    fd.append("prev_name", lastSavedCustomerName);
     const response = await changeFetch(window.CUSTOMER_ITEMS_SAVE_URL, { method: "POST", body: fd });
     const data = await response.json();
     if (!response.ok || !data.ok) {
+      showCustomerInputErrors(data, fd);
       // Rows and values may have changed while waiting for the response.
       const current = new FormData(form);
       const errors = (data.errors || []).filter(({field, index = 0}) =>
@@ -1514,6 +1610,14 @@ document.addEventListener("click", (e) => {
           showPendingChange("customer", false);
           if (d.customers) window.CUSTOMERS = d.customers;
           setCustomerIdentity((body.get("buyer_name") || "").trim());
+          const name = form.querySelector('[name="buyer_name"]');
+          if (name.getAttribute?.("aria-invalid") === "true" && name.value.trim() === lastSavedCustomerName) {
+            const status = document.getElementById("items-status");
+            if (status && status.textContent === document.getElementById("invoice-input-error-buyer_name-0")?.textContent) {
+              status.textContent = "";
+            }
+            clearInvoiceInputError(name);
+          }
           flashOk(d.message);
         } else if (!showCustomerInputErrors(d, body)) {
           flashError(d.message);
@@ -1570,8 +1674,9 @@ document.addEventListener("click", (e) => {
           setCustomerIdentity("");
           showPendingChange("customer", false);
           updateStateField();
-          setDueDateFromTerm(14);
+          applyCustomerTerm(14);
           autoSelectTreatment();
+          recalc();
           refreshSavedItems();
           flashOk(d.message);
           schedulePreview();
@@ -1992,7 +2097,14 @@ let restoredFromLang = false;
   sessionStorage.removeItem(languageDraftKey());
   try {
     const parsed = window.SUBMITTED_FORM || JSON.parse(raw);
-    restoreForm(document.getElementById("invoice-form"), parsed);
+    const form = document.getElementById("invoice-form");
+    // An unchecked acknowledgement is absent from FormData. Never silently
+    // adopt the new revision from a language-switch GET for an older draft.
+    const revision = form.querySelector('input[type="hidden"][name="correction_revision"]');
+    if (revision && parsed.correction_revision?.[0] !== revision.value) {
+      revision.replaceWith(document.getElementById("correction-conflict-template").content.cloneNode(true));
+    }
+    restoreForm(form, parsed);
     if (!parsed._customer_identity) setCustomerIdentity((parsed.buyer_name || [""])[0]);
     updateStateField((parsed.buyer_state || [])[0]); // Staat-Auswahl nach Sprachwechsel wiederherstellen
     restoredFromLang = true;
@@ -2002,6 +2114,19 @@ let restoredFromLang = false;
 })();
 
 if (!restoredFromLang) applyDraft();
+// Without a matching option FormData omits the field, which is indistinguishable
+// from an old client using defaults. Keep an explicit empty first option across
+// retries and language switches. Native required blocks it until a valid choice.
+for (const select of document.querySelectorAll("#tax_treatment, #doc_type")) {
+  if (select.selectedIndex !== -1) continue;
+  const prompt = new Option("—", "");
+  prompt.hidden = true;
+  select.prepend(prompt);
+  select.selectedIndex = 0;
+  if (!window.FORM_ERRORS.some(error => error.field === select.name)) {
+    showInvoiceInputErrors([{field: select.name, message: window.MSG_INVALID_OPTION}], false);
+  }
+}
 updateCustomerActions();
 // Nach restoreForm (Sprachwechsel) kann der Bank-Select-Wert gesetzt worden sein,
 // ohne dass das sichtbare Trigger-Label folgte -> einmal nachziehen.
@@ -2723,6 +2848,11 @@ function clearInvoiceInputErrors(scope) {
 function showInvoiceInputErrors(errors, focus = true) {
   let first = null;
   errors.forEach((error) => {
+    // applyProfile displays the error at the visible control for the hidden field.
+    if (error.field === "profile") {
+      first ||= document.getElementById("format-trigger");
+      return;
+    }
     const input = document.querySelectorAll(`[name="${error.field}"]`)[error.index || 0];
     const label = input && input.closest("label");
     if (!input || !label) return;

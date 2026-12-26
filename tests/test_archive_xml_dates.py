@@ -37,7 +37,7 @@ def test_xml_only_is_listed_checked_exported_and_offered_as_correction(archive, 
     # Another issuer's PDF with the same invoice number must remain independent.
     response = client.post(endpoint + f"?issuer={COMPANY}&archive=all", data={"filename": document.name})
     page = html.fromstring(response.data)
-    row = page.xpath('//tr[@data-view-url=$url]', url=f"/view/{document.name}?issuer={COMPANY}")[0]
+    row = page.xpath('//tr[starts-with(@data-view-url, $url)]', url=f"/view/{document.name}?issuer={COMPANY}&")[0]
     assert row.get("data-preview-type") == "xml"
     assert row.xpath('.//span[@class="arch-validation valid"]')
     assert validation_status.read(document, "rules-1")["state"] == "valid"
@@ -55,7 +55,7 @@ def test_xml_without_sidecar_is_discoverable_but_not_exportable(archive):
     client, folders = archive
     document = xml_only(folders["default"], sidecar=False)
     page = html.fromstring(client.get("/settings/panel?year=unknown").data)
-    row = page.xpath('//tr[@data-view-url=$url]', url=f"/view/{document.name}?issuer=default")[0]
+    row = page.xpath('//tr[starts-with(@data-view-url, $url)]', url=f"/view/{document.name}?issuer=default&")[0]
     assert row.xpath('.//input[@data-archive-entry and @disabled]')
     assert row.xpath('.//td[@class="arch-date"]/text()') == ["Unbekannt"]
     assert document.name in storage.archived_number_files(folders["default"])[f"{YEAR}-001"]
@@ -170,7 +170,7 @@ def test_external_file_changes_do_not_change_archive_date_order_or_period(archiv
 
     def snapshot():
         page = html.fromstring(client.get("/settings/panel?issuer=all&sort=created&year=all").data)
-        return [(r.get("data-view-url"), r.xpath('.//td[@class="arch-date"]/text()'),
+        return [(r.get("data-view-url").split("&archive_revision=")[0], r.xpath('.//td[@class="arch-date"]/text()'),
                  r.xpath('.//td[@class="arch-date"]/@title'), r.xpath('.//input/@data-quarter'))
                 for r in page.xpath('//tr[contains(@class,"arch-row")]')]
 
@@ -192,7 +192,7 @@ def test_legacy_or_invalid_archive_time_uses_labelled_invoice_date_without_writi
     sidecar.write_text(json.dumps(data))
     original = sidecar.read_bytes()
     page = html.fromstring(client.get("/settings/panel").data)
-    cell = page.xpath('//tr[@data-view-url=$url]/td[@class="arch-date"]', url=f"/view/{FILE}?issuer=default")[0]
+    cell = page.xpath('//tr[starts-with(@data-view-url, $url)]/td[@class="arch-date"]', url=f"/view/{FILE}?issuer=default&")[0]
     assert cell.text_content() == f"{YEAR}-03-15 *"
     assert cell.get("title").startswith("Rechnungsdatum")
     assert sidecar.read_bytes() == original

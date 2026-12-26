@@ -61,8 +61,8 @@ def _norm_account(a: dict) -> dict:
         "kind": kind,
         "account_name": a.get("account_name", ""),
         "bank_name": a.get("bank_name", ""),
-        "iban": a.get("iban", ""), "bic": a.get("bic", ""),
-        "account_number": a.get("account_number", ""),
+        "iban": a.get("iban") or "", "bic": a.get("bic", ""),
+        "account_number": a.get("account_number") or "",
         "routing": a.get("routing", ""), "swift": a.get("swift", ""),
     }
 

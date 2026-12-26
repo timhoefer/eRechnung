@@ -861,7 +861,8 @@ body.drawer-open { overflow: hidden; }
 .draft-import-table th:nth-child(n+2), .draft-import-table td:nth-child(n+2) { text-align: right; white-space: nowrap; }
 
 /* Export validation remains visible while the user corrects the retained draft. */
-.export-field-error input, .export-field-error select, .export-field-error textarea { border-color: var(--err); }
-.input-error-message { display: block; color: var(--err); font-size: .85rem; margin-top: 6px; }
+.export-field-error input, .export-field-error select, .export-field-error textarea,
+.title-format[aria-invalid="true"] { border-color: var(--err); }
+.input-error-message, #format-error { display: block; color: var(--err); font-size: .85rem; margin-top: 6px; }
 
 .archive-pagination { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 20px; }

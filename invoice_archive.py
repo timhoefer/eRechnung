@@ -23,6 +23,7 @@ from pathlib import Path
 
 from invoice_core import safe_name
 from invoice_design import design_for_comparison
+from issuer_store import seller_revision, valid_seller
 
 
 class ArchiveError(Exception):
@@ -176,8 +177,21 @@ def _write(path: Path, content: bytes) -> None:
         os.fsync(stream.fileno())
 
 
-def _remember_number(seller_file: Path, number: str) -> None:
-    seller = _read(seller_file)
+def _read_seller(path: Path, expected_revision: str | None = None) -> dict:
+    try:
+        seller = _read(path)
+    except (OSError, ArchiveError) as exc:
+        raise ArchiveError("invalid_seller", "Cannot read issuer details.") from exc
+    if not valid_seller(seller):
+        raise ArchiveError("invalid_seller", "Invalid issuer details.")
+    if expected_revision is not None and seller_revision(seller) != expected_revision:
+        raise ArchiveError("stale_seller", "Issuer details changed. Create and review a fresh draft.")
+    return seller
+
+
+def _remember_number(seller_file: Path, number: str, expected_revision: str) -> None:
+    # Sync may have advanced the counter since the pre-publication check.
+    seller = _read_seller(seller_file, expected_revision)
     previous = seller.get("last_invoice_number", "")
     # A delayed/older invoice must not move the normal YYYY-NNN counter back.
     old = re.fullmatch(r"(\d{4})-(\d+)", previous or "")
@@ -194,6 +208,8 @@ def _remember_number(seller_file: Path, number: str) -> None:
             stream.write(canonical(seller))
             stream.flush()
             os.fsync(stream.fileno())
+        if _read_seller(seller_file, expected_revision).get("last_invoice_number", "") != previous:
+            raise ArchiveError("stale_seller", "Invoice counter changed during publication.")
         os.replace(temporary, seller_file)
         _sync_dir(seller_file.parent)
     finally:
@@ -215,7 +231,8 @@ def archived_number_files(output: Path, *, strict: bool = False) -> dict[str, li
             numbers.setdefault(number.strip(), []).append(path.name)
         except (OSError, ValueError, ArchiveError) as exc:
             if strict:
-                raise ArchiveError("invalid_archive", f"Cannot check invoice numbers in {path.name}.") from exc
+                raise ArchiveError("invalid_archive", f"Cannot check invoice numbers in {path.name}.",
+                                   filename=path.name) from exc
     for path in archive_documents(output):
         number = number_from_stem(path.stem)
         if number is not None and not path.with_suffix(".json").exists():
@@ -295,6 +312,22 @@ def _rename_exclusive(source: Path, target: Path) -> None:
     if result:
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error), target)
+
+
+def publish_csv(directory: Path, name: str, data: bytes) -> Path:
+    """Finish writing on the destination volume before exposing a CSV filename."""
+    with tempfile.TemporaryDirectory(prefix=".csv-stage-", dir=directory) as folder:
+        staged = Path(folder) / "journal.tmp"
+        _write(staged, data)
+        target = directory / name
+        count = 2
+        while True:
+            try:
+                _rename_exclusive(staged, target)
+                return target
+            except FileExistsError:
+                target = directory / f"{Path(name).stem} ({count}).csv"
+                count += 1
 
 
 def copy_new_file(source: Path, target: Path, checksum: str) -> None:
@@ -442,9 +475,29 @@ def recover_archive(output: Path, seller_file: Path) -> None:
         from invoice_revisions import recover_revision
         recover_revision(output, manifest)
         return
+    _publish_invoice(output, seller_file, manifest)
+
+
+def _number_inventory(output: Path) -> dict[str, tuple[int, ...]]:
+    """Compare potential number owners without reading every sidecar twice."""
+    inventory: dict[str, tuple[int, ...]] = {}
+    with os.scandir(output) as files:
+        for entry in files:
+            if entry.name.lower().endswith((".json", ".pdf", ".xml")):
+                info = entry.stat(follow_symlinks=False)
+                inventory[entry.name] = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return inventory
+
+
+def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging: Path | None = None) -> None:
+    """Preflight both new and resumed exports before publishing any files."""
+    pending = output / ".archive-pending"
+    source = staging or pending
     number, checksums = manifest.get("number"), manifest.get("sha256")
     if not isinstance(number, str) or not isinstance(checksums, dict):
         raise ArchiveError("invalid_archive", "Invalid pending archive transaction.")
+    if "seller_revision" in manifest and not isinstance(manifest["seller_revision"], str):
+        raise ArchiveError("invalid_archive", "Invalid pending issuer revision.")
     for stem in invoice_stems(number):
         if set(checksums) in ({stem + ".pdf", stem + ".json"},
                               {stem + ".pdf", stem + ".json", stem + ".xml"}):
@@ -456,18 +509,69 @@ def recover_archive(output: Path, seller_file: Path) -> None:
     # Check everything before publishing anything. A changed file is a conflict,
     # even during recovery; never repair it by overwriting the user's version.
     for name, checksum in checksums.items():
-        if not _matches(pending / name, checksum):
+        if not _matches(source / name, checksum):
             raise ArchiveError("changed_archive", "A pending invoice file changed.")
         target = output / name
         if (target.exists() or target.is_symlink()) and not _matches(target, checksum):
             raise ArchiveError("changed_archive", f"Archive recovery conflict: {name}.")
+
+    # A synced invoice may reserve the number under an unrelated filename.
+    # Only a resumed export may already own the files verified above.
+    def check_owners() -> None:
+        owners = archived_number_files(output, strict=True).get(number, [])
+        if owners and (staging is not None or set(owners).difference(checksums)):
+            raise ArchiveError("number_conflict", "Another invoice already uses this number.")
+
+    inventory = _number_inventory(output)
+    check_owners()
+    # Bind to the actual profile (including its retired status), not the
+    # invoice-specific bank account or historical details of a correction.
+    if staging is not None:
+        _read_seller(seller_file, manifest["seller_revision"])
+        staged_dir = staging.lstat()
+        staging.rename(pending)
+        _sync_dir(output)
+        if output.is_symlink() or pending.is_symlink():
+            raise ArchiveError("linked_archive", "The archive must not be a link.")
+        if _read(pending / "manifest.json") != manifest:
+            raise ArchiveError("changed_archive", "The pending invoice manifest changed.")
+    # Older journals lack this revision. Still bind the counter update to
+    # the profile seen during recovery.
+    seller = _read_seller(seller_file, manifest.get("seller_revision"))
+    journal_files = {*checksums, "manifest.json"}
+    if set(os.listdir(pending)) != journal_files:
+        raise ArchiveError("changed_archive", "The pending journal contains unexpected files.")
+    # Sync can add a sidecar between the JSON and document scans, or while
+    # committing the journal. Re-read numbers only on change. If the archive
+    # keeps changing, defer publication rather than trust a mixed snapshot.
+    try:
+        current = _number_inventory(output)
+        if current != inventory:
+            check_owners()
+            if current != _number_inventory(output):
+                raise ArchiveError("changed_archive", "Archive changed during publication.")
+        if has_alternate_invoice(output / (stem + ".pdf")) or (staging is not None and _stem_in_use(output, stem)):
+            raise ArchiveError("number_conflict", "Another invoice already uses this number.")
+    except ArchiveError:
+        # No files published yet. Reclaim only our own unchanged staging
+        # directory, never a resumed transaction or a synced journal.
+        if (staging is not None and os.path.samestat(staged_dir, pending.lstat())
+                and set(os.listdir(pending)) == journal_files
+                and _matches(pending / "manifest.json", digest(canonical(manifest)))
+                and all(_matches(pending / name, checksum) for name, checksum in checksums.items())):
+            _rename_exclusive(pending, staging)
+            _sync_dir(output)
+        raise
     for name in sorted(checksums, key=lambda name: name.endswith(".pdf")):
         target = output / name
-        if not target.exists():
+        if target.exists() or target.is_symlink():
+            if not _matches(target, checksums[name]):
+                raise ArchiveError("changed_archive", f"Archive recovery conflict: {name}.")
+        else:
             # Atomic and exclusive: the PDF cannot be observed half-written.
             _link_or_copy_checked(pending / name, target, checksums[name], publishing=True)
             _sync_dir(output)
-    _remember_number(seller_file, number)
+    _remember_number(seller_file, number, manifest.get("seller_revision") or seller_revision(seller))
     # Rename first: a crash during cleanup must not leave half a journal to replay.
     completed = output / ".archive-completed"
     if completed.exists():
@@ -490,11 +594,51 @@ def comparison_fingerprint(identity: dict, previous_invoice: object) -> str:
     return digest(canonical(dict(identity, invoice=invoice)))
 
 
+def archive_row_revision(document: Path, issuer: str) -> str:
+    """Detect replaced archive rows without loading the PDF or XML for the list.
+
+    App writes replace files atomically. Use both file identity and timestamps,
+    including sidecar changes. Confirmation still verifies full content hashes.
+    """
+    versions: list[tuple[int, ...] | None] = []
+    for suffix in (".pdf", ".xml", ".json"):
+        path = document if document.suffix.lower() == suffix else document.with_suffix(suffix)
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            versions.append(None)
+        except OSError:
+            return ""
+        else:
+            versions.append((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+    return digest(json.dumps([issuer, document.stem, versions]).encode())
+
+
+def published_revision(output: Path, stem: str, issuer: str, payloads: dict[str, bytes]) -> str:
+    """Bind the receipt to the published files after the journal links are removed.
+
+    A sync may have replaced a target even before cleanup finished. Keep the
+    committed success in that case, but make its links fail closed.
+    """
+    document = output / (stem + ".pdf")
+    revision = archive_row_revision(document, issuer)
+    try:
+        for name, content in payloads.items():
+            path = output / name
+            if path.is_symlink() or path.read_bytes() != content:
+                return ""
+    except OSError:
+        return ""
+    return revision if revision == archive_row_revision(document, issuer) else ""
+
+
 def _verified_retry(output: Path, stem: str, identity: dict) -> dict | None:
     """Reuse only a complete, unchanged record of this exact invoice."""
     sidecar_path = output / (stem + ".json")
     if not sidecar_path.exists():
         return None
+    document = output / (stem + ".pdf")
+    revision = archive_row_revision(document, identity["issuer_id"])
     stored = _read(sidecar_path)
     receipt = stored.get("_archive", {})
     if not isinstance(receipt, dict):
@@ -514,9 +658,10 @@ def _verified_retry(output: Path, stem: str, identity: dict) -> dict | None:
     stored_identity["issuer_id"] = stored.get("issuer_id", "default")
     stored_identity["seller"] = seller_details(stored_identity["seller"])
     if (set(hashes) != expected or digest(canonical(stored_identity)) != expected_fingerprint
-            or not all(_matches(output / name, checksum) for name, checksum in hashes.items())):
+            or not all(_matches(output / name, checksum) for name, checksum in hashes.items())
+            or not revision or revision != archive_row_revision(document, identity["issuer_id"])):
         raise ArchiveError("changed_archive", "An archived invoice file changed; no files were overwritten.")
-    return {"reused": True, "filename": stem + ".pdf",
+    return {"reused": True, "filename": stem + ".pdf", "archive_revision": revision,
             "files": [str(output / name) for name in [stem + ".json", *sorted(hashes)]]}
 
 
@@ -537,7 +682,7 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
     stems = invoice_stems(number, data["invoice"].get("language", "de"))
     with data_lock(lock_directory or seller_file.parent):
         recover_archive(output, seller_file)
-        current_seller = _read(seller_file)
+        current_seller = _read_seller(seller_file)
         if current_seller.get("_deleted") is True and not allow_inactive:
             raise ArchiveError("issuer_inactive", "This issuer is inactive. Reactivate it in the app before creating invoices.")
         if expected_seller is not None and seller_details(current_seller) != seller_details(expected_seller):
@@ -548,9 +693,9 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
         occupied = [stem for stem in stems if _stem_in_use(output, stem)]
         if len(occupied) == 1:
             retry = _verified_retry(output, occupied[0], identity)
-            if retry is not None:
+            if retry is not None and archived_number_files(output, strict=True).get(number) == [occupied[0] + ".json"]:
                 return retry
-        if occupied or number in archived_numbers(output, strict=True):
+        if occupied:
             raise ArchiveError("number_conflict", "The archive already contains this number or filename. Nothing was overwritten.")
         stem = stems[0]
         payloads = {stem + ".pdf": pdf}
@@ -560,19 +705,27 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
                                "created_at": datetime.now(UTC).isoformat(),
                                "sha256": {name: digest(content) for name, content in payloads.items()}}
         payloads[stem + ".json"] = canonical(sidecar)
+        manifest = {"number": number, "seller_revision": seller_revision(current_seller),
+                    "sha256": {name: digest(content) for name, content in payloads.items()}}
+        staged = {**payloads, "manifest.json": canonical(manifest)}
         staging = Path(tempfile.mkdtemp(prefix=".archive-stage-", dir=output))
+        staged_dir = staging.lstat()
         try:
-            for name, content in payloads.items():
+            for name, content in staged.items():
                 _write(staging / name, content)
-            _write(staging / "manifest.json", canonical({"number": number,
-                "sha256": {name: digest(content) for name, content in payloads.items()}}))
             _sync_dir(staging)
-            staging.rename(output / ".archive-pending")
-            _sync_dir(output)
+            # On an I/O failure after rename the journal stays intact for recovery.
+            _publish_invoice(output, seller_file, manifest, staging=staging)
         finally:
-            if staging.exists():
-                shutil.rmtree(staging)
-        # On an I/O failure the durable journal stays intact for the next attempt.
-        recover_archive(output, seller_file)
+            # A sync client can recreate the old staging name or add files
+            # while we roll back. Never recursively delete those arrivals.
+            if staging.exists() and os.path.samestat(staged_dir, staging.lstat()):
+                for name, content in staged.items():
+                    path = staging / name
+                    if not path.is_symlink() and path.is_file() and path.read_bytes() == content:
+                        path.unlink()
+                if not any(staging.iterdir()):
+                    staging.rmdir()
         return {"reused": False, "filename": stem + ".pdf",
+                "archive_revision": published_revision(output, stem, sidecar["issuer_id"], payloads),
                 "files": [str(output / name) for name in payloads]}

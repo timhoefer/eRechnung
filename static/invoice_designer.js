@@ -102,7 +102,9 @@
   }
   function setBusy(value) {
     busy = value;
-    dialog.querySelector('.design-controls').inert = value;
+    const controls = dialog.querySelector('.design-controls');
+    controls.hidden = !state;
+    controls.inert = value || !state;
     dialog.querySelectorAll('[data-design-tab]').forEach(tab => { tab.disabled = value || !state; });
     $('save').disabled = value || !state; $('close').disabled = value && !loading;
     $('preview-back').disabled = value || !state;
@@ -287,7 +289,9 @@
     }
   });
   async function load() {
-    loading = true; setBusy(true); state = null; error('');
+    loading = true; state = null; setBusy(true); error('');
+    clearPreview();
+    $('status').textContent = '';
     $('logo-status').textContent = ''; $('logo-file').value = '';
     if (loadAbort) loadAbort.abort();
     const ctrl = new AbortController(); loadAbort = ctrl;
@@ -309,12 +313,20 @@
     $('keep').focus();
   }
   function clearDiscard() { pendingDiscard = null; $('discard').hidden = true; $('save').hidden = false; $('status').hidden = false; syncHistory(); syncIssuer(); }
-  function close() {
+  function clearPreview() {
     zoomAnimation?.cancel(); zoomAnimation = null; scaleGeneration++; $('paper').style.transform = '';
-    clearTimeout(previewTimer); if (previewAbort) previewAbort.abort(); if (loadAbort) loadAbort.abort(); generation++;
+    clearTimeout(previewTimer); previewAbort?.abort(); generation++;
     if (pdfUrl) URL.revokeObjectURL(pdfUrl); pdfUrl = null; $('pdf-frame').removeAttribute('src');
     $('frame').removeAttribute('srcdoc');
-    state = null; baseline = null; previewCache.clear(); clearDiscard(); dialog.close(); $('open').focus();
+    previewCache.clear(); retainedView = null; htmlPending = false;
+    pdfVisible = false; showHtml();
+    $('preview-status').textContent = '';
+    $('logo-placeholder').hidden = true;
+    $('issuer-logo').hidden = true; $('issuer-logo').removeAttribute('src');
+  }
+  function close() {
+    loadAbort?.abort(); clearPreview();
+    state = null; baseline = null; clearDiscard(); dialog.close(); $('open').focus();
   }
   $('open').addEventListener('click', () => {
     designIssuer = config.issuer;
@@ -333,8 +345,6 @@
     if (busy || pendingDiscard || next === designIssuer) return;
     askDiscard(() => {
       designIssuer = next;
-      clearTimeout(previewTimer); previewAbort?.abort(); generation++;
-      previewCache.clear(); $('frame').removeAttribute('srcdoc');
       $('sample').value = 'short'; $('sample-extra').disabled = false;
       $('logo-preview').value = 'issuer'; $('logo-notice').hidden = true;
       const tab = activeTab;

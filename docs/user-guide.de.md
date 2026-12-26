@@ -52,6 +52,11 @@ Eine gespeicherte Position übernimmt Menge, Einheit und Preis erst, wenn du sie
 aus der Vorschlagsliste auswählst. Das bloße Ändern der Beschreibung lässt diese
 Werte unverändert, auch bei einer Rechnungskorrektur.
 
+Enthält eine Vorlage einen gültigen Einheitencode, der in der Auswahlliste fehlt,
+bleibt er an der jeweiligen Position erhalten. Formular und PDF zeigen dann
+den Code an, etwa `KGM`. Bei einem unbekannten Rechnungsformat wählst du oben
+im Formular ausdrücklich ZUGFeRD oder XRechnung.
+
 PNG-/JPEG-Logos und eigenständige SVG-Logos werden lokal eingebettet. Externe Bilder,
 Schriften oder Stylesheets innerhalb eines SVG werden beim PDF-Export nicht geladen.
 
@@ -161,7 +166,9 @@ anlegen, etwa für deine freiberufliche Tätigkeit und eine Gesellschaft. Jedes 
 hat eigene Stammdaten, Steuerangaben, Logo, Bankverbindungen, Rechnungsnummern und
 ein eigenes Archiv. Der Profilname dient nur zur Unterscheidung in der App; auf der
 Rechnung steht der in den Stammdaten hinterlegte Name. Die Kundenliste und deren
-gespeicherte Positionen werden gemeinsam genutzt.
+gespeicherte Positionen werden gemeinsam genutzt. Wenn du einen gespeicherten
+Kunden umbenennst, bestätige den neuen Namen zuerst mit **Kunde speichern**.
+Danach kannst du die Positionen unter dem neuen Namen speichern.
 
 Unter **Stammdaten → Gesellschaftsangaben** kannst du für jeden Aussteller
 Rechtsform, Sitz, Registergericht, Registernummer (z. B. `HRB 123456`) und die
@@ -326,6 +333,12 @@ Nummernfolge wird dabei nicht erhöht. Rechnungen mit Versionsverlauf lassen sic
 nicht über die App löschen. Die Funktion benötigt vollständige, von der App
 gespeicherte Rechnungsdaten; einzelne importierte PDFs reichen nicht aus.
 
+Bei einer XRechnung kannst du die unveränderte XML einzeln herunterladen,
+auch wenn du im PDF Anmerkungen ergänzt hast. Für den ZIP-Download und das
+gemeinsame Löschen prüft die App, ob PDF und XML zu derselben Rechnung gehören.
+Fehlt dieser Nachweis oder wurde eine Datei verändert, stoppt die App den
+Vorgang. Prüfe dann die Dateien im Archivordner.
+
 Eine Korrektur lässt sich auch im Editor beginnen: Wähle die Belegart und die
 Originalrechnung im Bezugsfeld. Eine bekannte Nummer lädt Kunde, Positionen,
 Rabatte, Leistungszeiträume und ursprüngliche Fälligkeit. Ein zuvor nur aus dem
@@ -349,8 +362,13 @@ mit bis zu 10.000 Belegen pro Export. Beim
 Sortieren und beim Seitenwechsel bleiben Auswahlmodus und markierte Rechnungen erhalten. Beim Wechsel
 von Jahr oder Aussteller wird die Auswahl geleert. Ohne
 Buchungsdaten bleibt eine Datei sichtbar, kann aber nicht als CSV ausgewählt werden.
-Die bisherigen CSV-Links je Rechnung und der Export per Datumsbereich bleiben
-technisch verfügbar.
+Bei einem unvollständigen Archiv warnt die App vor der Auswahl. Auch **Alle
+auswählen** erfasst nur verfügbare Rechnungen. Einzelne intakte Rechnungen
+können weiterhin exportiert werden. Der Gesamt- und Zeitraumexport wird
+abgebrochen, wenn im gewählten Archiv Rechnungen oder Ausstellerprofile fehlen
+oder die App ein Profil nicht lesen kann.
+Der Zeitraumexport erwartet gültige Daten im Format JJJJ-MM-TT, beginnend
+mit dem früheren Datum.
 
 Vor jedem CSV-Export werden die gespeicherten Buchungsdaten mit der tatsächlichen
 Rechnungs-XML abgeglichen: bei ZUGFeRD mit dem eingebetteten XML, bei XRechnung
@@ -381,7 +399,11 @@ Speicherort. Du musst den Export in diesem Fall nicht wiederholen.
 Beim Wechsel des Datenordners werden diese CSV-Dateien mitgenommen. Abweichende
 gleichnamige CSV-Dateien im Zielordner brechen den Umzug ab; keine Datei wird
 überschrieben. Die Originale werden erst nach erfolgreichem Kopieren und Speichern
-des neuen Speicherorts entfernt.
+des neuen Speicherorts entfernt. Vor und nach dem Kopieren prüft die App die
+Rechnungsnummern jedes Ausstellers. Vorhandene Altkopien dürfen zusammen
+umziehen oder bereits im Zielordner liegen. Entsteht durch den Umzug eine neue
+Doppelbelegung, stoppt er. Kann die App die Nummer in einer
+JSON-Datei nicht lesen, nennt sie dir die betroffene Datei.
 
 ## Rechnungsablage und Prüfstatus
 
@@ -431,10 +453,11 @@ verwendet die ursprünglichen Dateien. Abweichende Inhalte mit derselben Nummer
 werden abgewiesen; vorhandene Altbelege bleiben bestehen. Das Archiv wird nicht
 umbenannt oder nachträglich bereinigt.
 
-Vor der Veröffentlichung werden die Dateien vollständig vorbereitet; das PDF wird
-zuletzt sichtbar. Ein unterbrochener Schreibvorgang bleibt für die Wiederherstellung
-vorgemerkt und wird beim nächsten schreibenden Zugriff abgeschlossen. Konflikte
-mit zwischenzeitlich geänderten Dateien werden gemeldet, nicht überschrieben.
+Die App stellt alle Dateien fertig, bevor sie das PDF als letzte Datei anzeigt.
+Beim nächsten Schreibzugriff nimmt sie einen unterbrochenen Export wieder auf.
+Dabei prüft sie, ob die Rechnungsnummer inzwischen anderweitig vergeben wurde.
+Bei neuen Exporten prüft sie auch, ob die Ausstellerdaten noch übereinstimmen.
+Bei Konflikten meldet die App die Änderung und lässt die Dateien unverändert.
 Die Sperre koordiniert Prozesse dieser App-Version auf demselben Rechner. Sie
 koordiniert keine unterschiedlichen Macs über Dropbox oder andere Cloud-Synchronisation
 und macht das Arbeitsarchiv nicht revisionssicher.

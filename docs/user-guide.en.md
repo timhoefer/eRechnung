@@ -52,6 +52,11 @@ A saved item supplies its quantity, unit and price only when you explicitly choo
 it from the suggestion list. Editing the description alone leaves these values
 unchanged, including when correcting an invoice.
 
+If a template contains a valid unit code missing from the list, the form and
+PDF keep the code on the original line item, for example `KGM`. If the app
+doesn't recognize the invoice format, choose ZUGFeRD or XRechnung at the top
+of the form before exporting.
+
 PNG/JPEG logos and self-contained SVG logos are embedded locally. External images,
 fonts or stylesheets referenced within an SVG are not loaded during PDF export.
 
@@ -152,6 +157,8 @@ additional profiles, for example for freelance work and a separate company. Each
 profile has its own sender and tax details, logo, bank accounts, invoice numbers
 and archive. The profile name only identifies it in the app; the invoice uses the
 name saved in the sender details. Customers and their saved line items are shared.
+If you rename a saved customer, select **Save customer** to confirm the new name
+before saving line items under that name.
 
 Open **Company details** in the sender details to enter the legal form, registered
 office, register court, registration number (e.g. `HRB 123456`) and full names of
@@ -301,6 +308,12 @@ number sequence. Invoices with version history cannot be deleted through the app
 The feature requires complete invoice records saved by the app; a standalone
 imported PDF is not enough.
 
+You can download the unchanged XRechnung XML separately even if you have
+annotated the PDF. Before downloading a ZIP or deleting both files together,
+the app checks that the PDF and XML belong to the same invoice. If the app
+cannot establish this or a file has changed, it stops the operation. Check
+the files in the archive folder.
+
 You can also start a correction in the editor: select the document type and the
 original invoice in the reference field. A known number loads the customer, items,
 discounts, service periods and original payment deadline. A supply date previously
@@ -321,8 +334,11 @@ or Space on a focused row, selects it. Action buttons remain independent.
 **Export CSV** exports exactly the selection, up to 10,000 invoices per export.
 Sorting and page navigation preserve selection mode and selected invoices. Changing the year or
 issuer clears the selection. Files without accounting data remain visible but
-cannot be selected for CSV export. The existing per-invoice CSV links and date-range
-export endpoints remain technically available.
+cannot be selected for CSV export. If the archive is incomplete, a warning
+appears before selection. **Select all** includes only available invoices.
+You can still export individual intact invoices. Missing documents and missing
+or unreadable issuer profiles in the selected archive block full and date-range exports.
+Date-range exports require valid dates in YYYY-MM-DD format, earlier date first.
 
 Before every CSV export, saved accounting data is compared with the actual invoice
 XML: embedded XML for ZUGFeRD, standalone XML for XRechnung. Differences in amounts,
@@ -350,6 +366,10 @@ You can open the file there without exporting it again.
 Moving the data folder includes these CSV files. Conflicting files with
 the same name at the destination abort the move without overwriting anything.
 Originals are removed only after copying succeeds and the new location is saved.
+The app checks invoice numbers for each issuer before and after copying.
+Existing copies can move together or already be in the destination folder.
+The move stops if it would create a new invoice number conflict. If the app
+cannot read the invoice number in a JSON file, it tells you which file to check.
 
 ## Invoice storage and validation status
 
@@ -396,9 +416,11 @@ existing older invoices are retained. The archive is not renamed or cleaned up
 retroactively.
 
 Files are fully prepared before being made available, with the PDF becoming visible
-last. Interrupted writes remain recorded for recovery and are completed on the
-next write operation. Conflicts with files changed in the meantime are reported,
-not overwritten. The lock coordinates processes of this app version on the same
+last. The app resumes an interrupted export on the next write operation.
+It checks whether another invoice has taken the number. For new exports it
+also checks that the issuer details still match. If it finds a conflict, the
+app reports it and leaves the changed files intact.
+The lock coordinates processes of this app version on the same
 computer. It does not coordinate different Macs through Dropbox or other cloud
 synchronization, or make the working archive audit-proof.
 
