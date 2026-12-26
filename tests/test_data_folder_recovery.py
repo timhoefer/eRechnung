@@ -39,6 +39,59 @@ def test_known_duplicate_number_rejected_before_copy(client, fast_generation, tm
     assert contents() == before
 
 
+@pytest.mark.parametrize("with_metadata", [False, True])
+def test_move_preserves_legacy_copies_from_source(client, fast_generation, with_metadata):
+    assert export_invoice(client, data=FORM).status_code == 200
+    pdf = m.OUTPUT_DIR / SOURCE
+    legacy = pdf.with_name(pdf.stem + " (2).pdf")
+    shutil.copyfile(pdf, legacy)
+    if with_metadata:
+        shutil.copyfile(pdf.with_suffix(".json"), legacy.with_suffix(".json"))
+    expected = {p.name: p.read_bytes() for p in m.OUTPUT_DIR.iterdir() if p.is_file()}
+    assert not (m.BASE / "output").exists()
+    assert m.set_data_dir("") == (True, "data_dir_ok")
+    assert m.DATA_DIR == m.BASE
+    assert all((m.OUTPUT_DIR / name).read_bytes() == raw for name, raw in expected.items())
+
+
+@pytest.mark.parametrize("sidecar", [None, "{", "{}"])
+def test_move_rejects_legacy_copy_in_target_even_with_bad_metadata(client, fast_generation, sidecar):
+    assert export_invoice(client, data=FORM).status_code == 200
+    pdf = m.OUTPUT_DIR / SOURCE
+    old = m.DATA_DIR
+    out = m.BASE / "output"
+    out.mkdir(parents=True)
+    copy = out / (pdf.stem + " (2).pdf")
+    shutil.copyfile(pdf, copy)
+    if sidecar is not None:
+        copy.with_suffix(".json").write_text(sidecar)
+    result = client.post("/data-dir", data={"data_dir": ""}, headers={"X-Requested-With": "fetch"})
+    assert not result.json["ok"]
+    if sidecar is not None:
+        assert copy.with_suffix(".json").name in result.json["message"]
+    assert m.DATA_DIR == old and not m.CONFIG_FILE.exists()
+    assert not (out / pdf.name).exists() and pdf.read_bytes() == copy.read_bytes()
+
+
+def test_move_rechecks_existing_target_metadata_after_copy(client, fast_generation, monkeypatch):
+    assert export_invoice(client, data=FORM).status_code == 200
+    old = m.DATA_DIR
+    out = m.BASE / "output"
+    out.mkdir(parents=True)
+    extra = out / "Other.json"
+    m._write_json(extra, {"invoice": {"number": "Other"}})
+    copy = m.copy_new_file
+
+    def copy_and_sync(src, dest, checksum):
+        copy(src, dest, checksum)
+        if src.name == SOURCE:
+            m._write_json(extra, {"invoice": {"number": FORM["number"]}})
+
+    monkeypatch.setattr(m, "copy_new_file", copy_and_sync)
+    assert m.set_data_dir("") == (False, "issuer_move_conflict")
+    assert m.DATA_DIR == old and (m.OUTPUT_DIR / SOURCE).exists()
+
+
 def test_move_allows_completing_identical_partial_invoice(client, fast_generation, tmp_path):
     assert export_invoice(client, data=FORM).status_code == 200
     target = tmp_path / "partial"

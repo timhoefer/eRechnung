@@ -160,6 +160,36 @@ def test_recovery_never_overwrites_external_conflict(setup, monkeypatch):
     assert target.read_text() == "keep this file"
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_pending_invoice_rechecks_issuer_without_rewinding_counter(setup, monkeypatch, legacy):
+    source, data = setup
+    with monkeypatch.context() as patch:
+        patch.setattr(archive.os, "link", lambda *_: (_ for _ in ()).throw(OSError("Unavailable")))
+        with pytest.raises(OSError):
+            publish(source, data)
+    output = source / "output"
+    manifest = output / ".archive-pending" / "manifest.json"
+    seller = source / "seller.json"
+    if legacy:
+        # Older journals cannot include a digest of the original issuer profile.
+        journal = json.loads(manifest.read_bytes())
+        del journal["seller_revision"]
+        manifest.write_bytes(archive.canonical(journal))
+    else:
+        replacement = dict(data["seller"], name="Other Studio")
+        seller.write_bytes(archive.canonical(replacement))
+        with pytest.raises(archive.ArchiveError) as error:
+            archive.recover_archive(output, seller)
+        assert error.value.code == "stale_seller"
+        assert read_seller(source) == replacement
+        assert manifest.exists() and not list(output.glob("*.pdf")) and not list(output.glob("*.json"))
+    restored = dict(data["seller"], last_invoice_number=f"{date.today().year}-050")
+    seller.write_bytes(archive.canonical(restored))
+    archive.recover_archive(output, seller)
+    assert read_seller(source) == restored
+    assert not manifest.exists() and len(list(output.glob("*.pdf"))) == 1
+
+
 @pytest.mark.parametrize("language,other", [("en", "Rechnung"), ("de", "Invoice")])
 @pytest.mark.parametrize("interrupted", [False, True])
 @pytest.mark.parametrize("suffix", [".pdf", ".json", ".xml", ".csv"])

@@ -153,3 +153,105 @@ def test_desktop_failed_write_cleans_own_temporary_file(client, monkeypatch):
     result = csv(client)
     assert result.status_code == 500 and not result.json["ok"]
     assert set(m.OUTPUT_DIR.iterdir()) == before and earlier.read_bytes() == b"existing"
+
+
+def staged_invoice(client, **changes):
+    """Keep a valid PDF and matching sidecar outside the live archive until sync."""
+    pdf = issue(client, **changes)
+    bundle = {p: p.read_bytes() for p in (pdf, pdf.with_suffix(".json"))}
+    for path in bundle:
+        path.unlink()
+    return bundle
+
+
+def sync(bundle):
+    for path, data in bundle.items():
+        temporary = path.with_suffix(".sync")
+        temporary.write_bytes(data)
+        temporary.replace(path)
+
+
+def sync_after_read(monkeypatch, trigger, change):
+    verify = m.verify_csv_source
+    checked = []
+
+    def after_read(document, *args):
+        result = verify(document, *args)
+        checked.append(document)
+        if document == trigger:
+            change()
+        return result
+
+    monkeypatch.setattr(m, "verify_csv_source", after_read)
+    return checked
+
+
+@pytest.mark.parametrize("change", ["new", "orphan", "pending", "missing_issuer", "renamed_issuer", "legacy"])
+def test_full_csv_inventory_changes(client, monkeypatch, change):
+    extra = staged_invoice(client, number="INV-ADDED")
+    first = issue(client, buyer_name="Alpha")
+    if change == "legacy":
+        # A legacy document without metadata is ignored until its sidecar arrives.
+        (m.OUTPUT_DIR / "legacy.pdf").write_bytes(next(raw for p, raw in extra.items() if p.suffix == ".pdf"))
+
+    def synchronize():
+        if change == "new":
+            sync(extra)
+        elif change == "orphan":
+            sync({p: raw for p, raw in extra.items() if p.suffix == ".json"})
+        elif change == "pending":
+            pending = m.OUTPUT_DIR / ".archive-pending"
+            pending.mkdir()
+            (pending / "Invoice_PENDING.pdf").write_bytes(b"pending")
+        elif change == "missing_issuer":
+            m.SELLER_FILE.unlink()
+        elif change == "renamed_issuer":
+            m._write_json(m.SELLER_FILE, dict(SELLER, profile_label="New label"))
+        else:
+            sync({p.with_name("legacy.json"): raw for p, raw in extra.items() if p.suffix == ".json"})
+
+    checked = sync_after_read(monkeypatch, first, synchronize)
+    response = csv(client, issuer="all")
+    assert first in checked
+    assert response.status_code == 409 and "Content-Disposition" not in response.headers
+
+
+@pytest.mark.parametrize("filters", [{}, {"from": "2000-01-01"}])
+def test_csv_never_combines_incompatible_snapshots(client, monkeypatch, filters):
+    added = staged_invoice(client, number="INV-C")
+    replacement = staged_invoice(client, number="INV-B", buyer_name="New B")
+    issue(client, number="INV-B", buyer_name="Old B")
+    first = issue(client, number="INV-A")
+
+    def synchronize():
+        sync(added)
+        sync(replacement)  # There was never an archive containing the new B without C.
+
+    checked = sync_after_read(monkeypatch, first, synchronize)
+    response = csv(client, issuer="all", **filters)
+    assert checked[0] == first
+    assert response.status_code == 409 and "Content-Disposition" not in response.headers
+
+
+@pytest.mark.parametrize("scope", ["file", "selection", "one_issuer"])
+def test_unrelated_sync_does_not_block_partial_csv(client, monkeypatch, scope):
+    extra = staged_invoice(client, number="INV-ADDED")
+    first = issue(client)
+    if scope == "one_issuer":
+        _, directory = add_issuer(client)
+
+    def synchronize():
+        if scope == "one_issuer":
+            (directory / "seller.json").unlink()
+        else:
+            sync(extra)
+
+    checked = sync_after_read(monkeypatch, first, synchronize)
+    if scope == "selection":
+        response = client.post("/export/csv?issuer=all", json={"entries": [["default", first.name]]})
+    elif scope == "file":
+        response = csv(client, file=first.name)
+    else:
+        response = csv(client, issuer="default")
+    assert checked == [first]
+    assert response.status_code == 200 and FORM["number"] in response.text and "INV-ADDED" not in response.text

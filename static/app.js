@@ -27,7 +27,7 @@ function recalcEls() {
   const q = (s) => document.querySelector(s);
   _recalcEls = {
     provisional: q("#totals-provisional"),
-    taxSel: q("#tax_treatment"), discount: q("#discount"),
+    taxSel: q("#tax_treatment"), docType: q("#doc_type"), discount: q("#discount"),
     discountType: q('[name="discount_type"]'), prepaid: q("#prepaid"),
     subRow: q("#t-sub-row"), discRow: q("#t-disc-row"),
     tSub: q("#t-sub"), tDisc: q("#t-disc"),
@@ -78,6 +78,7 @@ function recalc() {
   const rows = document.querySelectorAll("#items .item");
   const items = [];
   let provisional = !checkDiscountMode(el.discountType, el.discount);
+  if (el.taxSel?.value === "" || el.docType?.value === "") provisional = true;
   rows.forEach((row, index) => {
     const extra = itemExtraOf(row);
     const dInp = extra && extra.querySelector(".disc-input");
@@ -160,11 +161,11 @@ function showNote() {
   // Erklärung der GEWÄHLTEN Behandlung immer zeigen (auch bei Mismatch);
   // die Warnung erscheint zusätzlich darüber.
   if (explain) {
-    explain.textContent = opt.dataset.explain || "";
-    explain.hidden = !opt.dataset.explain;
+    explain.textContent = opt?.dataset.explain || "";
+    explain.hidden = !opt?.dataset.explain;
   }
   if (warn) {
-    if (ok) {
+    if (!sel.value || ok) {
       warn.hidden = true;
     } else {
       const wantOpt = sel.querySelector('option[value="' + deriveTreatment(country) + '"]');
@@ -192,7 +193,8 @@ function deriveTreatment(country) {
 // Steuerliche Behandlung passend zum Kundenland vorauswählen.
 function autoSelectTreatment(keepCompatible = false) {
   const sel = document.querySelector("#tax_treatment");
-  if (!sel) return;
+  // An unknown saved treatment needs an explicit choice, even after a buyer change.
+  if (!sel || !sel.value) return;
   const country = document.querySelector("[name='buyer_country']")?.value || "DE";
   // Re-selecting a customer must not override a valid non-default rate.
   if (sel.value !== "kleinunternehmer" && !(keepCompatible && isTreatmentCompatible(sel.value, country))) {
@@ -619,7 +621,9 @@ function applyDraft() {
   const closingNote = form.querySelector('[name="closing_note"]');
   if (closingNote) closingNote.value = inv.closing_note || "";
   set("language", inv.language);
-  set("tax_treatment", inv.tax_treatment);
+  if (inv.tax_treatment !== undefined) {
+    form.querySelector("#tax_treatment").value = inv.tax_treatment ?? "";
+  }
   set("profile", inv.profile);
   const orderReference = form.querySelector('[name="order_reference"]');
   if (orderReference) {
@@ -2084,6 +2088,19 @@ let restoredFromLang = false;
 })();
 
 if (!restoredFromLang) applyDraft();
+// Without a matching option FormData omits the field, which is indistinguishable
+// from an old client using defaults. Keep an explicit empty first option across
+// retries and language switches. Native required blocks it until a valid choice.
+for (const select of document.querySelectorAll("#tax_treatment, #doc_type")) {
+  if (select.selectedIndex !== -1) continue;
+  const prompt = new Option("—", "");
+  prompt.hidden = true;
+  select.prepend(prompt);
+  select.selectedIndex = 0;
+  if (!window.FORM_ERRORS.some(error => error.field === select.name)) {
+    showInvoiceInputErrors([{field: select.name, message: window.MSG_INVALID_OPTION}], false);
+  }
+}
 updateCustomerActions();
 // Nach restoreForm (Sprachwechsel) kann der Bank-Select-Wert gesetzt worden sein,
 // ohne dass das sichtbare Trigger-Label folgte -> einmal nachziehen.

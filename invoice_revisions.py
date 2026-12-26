@@ -281,11 +281,24 @@ def versions(output: Path, source: str) -> list[dict]:
     return sorted(result, key=lambda r: r["saved_at"], reverse=True)
 
 
-def version_file(output: Path, source: str, version: str, extension: str) -> Path:
+def read_version_file(output: Path, source: str, version: str, extension: str) -> tuple[Path, bytes]:
+    """Return the exact bytes verified against the history record."""
     directory = _history(output, source, version)
     record = _read(directory / "version.json")
     name = _stem(source) + "." + extension
-    if extension not in {"pdf", "xml"} or name not in record.get("sha256", {}):
+    hashes = record.get("sha256")
+    if (extension not in {"pdf", "xml"} or record.get("id") != version
+            or _stem(record.get("source", "")) != _stem(source)
+            or not isinstance(hashes, dict) or name not in hashes):
         _fail()
-    _verify_files(directory, {name: record["sha256"][name]})
-    return directory / name
+    path = directory / name
+    if path.is_symlink() or not path.is_file():
+        _fail()
+    raw = path.read_bytes()
+    if digest(raw) != hashes[name]:
+        _fail()
+    return path, raw
+
+
+def version_file(output: Path, source: str, version: str, extension: str) -> Path:
+    return read_version_file(output, source, version, extension)[0]

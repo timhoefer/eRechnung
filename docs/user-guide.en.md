@@ -355,8 +355,10 @@ You can open the file there without exporting it again.
 Moving the data folder includes these CSV files. Conflicting files with
 the same name at the destination abort the move without overwriting anything.
 Originals are removed only after copying succeeds and the new location is saved.
-Before copying, the app checks each issuer for invoice numbers that appear in
-both folders under different filenames. If it finds a conflict, it stops the move.
+The app checks invoice numbers for each issuer before and after copying.
+You can move existing copies together into an empty folder. If the destination
+adds another file with the same invoice number, the move stops. If the app
+cannot read the invoice number in a JSON file, it tells you which file to check.
 
 ## Invoice storage and validation status
 
@@ -403,9 +405,11 @@ existing older invoices are retained. The archive is not renamed or cleaned up
 retroactively.
 
 Files are fully prepared before being made available, with the PDF becoming visible
-last. Interrupted writes remain recorded for recovery and are completed on the
-next write operation. Conflicts with files changed in the meantime are reported,
-not overwritten. The lock coordinates processes of this app version on the same
+last. The app resumes an interrupted export on the next write operation.
+It checks whether another invoice has taken the number. For new exports it
+also checks that the issuer details still match. If it finds a conflict, the
+app reports it and leaves the changed files intact.
+The lock coordinates processes of this app version on the same
 computer. It does not coordinate different Macs through Dropbox or other cloud
 synchronization, or make the working archive audit-proof.
 

@@ -8,14 +8,72 @@ import pytest
 from helpers import confirmed_post, export_invoice
 from lxml import etree, html
 from test_browser_workflows import browser as browser
+from test_browser_workflows import fill_invoice, open_editor, submit_invoice
 from test_browser_workflows import live_page as live_page
-from test_browser_workflows import open_editor, submit_invoice
 from test_invoice_revisions import SOURCE, begin, save
 from test_issuer_profiles import FORM, YEAR, add_issuer
 from test_issuer_profiles import client as client
 
 import app
 from zugferd import extract_xml_from_pdf
+
+
+@pytest.mark.parametrize("field,invalid,valid", [("tax_treatment", "other", "de_7"), ("doc_type", "385", "380")])
+def test_stale_option_cannot_default_after_retry(live_page, client, field, invalid, valid):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    select = page.locator("#" + field)
+    # Only the initial POST comes from a client with the obsolete option.
+    select.evaluate("(el, value) => { el.add(new Option('Other', value)); el.value = value; }", invalid)
+    assert submit_invoice(page) == 422
+    form = page.locator("#invoice-form")
+    assert form.evaluate("(form, key) => new FormData(form).get(key)", field) == ""
+    assert not select.evaluate("el => el.checkValidity()")
+    assert client.post("/preview-html", data=FORM | {field: ""}).status_code == 422
+    page.locator("#generate-btn").click()
+    assert not list(app.OUTPUT_DIR.glob("*.pdf"))
+    select.select_option(valid)
+    assert form.evaluate("el => el.checkValidity()")
+    assert submit_invoice(page) == 200
+    exported = json.loads((app.OUTPUT_DIR / SOURCE).with_suffix(".json").read_bytes())
+    assert exported["invoice"][field] == valid
+
+
+@pytest.mark.parametrize("also_bad_discount", [False, True])
+def test_unknown_tax_in_template_blocks_export(client, live_page, also_bad_discount):
+    assert export_invoice(client, data=dict(FORM, unit_price="500", discount="10", discount_type="abs")).status_code == 200
+    source = app.OUTPUT_DIR / SOURCE
+    sidecar = source.with_suffix(".json")
+    draft = json.loads(sidecar.read_bytes())
+    draft["invoice"]["tax_treatment"] = "unexpected"
+    if also_bad_discount:
+        draft["invoice"]["discount_type"] = "unknown"
+    app._write_json(sidecar, draft)
+    url = html.fromstring(client.get("/settings/panel").data).xpath('//a[contains(@href,"from=")]/@href')[0]
+    page = open_editor(live_page, url)
+    field = page.locator("#tax_treatment")
+    assert not field.evaluate("el => el.checkValidity()")
+    assert page.locator("#totals-provisional").is_visible()
+    page.locator("#generate-btn").click()
+    assert list(app.OUTPUT_DIR.glob("*.pdf")) == [source]
+    with page.expect_navigation():
+        page.locator(".langswitch a").filter(has_text="EN").click()
+    page.locator("#buyer_country").select_option("AT")
+    page.locator("#buyer_country").select_option("DE")
+    assert not field.evaluate("el => el.checkValidity()")
+    field.select_option("de_19")
+    form = page.locator("#invoice-form")
+    if also_bad_discount:
+        assert not form.evaluate("el => el.checkValidity()")
+        page.locator('[name="discount_type"] + button').click()
+        page.locator(".combo-menu:visible .combo-opt").get_by_text("€", exact=True).click()
+    assert form.evaluate("el => el.checkValidity()")
+    assert page.locator("#t-grand").inner_text() == "583.10"
+    assert submit_invoice(page) == 200
+    new_pdf, = set(app.OUTPUT_DIR.glob("*.pdf")) - {source}
+    xml = etree.fromstring(extract_xml_from_pdf(new_pdf.read_bytes()))
+    assert xml.xpath('//*[local-name()="GrandTotalAmount"]/text()') == ["583.10"]
+    assert json.loads(sidecar.read_bytes()) == draft
 
 
 @pytest.mark.parametrize("line", [False, True])

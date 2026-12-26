@@ -1,4 +1,5 @@
 """Regression cases for review, publication, retries and external sync changes."""
+import errno
 import shutil
 
 import pytest
@@ -81,14 +82,68 @@ def test_newer_counter_during_render_survives_export(client, fast_generation, mo
     assert (m.OUTPUT_DIR / SOURCE).is_file() and m.load_seller() == updated
 
 
+@pytest.mark.parametrize("changes", [
+    {"name": "Changed Company", "_deleted": True}, {"name": "Changed Company"}, {"_deleted": True},
+])
+def test_staging_rechecks_changed_issuer(client, fast_generation, monkeypatch, changes):
+    write = archive._write
+    changed = {**SELLER, **changes}
+
+    def sync_after_write(path, data):
+        write(path, data)
+        if path.name == "manifest.json":
+            m.save_seller(changed)
+
+    monkeypatch.setattr(archive, "_write", sync_after_write)
+    assert export_invoice(client, data=FORM).status_code == 409
+    assert not list(m.OUTPUT_DIR.iterdir())
+    assert m.load_seller() == changed and not m.CUSTOMERS_FILE.exists()
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_recovery_detects_another_number_owner(client, fast_generation, monkeypatch, partial):
+    assert export_invoice(client, data=dict(FORM, buyer_name="Beta", unit_price="777")).status_code == 200
+    source = m.OUTPUT_DIR / SOURCE
+    other = {path.with_stem("Other"): path.read_bytes() for path in (source, source.with_suffix(".json"))}
+    source.unlink()
+    source.with_suffix(".json").unlink()
+    m.save_seller(SELLER)
+    link = archive.os.link
+
+    def interrupted(src, dst):
+        if partial and dst.suffix == ".json":
+            return link(src, dst)
+        raise OSError(errno.EIO, "simulated interrupted publication")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive.os, "link", interrupted)
+        assert export_invoice(client, data=dict(FORM, buyer_name="Alpha")).status_code == 409
+    pending = m.OUTPUT_DIR / ".archive-pending"
+    assert pending.is_dir() and source.with_suffix(".json").exists() == partial
+    assert not source.exists()
+    for path, data in other.items():
+        path.write_bytes(data)
+    before = {p: p.read_bytes() for p in m.OUTPUT_DIR.rglob("*") if p.is_file()}
+    fields = {"seller_revision": m.seller_revision(SELLER)}
+    response = client.post("/settings/autosave?issuer=default", data=fields, headers={"X-Requested-With": "fetch"})
+    assert response.status_code == 409
+    assert {p: p.read_bytes() for p in m.OUTPUT_DIR.rglob("*") if p.is_file()} == before
+    assert m.load_seller() == SELLER
+    for path in other:
+        path.unlink()
+    assert client.post("/settings/autosave?issuer=default", data=fields).status_code == 204
+    assert source.is_file() and not pending.exists()
+    assert m.load_seller()["last_invoice_number"] == FORM["number"]
+
+
 def test_pending_invoice_waits_for_counter_repair(client, fast_generation, monkeypatch):
     pending = m.OUTPUT_DIR / ".archive-pending"
     invalid = dict(SELLER, last_invoice_number=123)
     remember = archive._remember_number
 
-    def sync_before_counter_update(path, number):
+    def sync_before_counter_update(path, number, expected_revision):
         m.save_seller(invalid)
-        remember(path, number)
+        remember(path, number, expected_revision)
 
     with monkeypatch.context() as patch:
         patch.setattr(archive, "_remember_number", sync_before_counter_update)
@@ -107,6 +162,25 @@ def test_pending_invoice_waits_for_counter_repair(client, fast_generation, monke
     assert client.post("/settings/autosave", data=form).status_code == 204
     assert (m.OUTPUT_DIR / SOURCE).read_bytes() == pdf and not pending.exists()
     assert m.load_seller()["last_invoice_number"] == FORM["number"]
+
+
+def test_counter_update_cannot_adopt_another_issuer(client, fast_generation, monkeypatch):
+    changed = dict(SELLER, name="Changed Company")
+    remember = archive._remember_number
+
+    def sync_before_counter_update(*args):
+        m.save_seller(changed)
+        remember(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "_remember_number", sync_before_counter_update)
+        assert export_invoice(client, data=FORM).status_code == 409
+    assert m.load_seller() == changed and archive.archive_documents(m.OUTPUT_DIR) == []
+    assert (m.OUTPUT_DIR / ".archive-pending" / SOURCE).is_file()
+    m.save_seller(SELLER)
+    assert export_invoice(client, data=FORM).status_code == 200
+    assert m.load_seller()["last_invoice_number"] == FORM["number"]
+    assert archive.archive_documents(m.OUTPUT_DIR) == [m.OUTPUT_DIR / SOURCE]
 
 
 def test_committed_invoice_still_shows_success(client, fast_generation, monkeypatch):

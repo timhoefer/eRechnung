@@ -1,5 +1,6 @@
 """Old UI links must not resolve another invoice with the same filename."""
 import json
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -177,6 +178,66 @@ def replacement(client, profile="en16931"):
             tmp.replace(path)
 
     return sync
+
+
+@pytest.mark.parametrize("target", ["from=", "correction_source="])
+def test_editor_rechecks_selected_document_after_loading(client, fast_generation, monkeypatch, target):
+    sync = replacement(client)
+    issue(client, buyer_name="Alpha")
+    row = archive_row(client)
+    assert "Alpha" in row.text_content()
+    url = next(link for link in row.xpath(".//a/@href") if target in link)
+    original = app._issuer_deleted
+
+    def after_initial_check(path):
+        sync()
+        return original(path)
+
+    monkeypatch.setattr(app, "_issuer_deleted", after_initial_check)
+    response = client.get(url)
+    assert response.status_code == 409 and "window.DRAFT" not in response.text
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_xml_download_never_supplies_a_different_invoice(client, fast_generation, profile):
+    issue(client, number="OTHER", buyer_name="Beta", profile="xrechnung")
+    foreign = (app.OUTPUT_DIR / "Invoice_OTHER.xml").read_bytes()
+    issue(client, buyer_name="Alpha", profile=profile)
+    xml = (app.OUTPUT_DIR / SOURCE).with_suffix(".xml")
+    xml.write_bytes(foreign)
+    page = html.fromstring(client.get("/settings/panel").data)
+    row = page.xpath('//tr[@class="arch-row" and contains(., "Alpha")]')[0]
+    links = row.xpath('.//a[text()="XML"]/@href')
+    if profile == "en16931":
+        assert not links
+    for url in [*links, "/download/" + xml.name]:
+        response = client.get(url)
+        assert response.status_code in {404, 409} and response.data != foreign
+
+
+@pytest.mark.parametrize("extension", ["pdf", "xml"])
+def test_history_download_uses_verified_bytes(client, fast_generation, monkeypatch, extension):
+    issue(client, profile="xrechnung")
+    original = (app.OUTPUT_DIR / SOURCE).with_suffix("." + extension).read_bytes()
+    assert save(client, begin(client), profile="xrechnung", description="Updated").status_code == 200
+    history = archive_row(client).xpath('.//a[starts-with(@href, "/archive/versions/")]/@href')[0]
+    page = html.fromstring(client.get(history).data)
+    url = next(link for link in page.xpath("//a/@href") if urlparse(link).path.endswith("/" + extension))
+    read = Path.read_bytes
+    reads = []
+
+    def sync_after_read(path):
+        raw = read(path)
+        if ".versions" in path.parts and path.suffix == "." + extension:
+            reads.append(path)
+            path.write_bytes(b"replaced after verification")
+        return raw
+
+    monkeypatch.setattr(Path, "read_bytes", sync_after_read)
+    response = client.get(url)
+    assert len(reads) == 1
+    assert response.status_code == 200 and response.data == original
+    assert client.get(url).status_code == 404
 
 
 @pytest.mark.parametrize("operation", ["commit", "issue", "retry", "revise", "unchanged", "revision_retry"])

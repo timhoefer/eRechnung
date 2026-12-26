@@ -42,9 +42,10 @@ def _invoice_file(path: Path) -> bool:
 
 
 def verify_csv_inventory(root: Path, available: set[str], documents: Iterable[tuple[str, Path]],
-                         issuer: str | None) -> None:
-    """Check for omissions before filtering a full journal. None means all issuers."""
+                         issuer: str | None, *, previous: set[Path] | None = None) -> set[Path]:
+    """Check for omissions and changes across a full journal. None means all issuers."""
     known = {(identity, path.stem) for identity, path in documents}
+    inventory: set[Path] = set()
     additional = root / "issuers"
     try:
         # A profile with a missing seller.json is absent even from issuer_profiles.
@@ -59,6 +60,8 @@ def verify_csv_inventory(root: Path, available: set[str], documents: Iterable[tu
             output = directory / "output"
             seller = directory / "seller.json"
             if (identity != "default" and directory.is_symlink()) or output.is_symlink() or seller.is_symlink() or (
+                identity in available and not seller.is_file()
+            ) or (
                 identity not in available and (identity != "default" or seller.exists())
             ):
                 raise JournalConflict(str(seller.relative_to(root)), "issuer")
@@ -74,10 +77,16 @@ def verify_csv_inventory(root: Path, available: set[str], documents: Iterable[tu
                     # An empty default profile is normal during initial setup.
                     if _invoice_file(path):
                         raise JournalConflict(str(seller.relative_to(root)), "issuer")
-                elif (identity, path.stem) not in known and _invoice_file(path):
-                    raise JournalConflict(path.name, "unreadable")
+                elif (identity, path.stem) in known:
+                    # A sidecar can also appear for a previously skipped legacy PDF.
+                    inventory.add(path)
+                elif _invoice_file(path):
+                    raise JournalConflict(path.name, "changed" if previous is not None else "unreadable")
     except OSError as exc:
         raise JournalConflict(Path(exc.filename or "output").name, "unreadable") from exc
+    if previous is not None and inventory != previous:
+        raise JournalConflict(next(iter(inventory ^ previous)).name, "changed")
+    return inventory
 
 
 def _record(xml: bytes) -> dict:

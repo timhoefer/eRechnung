@@ -388,9 +388,11 @@ Speicherort. Du musst den Export in diesem Fall nicht wiederholen.
 Beim Wechsel des Datenordners werden diese CSV-Dateien mitgenommen. Abweichende
 gleichnamige CSV-Dateien im Zielordner brechen den Umzug ab; keine Datei wird
 überschrieben. Die Originale werden erst nach erfolgreichem Kopieren und Speichern
-des neuen Speicherorts entfernt. Vor dem Kopieren prüft die App für jeden
-Aussteller, ob dieselbe Rechnungsnummer in beiden Ordnern unter verschiedenen
-Dateinamen vorkommt. In diesem Fall bricht sie den Wechsel ab.
+des neuen Speicherorts entfernt. Vor und nach dem Kopieren prüft die App die
+Rechnungsnummern jedes Ausstellers. Alte Kopien im bisherigen Ordner kannst du
+gemeinsam in einen leeren Ordner verschieben. Kommt im Ziel eine weitere Datei
+mit derselben Nummer hinzu, stoppt der Umzug. Kann die App die Nummer in einer
+JSON-Datei nicht lesen, nennt sie dir die betroffene Datei.
 
 ## Rechnungsablage und Prüfstatus
 
@@ -440,10 +442,11 @@ verwendet die ursprünglichen Dateien. Abweichende Inhalte mit derselben Nummer
 werden abgewiesen; vorhandene Altbelege bleiben bestehen. Das Archiv wird nicht
 umbenannt oder nachträglich bereinigt.
 
-Vor der Veröffentlichung werden die Dateien vollständig vorbereitet; das PDF wird
-zuletzt sichtbar. Ein unterbrochener Schreibvorgang bleibt für die Wiederherstellung
-vorgemerkt und wird beim nächsten schreibenden Zugriff abgeschlossen. Konflikte
-mit zwischenzeitlich geänderten Dateien werden gemeldet, nicht überschrieben.
+Die App stellt alle Dateien fertig, bevor sie das PDF als letzte Datei anzeigt.
+Beim nächsten Schreibzugriff nimmt sie einen unterbrochenen Export wieder auf.
+Dabei prüft sie, ob die Rechnungsnummer inzwischen anderweitig vergeben wurde.
+Bei neuen Exporten prüft sie auch, ob die Ausstellerdaten noch übereinstimmen.
+Bei Konflikten meldet die App die Änderung und lässt die Dateien unverändert.
 Die Sperre koordiniert Prozesse dieser App-Version auf demselben Rechner. Sie
 koordiniert keine unterschiedlichen Macs über Dropbox oder andere Cloud-Synchronisation
 und macht das Arbeitsarchiv nicht revisionssicher.

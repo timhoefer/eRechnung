@@ -326,7 +326,7 @@
     <h2>{{ t.invoice }}</h2>
     <div class="grid grid-3">
       <label>{{ t.doc_type }}
-        <select name="doc_type" id="doc_type">
+        <select name="doc_type" id="doc_type" required>
           {% if revision_mode %}
           <option value="{{ defaults.doc_type }}">{{ {"380": t.doc_type_invoice, "381": t.doc_type_cancel, "384": t.doc_type_correction, "386": t.doc_type_prepayment}[defaults.doc_type] }}</option>
           {% else %}
@@ -456,7 +456,7 @@
   <div class="card">
     <h2>{{ t.tax_treatment }}</h2>
     <label class="wide">
-      <select name="tax_treatment" id="tax_treatment">
+      <select name="tax_treatment" id="tax_treatment" required>
         {% for key, tr in treatments.items() %}
           <option value="{{ key }}" data-rate="{{ tr.rate }}" data-explain="{{ loc(tr.explain, lang) or '' }}">{{ loc(tr.label, lang) }}</option>
         {% endfor %}
@@ -648,6 +648,7 @@
   window.MSG_ITEMS_SAVED = {{ t['items_saved']|tojson }};
   window.MSG_NEED_NAME_ITEMS = {{ t['need_name_items']|tojson }};
   window.MSG_DISCOUNT_TYPE_REQUIRED = {{ t.discount_type_required|tojson }};
+  window.MSG_INVALID_OPTION = {{ t.input_option_invalid|tojson }};
   window.MSG_TAX_MISMATCH = {{ t['tax_mismatch']|tojson }};
 </script>
 {% include "_change_confirmation.html" %}
