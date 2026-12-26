@@ -1368,10 +1368,18 @@ def save_customers(customers: list[dict]) -> None:
 class CustomerNameConflict(Exception):
     """The selected customer cannot take another saved customer's name."""
 
+    message_key = "customer_name_conflict"
+
+
+class CustomerRenameRequired(CustomerNameConflict):
+    """Saving items cannot also rename the selected customer."""
+
+    message_key = "customer_rename_required"
+
 
 @app.errorhandler(CustomerNameConflict)
 def customer_name_conflict(error):
-    message = translate(get_ui_lang(request))["customer_name_conflict"]
+    message = translate(get_ui_lang(request))[error.message_key]
     errors = [{"field": "buyer_name", "index": 0, "message": message}]
     if (request.endpoint in {"customers_autosave", "customers_items_save"}
             or request.headers.get("X-Requested-With") == "fetch"):
@@ -1420,13 +1428,16 @@ def upsert_customer(buyer: dict, previous_name: str = "") -> None:
 def save_customer_items(name: str, items: list, buyer: dict, previous_name: str = "") -> list:
     """Positionen beim Kunden (per Name) ablegen; Kunde anlegen, falls neu."""
     customers = load_customers()
+    renaming = previous_name and previous_name.lower() != name.lower()
     for c in customers:
         if c["name"].lower() == name.lower():
-            if previous_name and previous_name.lower() != name.lower():
+            if renaming:
                 raise CustomerNameConflict
             c["items"] = items
             break
     else:
+        if renaming:
+            raise CustomerRenameRequired
         buyer = {**buyer, "items": items}
         customers.append(buyer)
     save_customers(customers)

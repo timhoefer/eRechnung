@@ -1,10 +1,12 @@
 """Form and designer regressions across customer, language and issuer changes."""
 
+import json
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 from helpers import confirmed_post, export_invoice
-from lxml import html
+from lxml import etree, html
 from test_browser_workflows import browser as browser
 from test_browser_workflows import live_page as live_page
 from test_browser_workflows import open_editor, submit_invoice
@@ -13,6 +15,104 @@ from test_issuer_profiles import FORM, YEAR, add_issuer
 from test_issuer_profiles import client as client
 
 import app
+from zugferd import extract_xml_from_pdf
+
+
+@pytest.mark.parametrize("line", [False, True])
+def test_unknown_archived_discount_requires_choice_before_export(live_page, client, line):
+    fields = ({"item_discount": "10", "item_discount_type": "pct"} if line else
+              {"discount": "10", "discount_type": "abs"})
+    assert export_invoice(client, data=dict(FORM, unit_price="500", **fields)).status_code == 200
+    sidecar = (app.OUTPUT_DIR / SOURCE).with_suffix(".json")
+    draft = json.loads(sidecar.read_bytes())
+    if line:
+        # A legacy correction source is verified against the amounts in the PDF.
+        draft.pop("_archive")
+        draft["items"][0]["item_discount_type"] = "percent"
+        path = f"/?issuer=default&correction_source={SOURCE}&doc_type=384"
+    else:
+        draft["invoice"]["discount_type"] = "absolute"
+        path = f"/?from={SOURCE}"
+    app._write_json(sidecar, draft)
+    page = open_editor(live_page, path)
+    number = f"{YEAR}-022"
+    page.locator('[name="number"]').fill(number)
+    field = "item_discount_type" if line else "discount_type"
+    form = page.locator("#invoice-form")
+    assert not form.evaluate("el => el.checkValidity()")
+    assert page.locator("#totals-provisional").is_visible()
+    assert page.locator(".input-error-message").inner_text() == app.translate("de")["discount_type_required"]
+    with page.expect_navigation():
+        page.locator(".langswitch a").filter(has_text="EN").click()
+    assert not form.evaluate("el => el.checkValidity()")
+    assert page.locator(".input-error-message").inner_text() == app.translate("en")["discount_type_required"]
+    page.locator(f'[name="{field}"] + button').click()
+    page.locator(".combo-menu:visible .combo-opt").get_by_text("€", exact=True).click()
+    assert form.evaluate("el => el.checkValidity()")
+    assert page.locator(".input-error-message").count() == 0
+    shown = page.locator("#t-grand").inner_text()
+    assert shown == "583.10"
+    assert submit_invoice(page) == 200
+    xml = extract_xml_from_pdf((app.OUTPUT_DIR / f"Invoice_{number}.pdf").read_bytes())
+    gross = etree.fromstring(xml).xpath('//*[local-name()="GrandTotalAmount"]/text()')
+    assert [Decimal(amount) for amount in gross] == [Decimal(shown)]
+    assert json.loads(sidecar.read_bytes()) == draft
+
+
+def test_discount_modes_preserve_row_alignment_and_legacy_defaults(live_page, client):
+    assert export_invoice(client, data=dict(FORM, unit_price="500", discount="10", discount_type="abs")).status_code == 200
+    sidecar = (app.OUTPUT_DIR / SOURCE).with_suffix(".json")
+    draft = json.loads(sidecar.read_bytes())
+    del draft["invoice"]["discount_type"]
+    item = draft["items"][0]
+    draft["items"] = [dict(item, item_discount="5", item_discount_type=mode)
+                      for mode in ("unknown", "abs", "")]
+    app._write_json(sidecar, draft)
+    page = open_editor(live_page, f"/?from={SOURCE}")
+    form = page.locator("#invoice-form")
+    assert page.locator('[name="discount_type"]').input_value() == "abs"
+    modes = "el => new FormData(el).getAll('item_discount_type')"
+    assert form.evaluate(modes) == ["invalid", "abs", "pct"]
+    assert not form.evaluate("el => el.checkValidity()")
+    page.locator('[name="item_discount"]').first.fill("0")
+    assert form.evaluate(modes) == ["pct", "abs", "pct"]
+    assert form.evaluate("el => el.checkValidity()")
+    assert page.locator("#t-grand").inner_text() == "1.737,40"
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_save_items_requires_confirmed_customer_rename(live_page, language):
+    from playwright.sync_api import expect
+
+    customer = dict(name="Old", items=[dict(description="Old service", unit="HUR", quantity="1", unit_price="10")])
+    app._write_json(app.CUSTOMERS_FILE, [customer])
+    page, base = live_page
+    page.context.add_cookies([{"name": "lang", "value": language, "url": base}])
+    page = open_editor(live_page)
+    page.evaluate("chooseCust(0)")
+    name = page.locator('[name="buyer_name"]')
+    name.fill("New")
+    page.locator('[name="description"]').fill("New service")
+    page.locator('[name="unit_price"]').fill("500")
+    with page.expect_response("**/customers/items/save*") as blocked:
+        page.locator("#save-items").click()
+    assert blocked.value.status == 409
+    expect(page.locator("#items-status")).to_have_text(app.translate(language)["customer_rename_required"])
+    expect(name).to_have_attribute("aria-invalid", "true")
+    expect(page.locator("#change-confirmation")).to_be_hidden()
+    assert app.load_customers() == [customer]
+
+    page.locator("#cust-save-btn").click()
+    page.locator("#change-confirm-button").click()
+    expect(page.locator('[name="_customer_identity"]')).to_have_value("New")
+    expect(name).not_to_have_attribute("aria-invalid", "true")
+    expect(page.locator("#items-status")).to_be_empty()
+    assert app.load_customers()[0]["items"] == customer["items"]
+    page.locator("#save-items").click()
+    page.locator("#change-confirm-button").click()
+    expect(page.locator("#items-status")).to_contain_text("(1)")
+    saved, = app.load_customers()
+    assert saved["name"] == "New" and saved["items"][0]["description"] == "New service"
 
 
 @pytest.mark.parametrize("first_submit", [False, True])

@@ -38,17 +38,51 @@ function recalcEls() {
   return _recalcEls;
 }
 
+// A select with no matching option is omitted from FormData. Preserve its
+// place even among multiple rows and let the server reject unresolved modes.
+function checkDiscountMode(select, amount, index = 0) {
+  if (!select || !amount) return true;
+  let unresolved = select.querySelector('option[value="invalid"]');
+  if (!unresolved && select.selectedIndex !== -1) return true;
+  const message = window.MSG_DISCOUNT_TYPE_REQUIRED;
+  if (select.selectedIndex === -1) {
+    if (!unresolved) {
+      unresolved = new Option("?", "invalid");
+      unresolved.hidden = true;
+      select.add(unresolved);
+    }
+    select.value = "invalid";
+    syncUnitDisplay(select);
+  }
+  if (select.value === "invalid" && InvoiceCalc.parseNumber(amount.value) !== 0) {
+    if (!amount.validity.customError) {
+      amount.setCustomValidity(message);
+      showInvoiceInputErrors([{field: select.name, index, message}], false);
+    }
+    return false;
+  }
+  if (select.value === "invalid") {
+    select.value = "pct";
+    syncUnitDisplay(select);
+  }
+  unresolved.remove();
+  if (amount.validationMessage === message) amount.setCustomValidity("");
+  clearInvoiceInputError(select);
+  return true;
+}
+
 function recalc() {
   const el = recalcEls();
   const opt = el.taxSel && el.taxSel.options[el.taxSel.selectedIndex];
   const rate = num(opt ? opt.dataset.rate : 0);
   const rows = document.querySelectorAll("#items .item");
   const items = [];
-  let provisional = false;
-  rows.forEach((row) => {
+  let provisional = !checkDiscountMode(el.discountType, el.discount);
+  rows.forEach((row, index) => {
     const extra = itemExtraOf(row);
     const dInp = extra && extra.querySelector(".disc-input");
     const dType = extra && extra.querySelector(".disc-type");
+    if (!checkDiscountMode(dType, dInp, index)) provisional = true;
     const description = row.querySelector('[name="description"]').value.trim();
     const qty = row.querySelector(".qty").value;
     const price = row.querySelector(".price").value.trim();
@@ -67,7 +101,7 @@ function recalc() {
     items: items,
     rate: rate,
     discount: el.discount ? el.discount.value : 0,
-    discountType: el.discountType ? el.discountType.value : "pct",
+    discountType: el.discountType?.value === "abs" ? "abs" : "pct",
     prepaid: el.prepaid ? el.prepaid.value : 0,
   });
   rows.forEach((row, i) => {
@@ -490,7 +524,7 @@ function restoreForm(form, data) {
   repeating.forEach((name) => {
     const els = form.querySelectorAll(`[name="${name}"]`);
     (data[name] || []).forEach((val, i) => {
-      if (els[i]) els[i].value = val;
+      if (els[i]) els[i].value = name === "item_discount_type" ? restoredDiscountMode(val) : val;
     });
   });
   Object.keys(data).forEach((name) => {
@@ -500,9 +534,14 @@ function restoreForm(form, data) {
       || (name === "doc_type" && !["381", "384"].includes(data[name][0])))) return;
     const el = form.querySelector(`[name="${name}"]`);
     if (el && name === "bank_account") restoreBankSelection(el, data[name][0]);
-    else if (el) el.value = data[name][0];
+    else if (el) el.value = name === "discount_type" ? restoredDiscountMode(data[name][0]) : data[name][0];
   });
   revealInvoiceExtras(form);
+}
+
+function restoredDiscountMode(value, fallback = "pct") {
+  if (value == null || value === "") return fallback;
+  return value === "abs" || value === "pct" ? value : "invalid";
 }
 
 let lastSavedCustomerName = "";
@@ -608,7 +647,11 @@ function applyDraft() {
   set("discount", inv.discount);
   set("discount_reason", inv.discount_reason);
   const dt = form.querySelector('[name="discount_type"]');
-  if (dt && inv.discount_type) { dt.value = inv.discount_type; syncUnitDisplay(dt); }
+  // Legacy archived totals used a fixed amount, unlike old submitted forms.
+  if (dt) {
+    dt.value = restoredDiscountMode(inv.discount_type, num(inv.discount) ? "abs" : "pct");
+    syncUnitDisplay(dt);
+  }
   // Anzahlung wiederherstellen und ggf. ausklappen.
   set("prepaid", inv.prepaid);
   set("prepaid_ref", inv.prepaid_ref);
@@ -965,8 +1008,9 @@ function syncAllUnitDisplays(scope) {
 }
 function openUnitMenu(select) {
   const btn = select.parentElement.querySelector(".unitsel-btn");
-  unitDropdown.open(select, [...select.options].map(o => ({label: o.text})),
-    i => chooseUnit(select, i), btn, select.selectedIndex);
+  const options = [...select.options].filter(o => !o.hidden);
+  unitDropdown.open(select, options.map(o => ({label: o.text})),
+    i => chooseUnit(select, options[i].index), btn, options.indexOf(select.selectedOptions[0]));
 }
 function chooseUnit(select, i) {
   select.selectedIndex = i;
@@ -1536,6 +1580,14 @@ document.addEventListener("click", (e) => {
           showPendingChange("customer", false);
           if (d.customers) window.CUSTOMERS = d.customers;
           setCustomerIdentity((body.get("buyer_name") || "").trim());
+          const name = form.querySelector('[name="buyer_name"]');
+          if (name.getAttribute?.("aria-invalid") === "true" && name.value.trim() === lastSavedCustomerName) {
+            const status = document.getElementById("items-status");
+            if (status && status.textContent === document.getElementById("invoice-input-error-buyer_name-0")?.textContent) {
+              status.textContent = "";
+            }
+            clearInvoiceInputError(name);
+          }
           flashOk(d.message);
         } else if (!showCustomerInputErrors(d, body)) {
           flashError(d.message);
