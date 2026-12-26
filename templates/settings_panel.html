@@ -132,7 +132,7 @@
     <div class="archive-selection-export">
       <button type="submit" class="secondary" disabled>{{ t.export_csv }}</button>
     </div>
-    <span class="hint" data-archive-export-status role="status" aria-live="polite"></span>
+    <span class="hint" data-archive-export-status data-selection-changed="{{ t.archive_changed }}" role="status" aria-live="polite"></span>
   </form>
   {% if archive_validation_unsaved %}<p role="alert">{{ t.validation_save_failed }}</p>{% endif %}
   <table class="archive">
@@ -140,7 +140,7 @@
     <tbody>
       {% for a in archive %}
       <tr class="arch-row" tabindex="0" aria-label="{{ a.number or a.filename }}{% if archive_all %}, {{ a.issuer_label }}{% endif %}{% if a.buyer %}, {{ a.buyer }}{% endif %}" data-view-url="{{ url_for('view', filename=a.filename, **a.action) }}" data-preview-url="{{ url_for('archive_preview', filename=a.filename, **a.action) }}" data-preview-type="{{ 'xml' if a.filename.lower().endswith('.xml') else 'pdf' }}">
-        <td class="archive-selection-cell"><input type="checkbox" name="entry" form="archive-selection" value="{{ [a.issuer_id, a.filename]|tojson|forceescape }}" data-archive-entry data-quarter="{{ a.year }}-Q{{ a.quarter }}" aria-label="{{ t.archive_select_invoice }} {{ a.number or a.filename }} · {{ a.issuer_label }}" {% if not a.can_export %}disabled title="{{ t.archive_no_csv }}"{% endif %}></td>
+        <td class="archive-selection-cell"><input type="checkbox" name="entry" form="archive-selection" value="{{ [a.issuer_id, a.filename, a.action.archive_revision]|tojson|forceescape }}" data-archive-entry data-quarter="{{ a.year }}-Q{{ a.quarter }}" aria-label="{{ t.archive_select_invoice }} {{ a.number or a.filename }} · {{ a.issuer_label }}" {% if not a.can_export %}disabled title="{{ t.archive_no_csv }}"{% endif %}></td>
         {# Primär die Rechnungsnummer (der Dateiname ist Implementierungsdetail —
            bei XRechnung ist das PDF ohnehin nur Sichtexemplar); ohne Sidecar
            bleibt der Dateiname. Tooltip zeigt immer die Datei. #}

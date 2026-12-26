@@ -127,3 +127,32 @@ def test_sync_during_inventory_cannot_rebind_displayed_archive_actions(client, f
     assert client.get(reference).status_code == 409
     assert client.get(row.get("data-view-url")).status_code == 409
     assert client.get(archive_row(client).get("data-view-url")).status_code == 200
+
+
+@pytest.mark.parametrize("as_json", [True, False])
+def test_csv_selection_rejects_replaced_invoice_and_keeps_direct_api(client, fast_generation, as_json):
+    issue(client)
+    issue(client, number="INV-SECOND")
+    page = html.fromstring(client.get("/settings/panel").data)
+    action = page.get_element_by_id("archive-selection").get("action")
+    entries = [json.loads(value) for value in page.xpath("//input[@data-archive-entry]/@value")]
+    assert len(entries) == 2 and all(len(entry) == 3 and entry[2] for entry in entries)
+    candidates = json.loads(page.xpath("//script[@data-archive-candidates]/text()")[0])
+    assert entries == [[issuer, filename, revision] for issuer, filename, _, revision in candidates]
+
+    def submit():
+        if as_json:
+            return client.post(action, json={"entries": entries})
+        return client.post(action, data={"entry": [json.dumps(entry) for entry in entries]}, headers=FETCH)
+
+    assert submit().status_code == 200
+    row = page.xpath('//tr[@class="arch-row" and .//span[@class="arch-id" and text()=$number]]',
+                     number=FORM["number"])[0]
+    delete = row.xpath('.//button[contains(@class, "js-delete")]/@data-url')[0]
+    assert confirmed_post(client, delete, data={"filename": SOURCE}).status_code == 302
+    issue(client, buyer_name="Replacement", unit_price="1500")
+    result = submit()
+    assert result.status_code == 409 and SOURCE in result.json["message"]
+    assert "Content-Disposition" not in result.headers
+    current = client.post("/export/csv", json={"entries": [entry[:2] for entry in entries]})
+    assert current.status_code == 200 and b"Replacement" in current.data

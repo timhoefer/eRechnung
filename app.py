@@ -2779,7 +2779,8 @@ def _settings_context() -> dict:
                 row.update(data_error=True, can_export=False, can_correct=False, can_revise=False, has_draft=False)
         checked_file = issuer_output_dir(row["issuer_id"]) / row["validation_file"]
         row["validation"] = validation_status.read(checked_file, ruleset, row["profile_kind"])
-    candidates = [[row["issuer_id"], row["filename"], f'{row["year"]}-Q{row["quarter"]}']
+    candidates = [[row["issuer_id"], row["filename"], f'{row["year"]}-Q{row["quarter"]}',
+                   row["action"]["archive_revision"]]
                   for row in filtered_rows if row["can_export"]]
     return {
         "archive": archive,
@@ -2882,6 +2883,7 @@ def export_csv():
     all_issuers = g.get("archive_all", False)
     profiles = {p["id"]: p for p in issuer_profiles(include_deleted=True) if p["available"]}
     sources = []
+    selected_revisions: dict[Path, str] = {}
     if selection:
         if request.is_json:
             payload = request.get_json()
@@ -2895,10 +2897,12 @@ def export_csv():
             return abort(400)
         seen = set()
         documents: dict[str, dict[str, Path]] = {}
-        for pair in entries:
-            if not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(v, str) for v in pair):
+        for entry in entries:
+            # Direct API clients can still request current files by issuer/name.
+            # UI checkboxes additionally identify the exact row the user saw.
+            if not isinstance(entry, list) or len(entry) not in (2, 3) or not all(isinstance(v, str) for v in entry):
                 abort(400)
-            identity, filename = pair
+            identity, filename = entry[:2]
             if (identity not in profiles or (not all_issuers and identity != current_issuer())
                     or Path(filename).name != filename or Path(filename).suffix.lower() not in {".pdf", ".xml"}):
                 abort(400)
@@ -2910,6 +2914,11 @@ def export_csv():
             canonical = documents[identity].get(path.stem)
             if canonical is None:
                 return abort(409)
+            if len(entry) == 3:
+                revision = entry[2]
+                if not revision or revision != _archive_row_revision(canonical, identity):
+                    raise JournalConflict(filename, "changed")
+                selected_revisions[canonical] = revision
             filename = canonical.name
             if (identity, filename) in seen:
                 continue
@@ -2950,6 +2959,8 @@ def export_csv():
         try:
             record = _journal_record(d)
             snapshots.update(verify_csv_source(p, d, sidecar_bytes, record, identity))
+            if p in selected_revisions and selected_revisions[p] != _archive_row_revision(p, identity):
+                raise JournalConflict(p.name, "changed")
             issue = record["date"]
             treatment = TAX_TREATMENTS[d["invoice"].get("tax_treatment") or "de_19"]
             sign = -1 if record["type"] == "381" else 1
