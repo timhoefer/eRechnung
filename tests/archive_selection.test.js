@@ -20,7 +20,7 @@ function fixture({restore, scope = 'folder-a:all:2026', storage = memoryStorage(
   entries = order.map(i => entries[i]);
   if (pairs) entries = pairs.map(pair => ({...element({quarter: '2026-Q1'}), value: JSON.stringify(pair)}));
   const quarters = [element({archiveQuarter: '2026-Q1'}), element({archiveQuarter: '2026-Q2'}), element({archiveQuarter: '2026-Q3'})];
-  const toggle = element(), all = element(), count = element(), status = element(), submit = element();
+  const toggle = element(), all = element(), count = element(), status = element({selectionChanged: "Archive changed"}), submit = element();
   const toggleText = element();
   toggle.querySelector = selector => selector === '[data-archive-select-text]' ? toggleText : null;
   const form = element();
@@ -266,21 +266,29 @@ test('a non-JSON export error shows the normal fallback message', async () => {
 
 
 test('paging preserves off-page choices and whole-quarter selection', async () => {
-  const candidates = [['default', 'a.pdf', '2026-Q1'], ['default', 'b.pdf', '2026-Q2'], ['default', 'c.pdf', '2026-Q1']];
-  const first = fixture({pairs: [['default', 'a.pdf']], candidates});
+  const candidates = [
+    ['default', 'a.pdf', '2026-Q1', 'rev-a'], ['default', 'b.pdf', '2026-Q2', 'rev-b'],
+    ['default', 'c.pdf', '2026-Q1', 'rev-c'],
+  ];
+  const first = fixture({pairs: [['default', 'a.pdf', 'rev-a']], candidates});
   first.toggle.listeners.click();
   first.quarters[0].checked = true;
   first.quarters[0].listeners.change();
   assert.equal(first.count.textContent, '2 selected');
   assert.equal(first.entries[0].checked, true);
   const saved = first.context.window.ArchiveSelection.capture();
-  const second = fixture({pairs: [['default', 'c.pdf']], candidates, restore: saved});
+  const changed = fixture({pairs: [['default', 'c.pdf', 'replacement']], restore: saved,
+    candidates: [...candidates.slice(0, 2), ['default', 'c.pdf', '2026-Q1', 'replacement']]});
+  assert.equal(changed.entries[0].checked, false);
+  assert.equal(changed.count.textContent, '1 selected');
+  assert.equal(changed.status.textContent, 'Archive changed');
+  const second = fixture({pairs: [['default', 'c.pdf', 'rev-c']], candidates, restore: saved});
   assert.equal(second.entries[0].checked, true);
   assert.equal(second.count.textContent, '2 selected');
   second.entries[0].checked = false;
   second.entries[0].listeners.change();
   await second.form.listeners.submit({preventDefault() {}, stopPropagation() {}});
-  assert.deepEqual(JSON.parse(second.calls[0].options.body).entries, [['default', 'a.pdf']]);
+  assert.deepEqual(JSON.parse(second.calls[0].options.body).entries, [['default', 'a.pdf', 'rev-a']]);
   second.all.checked = true;
   second.all.listeners.change();
   assert.equal(second.count.textContent, '3 selected');

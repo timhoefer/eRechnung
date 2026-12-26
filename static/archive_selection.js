@@ -73,8 +73,8 @@
       visible.forEach(entry => { entry.value = JSON.stringify(JSON.parse(entry.value)); });
       const byValue = new Map(visible.map(entry => [entry.value, entry]));
       const manifest = card.querySelector('[data-archive-candidates]');
-      const entries = manifest ? JSON.parse(manifest.textContent).map(([issuer, filename, quarter]) => {
-        const value = JSON.stringify([issuer, filename]);
+      const entries = manifest ? JSON.parse(manifest.textContent).map(([issuer, filename, quarter, revision]) => {
+        const value = JSON.stringify([issuer, filename, revision]);
         return byValue.get(value) || {value, checked: false, dataset: {quarter}};
       }) : visible;
       card._archiveEntries = entries;
@@ -178,8 +178,10 @@
       });
       if (selection && selection.scope === card.dataset.archiveScope && Array.isArray(selection.entries)) {
         const selected = new Set(selection.entries);
-        entries.forEach(entry => { entry.checked = selected.has(entry.value); });
+        entries.forEach(entry => { entry.checked = selected.delete(entry.value); });
         setSelecting(true);
+        // A replaced or removed row must not silently follow a page/sort change.
+        if (selected.size) status.textContent = status.dataset.selectionChanged;
       } else update();
     });
   }

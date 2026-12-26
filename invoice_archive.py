@@ -297,6 +297,22 @@ def _rename_exclusive(source: Path, target: Path) -> None:
         raise OSError(error, os.strerror(error), target)
 
 
+def publish_csv(directory: Path, name: str, data: bytes) -> Path:
+    """Finish writing on the destination volume before exposing a CSV filename."""
+    with tempfile.TemporaryDirectory(prefix=".csv-stage-", dir=directory) as folder:
+        staged = Path(folder) / "journal.tmp"
+        _write(staged, data)
+        target = directory / name
+        count = 2
+        while True:
+            try:
+                _rename_exclusive(staged, target)
+                return target
+            except FileExistsError:
+                target = directory / f"{Path(name).stem} ({count}).csv"
+                count += 1
+
+
 def copy_new_file(source: Path, target: Path, checksum: str) -> None:
     """Stage a verified copy on the target volume. Never expose a partial file."""
     fd, name = tempfile.mkstemp(prefix=".erechnung-copy-", dir=target.parent)
@@ -548,7 +564,7 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
         occupied = [stem for stem in stems if _stem_in_use(output, stem)]
         if len(occupied) == 1:
             retry = _verified_retry(output, occupied[0], identity)
-            if retry is not None:
+            if retry is not None and archived_number_files(output, strict=True).get(number) == [occupied[0] + ".json"]:
                 return retry
         if occupied or number in archived_numbers(output, strict=True):
             raise ArchiveError("number_conflict", "The archive already contains this number or filename. Nothing was overwritten.")

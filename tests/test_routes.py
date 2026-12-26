@@ -124,9 +124,9 @@ def test_export_csv(client):
     assert 'filename="rechnungen_2026-01-01_bis_2026-12-31.csv"' in r.headers["Content-Disposition"]
     r3 = client.get("/export/csv?from=2026-01-01")
     assert 'filename="rechnungen_ab_2026-01-01.csv"' in r3.headers["Content-Disposition"]
-    # Kein/ungültiger Bereich -> schlichter Name (nichts Ungeprüftes in den Dateinamen)
+    # Ungültigen Bereich vor der Archivprüfung ablehnen.
     r4 = client.get("/export/csv?from=..%2Fevil")
-    assert 'filename="rechnungen.csv"' in r4.headers["Content-Disposition"]
+    assert r4.status_code == 400 and "Content-Disposition" not in r4.headers
 
 
 _FORM = {
@@ -280,7 +280,8 @@ def test_archive_rows_offer_original_pdf_preview(client, has_sidecar):
     doc = html.fromstring(client.get("/settings/panel?year=all").data)
     rows = doc.xpath('//tr[@class="arch-row"]')
     assert len(rows) == 1
-    assert rows[0].get("data-preview-url") == "/archive/preview/" + filename + "?issuer=default"
+    assert rows[0].get("data-preview-url").startswith("/archive/preview/" + filename + "?issuer=default&scope=")
+    assert "&archive_revision=" in rows[0].get("data-preview-url")
 
 
 def test_reveal_missing_file_404(client):
@@ -720,10 +721,19 @@ def test_generate_preserves_updated_seller(client, monkeypatch):
         seller['name'] = 'Updated seller'
         appmod.save_seller(seller)
         return b'%PDF-test'
-    monkeypatch.setattr(appmod, 'build_pdf', render)
-    assert export_invoice(client, data=_FORM).status_code == 200
+    with monkeypatch.context() as patch:
+        patch.setattr(appmod, 'build_pdf', render)
+        conflict = export_invoice(client, data=_FORM)
+    assert conflict.status_code == 409
+    assert 'id="export-conflict"' in conflict.text
     assert appmod.load_seller()['name'] == 'Updated seller'
+    assert 'last_invoice_number' not in appmod.load_seller()
+    assert not list(appmod.OUTPUT_DIR.glob('*'))
+    # A fresh review uses the external change and advances the number exactly once.
+    assert export_invoice(client, data=_FORM).status_code == 200
     assert appmod.load_seller()['last_invoice_number'] == _FORM['number']
+    archived = json.loads(next(appmod.OUTPUT_DIR.glob('*.json')).read_bytes())
+    assert archived['seller']['name'] == 'Updated seller'
 
 
 def test_parallel_generate_preserves_all_invoices(client, monkeypatch):

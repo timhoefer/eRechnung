@@ -1,0 +1,127 @@
+"""Complete journals must account for records absent from the archive picker."""
+import json
+from types import SimpleNamespace
+
+import pytest
+from helpers import export_invoice
+from test_issuer_profiles import FORM, SELLER, add_issuer
+from test_issuer_profiles import client as client
+from test_issuer_profiles import fast_generation as fast_generation
+
+import app as m
+import invoice_archive
+from zugferd import extract_xml_from_pdf
+
+pytestmark = pytest.mark.usefixtures("fast_generation")
+
+
+def issue(client, **changes):
+    form = dict(FORM, **changes)
+    assert export_invoice(client, data=form).status_code == 200
+    return m.issuer_output_dir(form.get("issuer", "default")) / f"Invoice_{form['number']}.pdf"
+
+
+def csv(client, **filters):
+    return client.get("/export/csv", query_string=filters, headers={"X-Requested-With": "fetch"})
+
+
+def warning(client, **filters):
+    result = client.get("/settings/panel", query_string=filters)
+    assert result.status_code == 200
+    return b"data-archive-csv-incomplete" in result.data
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_orphan_blocks_complete_journal_but_allows_explicit_selection(client, legacy):
+    removed = issue(client)
+    kept = issue(client, number="INV-SECOND")
+    assert not warning(client)
+    removed.unlink()
+    if legacy:
+        removed.with_suffix(".json").rename(removed.parent / "legacy.json")
+    assert warning(client)
+    for filters in ({}, {"from": "2099-01-01"}, {"issuer": "all"}):
+        result = csv(client, **filters)
+        assert result.status_code == 409 and ".json" in result.json["message"]
+    assert csv(client, file=kept.name).status_code == 200
+    assert client.post("/export/csv", json={"entries": [["default", kept.name]]}).status_code == 200
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_unavailable_issuer_only_blocks_affected_journal(client, missing):
+    issue(client)
+    other, directory = add_issuer(client)
+    profile = directory / "seller.json"
+    profile.write_text(json.dumps(dict(SELLER, name="Second Example")))
+    issue(client, issuer=other, number="INV-SECOND")
+    assert csv(client, issuer="all").status_code == 200
+    if missing:
+        profile.unlink()
+    else:
+        profile.write_text("{")
+    result = csv(client, issuer="all")
+    assert result.status_code == 409 and other in result.json["message"]
+    assert warning(client, issuer="all")
+    assert other.encode() in client.get("/settings/panel?issuer=all").data
+    assert not warning(client, issuer="default")
+    assert csv(client, issuer="default").status_code == 200
+
+
+def test_foreign_files_skipped_and_pending_archive_retained(client):
+    issue(client)
+    (m.OUTPUT_DIR / "foreign.pdf").write_bytes(b"other document")
+    (m.OUTPUT_DIR / "settings.json").write_text('{"label":"other"}')
+    assert csv(client).status_code == 200 and not warning(client)
+    pending = m.OUTPUT_DIR / ".archive-pending"
+    pending.mkdir()
+    staged = pending / "Invoice_1.pdf"
+    staged.write_bytes(b"pending")
+    assert csv(client).status_code == 409 and warning(client)
+    assert staged.read_bytes() == b"pending"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_standalone_xml_cannot_replace_missing_zugferd_pdf(client, legacy):
+    pdf = issue(client)
+    xml = pdf.with_suffix(".xml")
+    xml.write_bytes(extract_xml_from_pdf(pdf.read_bytes()))
+    if legacy:
+        sidecar = pdf.with_suffix(".json")
+        data = json.loads(sidecar.read_bytes())
+        data.pop("_archive")
+        sidecar.write_text(json.dumps(data))
+    assert csv(client).status_code == 200
+    pdf.unlink()
+    assert warning(client)
+    assert csv(client).status_code == 409
+    assert csv(client, file=xml.name).status_code == 409
+    assert client.post("/export/csv", json={"entries": [["default", xml.name]]}).status_code == 409
+
+
+@pytest.mark.parametrize("filters", [
+    {"from": "2026-2-01"}, {"to": "2026-04-31"}, {"from": "2026-03-01", "to": "2026-02-01"},
+    {"from": "20260101"}, {"to": "2026-W01-1"}, {"from": ["2026-01-01", "2026-01-02"]},
+])
+def test_invalid_ranges_rejected_before_inventory(client, monkeypatch, filters):
+    monkeypatch.setattr(m, "archive_documents", lambda _: pytest.fail("archive should not be read"))
+    result = csv(client, **filters)
+    assert result.status_code == 400 and result.json["message"] and "Content-Disposition" not in result.headers
+
+
+def test_desktop_failed_write_cleans_own_temporary_file(client, monkeypatch):
+    issue(client)
+    monkeypatch.setitem(m.app.config, "DESKTOP", True)
+    monkeypatch.setattr(m, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(m, "reveal_in_finder", lambda _: pytest.fail("must not reveal a failed export"))
+    earlier = m.OUTPUT_DIR / "rechnungen.csv"
+    earlier.write_bytes(b"existing")
+    before = set(m.OUTPUT_DIR.iterdir())
+
+    def disk_full(path, data):
+        path.write_bytes(data[:12])
+        raise OSError("disk full")
+
+    monkeypatch.setattr(invoice_archive, "_write", disk_full)
+    result = csv(client)
+    assert result.status_code == 500 and not result.json["ok"]
+    assert set(m.OUTPUT_DIR.iterdir()) == before and earlier.read_bytes() == b"existing"

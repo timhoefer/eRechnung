@@ -22,6 +22,11 @@
   <strong>&#10003; {{ t.valid_ok }}</strong>
   <p>{{ t.valid_ok_text_xr if is_xrechnung else t.valid_ok_text }}</p>
   <p class="hint">{{ t.valid_hint }}</p>
+  {% if customer_conflict %}
+  <p role="alert">{{ t.customer_export_conflict }}
+    {% if not issuer_deleted %}<a href="{{ url_for('index', from=filename, correction_source=None, doc_type=None, revision_ticket=None, **action) }}">{{ t.customer_review }}</a>{% endif %}
+  </p>
+  {% endif %}
   {% if customer_save_failed %}<p role="alert">{{ t.customer_save_after_export_failed }}</p>{% endif %}
   {% if validation_save_failed %}<p role="alert">{{ t.validation_save_failed }}</p>{% endif %}
 </div>
@@ -53,15 +58,15 @@
   <a href="{{ url_for('index') if issuer_deleted else url_for('index', correction_source=None, doc_type=None, revision_ticket=None) }}" class="link">{{ t.new_invoice }}</a>
   <span class="spacer"></span>
   {% if filename %}
-  <a href="{{ url_for('view', filename=filename) }}" target="_blank"><button type="button" class="secondary">{{ t.pdf_view }}</button></a>
+  <a href="{{ url_for('view', filename=filename, **action) }}" target="_blank"><button type="button" class="secondary">{{ t.pdf_view }}</button></a>
   {% if is_desktop %}
   {# Desktop-App: WKWebView lädt nichts herunter – die Belege liegen schon im
      output/-Ordner, also im Finder zeigen (XRechnung: XML markiert, PDF daneben). #}
-  <button type="button" class="reveal-btn" data-url="{{ url_for('reveal', filename=(xml_filename if (is_xrechnung and xml_filename) else filename)) }}">{{ t.reveal_finder }}</button>
+  <button type="button" class="reveal-btn" data-url="{{ url_for('reveal', filename=(xml_filename if (is_xrechnung and xml_filename) else filename), **action) }}">{{ t.reveal_finder }}</button>
   {% elif is_xrechnung and xml_filename %}
-  <a href="{{ url_for('download_zip', filename=filename) }}"><button type="button">{{ t.pdf_xml_download }}</button></a>
+  <a href="{{ url_for('download_zip', filename=filename, **action) }}"><button type="button">{{ t.pdf_xml_download }}</button></a>
   {% else %}
-  <a href="{{ url_for('download', filename=filename) }}"><button type="button">{{ t.pdf_download }}</button></a>
+  <a href="{{ url_for('download', filename=filename, **action) }}"><button type="button">{{ t.pdf_download }}</button></a>
   {% endif %}
   {% endif %}
 </div>

@@ -309,14 +309,15 @@
   <input type="hidden" name="seller_revision" value="{{ seller_revision }}">
   {% if correction_source %}
   <input type="hidden" name="correction_source" value="{{ correction_source }}">
-  {% if correction_conflict %}
+  {% if not correction_conflict %}
+  <input type="hidden" name="correction_revision" value="{{ correction_revision }}">
+  <template id="correction-conflict-template">
+  {% endif %}
   <div class="callout" id="correction-conflict" role="alert">
     <p>{{ t.export_correction_conflict }}</p>
     <label class="check"><input type="checkbox" name="correction_revision" value="{{ correction_revision }}" required> {{ t.export_correction_ack }}</label>
   </div>
-  {% else %}
-  <input type="hidden" name="correction_revision" value="{{ correction_revision }}">
-  {% endif %}
+  {% if not correction_conflict %}</template>{% endif %}
   {% endif %}
   {% if revision_ticket %}<input type="hidden" name="revision_ticket" value="{{ revision_ticket }}">{% endif %}
   <input type="hidden" name="profile" id="profile" value="en16931">
@@ -525,6 +526,7 @@
       </div>
     </div>
 
+    <p class="hint" id="totals-provisional" role="status" hidden>{{ t.totals_provisional }}</p>
     <div class="totals">
       <div id="t-sub-row" hidden><span>{{ t.subtotal }}</span><strong id="t-sub">0,00</strong></div>
       <div id="t-disc-row" hidden><span>{{ t.discount }}</span><strong id="t-disc">0,00</strong></div>

@@ -86,8 +86,8 @@
     return amount(lineCents(qty, price, discVal, discType));
   }
 
-  // Alle Zwischenwerte bleiben ganzzahlige Cent bis zur Rückgabe an die UI.
-  function totals(opts) {
+  // Alle Zwischenwerte und Anzeigewerte bleiben ganzzahlige Cent.
+  function totalsCents(opts) {
     opts = opts || {};
     const lines = (opts.items || []).map(it => lineCents(it.qty, it.price, it.discVal, it.discType));
     const net = lines.reduce((sum, line) => sum + line, 0n);
@@ -96,13 +96,18 @@
     const tax = percentage(basis, opts.rate);
     const grand = basis + tax;
     const prepaid = deduction(grand, opts.prepaid, false);
+    return { lines, net, discount, basis, tax, grand, prepaid, due: grand - prepaid };
+  }
+
+  function totals(opts) {
+    const { lines, net, discount, basis, tax, grand, prepaid, due } = totalsCents(opts);
     return {
       lines: lines.map(amount), net: amount(net), discount: amount(discount), basis: amount(basis),
-      tax: amount(tax), grand: amount(grand), prepaid: amount(prepaid), due: amount(grand - prepaid),
+      tax: amount(tax), grand: amount(grand), prepaid: amount(prepaid), due: amount(due),
     };
   }
 
-  var api = { parseNumber: parseNumber, num: num, q: q, lineNet: lineNet, totals: totals };
+  var api = { parseNumber: parseNumber, num: num, q: q, lineNet: lineNet, totals: totals, totalsCents: totalsCents };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.InvoiceCalc = api;
 })(typeof self !== "undefined" ? self : this);
