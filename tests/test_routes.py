@@ -721,10 +721,19 @@ def test_generate_preserves_updated_seller(client, monkeypatch):
         seller['name'] = 'Updated seller'
         appmod.save_seller(seller)
         return b'%PDF-test'
-    monkeypatch.setattr(appmod, 'build_pdf', render)
-    assert export_invoice(client, data=_FORM).status_code == 200
+    with monkeypatch.context() as patch:
+        patch.setattr(appmod, 'build_pdf', render)
+        conflict = export_invoice(client, data=_FORM)
+    assert conflict.status_code == 409
+    assert 'id="export-conflict"' in conflict.text
     assert appmod.load_seller()['name'] == 'Updated seller'
+    assert 'last_invoice_number' not in appmod.load_seller()
+    assert not list(appmod.OUTPUT_DIR.glob('*'))
+    # A fresh review uses the external change and advances the number exactly once.
+    assert export_invoice(client, data=_FORM).status_code == 200
     assert appmod.load_seller()['last_invoice_number'] == _FORM['number']
+    archived = json.loads(next(appmod.OUTPUT_DIR.glob('*.json')).read_bytes())
+    assert archived['seller']['name'] == 'Updated seller'
 
 
 def test_parallel_generate_preserves_all_invoices(client, monkeypatch):
