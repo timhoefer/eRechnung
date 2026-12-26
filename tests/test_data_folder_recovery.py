@@ -8,13 +8,45 @@ from pathlib import Path
 import pytest
 from helpers import export_invoice
 from test_invoice_revisions import SOURCE, begin, save
-from test_issuer_profiles import FORM, add_issuer
+from test_issuer_profiles import FORM, SELLER, add_issuer
 from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app as m
 import invoice_archive
 import invoice_revisions
+
+
+@pytest.mark.parametrize("additional", [False, True])
+def test_known_duplicate_number_rejected_before_copy(client, fast_generation, tmp_path, additional):
+    original = m.DATA_DIR
+    issuer, profile = add_issuer(client) if additional else ("default", original)
+    if additional:
+        m._write_json(profile / "seller.json", SELLER)
+    assert export_invoice(client, data=dict(FORM, issuer=issuer)).status_code == 200
+    target = tmp_path / "existing"
+    out = target / profile.relative_to(original) / "output"
+    out.mkdir(parents=True)
+    (out / "Other.json").write_text(json.dumps({"invoice": {"number": FORM["number"]}}))
+    (out / "Other.pdf").write_bytes(b"legacy")
+
+    def contents():
+        return {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file() and p.name != ".erechnung.lock"}
+
+    before = contents()
+    assert m.set_data_dir(str(target)) == (False, "issuer_move_conflict")
+    assert m.DATA_DIR == original
+    assert contents() == before
+
+
+def test_move_allows_completing_identical_partial_invoice(client, fast_generation, tmp_path):
+    assert export_invoice(client, data=FORM).status_code == 200
+    target = tmp_path / "partial"
+    out = target / "output"
+    out.mkdir(parents=True)
+    shutil.copyfile(m.OUTPUT_DIR / SOURCE, out / SOURCE)
+    assert m.set_data_dir(str(target)) == (True, "data_dir_ok")
+    assert (out / SOURCE).is_file() and (out / SOURCE).with_suffix(".json").is_file()
 
 
 def test_disconnected_volume_blocks_writes_and_allows_reconnect(client, tmp_path):

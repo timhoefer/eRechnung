@@ -67,6 +67,34 @@ def test_unavailable_issuer_only_blocks_affected_journal(client, missing):
     assert csv(client, issuer="default").status_code == 200
 
 
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_csv_browser_error_must_not_reread_damaged_profile(client, language):
+    issue(client)
+    client.set_cookie("lang", language)
+    m.SELLER_FILE.write_text("{")
+    result = csv(client, issuer="all")
+    assert result.status_code == 409 and "seller.json" in result.json["message"]
+    page = client.get("/export/csv?issuer=all")
+    assert page.status_code == 409 and page.mimetype == "text/html"
+    assert result.json["message"] in page.text
+    assert m.SELLER_FILE.read_text() == "{"
+
+
+def test_csv_rejects_malformed_issuer_label(client):
+    issue(client)
+    other, directory = add_issuer(client)
+    profile = directory / "seller.json"
+    m._write_json(profile, dict(SELLER, name="Example Issuer B"))
+    issue(client, issuer=other)
+    m._write_json(profile, dict(SELLER, name="Example Issuer B", profile_label=["Invalid label"]))
+    assert client.get("/", query_string={"issuer": other}).status_code == 409
+    result = csv(client, issuer="all")
+    assert result.status_code == 409 and other in result.json["message"]
+    assert warning(client, issuer="all")
+    assert not warning(client, issuer="default")
+    assert csv(client, issuer="default").status_code == 200
+
+
 def test_foreign_files_skipped_and_pending_archive_retained(client):
     issue(client)
     (m.OUTPUT_DIR / "foreign.pdf").write_bytes(b"other document")

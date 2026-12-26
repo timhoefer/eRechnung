@@ -371,6 +371,22 @@ def _file_hash(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _duplicate_invoice_numbers(*directories: Path) -> bool:
+    """Check one issuer's combined archive, including legacy filenames."""
+    stems: dict[str, str] = {}
+    for directory in directories:
+        if directory.is_symlink():
+            raise OSError("Linked archive")
+        for number, names in archived_number_files(directory).items():
+            for name in names:
+                # Identical files and a partial copy missing its JSON sidecar
+                # are a single invoice. File contents are checked separately.
+                stem = Path(name).stem
+                if stems.setdefault(number, stem) != stem:
+                    return True
+    return False
+
+
 def _set_data_dir(raw: str):
     """Datenordner umstellen: prüfen, vorhandene Daten in den neuen Ordner
     verschieben (ohne zu überschreiben; Original erst nach verifizierter
@@ -406,10 +422,11 @@ def _set_data_dir(raw: str):
             exports = {p for p in files if p.parent == Path("exports")}
             archive_dirs = {Path("output"), *(p.parent / "output" for p in files
                                              if p.name == "seller.json" and p.parent.name != "output")}
-            if exports:
-                archive_dirs.add(Path("exports"))
+            # A partial sync can leave an issuer archive without its seller file.
+            archive_dirs.update(p.parent for p in files if p.parent.name == "output")
+            destination_dirs = archive_dirs | ({Path("exports")} if exports else set())
             # Check parents too: a target folder must not redirect a copy elsewhere.
-            for relative in [*files, *archive_dirs]:
+            for relative in [*files, *destination_dirs]:
                 if any((target / p).is_symlink() for p in (relative, *relative.parents)):
                     return False, "data_dir_err_write"
             for relative in files:
@@ -423,8 +440,10 @@ def _set_data_dir(raw: str):
                     if relative == Path("customers.json"):
                         return False, "data_dir_err_customer_conflict"
                     return False, "data_dir_err_export_conflict" if relative in exports else "issuer_move_conflict"
+            if any(_duplicate_invoice_numbers(old / d, target / d) for d in archive_dirs):
+                return False, "issuer_move_conflict"
             # Only start copying after every shared and per-issuer file passed.
-            for relative in archive_dirs:
+            for relative in destination_dirs:
                 (target / relative).mkdir(parents=True, exist_ok=True)
             for relative in files:
                 src, dst = old / relative, target / relative
@@ -441,10 +460,8 @@ def _set_data_dir(raw: str):
             if any(_file_hash(old / p) != checksum or _file_hash(target / p) != checksum
                    for p, checksum in hashes.items()):
                 return False, "data_dir_err_write"
-            for directory in archive_dirs - {Path("exports")}:
-                numbers = archived_number_files(target / directory)
-                if any(len(names) > 1 for names in numbers.values()):
-                    return False, "issuer_move_conflict"
+            if any(_duplicate_invoice_numbers(target / d) for d in archive_dirs):
+                return False, "issuer_move_conflict"
         except OSError:
             return False, "data_dir_err_write"
 
@@ -3034,10 +3051,15 @@ def export_csv():
 
 @app.errorhandler(JournalConflict)
 def journal_conflict(error):
-    ui = translate(get_ui_lang(request))
+    lang = get_ui_lang(request)
+    ui = translate(lang)
     message = ui["csv_conflict_" + error.reason].format(filename=error.filename)
     if request.is_json or request.headers.get("X-Requested-With") == "fetch" or app.config.get("DESKTOP"):
         return {"ok": False, "message": message}, 409
+    if error.reason == "issuer":
+        # The normal template context loads the very profile that failed.
+        page = app.jinja_env.get_template("revision_error.html")
+        return page.render(lang=lang, t=ui, title=ui["archive"], message=message), 409
     flash(message, "err")
     return render_template("validate.html", result=None, depinfo={}, **_settings_context()), 409
 
