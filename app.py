@@ -1324,7 +1324,8 @@ class CustomerNameConflict(Exception):
 def customer_name_conflict(error):
     message = translate(get_ui_lang(request))["customer_name_conflict"]
     errors = [{"field": "buyer_name", "index": 0, "message": message}]
-    if request.endpoint == "customers_autosave" or request.headers.get("X-Requested-With") == "fetch":
+    if (request.endpoint in {"customers_autosave", "customers_items_save"}
+            or request.headers.get("X-Requested-With") == "fetch"):
         return {"ok": False, "message": message, "form_errors": errors}, 409
     flash(message, "err")
     return index(submitted_form=request.form, form_errors=errors), 409
@@ -1367,11 +1368,13 @@ def upsert_customer(buyer: dict, previous_name: str = "") -> None:
     save_customers(prepare_customer_update(buyer, previous_name))
 
 
-def save_customer_items(name: str, items: list, buyer: dict) -> list:
+def save_customer_items(name: str, items: list, buyer: dict, previous_name: str = "") -> list:
     """Positionen beim Kunden (per Name) ablegen; Kunde anlegen, falls neu."""
     customers = load_customers()
     for c in customers:
         if c["name"].lower() == name.lower():
+            if previous_name and previous_name.lower() != name.lower():
+                raise CustomerNameConflict
             c["items"] = items
             break
     else:
@@ -1419,7 +1422,8 @@ def parse_items(form) -> list[dict]:
     for i, desc in enumerate(form.getlist("description")):
         if not desc.strip():
             continue
-        qty = quantities[i] if i < len(quantities) else ""
+        # A missing column keeps the legacy default. A cleared input is incomplete.
+        qty = quantities[i] if i < len(quantities) else "1"
         unit = units[i] if i < len(units) else ""
         price = prices[i] if i < len(prices) else ""
         unit_code = unit or "C62"
@@ -1428,7 +1432,7 @@ def parse_items(form) -> list[dict]:
                 "description": desc.strip(),
                 # Pauschal (LS) = Festbetrag: Menge immer 1 (Client sperrt das Feld,
                 # hier zusätzlich normalisiert für No-JS/alte Drafts).
-                "quantity": "1" if unit_code == "LS" else _num_str(qty or "1"),
+                "quantity": "1" if unit_code == "LS" else _num_str(qty or "0"),
                 "unit": unit_code,
                 "unit_price": _num_str(price or "0"),
                 "item_start": (starts[i] if i < len(starts) else "") or None,
@@ -1847,7 +1851,7 @@ def customers_items_save():
     items = stored_items(parse_items(request.form))
     if not items:
         return {"ok": False, "error": "no_items", "message": ui["need_item"]}, 400
-    saved = save_customer_items(name, items, buyer_from_form(request.form))
+    saved = save_customer_items(name, items, buyer_from_form(request.form), previous_customer_name(request.form))
     return {"ok": True, "name": name, "items": saved, "customers": load_customers()}
 
 

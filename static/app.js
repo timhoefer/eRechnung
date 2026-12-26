@@ -1,5 +1,10 @@
 function fmt(n) {
   const locale = window.UI_LANG === "en" ? "en-US" : "de-DE";
+  // BigInt totals are cents. Converting to Number can lose the last cent.
+  if (typeof n === "bigint") {
+    const decimal = window.UI_LANG === "en" ? "." : ",";
+    return (n / 100n).toLocaleString(locale) + decimal + String(n % 100n).padStart(2, "0");
+  }
   return n.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 function num(v) {
@@ -21,6 +26,7 @@ function recalcEls() {
   if (_recalcEls) return _recalcEls;
   const q = (s) => document.querySelector(s);
   _recalcEls = {
+    provisional: q("#totals-provisional"),
     taxSel: q("#tax_treatment"), discount: q("#discount"),
     discountType: q('[name="discount_type"]'), prepaid: q("#prepaid"),
     subRow: q("#t-sub-row"), discRow: q("#t-disc-row"),
@@ -38,25 +44,35 @@ function recalc() {
   const rate = num(opt ? opt.dataset.rate : 0);
   const rows = document.querySelectorAll("#items .item");
   const items = [];
+  let provisional = false;
   rows.forEach((row) => {
     const extra = itemExtraOf(row);
     const dInp = extra && extra.querySelector(".disc-input");
     const dType = extra && extra.querySelector(".disc-type");
+    const description = row.querySelector('[name="description"]').value.trim();
+    const qty = row.querySelector(".qty").value;
+    const price = row.querySelector(".price").value.trim();
+    // A blank, untouched row is optional. Only completed rows count in the preview.
+    const complete = !!(description && qty && price);
+    if (!complete && (description || num(qty) !== 1 || num(price) !== 0)) provisional = true;
     items.push({
-      qty: row.querySelector(".qty").value,
-      price: row.querySelector(".price").value,
+      qty: complete ? qty : "",
+      price,
       discVal: dInp ? dInp.value : 0,
       discType: dType ? dType.value : "pct",
     });
   });
-  const t = InvoiceCalc.totals({
+  if (el.provisional) el.provisional.hidden = !provisional;
+  const t = InvoiceCalc.totalsCents({
     items: items,
     rate: rate,
     discount: el.discount ? el.discount.value : 0,
     discountType: el.discountType ? el.discountType.value : "pct",
     prepaid: el.prepaid ? el.prepaid.value : 0,
   });
-  rows.forEach((row, i) => { row.querySelector(".line-sum").textContent = fmt(t.lines[i]); });
+  rows.forEach((row, i) => {
+    row.querySelector(".line-sum").textContent = items[i].qty ? fmt(t.lines[i]) : "—";
+  });
 
   if (t.discount > 0) {
     if (el.subRow) el.subRow.hidden = false;
@@ -478,7 +494,7 @@ function restoreForm(form, data) {
     });
   });
   Object.keys(data).forEach((name) => {
-    if (["issuer", "seller_revision", "correction_source", "revision_ticket", "_customer_identity"].includes(name) || repeating.includes(name)) return;
+    if (["issuer", "seller_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity"].includes(name) || repeating.includes(name)) return;
     if (window.REVISION_TICKET && ["number", "doc_type", "ref_number", "ref_date"].includes(name)) return;
     if (window.CORRECTION_SOURCE && (["ref_number", "ref_date"].includes(name)
       || (name === "doc_type" && !["381", "384"].includes(data[name][0])))) return;
@@ -522,9 +538,13 @@ function fillCustomer(idx) {
   const own = parseInt(c.payment_term_days, 10);
   const days = own >= 0 ? own : 14;
   if (termEl) termEl.value = days;
-  // Selecting updated customer details must not extend a correction's deadline.
-  if (!window.CORRECTION_SOURCE && !window.REVISION_TICKET) setDueDateFromTerm(days);
+  applyCustomerTerm(days);
   updateCustomerActions();
+}
+
+function applyCustomerTerm(days) {
+  // Selecting, clearing or deleting a customer must not change an archived deadline.
+  if (!window.CORRECTION_SOURCE && !window.REVISION_TICKET) setDueDateFromTerm(days);
 }
 
 // "Fällig am" aus Rechnungsdatum + Zahlungsziel (Tage) berechnen.
@@ -840,7 +860,7 @@ async function chooseCust(idx) {
       form.querySelector('[name="buyer_payment_term_days"]').value = "14";
       setCustomerIdentity("");
       updateStateField();
-      setDueDateFromTerm(14);
+      applyCustomerTerm(14);
       form.querySelector('[name="buyer_name"]').focus();
       closeCustMenu();
     } else {
@@ -978,9 +998,11 @@ async function saveCustomerItems() {
   updateCustomerActions();
   try {
     await pendingCustomerSave;
+    fd.append("prev_name", lastSavedCustomerName);
     const response = await changeFetch(window.CUSTOMER_ITEMS_SAVE_URL, { method: "POST", body: fd });
     const data = await response.json();
     if (!response.ok || !data.ok) {
+      showCustomerInputErrors(data, fd);
       // Rows and values may have changed while waiting for the response.
       const current = new FormData(form);
       const errors = (data.errors || []).filter(({field, index = 0}) =>
@@ -1570,8 +1592,9 @@ document.addEventListener("click", (e) => {
           setCustomerIdentity("");
           showPendingChange("customer", false);
           updateStateField();
-          setDueDateFromTerm(14);
+          applyCustomerTerm(14);
           autoSelectTreatment();
+          recalc();
           refreshSavedItems();
           flashOk(d.message);
           schedulePreview();
@@ -1992,7 +2015,14 @@ let restoredFromLang = false;
   sessionStorage.removeItem(languageDraftKey());
   try {
     const parsed = window.SUBMITTED_FORM || JSON.parse(raw);
-    restoreForm(document.getElementById("invoice-form"), parsed);
+    const form = document.getElementById("invoice-form");
+    // An unchecked acknowledgement is absent from FormData. Never silently
+    // adopt the new revision from a language-switch GET for an older draft.
+    const revision = form.querySelector('input[type="hidden"][name="correction_revision"]');
+    if (revision && parsed.correction_revision?.[0] !== revision.value) {
+      revision.replaceWith(document.getElementById("correction-conflict-template").content.cloneNode(true));
+    }
+    restoreForm(form, parsed);
     if (!parsed._customer_identity) setCustomerIdentity((parsed.buyer_name || [""])[0]);
     updateStateField((parsed.buyer_state || [])[0]); // Staat-Auswahl nach Sprachwechsel wiederherstellen
     restoredFromLang = true;
