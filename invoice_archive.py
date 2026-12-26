@@ -548,7 +548,7 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
         occupied = [stem for stem in stems if _stem_in_use(output, stem)]
         if len(occupied) == 1:
             retry = _verified_retry(output, occupied[0], identity)
-            if retry is not None:
+            if retry is not None and archived_number_files(output, strict=True).get(number) == [occupied[0] + ".json"]:
                 return retry
         if occupied or number in archived_numbers(output, strict=True):
             raise ArchiveError("number_conflict", "The archive already contains this number or filename. Nothing was overwritten.")

@@ -22,6 +22,11 @@
   <strong>&#10003; {{ t.valid_ok }}</strong>
   <p>{{ t.valid_ok_text_xr if is_xrechnung else t.valid_ok_text }}</p>
   <p class="hint">{{ t.valid_hint }}</p>
+  {% if customer_conflict %}
+  <p role="alert">{{ t.customer_export_conflict }}
+    {% if not issuer_deleted %}<a href="{{ url_for('index', from=filename, correction_source=None, doc_type=None, revision_ticket=None, **action) }}">{{ t.customer_review }}</a>{% endif %}
+  </p>
+  {% endif %}
   {% if customer_save_failed %}<p role="alert">{{ t.customer_save_after_export_failed }}</p>{% endif %}
   {% if validation_save_failed %}<p role="alert">{{ t.validation_save_failed }}</p>{% endif %}
 </div>

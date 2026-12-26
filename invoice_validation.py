@@ -5,6 +5,11 @@ import re
 from datetime import date
 from decimal import Decimal
 
+from zugferd import TAX_TREATMENTS
+
+PROFILES = ("en16931", "xrechnung")
+DOCUMENT_TYPES = ("380", "381", "384", "386")
+
 # Keep entered values inside the calculation/rendering range. In particular,
 # finite exponents can still overflow Decimal quantization or expand huge text.
 MAX_INPUT_NUMBER = Decimal("1e12")
@@ -76,6 +81,11 @@ def invoice_input_errors(form, *, items_only=False) -> list[dict]:
             error(end_field, "input_period_order", index)
 
     if not items_only:
+        # Legacy forms may omit these options. Never silently change an
+        # explicitly selected tax rate, file format or document type.
+        for field, allowed in (("tax_treatment", TAX_TREATMENTS), ("profile", PROFILES), ("doc_type", DOCUMENT_TYPES)):
+            if field in form and form[field] not in allowed:
+                error(field, "input_option_invalid")
         if not re.fullmatch(r"[A-Za-z]{3}", form.get("currency", "EUR").strip()):
             error("currency", "input_currency_invalid")
         note = form.get("closing_note", "").replace("\r\n", "\n").replace("\r", "\n").strip()

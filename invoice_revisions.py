@@ -97,6 +97,10 @@ def snapshot(output: Path, source: str, issuer: str) -> tuple[dict, dict]:
         if path.is_symlink() or (path.exists() and not path.is_file()):
             _fail()
         if path.is_file():
+            # Only the documents covered by the original receipt belong to
+            # this revision. A loose XML sibling must never be moved or removed.
+            if path.suffix.lower() in {".pdf", ".xml"} and name not in hashes:
+                _fail()
             captured[name] = digest(path.read_bytes())
     # Validation receipts are disposable and may be refreshed during editing.
     captured = {n: h for n, h in captured.items() if not n.endswith(".validation")}

@@ -51,6 +51,7 @@ from invoice_archive import (
     archive_created_at,
     archive_documents,
     archive_invoice,
+    archived_number_files,
     copy_new_file,
     correction_revision,
     data_lock,
@@ -85,7 +86,7 @@ from invoice_journal import (
     verify_csv_source,
     verify_document,
 )
-from invoice_validation import input_number, invoice_input_errors
+from invoice_validation import DOCUMENT_TYPES, PROFILES, input_number, invoice_input_errors
 from invoice_validation import normalize_number as _num_str
 from issuer_store import seller_revision as seller_revision
 from seller_legal import LEGAL_FIELDS
@@ -283,6 +284,8 @@ def _issuer_data_files(directory: Path) -> list[Path]:
         paths = [profile / "seller.json"]
         out = profile / "output"
         if out.is_dir() and not out.is_symlink():
+            if (out / ".archive-pending").exists():
+                raise OSError("Unfinished archive transaction")
             paths.extend(out.iterdir())
             history = out / ".versions"
             if history.is_symlink():
@@ -393,7 +396,7 @@ def _set_data_dir(raw: str):
         # Reject partial merges of the same profile before moving anything.
         # A conflicting copy needs a deliberate choice, not an automatic overwrite.
         try:
-            _check_shared_paths(target)
+            existing_target = set(_move_files(target))
             files = _move_files(old)
             hashes = {p: _file_hash(old / p) for p in files}
             exports = {p for p in files if p.parent == Path("exports")}
@@ -429,11 +432,15 @@ def _set_data_dir(raw: str):
                         copy_new_file(src, dst, hashes[relative])
             # A sync client can add a revision or change either tree during
             # the copy. Only switch after a complete, verified second scan.
-            if set(_move_files(old)) != set(hashes) or any(
-                _file_hash(old / p) != checksum or _file_hash(target / p) != checksum
-                for p, checksum in hashes.items()
-            ):
+            if set(_move_files(old)) != set(hashes) or set(_move_files(target)) != existing_target.union(files):
                 return False, "data_dir_err_write"
+            if any(_file_hash(old / p) != checksum or _file_hash(target / p) != checksum
+                   for p, checksum in hashes.items()):
+                return False, "data_dir_err_write"
+            for directory in archive_dirs - {Path("exports")}:
+                numbers = archived_number_files(target / directory)
+                if any(len(names) > 1 for names in numbers.values()):
+                    return False, "issuer_move_conflict"
         except OSError:
             return False, "data_dir_err_write"
 
@@ -1156,6 +1163,7 @@ def _read_master(path: Path, missing):
 def load_seller() -> dict:
     seller = _read_master(seller_file(), {"country": "DE"})
     if (not isinstance(seller, dict) or not isinstance(seller.get("accounts", []), list)
+            or not isinstance(seller.get("last_invoice_number", ""), str)
             or any(not isinstance(a, dict) for a in seller.get("accounts", []))):
         raise MasterDataError(seller_file())
     return seller
@@ -1261,7 +1269,7 @@ def apply_seller_form(seller: dict, form) -> dict:
 def load_customers() -> list[dict]:
     customers = _read_master(CUSTOMERS_FILE, [])
     if not isinstance(customers, list) or not all(
-            isinstance(c, dict) and isinstance(c.get("name", ""), str) for c in customers):
+            isinstance(c, dict) and isinstance(c.get("name"), str) for c in customers):
         raise MasterDataError(CUSTOMERS_FILE)
     return customers
 
@@ -1271,9 +1279,10 @@ def previous_customer_name(form) -> str:
     return form.get("_customer_identity", form.get("prev_name", "")).strip()
 
 
-def confirm_customer_changes(customers: list[dict]) -> None:
+def confirm_customer_changes(customers: list[dict], before: list[dict] | None = None) -> None:
     if has_request_context():
-        before = load_customers()
+        if before is None:
+            before = load_customers()
         details = []
         removed = False
         # Preserve first-match semantics even in older lists with duplicate names.
@@ -1321,9 +1330,9 @@ def customer_name_conflict(error):
     return index(submitted_form=request.form, form_errors=errors), 409
 
 
-def prepare_customer_update(buyer: dict, previous_name: str = "") -> list[dict]:
+def prepare_customer_update(buyer: dict, previous_name: str = "", *, existing: list[dict] | None = None) -> list[dict]:
     """Kunden anhand des Namens anlegen oder aktualisieren."""
-    customers = load_customers()
+    customers = load_customers() if existing is None else [dict(c) for c in existing]
     if not buyer.get("name"):
         return customers
     target = next((c for c in customers if previous_name and c["name"].lower() == previous_name.lower()), None)
@@ -1336,6 +1345,22 @@ def prepare_customer_update(buyer: dict, previous_name: str = "") -> list[dict]:
     else:
         target.update(buyer)
     return customers
+
+
+def _save_reviewed_customer(buyer: dict, previous: str, before: list[dict]) -> bool:
+    """Reapply only the approved edit to the latest file, preserving unrelated sync changes."""
+    latest = load_customers()
+    names = {previous.lower(), buyer["name"].lower()} - {""}
+
+    def affected(records):
+        return [c for c in records if c["name"].lower() in names]
+
+    if affected(before) != affected(latest):
+        return False
+    updated = prepare_customer_update(buyer, previous, existing=latest)
+    if updated != latest:
+        _write_json(CUSTOMERS_FILE, updated)
+    return True
 
 
 def upsert_customer(buyer: dict, previous_name: str = "") -> None:
@@ -1432,10 +1457,14 @@ def load_draft(src: str | None) -> dict | None:
     path = output_dir() / name
     if path.name != name or not path.exists():
         return None
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (ValueError, OSError):
-        return None
+    if path.is_symlink():
+        raise MasterDataError(path)
+    draft = _read_master(path, None)
+    if (not isinstance(draft, dict) or not isinstance(draft.get("invoice", {}), dict)
+            or not isinstance(draft.get("buyer", {}), dict) or not isinstance(draft.get("items", []), list)
+            or any(not isinstance(item, dict) for item in draft.get("items", []))):
+        raise MasterDataError(path)
+    return draft
 
 
 def _journal_record(data: dict) -> dict:
@@ -1513,10 +1542,11 @@ def _correction_record(draft, identity: str) -> bool:
             and isinstance(draft.get("buyer"), dict) and isinstance(draft.get("items"), list))
 
 
-def invoice_seller() -> dict:
+def invoice_seller(seller: dict | None = None) -> dict:
     if has_request_context() and g.get("revision_original"):
         return g.revision_original["seller"]
-    seller = load_seller()
+    if seller is None:
+        seller = load_seller()
     if has_request_context() and g.get("correction_original") and not seller.get("name"):
         # Older retired profiles kept only a label. Recover their details from
         # the selected original, while preserving the retired marker and counter.
@@ -1540,10 +1570,10 @@ def _assemble(form, *, design_override=None, seller_override=None):
     if tax_treatment not in TAX_TREATMENTS:
         tax_treatment = "de_19"
     profile = form.get("profile", "en16931")
-    if profile not in ("en16931", "xrechnung"):
+    if profile not in PROFILES:
         profile = "en16931"
     doc_type = g.get("correction_kind") or form.get("doc_type") or "380"
-    if doc_type not in ("380", "381", "384", "386"):
+    if doc_type not in DOCUMENT_TYPES:
         doc_type = "380"
     show_reference = doc_type in ("381", "384") or (
         request.endpoint == "design_preview" and form.get("design_sample") in {"short", "long"}
@@ -2076,7 +2106,11 @@ def generate():
     from lxml.etree import XMLSyntaxError
 
     ui = translate(get_ui_lang(request))
-    master_changed = request.form.get("seller_revision") != seller_revision(invoice_seller())
+    # Keep one snapshot from review through rendering. A retired issuer may
+    # supply only a marker, so compare the raw file again at publication.
+    expected_seller = None if g.get("revision_original") else load_seller()
+    verified_seller = invoice_seller(expected_seller)
+    master_changed = request.form.get("seller_revision") != seller_revision(verified_seller)
     # _select_issuer reread the source under the same lock as publication. Do
     # not rebind an old draft to a revised original without explicit approval.
     if g.get("correction_original") and request.form.get("correction_revision") != _correction_revision():
@@ -2096,7 +2130,7 @@ def generate():
     if errors:
         return invalid_form(ui["input_check_fields"], [dict(error, message=ui[error["key"]]) for error in errors])
     try:
-        data, html, totals = _assemble(request.form)
+        data, html, totals = _assemble(request.form, seller_override=verified_seller)
     except ArithmeticError:
         return invalid_form(ui["input_number_range"],
                             [{"field": "unit_price", "index": 0, "message": ui["input_number_range"]}])
@@ -2106,8 +2140,12 @@ def generate():
     if data["invoice"]["tax_treatment"] in ("eu_reverse", "non_eu") and not data["buyer"].get("vat_id"):
         return invalid_form(ui["need_buyer_vat"], [{"field": "buyer_vat_id", "index": 0, "message": ui["need_buyer_vat"]}])
     # Storno (381) / Korrektur (384) brauchen den Bezug zur Originalrechnung (BT-25).
-    if data["invoice"]["doc_type"] in ("381", "384") and not data["invoice"].get("ref_number"):
-        return invalid_form(ui["need_ref"], [{"field": "ref_number", "index": 0, "message": ui["need_ref"]}])
+    inv = data["invoice"]
+    if inv["doc_type"] in ("381", "384"):
+        if not inv.get("ref_number"):
+            return invalid_form(ui["need_ref"], [{"field": "ref_number", "index": 0, "message": ui["need_ref"]}])
+        if not g.get("revision_original") and inv["number"] == inv["ref_number"]:
+            return invalid_form(ui["self_ref"], [{"field": "number", "index": 0, "message": ui["self_ref"]}])
     if data["invoice"]["profile"] == "xrechnung":
         missing = xrechnung_missing(seller, data["buyer"])
         if missing:
@@ -2117,9 +2155,10 @@ def generate():
                                 [{"field": fields[k], "index": 0, "message": ui["input_required"]} for k in missing])
 
     # Review implicit customer changes before publishing any invoice files.
-    # The shared lock keeps this reviewed state stable until the final write.
-    customers = prepare_customer_update(data["buyer"], previous_customer_name(request.form))
-    confirm_customer_changes(customers)
+    previous = previous_customer_name(request.form)
+    before = load_customers()
+    customers = prepare_customer_update(data["buyer"], previous, existing=before)
+    confirm_customer_changes(customers, before)
 
     is_xr = data["invoice"]["profile"] == "xrechnung"
     try:
@@ -2161,7 +2200,7 @@ def generate():
     customer_save_failed = False
     try:
         archived = archive_invoice(dict(data, issuer_id=current_issuer()), pdf, xml, output_dir(), seller_file(),
-                                   lock_directory=SELLER_FILE.parent,
+                                   lock_directory=SELLER_FILE.parent, expected_seller=expected_seller,
                                    allow_inactive=bool(g.get("correction_original")),
                                    revision=g.get("revision_grant"))
     except ArchiveError:
@@ -2177,9 +2216,10 @@ def generate():
             output_dir() / (xml_filename or filename), xml if is_xr else pdf, ruleset, "valid",
             data["invoice"]["profile"])
     # Only update customer data after a successful final archive operation.
+    customer_conflict = False
     try:
-        _write_json(CUSTOMERS_FILE, customers)
-    except OSError:
+        customer_conflict = not _save_reviewed_customer(data["buyer"], previous, before)
+    except (OSError, MasterDataError):
         # Publication is already committed. Keep its success, links and number
         # visible; a failed customer update must not invite another invoice.
         logger.warning("Invoice archived, but customer update failed", exc_info=True)
@@ -2196,11 +2236,14 @@ def generate():
         reused=reused,
         validation_save_failed=validation_save_failed,
         customer_save_failed=customer_save_failed,
+        customer_conflict=customer_conflict,
     )
 
 
 @app.errorhandler(ArchiveError)
 def archive_error(error):
+    if error.code == "stale_seller" and request.endpoint == "generate":
+        return index(submitted_form=request.form, master_conflict=True), 409
     ui = translate(get_ui_lang(request))
     bundle_conflict = error.code == "revision_conflict" and request.endpoint == "download_zip" and error.filename
     key = ("archive_number_conflict" if error.code == "number_conflict" else
