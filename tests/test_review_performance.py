@@ -38,7 +38,7 @@ def test_file_manager_runs_after_both_locks_are_released(client, fast_generation
         locations.append(path)
         return True
 
-    monkeypatch.setattr(m, "reveal_in_finder", reveal)
+    monkeypatch.setattr(m, "_show_in_file_manager", reveal)
     monkeypatch.setattr(m, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setitem(m.app.config, "DESKTOP", True)
     response = client.get("/export/csv") if csv else client.post(

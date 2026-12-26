@@ -2300,16 +2300,19 @@ def download_zip(filename):
     )
 
 
-def _reveal_committed_file(path: Path) -> bool:
-    # Called only after all file operations have finished. The teardown hook
-    # safely ignores a lock already released here. Do not block autosaves
-    # while Explorer starts up or Finder waits for the selected volume.
+def reveal_in_finder(path: Path) -> bool:
+    """Final step of a desktop request, after all archive operations are complete."""
     absolute = path.absolute()
-    _unlock_data_changes()
-    return absolute.is_file() and not absolute.is_symlink() and reveal_in_finder(absolute)
+    if has_request_context():
+        # Teardown tolerates an already released lock. Do not block autosaves
+        # while Explorer starts or Finder waits for the selected volume.
+        _unlock_data_changes()
+        if not absolute.is_file() or absolute.is_symlink():
+            return False
+    return _show_in_file_manager(absolute)
 
 
-def reveal_in_finder(path) -> bool:
+def _show_in_file_manager(path: Path) -> bool:
     """Datei im Finder oder Windows-Explorer markieren (auch für CSV-Exporte)."""
     if sys.platform not in ("darwin", "win32"):
         return False
@@ -2332,7 +2335,7 @@ def reveal(filename):
     """Datei im Finder zeigen. In der Desktop-App ersetzt das den Download –
     die Belege liegen ohnehin schon im output/-Ordner."""
     path = _archive_file(filename)
-    if not _reveal_committed_file(path):
+    if not reveal_in_finder(path):
         return {"ok": False, "error": "failed"}
     return {"ok": True}
 
@@ -2438,7 +2441,7 @@ def archive_version_reveal(filename, version, extension):
         path = invoice_revisions.version_file(output_dir(), filename, version, extension)
     except (OSError, ValueError, ArchiveError):
         abort(404)
-    if not _reveal_committed_file(path):
+    if not reveal_in_finder(path):
         return {"ok": False}, 503
     return {"ok": True}
 
@@ -2915,7 +2918,7 @@ def export_csv():
             except FileExistsError:
                 out = directory / f"{Path(name).stem} ({count}).csv"
                 count += 1
-        if not _reveal_committed_file(out):
+        if not reveal_in_finder(out):
             message = translate(get_ui_lang(request))["csv_reveal_failed"].format(path=out)
             return {"ok": True, "name": out.name, "revealed": False, "message": message}
         return {"ok": True, "name": out.name}
