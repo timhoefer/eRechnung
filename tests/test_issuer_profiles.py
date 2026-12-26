@@ -895,6 +895,8 @@ def test_archive_correction_opens_prefilled_editor_without_changing_original(
         links = page.xpath('//a[@role="menuitem" and contains(@href, "doc_type=384")]')
         assert len(links) == 1 and links[0].text == "Korrektur erstellen"
         query = parse_qs(urlparse(links[0].get("href")).query)
+        assert query.pop("scope") == [appmod.issuer_scope()]
+        assert query.pop("archive_revision")
         assert query == {"issuer": [issuer], "correction_source": [source], "doc_type": ["384"]}
         editor = html.fromstring(client.get(links[0].get("href")).data)
         assert editor.xpath('//*[@id="doc_type"]/option[@selected]/@value') == ["384"]

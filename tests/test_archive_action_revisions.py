@@ -1,0 +1,106 @@
+"""Old UI links must not resolve another invoice with the same filename."""
+import json
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+from helpers import configure_test_store, confirmed_post, export_invoice
+from lxml import html
+from test_invoice_revisions import SOURCE, begin, save
+from test_issuer_profiles import FORM, SELLER
+from test_issuer_profiles import client as client
+from test_issuer_profiles import fast_generation as fast_generation
+
+import app
+
+FETCH = {"X-Requested-With": "fetch"}
+
+
+def issue(client, **changes):
+    response = export_invoice(client, data=dict(FORM, **changes))
+    assert response.status_code == 200
+    return html.fromstring(response.data)
+
+
+def archive_row(client, url="/settings/panel"):
+    return html.fromstring(client.get(url).data).xpath('//tr[@class="arch-row"]')[0]
+
+
+@pytest.mark.parametrize("switch_store", [False, True])
+@pytest.mark.parametrize("url", ["/settings/panel", "/validate"])
+def test_row_actions_reject_a_reused_filename(client, fast_generation, monkeypatch, tmp_path, switch_store, url):
+    result = issue(client)
+    row = archive_row(client, url)
+    delete = row.xpath('.//button[contains(@class, "js-delete")]/@data-url')[0]
+    fields = {"filename": SOURCE}
+    links = row.xpath('./@data-view-url | ./@data-preview-url | .//a/@href')
+    links.extend(result.xpath('//a[starts-with(@href, "/view/") or starts-with(@href, "/download/")]/@href'))
+    assert any("from=" in link for link in links)
+    assert any("correction_source=" in link for link in links)
+    assert all(client.get(link).status_code == 200 for link in links)
+    forms = row.xpath('.//form/@action')
+    assert len(forms) == 2  # validation and revision
+    for target in [delete, *forms, *links]:
+        args = parse_qs(urlparse(target).query)
+        assert args["scope"] and args["archive_revision"]
+
+    if switch_store:
+        other = configure_test_store(monkeypatch, tmp_path / "other", base=tmp_path / "app",
+                                     config=tmp_path / "config.json")
+        (other / "seller.json").write_text(json.dumps(SELLER))
+    else:
+        assert confirmed_post(client, delete, data=fields).status_code == 302
+        assert not (app.OUTPUT_DIR / SOURCE).exists()
+    issue(client, buyer_name="Replacement", unit_price="1500")
+    document = app.OUTPUT_DIR / SOURCE
+    before = document.read_bytes()
+    for link in links:
+        assert client.get(link).status_code == 409, link
+    for target in [delete, *forms]:
+        response = confirmed_post(client, target, data=fields, headers=FETCH)
+        assert response.status_code == 409 and response.json["message"], target
+    assert document.read_bytes() == before
+    assert client.get(archive_row(client).get("data-view-url")).data == before
+
+
+def test_delete_identifies_invoice_and_rechecks_after_confirmation(client, fast_generation):
+    issue(client)
+    delete = archive_row(client).xpath('.//button[contains(@class, "js-delete")]/@data-url')[0]
+    fields = {"filename": SOURCE}
+    challenge = client.post(delete, data=fields, headers=FETCH).json["confirmation"]
+    for part in (FORM["number"], FORM["buyer_name"], SELLER["name"], "EUR 119,00"):
+        assert part in challenge["message"]
+    document = app.OUTPUT_DIR / SOURCE
+    document.with_suffix(".json").write_text("{}")
+    headers = {**FETCH, "X-Change-Confirmation": challenge["token"]}
+    assert client.post(delete, data=fields, headers=headers).status_code == 409
+    assert document.exists()
+
+
+def test_scope_and_revision_are_independent(client, fast_generation):
+    issue(client)
+    link = archive_row(client).get("data-view-url")
+    assert client.get(link.replace("scope=", "scope=other-")).status_code == 409
+    assert client.get(link.replace("archive_revision=", "archive_revision=other-")).status_code == 409
+    assert client.get(link).status_code == 200
+
+
+def test_xrechnung_links_include_siblings_and_version_history(client, fast_generation, monkeypatch):
+    result = issue(client, profile="xrechnung")
+    bundle = result.xpath('//a[starts-with(@href, "/download-zip/")]/@href')[0]
+    xml = archive_row(client).xpath('.//a[text()="XML"]/@href')[0]
+    assert client.get(bundle).status_code == client.get(xml).status_code == 200
+    assert save(client, begin(client), profile="xrechnung", description="Updated").status_code == 200
+    assert client.get(bundle).status_code == client.get(xml).status_code == 409
+    history = archive_row(client).xpath('.//a[starts-with(@href, "/archive/versions/")]/@href')[0]
+    page = html.fromstring(client.get(history).data)
+    links = page.xpath('//a[starts-with(@href, "/archive/versions/")]/@href')
+    assert len(links) == 2 and all(client.get(link).status_code == 200 for link in links)
+
+    monkeypatch.setitem(app.app.config, "DESKTOP", True)
+    revealed = []
+    monkeypatch.setattr(app, "reveal_in_finder", lambda path: revealed.append(path) or True)
+    reveal = archive_row(client).xpath('.//button[contains(@class, "reveal-btn")]/@data-url')[0]
+    document = app.OUTPUT_DIR / SOURCE
+    document.with_suffix(".xml").write_bytes(b"XML changed independently")
+    assert client.post(reveal).status_code == 409 and not revealed
+    assert all(client.get(link).status_code == 409 for link in [history, *links])

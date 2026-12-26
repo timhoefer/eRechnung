@@ -755,7 +755,11 @@ def _lock_data_changes():
         "generate", "archive_delete", "archive_revise", "data_dir_set", "whats_new_seen", "issuer_create", "issuer_delete",
         "issuer_set_default", "issuer_restore", "design_save", "design_logo_save",
         "validate", "settings_panel",
-    }) or (request.method in {"GET", "HEAD", "POST"} and request.endpoint in ARCHIVE_READ_ENDPOINTS):
+    }) or (request.method in {"GET", "HEAD", "POST"} and request.endpoint in ARCHIVE_READ_ENDPOINTS) or (
+        # Read each displayed row and its revision from the same snapshot.
+        request.method in {"GET", "HEAD"} and (request.endpoint in {"settings_panel", "validate"}
+                                               or (request.endpoint == "index" and "archive_revision" in request.args))
+    ):
         DATA_LOCK.acquire()
         g.data_locked = True
         # Hold the shared process lock across the complete read/modify/write operation.
@@ -853,7 +857,7 @@ def _select_issuer():
     g.issuer_seller_file = SELLER_FILE if issuer == "default" else directory / "seller.json"
     g.issuer_output_dir = OUTPUT_DIR if issuer == "default" else directory / "output"
     # Read a stable snapshot without completing unfinished invoices as a side effect.
-    if g.get("data_locked") and request.endpoint not in ARCHIVE_READ_ENDPOINTS:
+    if g.get("data_locked") and request.method == "POST" and request.endpoint not in ARCHIVE_READ_ENDPOINTS:
         try:
             recover_archive(output_dir(), seller_file())
         except (OSError, ValueError) as exc:
@@ -864,6 +868,7 @@ def _select_issuer():
                 recover_interrupted_deletion(output_dir())
         except (OSError, ArchiveError):
             flash(translate(get_ui_lang(request))["archive_delete_failed"], "err")
+    _guard_archive_action()
     retired = _issuer_deleted(g.issuer_seller_file)
     # Only current-invoice designer previews use the active form context.
     # Samples use today's issuer details and their own invoice data.
@@ -919,6 +924,56 @@ def issuer_output_dir(issuer: str) -> Path:
 def issuer_scope() -> str:
     """Stable namespace for browser drafts belonging to this data directory."""
     return issuer_store.issuer_scope(SELLER_FILE.parent)
+
+
+def _archive_row_revision(document: Path, issuer: str) -> str:
+    """Detect replaced archive rows without loading the PDF or XML for the list.
+
+    App writes replace files atomically. Use both file identity and timestamps,
+    including sidecar changes. Confirmation still verifies full content hashes.
+    """
+    versions: list[tuple[int, ...] | None] = []
+    for suffix in (".pdf", ".xml", ".json"):
+        path = document if document.suffix.lower() == suffix else document.with_suffix(suffix)
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            versions.append(None)
+        except OSError:
+            return ""
+        else:
+            versions.append((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+    return digest(json.dumps([issuer, document.stem, versions]).encode())
+
+
+def _archive_action(document: Path, issuer: str, scope: str) -> dict[str, str]:
+    return {"issuer": issuer, "scope": scope, "archive_revision": _archive_row_revision(document, issuer)}
+
+
+def _guard_archive_action() -> None:
+    """Resolve links from an archive snapshot only while that same invoice is current."""
+    revision = request.args.get("archive_revision")
+    if revision is None:
+        return  # Direct routes without a displayed row retain their existing checks.
+    if request.endpoint == "index":
+        filename = request.args.get("correction_source") or request.args.get("from")
+    elif request.endpoint == "export_csv":
+        filename = request.args.get("file")
+    elif request.endpoint in ARCHIVE_READ_ENDPOINTS:
+        filename = (request.view_args or {}).get("filename")
+    elif request.method == "POST" and request.endpoint in {"archive_delete", "archive_revise", "settings_panel", "validate"}:
+        filename = request.form.get("filename")
+    else:
+        return
+    if (revision and request.args.get("scope") == issuer_scope() and filename and "\0" not in filename
+            and Path(filename).name == filename and Path(filename).suffix.lower() in {".pdf", ".xml"}
+            and revision == _archive_row_revision(output_dir() / filename, current_issuer())):
+        return
+    ui = translate(get_ui_lang(request))
+    message = ui["archive_changed"]
+    if request.headers.get("X-Requested-With") == "fetch" or request.endpoint in {"reveal", "archive_version_reveal"}:
+        abort(app.make_response(({"ok": False, "message": message}, 409)))
+    abort(app.make_response((render_template("revision_error.html", title=ui["archive"], message=message), 409)))
 
 
 @app.url_defaults
@@ -2234,6 +2289,7 @@ def generate():
 
     return render_template(
         "result.html",
+        action=_archive_action(output_dir() / filename, current_issuer(), issuer_scope()),
         filename=filename,
         xml_filename=xml_filename,
         is_xrechnung=is_xr,
@@ -2361,6 +2417,20 @@ def archive_preview(filename):
     return _serve(filename, inline=True)
 
 
+def _archive_delete_message(filename: str, ui: dict) -> str:
+    warning = ui["change_archive_warning"]
+    data = load_draft(filename)
+    if not data:
+        return warning
+    try:
+        record = _journal_record(data)
+        total = money_filter(record["gross"], get_ui_lang(request))
+    except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
+        return warning  # Legacy documents can lack usable invoice metadata.
+    return (f'{ui["invoice_no"]}: {record["number"]} · {ui["customer"]}: {record["buyer"]} · '
+            f'{ui["amount"]}: {record["currency"]} {total} · {ui["issuer"]}: {record["seller"]}\n\n{warning}')
+
+
 @app.route("/archive/delete", methods=["POST"])
 def archive_delete():
     """Delete an archived PDF/XML with its siblings, after explicit confirmation."""
@@ -2377,7 +2447,7 @@ def archive_delete():
         ui = translate(get_ui_lang(request))
         try:
             hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files if p.exists()}
-            confirm_change(ui["confirm_delete_title"], ui["change_archive_warning"], hashes, None,
+            confirm_change(ui["confirm_delete_title"], _archive_delete_message(filename, ui), hashes, None,
                            [{"label": name, "before": ui["change_exists"], "after": ui["change_deleted"]}
                             for name in hashes])
             delete_archive_bundle(path, hashes)
@@ -2401,7 +2471,8 @@ def archive_revise():
     confirm_change(ui["revision_title"] + " · " + original["invoice"]["number"],
                    ui["revision_explain"], hashes, None, [])
     if (request.headers.get("X-Change-Acknowledged") or request.form.get("_change_acknowledged")) != "1":
-        destination = url_for("index", correction_source=source, doc_type="384")
+        destination = url_for("index", correction_source=source, doc_type="384",
+                              **_archive_action(output_dir() / source, current_issuer(), issuer_scope()))
         if request.headers.get("X-Requested-With") == "fetch":
             return {"ok": True, "url": destination}
         return redirect(destination, code=303)
@@ -2421,8 +2492,8 @@ def archive_versions(filename):
         versions = invoice_revisions.versions(output_dir(), filename)
     except (OSError, ValueError, ArchiveError):
         abort(404)
-    return render_template("archive_versions.html", filename=filename,
-                           versions=versions)
+    return render_template("archive_versions.html", filename=filename, versions=versions,
+                           action=_archive_action(output_dir() / filename, current_issuer(), issuer_scope()))
 
 
 @app.route("/archive/versions/<filename>/<version>/<extension>")
@@ -2676,6 +2747,7 @@ def _settings_context() -> dict:
     pages = max(1, (total + 99) // 100)
     page = max(1, min(request.args.get("page", 1, type=int) or 1, pages))
     archive = archive[(page - 1) * 100:page * 100]
+    scope = issuer_store.issuer_scope(DATA_DIR)
     for row in archive:
         source = row.pop("amount_source")
         if source is not None:
@@ -2690,6 +2762,7 @@ def _settings_context() -> dict:
                 csv_problem = csv_problem or row["filename"]
                 row.update(data_error=True, can_export=False, can_correct=False, can_revise=False, has_draft=False)
         checked_file = issuer_output_dir(row["issuer_id"]) / row["validation_file"]
+        row["action"] = _archive_action(checked_file.parent / row["filename"], row["issuer_id"], scope)
         row["validation"] = validation_status.read(checked_file, ruleset, row["profile_kind"])
     candidates = [[row["issuer_id"], row["filename"], f'{row["year"]}-Q{row["quarter"]}']
                   for row in filtered_rows if row["can_export"]]
@@ -2702,7 +2775,7 @@ def _settings_context() -> dict:
         "archive_csv_problem": csv_problem,
         "archive_validation_unsaved": any(row["validation"] and not row["validation"]["saved"] for row in archive),
         "archive_quarters": quarters,
-        "archive_scope": issuer_store.issuer_scope(DATA_DIR),
+        "archive_scope": scope,
         "archive_all": all_issuers,
         "archive_year": year,
         "archive_years": years,

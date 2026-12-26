@@ -78,7 +78,7 @@
         try {
           const response = await window.ChangeConfirmation.fetch(btn.dataset.url, {method: "POST", body});
           if (response.ok) location.reload();
-          else alert({{ t.action_failed|tojson }});
+          else alert((await response.json().catch(() => ({}))).message || {{ t.action_failed|tojson }});
         } catch (error) {
           if (error.name !== "AbortError") alert({{ t.action_failed|tojson }});
         } finally { btn.disabled = false; }

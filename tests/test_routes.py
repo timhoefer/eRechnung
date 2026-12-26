@@ -280,7 +280,8 @@ def test_archive_rows_offer_original_pdf_preview(client, has_sidecar):
     doc = html.fromstring(client.get("/settings/panel?year=all").data)
     rows = doc.xpath('//tr[@class="arch-row"]')
     assert len(rows) == 1
-    assert rows[0].get("data-preview-url") == "/archive/preview/" + filename + "?issuer=default"
+    assert rows[0].get("data-preview-url").startswith("/archive/preview/" + filename + "?issuer=default&scope=")
+    assert "&archive_revision=" in rows[0].get("data-preview-url")
 
 
 def test_reveal_missing_file_404(client):
