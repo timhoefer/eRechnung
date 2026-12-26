@@ -29,8 +29,12 @@ def test_archive_error_preserves_complete_draft(client, fast_generation, monkeyp
     fields.setlist("unit", ["C62", "HUR"])
     fields.setlist("unit_price", ["100", "50"])
     if issuer_kind == "retired":
+        # The adjustment needs a different original so the submitted number
+        # reaches the archive conflict or the simulated I/O failure.
+        ref = f"{YEAR}-009"
+        assert export_invoice(client, data=dict(original, number=ref)).status_code == 200
         assert confirmed_post(client, "/issuers/delete", data={"issuer": issuer, "confirm": "delete"}).json["ok"]
-        fields.update(dict(doc_type="384", correction_source=f"Invoice_{FORM['number']}.pdf"))
+        fields.update(dict(doc_type="384", correction_source=f"Invoice_{ref}.pdf"))
     before = {p.relative_to(m.DATA_DIR): p.read_bytes() for p in m.DATA_DIR.rglob("*") if p.is_file()}
     if failure == "archive_io":
         def unavailable(*args, **kwargs):

@@ -115,6 +115,15 @@ def test_invalid_options_and_self_references_block_export(client, fast_generatio
     assert not list(m.OUTPUT_DIR.glob("*")) and not m.CUSTOMERS_FILE.exists()
 
 
+@pytest.mark.parametrize("kind", ["381", "384"])
+def test_archived_invoice_cannot_reference_itself(client, fast_generation, kind):
+    assert export_invoice(client, data=FORM).status_code == 200
+    before = {p.name: p.read_bytes() for p in m.OUTPUT_DIR.iterdir() if p.is_file()}
+    response = export_invoice(client, data=dict(FORM, doc_type=kind, correction_source=SOURCE))
+    assert response.status_code == 422
+    assert {p.name: p.read_bytes() for p in m.OUTPUT_DIR.iterdir() if p.is_file()} == before
+
+
 def test_old_form_without_options_still_exports(client, fast_generation):
     assert export_invoice(client, data={k: v for k, v in FORM.items() if k != "tax_treatment"}).status_code == 200
 
