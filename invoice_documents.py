@@ -46,8 +46,6 @@ def _documents(document: Path, data: dict, issuer: str, include_view_copy: bool)
     pdf = document.with_suffix(".pdf")
     if include_view_copy and (pdf.exists() or pdf.is_symlink()):
         paths.add(pdf)
-    if any(path.is_symlink() or not path.is_file() for path in paths):
-        raise ValueError("Missing or linked invoice document")
     return primary, paths
 
 
@@ -66,6 +64,9 @@ def matches_summary(document: Path, summary: dict, issuer: str) -> bool:
         primary, paths = _documents(document, summary, issuer, True)
         hashes = summary["_document_hashes"]
         if hashes is None:
+            # There is no checksum for an optional legacy view copy.
+            for path in paths - {primary}:
+                validation_status.document_stamp(path)
             return _legacy_record(primary, validation_status.document_stamp(primary)) == journal_record(summary)
         return all(validation_status.document_digest(path) == hashes.get(path.name) for path in paths)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError, JournalConflict):
@@ -80,6 +81,9 @@ def verified_documents(document: Path, data: dict, issuer: str, *, include_view_
         expected = invoice_revisions.receipt_hashes(data, primary.name, issuer) if "_archive" in data else None
         contents = {}
         for checking in sorted(paths):
+            # Report the exact missing file, including the XML of an XRechnung.
+            if checking.is_symlink() or not checking.is_file():
+                raise ValueError("Missing or linked invoice document")
             raw = checking.read_bytes()
             if expected is not None and digest(raw) != expected.get(checking.name):
                 raise ValueError("Archived document changed")
