@@ -545,7 +545,10 @@ function restoreForm(form, data) {
   if (data.issuer && data.issuer[0] !== window.ISSUER_ID) return;
   if (data._customer_identity) setCustomerIdentity(data._customer_identity[0]);
   const repeating = Object.keys(ITEM_FORM_DEFAULTS);
-  const itemCount = (data.description || []).length;
+  const column = name => Array.isArray(data[name]) ? data[name] : [];
+  // A rejected form may have fewer descriptions than prices or even extra
+  // discount/period fields. Keep every submitted index visible for correction.
+  const itemCount = Math.max(...repeating.map(name => column(name).length));
   let rows = form.querySelectorAll("#items .item").length;
   while (rows < itemCount) {
     addRow();
@@ -553,12 +556,19 @@ function restoreForm(form, data) {
   }
   repeating.forEach((name) => {
     const els = form.querySelectorAll(`[name="${name}"]`);
-    (data[name] || []).forEach((val, i) => {
-      if (!els[i]) return;
+    const values = column(name);
+    for (let i = 0; i < itemCount && i < els.length; i++) {
+      // Missing inputs must not silently become 1 hour at price 0 on retry.
+      const val = values[i] ?? (name === "item_discount" ? ITEM_FORM_DEFAULTS.item_discount : "");
       if (name === "unit") restoreItemUnit(els[i], val);
       else if (name === "quantity") els[i].value = quantityInputValue(val);
-      else els[i].value = name === "item_discount_type" ? restoredDiscountMode(val) : val;
-    });
+      else if (name === "item_discount_type") {
+        // Legacy drafts may omit the entire mode column. A partial column
+        // needs a choice for any remaining nonzero discount.
+        const missingMode = values.length > 0 && i >= values.length;
+        els[i].value = missingMode ? "invalid" : restoredDiscountMode(val);
+      } else els[i].value = val;
+    }
   });
   Object.keys(data).forEach((name) => {
     if (["issuer", "seller_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity"].includes(name) || repeating.includes(name)) return;
@@ -853,7 +863,10 @@ function chooseComboItem(input, it) {
   if (it.unit_price) clearInvoiceInputError(row.querySelector(".price"));
   if (it.quantity) row.querySelector(".qty").value = quantityInputValue(it.quantity);
   const u = row.querySelector(".unit");
-  if (u && it.unit != null) restoreItemUnit(u, it.unit);
+  if (u && it.unit != null) {
+    restoreItemUnit(u, it.unit);
+    if (it.unit) clearInvoiceInputError(u);
+  }
   syncUnitDisplay(u);
   if (it.unit_price) row.querySelector(".price").value = it.unit_price;
   closeComboMenu();
@@ -2909,7 +2922,9 @@ function showInvoiceInputErrors(errors, focus = true) {
     input.setAttribute("aria-invalid", "true");
     const describedBy = input.getAttribute("aria-describedby");
     input.setAttribute("aria-describedby", [describedBy, hint.id].filter(Boolean).join(" "));
-    input.addEventListener("input", () => clearInvoiceInputError(input), {once: true});
+    // The custom unit picker dispatches change on its underlying select.
+    const event = input.tagName === "SELECT" ? "change" : "input";
+    input.addEventListener(event, () => clearInvoiceInputError(input), {once: true});
     if (!first) first = input;
   });
   if (first && focus) {
