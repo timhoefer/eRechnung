@@ -774,13 +774,32 @@ def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
     return document.write_pdf(**({"pdf_variant": "pdf/a-3b"} if pdf_a else {}))
 
 
+def _guideline_id(xml: bytes) -> str:
+    """Read BT-24 exactly, including whitespace and text after XML comments."""
+    from lxml import etree
+
+    root = etree.fromstring(xml, _safe_parser())
+    return root.xpath(
+        "string(rsm:ExchangedDocumentContext/ram:GuidelineSpecifiedDocumentContextParameter/ram:ID)",
+        smart_strings=False,
+        namespaces={
+            "rsm": "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100",
+            "ram": "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100",
+        },
+    )
+
+
 def build_pdf(html: str, xml: bytes) -> bytes:
     """HTML zu PDF/A-3 rendern und das XML als ZUGFeRD-Anhang einbetten."""
     from drafthorse.pdf import attach_xml
 
     base_pdf = render_html_pdf(html, pdf_a=True)
-    # level=None: drafthorse erkennt EN 16931 bzw. XRECHNUNG aus der Spec-ID im XML.
-    return attach_xml(base_pdf, xml)
+    # Drafthorse's auto-detection reads only the text before the first comment.
+    level = {
+        PROFILE_GUIDELINES["en16931"]: "EN 16931",
+        PROFILE_GUIDELINES["xrechnung"]: "XRECHNUNG",
+    }.get(_guideline_id(xml))
+    return attach_xml(base_pdf, xml, level=level)
 
 
 def _xsd_path() -> str:
@@ -979,18 +998,10 @@ def validate_schematron(xml: bytes) -> dict:
     # Nur BT-24 bestimmt das Profil; das Wort kann auch in Freitext, Namen oder
     # E-Mail-Adressen einer normalen EN16931-Rechnung stehen.
     try:
-        root = etree.fromstring(xml, _safe_parser())
+        guideline = _guideline_id(xml)
     except etree.XMLSyntaxError as exc:
         out["error"] = str(exc)
         return out
-    # XPath string() includes all text fragments, even across XML comments.
-    guideline = root.xpath(
-        "string(rsm:ExchangedDocumentContext/ram:GuidelineSpecifiedDocumentContextParameter/ram:ID)",
-        namespaces={
-            "rsm": "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100",
-            "ram": "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100",
-        },
-    ).strip()
     out["guideline"] = guideline
     paths = [en_path]
     is_xr = "xrechnung" in guideline.lower()

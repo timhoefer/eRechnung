@@ -1,7 +1,8 @@
 """Export and archive rechecks must agree on the profile of the actual XML."""
 import pytest
-from helpers import export_invoice
+from helpers import export_invoice, pdf_with_xml
 from lxml import html
+from pypdf import PdfReader
 from test_invoice_inputs import preserved
 from test_invoice_integration import native_dependencies as native_dependencies
 from test_issuer_profiles import FORM
@@ -11,6 +12,8 @@ from test_xml import make_data
 import app
 import validation_status
 import zugferd
+
+NBSP = "\u00a0".encode()
 
 
 @pytest.mark.parametrize("requested,actual,label", [
@@ -38,22 +41,29 @@ def test_export_rejects_valid_xml_for_another_profile(client, monkeypatch, reque
     assert not list(app.OUTPUT_DIR.iterdir())  # Includes hidden validation receipts.
 
 
-def test_unknown_guideline_rejected_before_pdf_library_profile_detection(client, monkeypatch):
+@pytest.mark.parametrize("profile,label,replacement", [
+    ("en16931", "ZUGFeRD (EN 16931)", b"urn:example:unrelated"),
+    ("en16931", "ZUGFeRD (EN 16931)", zugferd.PROFILE_GUIDELINES["en16931"].encode() + NBSP),
+    ("xrechnung", "XRechnung", zugferd.PROFILE_GUIDELINES["xrechnung"].encode() + NBSP),
+])
+def test_export_rejects_wrong_guideline(client, monkeypatch, profile, label, replacement):
     build_xml = app.build_xml
+    guideline = zugferd.PROFILE_GUIDELINES[profile].encode()
 
     def unsupported(data):
-        return build_xml(data).replace(b"urn:cen.eu:en16931:2017", b"urn:example:unrelated", 1)
+        return build_xml(data).replace(guideline, replacement, 1)
 
     monkeypatch.setattr(app, "build_xml", unsupported)
-    fields = dict(FORM, profile="en16931", note="Keep this draft")
+    fields = dict(FORM, profile=profile, note="Keep this draft")
     response = export_invoice(client, data=fields)
     preserved(response, fields)
-    assert app.translate("de")["export_profile_mismatch"].format(profile="ZUGFeRD (EN 16931)") in response.text
+    assert app.translate("de")["export_profile_mismatch"].format(profile=label) in response.text
     assert not list(app.OUTPUT_DIR.iterdir())
 
 
 @pytest.mark.parametrize("profile,original,replacement", [
     ("en16931", b"urn:cen.eu:en16931:2017", b"urn:factur-x.eu:1p0:basic"),
+    ("en16931", b"urn:cen.eu:en16931:2017", b" urn:cen.eu:en16931:2017"),
     ("en16931", b"urn:cen.eu:en16931:2017", b"urn:cen.eu:en16931:2017<!--note-->#alternate"),
     ("xrechnung", b"xrechnung_3.0", b"not_xrechnung"),
 ])
@@ -77,6 +87,44 @@ def test_comment_inside_guideline_does_not_change_profile_or_skip_br_de():
     xml = app.build_xml(data).replace(b"xrechnung_3.0", b"xrech<!--note-->nung_3.0", 1)
     checked = app.document_validation.check_xml(xml, expected_profile="xrechnung")
     assert checked.sch["xrechnung"] and checked.ok
+
+
+def test_comment_inside_en_guideline_survives_pdf_export_and_recheck(client, monkeypatch):
+    build_xml = app.build_xml
+    xml = b""
+
+    def commented(data):
+        nonlocal xml
+        xml = build_xml(data).replace(b"en16931:2017", b"en16<!--note-->931:2017", 1)
+        return xml
+
+    monkeypatch.setattr(app, "build_xml", commented)
+    assert export_invoice(client, data=dict(FORM, profile="en16931")).status_code == 200
+    document, = app.OUTPUT_DIR.glob("*.pdf")
+    assert b"en16<!--note-->931:2017" in xml
+    assert app.extract_xml_from_pdf(document.read_bytes()) == xml
+    metadata = PdfReader(document).trailer["/Root"]["/Metadata"].get_data()
+    assert b"<fx:ConformanceLevel>EN 16931</fx:ConformanceLevel>" in metadata
+    response = client.post("/validate", data={"filename": document.name})
+    assert html.fromstring(response.data).xpath('//div[contains(@class, "validation-result ok")]')
+    assert validation_status.read(document, app.validation_ruleset(), "en16931")["state"] == "valid"
+
+
+@pytest.mark.parametrize("profile,suffix,label", [
+    ("en16931", ".pdf", "ZUGFeRD (EN 16931)"),
+    ("xrechnung", ".xml", "XRechnung"),
+])
+def test_archive_rejects_trailing_nbsp_in_guideline(client, profile, suffix, label):
+    assert export_invoice(client, data=dict(FORM, profile=profile)).status_code == 200
+    document, = app.OUTPUT_DIR.glob("*" + suffix)
+    xml = document.read_bytes() if suffix == ".xml" else app.extract_xml_from_pdf(document.read_bytes())
+    guideline = zugferd.PROFILE_GUIDELINES[profile].encode()
+    changed = xml.replace(guideline, guideline + NBSP, 1)
+    document.write_bytes(changed if suffix == ".xml" else pdf_with_xml(changed))
+
+    response = client.post("/validate", data={"filename": document.name})
+    assert app.translate("de")["validation_profile_mismatch"].format(profile=label) in response.text
+    assert validation_status.read(document, app.validation_ruleset(), profile)["state"] == "invalid"
 
 
 @pytest.mark.parametrize("profile,suffix", [("en16931", ".pdf"), ("xrechnung", ".xml")])
