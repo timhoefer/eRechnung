@@ -2463,19 +2463,9 @@ def generate():
         # XML-incompatible characters and schema errors must leave the entire
         # draft editable, without exposing library diagnostics or customer data.
         return invalid_form(ui["input_xml_invalid"])
-    # XRechnung: die einreichbare .xml ist der Hauptbeleg; das PDF ist nur ein
-    # visuelles Sichtexemplar (kein eingebettetes XML). ZUGFeRD: ein hybrides PDF.
-    # Only the hybrid container needs to exist before checking its embedded XML.
-    pdf = b"" if is_xr else build_pdf(html, xml)
-
-    # Validierung: XSD-Struktur + EN16931/BR-DE-Geschäftsregeln (Schematron).
-    # XRechnung direkt aus der standalone-XML, ZUGFeRD aus dem eingebetteten XML.
+    # Check the profile before the PDF library tries to infer it from BT-24.
     ruleset = validation_ruleset()
-    checked_xml = xml if is_xr else extract_xml_from_pdf(pdf)
-    checked = document_validation.check_xml(checked_xml, expected_profile=requested_profile)
-    if not is_xr and checked_xml is not None and checked_xml != xml:
-        checked.xsd_ok = False
-        checked.xsd_messages.append(ui["archive_xml_mismatch"])
+    checked = document_validation.check_xml(xml, expected_profile=requested_profile)
     if not checked.ok:
         # Keep the draft and diagnostics together. Large validator reports do
         # not belong in the session cookie or a transient notification.
@@ -2496,7 +2486,13 @@ def generate():
                      validation_errors=messages or [ui["input_xml_invalid"]]), 422
 
     if is_xr:
+        # The standalone XML is the invoice. The PDF is a viewing copy.
         pdf = render_html_pdf(html)
+    else:
+        pdf = build_pdf(html, xml)
+        # The hybrid PDF must contain the exact bytes that passed validation.
+        if extract_xml_from_pdf(pdf) != xml:
+            return index(submitted_form=request.form, validation_errors=[ui["archive_xml_mismatch"]]), 422
 
     validation_save_failed = False
     customer_save_failed = False
@@ -2518,8 +2514,7 @@ def generate():
     xml_filename = str(Path(filename).with_suffix(".xml")) if is_xr else None
     if not reused:
         validation_save_failed = not _remember_validation(
-            output_dir() / (xml_filename or filename), xml if is_xr else pdf, ruleset, "valid",
-            requested_profile)
+            output_dir() / (xml_filename or filename), xml if is_xr else pdf, ruleset, checked)
     # Only update customer data after a successful final archive operation.
     customer_conflict = False
     try:
@@ -3466,15 +3461,15 @@ def data_dir_browse():
     return {"ok": True, "path": r.stdout.strip() or None}
 
 
-def _remember_validation(path: Path, raw: bytes, ruleset: str | None, state: str,
-                         profile: str | None = None) -> bool:
+def _remember_validation(path: Path, raw: bytes, ruleset: str | None,
+                         checked: document_validation.DocumentValidation) -> bool:
     if not ruleset or ruleset != validation_ruleset():
         return False  # Rules changed during the check, or their version is unavailable.
     try:
-        return validation_status.save(path, raw, ruleset, state, profile)
+        return validation_status.save(path, raw, ruleset, checked.state, checked.expected_profile)
     except OSError:
         # A disposable receipt must not turn a successful invoice into a failure.
-        validation_status.remember_unsaved(path, raw, ruleset, state, profile)
+        validation_status.remember_unsaved(path, raw, ruleset, checked.state, checked.expected_profile)
         logger.warning("Could not save validation status for %s", path.name, exc_info=True)
         return False
 
@@ -3500,7 +3495,7 @@ def _validate_request():
             try:
                 draft = json.loads(sidecar.read_text(encoding="utf-8"))
                 profile = (draft.get("invoice") or {}).get("profile")
-                if profile in ("en16931", "xrechnung"):
+                if profile in PROFILES:
                     expected_profile = profile
             except (OSError, ValueError, AttributeError, TypeError):
                 pass  # Legacy files without usable metadata still allow a file check.
@@ -3508,15 +3503,6 @@ def _validate_request():
         return None
 
     ruleset = validation_ruleset()
-
-    def finish(result):
-        if archive_path is not None:
-            state = "valid" if result["ok"] else "invalid"
-            sch = result.get("sch")
-            if result.get("xsd_ok") and sch and (not sch["available"] or sch.get("error")):
-                state = "unavailable"
-            result["save_failed"] = not _remember_validation(archive_path, raw, ruleset, state, expected_profile)
-        return result
 
     # Archived files have a known container: an XML named .pdf (or vice versa)
     # must not acquire a successful persisted status through content sniffing.
@@ -3530,21 +3516,22 @@ def _validate_request():
         except Exception:  # defektes/manipuliertes PDF darf nicht crashen
             logger.warning("extract_xml_from_pdf failed for upload %s", label, exc_info=True)
             xml = None
-    if not xml:
-        return finish({"label": label, "ok": False, "xsd_messages": ["Kein eingebettetes XML gefunden."], "sch": None})
-    checked = document_validation.check_xml(xml, expected_profile)
+    checked = document_validation.check_xml(xml, expected_profile=expected_profile)
     profile_message = None
     if checked.profile_mismatch and expected_profile is not None:
         profile_message = translate(get_ui_lang(request))["validation_profile_mismatch"].format(
             profile=_PROFILE_NAMES[expected_profile])
-    return finish({
+    result = {
         "label": label,
         "ok": checked.ok,
         "xsd_ok": checked.xsd_ok,
         "xsd_messages": checked.xsd_messages,
         "sch": checked.sch,
         "profile_message": profile_message,
-    })
+    }
+    if archive_path is not None:
+        result["save_failed"] = not _remember_validation(archive_path, raw, ruleset, checked)
+    return result
 
 
 if __name__ == "__main__":

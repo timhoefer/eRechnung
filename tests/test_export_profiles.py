@@ -38,6 +38,20 @@ def test_export_rejects_valid_xml_for_another_profile(client, monkeypatch, reque
     assert not list(app.OUTPUT_DIR.iterdir())  # Includes hidden validation receipts.
 
 
+def test_unknown_guideline_rejected_before_pdf_library_profile_detection(client, monkeypatch):
+    build_xml = app.build_xml
+
+    def unsupported(data):
+        return build_xml(data).replace(b"urn:cen.eu:en16931:2017", b"urn:example:unrelated", 1)
+
+    monkeypatch.setattr(app, "build_xml", unsupported)
+    fields = dict(FORM, profile="en16931", note="Keep this draft")
+    response = export_invoice(client, data=fields)
+    preserved(response, fields)
+    assert app.translate("de")["export_profile_mismatch"].format(profile="ZUGFeRD (EN 16931)") in response.text
+    assert not list(app.OUTPUT_DIR.iterdir())
+
+
 @pytest.mark.parametrize("profile,original,replacement", [
     ("en16931", b"urn:cen.eu:en16931:2017", b"urn:factur-x.eu:1p0:basic"),
     ("en16931", b"urn:cen.eu:en16931:2017", b"urn:cen.eu:en16931:2017<!--note-->#alternate"),

@@ -855,6 +855,8 @@ def test_failed_validation_leaves_archive_customers_and_counter_unchanged(client
     assert 'id="export-validation-errors"' in response.text
     assert 'id="invoice-form"' in response.text
     assert _FORM["description"] in response.text
+    if failure in {"missing_xml", "wrong_xml"}:
+        assert appmod.translate("de")["archive_xml_mismatch"] in response.text
     assert not list(appmod.OUTPUT_DIR.iterdir())
     assert appmod.SELLER_FILE.read_bytes() == seller
     assert appmod.CUSTOMERS_FILE.read_bytes() == customers
