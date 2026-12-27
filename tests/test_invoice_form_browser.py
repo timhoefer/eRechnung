@@ -1,5 +1,7 @@
 """Regression checks for the invoice form, including its non-export POSTs."""
 
+import json
+from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -11,6 +13,7 @@ from test_invoice_revisions import SOURCE
 from test_issuer_profiles import FORM, add_issuer
 from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
+from test_review_regressions import seed_archive
 
 import app as m
 
@@ -244,3 +247,65 @@ def test_locked_archive_file_shows_server_error_and_keeps_row(live_page, client,
     expect(page.locator('#toast')).to_have_text(response.value.json()['message'])
     expect(delete).to_be_enabled()
     expect(page.locator('.arch-row')).to_have_count(1)
+
+
+def test_typing_past_known_reference_clears_only_the_suggested_date(live_page, fast_generation):
+    seed_archive(1)
+    page = open_editor(live_page)
+    fill_invoice(page)
+    page.locator('#doc_type').select_option('384')
+    ref = page.locator('[name=ref_number]')
+    ref_date = page.locator('[name=ref_date]')
+    ref.fill('TEST-0000')
+    assert ref_date.input_value().endswith('-01-01')
+    ref.press('End')
+    ref.press('2')
+    ref.press('Tab')
+    assert ref.input_value() == 'TEST-00002'
+    assert ref_date.input_value() == ''
+    assert submit_invoice(page) == 200
+    saved, = [json.loads(path.read_text(encoding='utf-8'))['invoice']
+              for path in m.OUTPUT_DIR.glob('*.json') if path.stem != 'Rechnung_TEST-0000']
+    assert saved['ref_number'] == 'TEST-00002'
+    assert not saved['ref_date']
+
+
+def test_manually_edited_reference_date_survives_typing(live_page):
+    seed_archive(1)
+    page = open_editor(live_page)
+    fill_invoice(page)
+    page.locator('#doc_type').select_option('384')
+    ref = page.locator('[name=ref_number]')
+    ref_date = page.locator('[name=ref_date]')
+    ref.fill('TEST-0000')
+    ref.press('Tab')
+    page.locator('#reference-load-dialog').press('Escape')
+    ref_date.fill('2025-03-04')
+    ref.fill('TEST-00002')
+    assert ref_date.input_value() == '2025-03-04'
+
+
+def test_payment_term_uses_whole_number_for_input_and_saved_customer(live_page):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    term = page.locator('[name=buyer_payment_term_days]')
+    term.fill('1e2')
+    assert term.evaluate('e => e.checkValidity() && e.valueAsNumber === 100')
+    issue = date.fromisoformat(page.locator('[name=issue_date]').input_value())
+    due = page.locator('[name=due_date]')
+    assert (date.fromisoformat(due.input_value()) - issue).days == 100
+    term.fill('14')
+    page.evaluate("""() => {
+        window.CUSTOMERS = [{name: "Example", payment_term_days: "1e2"}];
+        fillCustomer(0);
+    }""")
+    assert term.input_value() == '100'
+    assert (date.fromisoformat(due.input_value()) - issue).days == 100
+
+
+def test_whitespace_only_buyer_name_rejected_at_export(live_page):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    page.locator('[name=buyer_name]').fill('   ')
+    assert submit_invoice(page) == 422
+    assert not list(m.OUTPUT_DIR.glob('*.json'))
