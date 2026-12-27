@@ -1,0 +1,63 @@
+"""Export and archive rechecks must agree on the profile of the actual XML."""
+import pytest
+from helpers import export_invoice
+from lxml import html
+from test_invoice_inputs import preserved
+from test_invoice_integration import native_dependencies as native_dependencies
+from test_issuer_profiles import FORM
+from test_issuer_profiles import client as client
+
+import app
+import validation_status
+import zugferd
+
+
+@pytest.mark.parametrize("requested,actual,label", [
+    ("xrechnung", "en16931", "XRechnung"),
+    ("en16931", "xrechnung", "ZUGFeRD (EN 16931)"),
+])
+@pytest.mark.parametrize("lang", ["de", "en"])
+def test_export_rejects_valid_xml_for_another_profile(client, monkeypatch, requested, actual, label, lang):
+    client.set_cookie("lang", lang)
+    original = app.build_xml
+
+    def wrong_profile(data):
+        return original({**data, "invoice": {**data["invoice"], "profile": actual}})
+
+    monkeypatch.setattr(app, "build_xml", wrong_profile)
+    seller = app.SELLER_FILE.read_bytes()
+    fields = dict(FORM, profile=requested, note="Keep this draft")
+    response = export_invoice(client, data=fields)
+
+    preserved(response, fields)
+    message = app.translate(lang)["export_profile_mismatch"].format(profile=label)
+    assert message in html.fromstring(response.data).xpath('//*[@id="export-validation-errors"]//li/text()')
+    assert app.SELLER_FILE.read_bytes() == seller
+    assert not app.CUSTOMERS_FILE.exists()
+    assert not list(app.OUTPUT_DIR.iterdir())  # Includes hidden validation receipts.
+
+
+@pytest.mark.parametrize("profile,suffix", [("en16931", ".pdf"), ("xrechnung", ".xml")])
+def test_export_and_recheck_agree_on_requested_profile(client, profile, suffix):
+    assert export_invoice(client, data=dict(FORM, profile=profile)).status_code == 200
+    document, = app.OUTPUT_DIR.glob("*" + suffix)
+    assert validation_status.read(document, app.validation_ruleset(), profile)["state"] == "valid"
+
+    response = client.post("/validate", data={"filename": document.name})
+    assert response.status_code == 200
+    assert html.fromstring(response.data).xpath('//div[contains(@class, "validation-result ok")]')
+    assert validation_status.read(document, app.validation_ruleset(), profile)["state"] == "valid"
+
+
+def test_receipt_from_before_profile_checks_requires_revalidation(client, monkeypatch):
+    with monkeypatch.context() as previous:
+        previous.setattr(zugferd, "_VALIDATION_REVISION", 4)
+        assert export_invoice(client, data=dict(FORM, profile="xrechnung")).status_code == 200
+        xml, = app.OUTPUT_DIR.glob("*.xml")
+        assert validation_status.read(xml, app.validation_ruleset(), "xrechnung")["state"] == "valid"
+
+    before = xml.read_bytes()
+    assert validation_status.read(xml, app.validation_ruleset(), "xrechnung")["state"] == "rules_changed"
+    assert client.post("/validate", data={"filename": xml.name}).status_code == 200
+    assert validation_status.read(xml, app.validation_ruleset(), "xrechnung")["state"] == "valid"
+    assert xml.read_bytes() == before

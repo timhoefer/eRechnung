@@ -2391,6 +2391,9 @@ def bank_selection_error(error):
     return {"ok": False, "message": message}, 422
 
 
+_PROFILE_NAMES = {"en16931": "ZUGFeRD (EN 16931)", "xrechnung": "XRechnung"}
+
+
 @app.route("/generate", methods=["POST"])
 def generate():
     from lxml.etree import XMLSyntaxError
@@ -2438,7 +2441,9 @@ def generate():
             return invalid_form(ui["need_ref"], [{"field": "ref_number", "index": 0, "message": ui["need_ref"]}])
         if not g.get("revision_original") and inv["number"] == inv["ref_number"]:
             return invalid_form(ui["self_ref"], [{"field": "number", "index": 0, "message": ui["self_ref"]}])
-    if data["invoice"]["profile"] == "xrechnung":
+    requested_profile = inv["profile"]
+    is_xr = requested_profile == "xrechnung"
+    if is_xr:
         missing = xrechnung_missing(seller, data["buyer"])
         if missing:
             fields = {"xr_seller_phone": "phone", "xr_seller_email": "email",
@@ -2452,7 +2457,6 @@ def generate():
     customers = prepare_customer_update(data["buyer"], previous, existing=before)
     confirm_customer_changes(customers, before)
 
-    is_xr = data["invoice"]["profile"] == "xrechnung"
     try:
         xml = build_xml(data)
     except (ValueError, XMLSyntaxError):
@@ -2468,7 +2472,7 @@ def generate():
     # XRechnung direkt aus der standalone-XML, ZUGFeRD aus dem eingebetteten XML.
     ruleset = validation_ruleset()
     checked_xml = xml if is_xr else extract_xml_from_pdf(pdf)
-    checked = document_validation.check_xml(checked_xml)
+    checked = document_validation.check_xml(checked_xml, expected_profile=requested_profile)
     if not is_xr and checked_xml is not None and checked_xml != xml:
         checked.xsd_ok = False
         checked.xsd_messages.append(ui["archive_xml_mismatch"])
@@ -2476,6 +2480,8 @@ def generate():
         # Keep the draft and diagnostics together. Large validator reports do
         # not belong in the session cookie or a transient notification.
         messages = list(checked.xsd_messages)
+        if checked.profile_mismatch:
+            messages.append(ui["export_profile_mismatch"].format(profile=_PROFILE_NAMES[requested_profile]))
         sch = checked.sch or {}
         rules = sch.get("errors", [])
         messages.extend(localize_rule(msg, get_ui_lang(request)) for msg in rules)
@@ -2513,7 +2519,7 @@ def generate():
     if not reused:
         validation_save_failed = not _remember_validation(
             output_dir() / (xml_filename or filename), xml if is_xr else pdf, ruleset, "valid",
-            data["invoice"]["profile"])
+            requested_profile)
     # Only update customer data after a successful final archive operation.
     customer_conflict = False
     try:
@@ -3528,9 +3534,9 @@ def _validate_request():
         return finish({"label": label, "ok": False, "xsd_messages": ["Kein eingebettetes XML gefunden."], "sch": None})
     checked = document_validation.check_xml(xml, expected_profile)
     profile_message = None
-    if checked.profile_mismatch:
+    if checked.profile_mismatch and expected_profile is not None:
         profile_message = translate(get_ui_lang(request))["validation_profile_mismatch"].format(
-            profile="XRechnung" if expected_profile == "xrechnung" else "ZUGFeRD (EN 16931)")
+            profile=_PROFILE_NAMES[expected_profile])
     return finish({
         "label": label,
         "ok": checked.ok,

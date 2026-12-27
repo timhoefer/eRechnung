@@ -8,6 +8,7 @@ from helpers import configure_test_store, confirmed_post, export_invoice, pdf_wi
 from lxml import html
 
 import app as appmod
+import zugferd
 
 YEAR = date.today().year
 SELLER = {
@@ -59,8 +60,8 @@ def fast_generation(monkeypatch):
     monkeypatch.setattr(appmod, "build_pdf", lambda markup, xml: pdf_with_xml(xml))
     monkeypatch.setattr(appmod, "render_html_pdf", lambda markup: pdf_with_xml(None))
     monkeypatch.setattr(appmod.document_validation, "validate_xml_bytes", lambda xml: (True, []))
-    monkeypatch.setattr(appmod.document_validation, "validate_schematron",
-                        lambda xml: {"available": True, "ok": True, "errors": [], "warnings": []})
+    # Detect the real profile from the generated XML. Skip only the costly XSLT runs.
+    monkeypatch.setattr(zugferd, "_run_schematron", lambda path, xml: ([], []))
 
 
 def test_existing_data_is_first_profile_without_rewriting_files(client):

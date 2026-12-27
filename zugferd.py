@@ -884,6 +884,10 @@ def schematron_available() -> bool:
     return True
 
 
+# Bump when validation or extraction changes. Earlier exports did not verify the requested profile.
+_VALIDATION_REVISION = 5
+
+
 def validation_ruleset() -> str | None:
     """Fingerprint the shipped rules and validators, independent of UI releases."""
     import hashlib
@@ -898,8 +902,7 @@ def validation_ruleset() -> str | None:
         rules = Path(_schematron_dir())
         if not all(p.is_file() for p in (schema, rules / _SCH_EN16931, rules / _SCH_XRECHNUNG)):
             return None
-        # Bump this revision when the validation/extraction policy changes.
-        engine = (4, pypdf.__version__, saxonche.__version__, etree.LXML_VERSION, etree.LIBXML_VERSION)
+        engine = (_VALIDATION_REVISION, pypdf.__version__, saxonche.__version__, etree.LXML_VERSION, etree.LIBXML_VERSION)
         digest = hashlib.sha256(repr(engine).encode())
         for root, pattern in ((schema.parent, "*.xsd"), (rules, "*.xsl*")):
             for path in sorted(root.rglob(pattern)):
