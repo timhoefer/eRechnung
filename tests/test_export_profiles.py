@@ -6,6 +6,7 @@ from test_invoice_inputs import preserved
 from test_invoice_integration import native_dependencies as native_dependencies
 from test_issuer_profiles import FORM
 from test_issuer_profiles import client as client
+from test_xml import make_data
 
 import app
 import validation_status
@@ -35,6 +36,23 @@ def test_export_rejects_valid_xml_for_another_profile(client, monkeypatch, reque
     assert app.SELLER_FILE.read_bytes() == seller
     assert not app.CUSTOMERS_FILE.exists()
     assert not list(app.OUTPUT_DIR.iterdir())  # Includes hidden validation receipts.
+
+
+@pytest.mark.parametrize("profile,original,replacement", [
+    ("en16931", b"urn:cen.eu:en16931:2017", b"urn:factur-x.eu:1p0:basic"),
+    ("xrechnung", b"xrechnung_3.0", b"not_xrechnung"),
+])
+def test_profile_requires_the_actual_guideline_id(profile, original, replacement):
+    data = make_data()
+    data["buyer"]["reference"] = "TEST"
+    data["invoice"]["profile"] = profile
+    xml = app.build_xml(data)
+    assert original in xml
+    changed = xml.replace(original, replacement, 1)
+    # Generic rules alone do not ensure BT-24 matches the chosen profile.
+    checked = app.document_validation.check_xml(changed, expected_profile=profile)
+    assert checked.xsd_ok and checked.sch["ok"]
+    assert checked.profile_mismatch and not checked.ok
 
 
 @pytest.mark.parametrize("profile,suffix", [("en16931", ".pdf"), ("xrechnung", ".xml")])

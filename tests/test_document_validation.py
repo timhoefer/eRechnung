@@ -21,7 +21,8 @@ def test_shared_check_preserves_status_and_profile_rules(
     def schema(raw):
         calls.append(raw)
         return xsd, ['schema details']
-    sch = {'available': available, 'ok': rules_ok, 'error': error, 'xrechnung': actual}
+    sch = {'available': available, 'ok': rules_ok, 'error': error, 'xrechnung': actual,
+           'guideline': validation.PROFILE_GUIDELINES['xrechnung' if actual else 'en16931']}
     monkeypatch.setattr(validation, 'validate_xml_bytes', schema)
     monkeypatch.setattr(validation, 'validate_schematron', lambda raw: sch)
     result = validation.check_xml(b'<test/>', expected)

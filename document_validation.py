@@ -1,7 +1,7 @@
 """Document checks shared by invoice export and archive/upload revalidation."""
 from dataclasses import dataclass
 
-from zugferd import validate_schematron, validate_xml_bytes
+from zugferd import PROFILE_GUIDELINES, validate_schematron, validate_xml_bytes
 
 
 @dataclass
@@ -25,5 +25,5 @@ def check_xml(xml: bytes | None, expected_profile: str | None = None) -> Documen
     sch = validate_schematron(xml)
     mismatch = bool(xsd_ok and sch['available'] and not sch.get('error')
                     and expected_profile is not None
-                    and bool(sch.get('xrechnung')) != (expected_profile == 'xrechnung'))
+                    and sch.get('guideline') != PROFILE_GUIDELINES[expected_profile])
     return DocumentValidation(xsd_ok, messages, sch, mismatch)

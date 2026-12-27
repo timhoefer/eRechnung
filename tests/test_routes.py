@@ -679,7 +679,7 @@ def _mock_generation(monkeypatch):
     monkeypatch.setattr(appmod, 'extract_xml_from_pdf', lambda pdf: b'<xml/>')
     monkeypatch.setattr(appmod.document_validation, 'validate_xml_bytes', lambda xml: (True, []))
     monkeypatch.setattr(appmod.document_validation, 'validate_schematron', lambda xml: {
-        'available': True, 'ok': True, 'errors': [], 'error': None,
+        'available': True, 'ok': True, 'errors': [], 'error': None, 'guideline': 'urn:cen.eu:en16931:2017',
     })
 
 
