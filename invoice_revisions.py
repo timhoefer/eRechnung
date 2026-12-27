@@ -17,6 +17,7 @@ from invoice_archive import (
     _matches,
     _number_inventory,
     _read,
+    _remove_known,
     _rename_exclusive,
     _stage_with_backup,
     _sync_dir,
@@ -184,6 +185,10 @@ def _displace(target: Path, checksum: str) -> None:
     if target.exists() or target.is_symlink():
         if not _matches(target, checksum):
             _fail()
+        # Sync may have restored the original during a crash. Only retire
+        # our verified scratch duplicate, never overwrite a new arrival.
+        if displaced.exists():
+            _remove_known(displaced.parent, {displaced.name: checksum})
         _rename_exclusive(target, displaced)
         _sync_dir(displaced.parent)
         _sync_dir(target.parent)
@@ -259,7 +264,9 @@ def recover_revision(output: Path, manifest: dict) -> None:
 
     recheck_owner(missing=missing_sidecar)
     if previous != history:
-        history.parent.mkdir(parents=True, exist_ok=True)
+        # Never recreate a disconnected output directory through its children.
+        history.parent.parent.mkdir(exist_ok=True)
+        history.parent.mkdir(exist_ok=True)
         _sync_dir(output)
         _sync_dir(history.parent.parent)
         _sync_dir(history.parent)

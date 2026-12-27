@@ -93,3 +93,31 @@ def test_same_profile_label_distinguishes_issuers_in_shared_csv(client, fast_gen
     assert {row[column] for row in rows} == {
         f"{SELLER['name']} [default]", f"{SELLER['name']} [{other}]", f"{SELLER['name']} [default] [{third}]"
     }
+
+
+def test_desktop_csv_does_not_recreate_disconnected_archive(client, fast_generation, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    other, folder = add_issuer(client)
+    app._write_json(folder / "seller.json", SELLER)
+    fields = dict(FORM, issuer=other)
+    assert export_invoice(client, data=fields).status_code == 200
+    verify = app.verify_csv_inventory
+
+    def disconnect(*args, **kwargs):
+        result = verify(*args, **kwargs)
+        if "previous" in kwargs:
+            (folder / "output").rename(tmp_path / "offline")
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "verify_csv_inventory", disconnect)
+        patch.setitem(app.app.config, "DESKTOP", True)
+        patch.setattr(app, "sys", SimpleNamespace(platform="darwin"))
+        patch.setattr(app, "reveal_in_finder", lambda path: True)
+        response = client.get("/export/csv", query_string={"issuer": other})
+
+    assert (tmp_path / "offline" / SOURCE).is_file()
+    assert response.status_code == 409
+    assert export_invoice(client, data=dict(fields, unit_price="777")).status_code == 409
+    assert not (folder / "output").exists()

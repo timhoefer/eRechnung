@@ -3266,7 +3266,11 @@ def export_csv():
         if directory.is_symlink():
             abort(400)
         try:
-            directory.mkdir(parents=True, exist_ok=True)
+            if all_issuers:
+                directory.mkdir(exist_ok=True)
+            elif not directory.is_dir():
+                # Sync disconnected the archive after the last inventory check.
+                raise JournalConflict("output", "issuer")
             out = publish_csv(directory, name, data)
         except OSError:
             return {"ok": False, "message": translate(lang)["csv_write_failed"]}, 500

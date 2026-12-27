@@ -56,7 +56,8 @@ def test_revision_preserves_external_document(client, invoice, monkeypatch, arri
 
 
 @pytest.mark.parametrize("suffix", [".json", ".xml", ".pdf"])
-def test_recovery_between_exclusive_moves(client, fast_generation, monkeypatch, suffix):
+@pytest.mark.parametrize("restored", [False, True])
+def test_recovery_between_exclusive_moves(client, fast_generation, monkeypatch, suffix, restored):
     profile = "xrechnung" if suffix == ".xml" else "en16931"
     assert export_invoice(client, data=dict(FORM, profile=profile)).status_code == 200
     output = app.OUTPUT_DIR
@@ -75,6 +76,8 @@ def test_recovery_between_exclusive_moves(client, fast_generation, monkeypatch, 
         assert save(client, begin(client), profile=profile, description="Revised", unit_price="777").status_code == 409
     assert not target.exists()
     assert (output / ".archive-pending" / (target.name + ".displaced")).read_bytes() == old
+    if restored:
+        target.write_bytes(old)  # Sync restored the original before recovery.
     assert not archive.archive_documents(output)
     with archive.data_lock(app.DATA_DIR):
         archive.recover_archive(output, app.SELLER_FILE)
