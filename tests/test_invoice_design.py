@@ -31,7 +31,7 @@ def client(tmp_path, monkeypatch):
     (tmp_path / "output").mkdir()
     m._write_json(m.SELLER_FILE, SELLER)
     other = tmp_path / "issuers" / OTHER
-    other.mkdir(parents=True)
+    (other / "output").mkdir(parents=True)
     m._write_json(other / "seller.json", SELLER | {"name": "Other GmbH"})
     return m.app.test_client()
 
@@ -1177,6 +1177,7 @@ def test_design_storage_moves_with_data_folder(client, tmp_path, monkeypatch):
     destination = tmp_path / "new-data"
     assert m.set_data_dir(str(destination))[0]
     assert (destination / design.FILE_NAME).read_bytes() == raw
+    assert (destination / "issuers" / OTHER / "output").is_dir()
     assert not (old / design.FILE_NAME).exists()
     assert client.get("/designs").json["assigned"] != "standard"
 
