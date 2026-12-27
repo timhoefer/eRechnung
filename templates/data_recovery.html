@@ -3,17 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ t.data_unreadable }} · eRechnung</title>
+  <title>{{ title or t.data_unreadable }} · eRechnung</title>
   {% include "_theme_script.html" %}
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
   <main>
     <section class="card" role="alert">
-      <h1>{{ t.data_unreadable }}</h1>
+      <h1>{{ title or t.data_unreadable }}</h1>
       <p><code style="overflow-wrap:anywhere">{{ path }}</code></p>
+      {% if retry %}
       <p>{{ t.data_restore_help }}</p>
       <a class="link" href="{{ retry }}">{{ t.data_retry }}</a>
+      {% endif %}
     </section>
   </main>
 </body>

@@ -195,21 +195,72 @@ elif FROZEN and sys.platform == "win32":
     configure_windows_runtime(RESOURCE_BASE, BASE)
 
 CONFIG_FILE = BASE / "config.json"  # Datenordner und lokal gelesene Feature-Hinweise
+_known_config: Path | None = None
+_failed_config: Path | None = None
 
 
-def _load_app_config() -> dict:
+def _load_app_config() -> dict | None:
+    global _failed_config
+    config = _read_app_config()
+    if config is None:
+        _failed_config = CONFIG_FILE
+    return config
+
+
+def _read_app_config() -> dict | None:
+    """Only a genuinely absent first-run file permits an empty configuration."""
+    global _known_config
+    try:
+        mode = CONFIG_FILE.lstat().st_mode
+    except FileNotFoundError:
+        return None if _known_config == CONFIG_FILE else {}
+    except OSError:
+        _known_config = CONFIG_FILE
+        return None
+
+    # A missing file after this point can be a transient sync or read failure.
+    _known_config = CONFIG_FILE
+    if not stat.S_ISREG(mode):
+        return None
     try:
         config = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        return config if isinstance(config, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    folder = config.get("data_dir", "")
+    if not isinstance(folder, str) or "\x00" in folder or (folder and not folder.strip()):
+        return None
+    try:
+        # Escaped, unpaired surrogates survive json.loads but cannot be rendered.
+        folder.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    seen = config.get("seen_announcements", [])
+    if not isinstance(seen, list) or not all(isinstance(item, str) for item in seen):
+        return None
+    return config
 
 
-def _resolve_data_dir() -> Path:
+def _save_app_config(config: dict) -> bool:
+    global _known_config
+    try:
+        _write_json(CONFIG_FILE, config)
+    except (OSError, ValueError, RecursionError):
+        logger.warning("Could not save app configuration", exc_info=True)
+        return False
+    _known_config = CONFIG_FILE
+    return True
+
+
+def _resolve_data_dir() -> Path | None:
     """Keep the selected archive even while its volume is disconnected."""
     if TEST_MODE:
         return BASE
-    raw = (_load_app_config().get("data_dir") or "").strip()
+    config = _load_app_config()
+    if config is None:
+        return None
+    raw = config.get("data_dir", "").strip()
     return Path(raw) if raw else BASE
 
 
@@ -319,16 +370,35 @@ def _shared_export_files(directory: Path) -> list[Path]:
             if p.suffix.lower() == ".csv" and p.is_file() and not p.is_symlink()]
 
 
-DATA_DIR = _resolve_data_dir()
-SELLER_FILE = DATA_DIR / "seller.json"
-CUSTOMERS_FILE = DATA_DIR / "customers.json"
-OUTPUT_DIR = DATA_DIR / "output"
-if DATA_DIR == BASE:
-    OUTPUT_DIR.mkdir(exist_ok=True)
-# Eigener Datenordner aktiv? Dann im App-Ordner verbliebene identische
-# Kopien aufräumen (z. B. nach einem früheren Umzug).
-if _data_dir_ready(DATA_DIR):
-    _drop_identical(BASE, DATA_DIR)
+# Leave the paths unbound until startup (or a retry) identifies the archive.
+DATA_DIR: Path
+SELLER_FILE: Path
+CUSTOMERS_FILE: Path
+OUTPUT_DIR: Path
+
+
+def _bind_data_dir(directory: Path) -> None:
+    global DATA_DIR, SELLER_FILE, CUSTOMERS_FILE, OUTPUT_DIR, _failed_config
+    DATA_DIR = directory
+    SELLER_FILE = directory / "seller.json"
+    CUSTOMERS_FILE = directory / "customers.json"
+    OUTPUT_DIR = directory / "output"
+    _failed_config = None
+
+
+def _open_configured_archive() -> bool:
+    directory = _resolve_data_dir()
+    if directory is None:
+        return False
+    if directory == BASE:
+        (directory / "output").mkdir(exist_ok=True)
+    elif _data_dir_ready(directory):
+        _drop_identical(BASE, directory)
+    _bind_data_dir(directory)
+    return True
+
+
+_archive_initialized = _open_configured_archive()
 
 
 def set_data_dir(raw: str):
@@ -336,6 +406,8 @@ def set_data_dir(raw: str):
         target = BASE if not (raw or "").strip() else Path(raw.strip()).expanduser().resolve()
         if TEST_MODE and target != BASE.resolve():
             return False, "test_data_dir_locked"
+        if not _archive_initialized or _load_app_config() is None:
+            return False, "config_unreadable"
         if not _data_dir_ready(DATA_DIR):
             return False, "data_dir_unavailable"
         target.mkdir(parents=True, exist_ok=True)
@@ -550,21 +622,16 @@ def _set_data_dir(raw: str):
 
 
 def _activate_data_dir(target: Path) -> bool:
-    global DATA_DIR, SELLER_FILE, CUSTOMERS_FILE, OUTPUT_DIR
-
     # Recheck after the copy and cover explicit reconnection without a move.
     _check_shared_paths(target)
     cfg = _load_app_config()
+    if cfg is None:
+        return False
     cfg["data_dir"] = "" if target.resolve() == BASE.resolve() else str(target)
-    try:
-        _write_json(CONFIG_FILE, cfg)
-    except OSError:
+    if not _save_app_config(cfg):
         return False
 
-    DATA_DIR = target
-    SELLER_FILE = target / "seller.json"
-    CUSTOMERS_FILE = target / "customers.json"
-    OUTPUT_DIR = target / "output"
+    _bind_data_dir(target)
     with _summary_lock:
         _summary_cache.clear()
     return True
@@ -816,6 +883,44 @@ ARCHIVE_READ_ENDPOINTS = {
     "export_csv", "download", "download_zip", "view", "archive_preview", "reveal",
     "archive_versions", "archive_version_file", "archive_version_reveal",
 }
+
+
+def _config_recovery(*, changed=False):
+    lang = get_ui_lang(request)
+    ui = translate(lang)
+    message = ui["config_restart" if changed else "config_unreadable"]
+    if request.is_json or request.headers.get("X-Requested-With") == "fetch":
+        return {"ok": False, "message": message}, 503
+    # The normal template context itself reads config.json.
+    page = app.jinja_env.get_template("data_recovery.html")
+    return page.render(t=ui, lang=lang, path=CONFIG_FILE, title=message,
+                       retry=None if changed else url_for("index", issuer=None)), 503
+
+
+@app.before_request
+def _guard_configuration():
+    """Do not touch an archive or acquire its lock until its location is known."""
+    global _archive_initialized, _failed_config
+    if request.endpoint == "static":
+        return
+    if _archive_initialized:
+        if _failed_config != CONFIG_FILE:
+            return
+        # Open forms still belong to the active archive. Only recheck the
+        # folder after a read failure, never on every live preview.
+        with DATA_LOCK:
+            restored = _resolve_data_dir()
+            if restored != DATA_DIR:
+                return _config_recovery(changed=restored is not None)
+            _failed_config = None
+            return
+    if request.method == "GET" and request.endpoint == "index":
+        with DATA_LOCK:
+            if not _archive_initialized:
+                _archive_initialized = _open_configured_archive()
+            if _archive_initialized:
+                return
+    return _config_recovery()
 
 
 def _unavailable_folder(error_key: str = ""):
@@ -1235,12 +1340,15 @@ def inject_i18n():
 def whats_new_context(lang: str) -> dict | None:
     if not ANNOUNCEMENT or not ANNOUNCEMENT["items"]:
         return None
-    seen = _load_app_config().get("seen_announcements", [])
+    config = _load_app_config()
+    if config is None:
+        return None
+    seen = config.get("seen_announcements", [])
     return {
         "id": ANNOUNCEMENT["id"],
         "version": APP_VERSION,
         "auto_open": ANNOUNCEMENT.get("auto_open") is True,
-        "seen": isinstance(seen, list) and ANNOUNCEMENT["id"] in seen,
+        "seen": ANNOUNCEMENT["id"] in seen,
         "items": [{"icon": item["icon"], "title": loc(item["title"], lang),
                    "text": loc(item["text"], lang)} for item in ANNOUNCEMENT["items"]],
     }
@@ -1254,15 +1362,12 @@ def whats_new_seen():
     if not isinstance(data, dict) or data.get("id") != ANNOUNCEMENT["id"]:
         return abort(400)
     config = _load_app_config()
+    if config is None:
+        return _config_recovery()
     seen = config.get("seen_announcements", [])
-    if not isinstance(seen, list):
-        seen = []
     if ANNOUNCEMENT["id"] not in seen:
         config["seen_announcements"] = [*seen, ANNOUNCEMENT["id"]]
-        try:
-            _write_json(CONFIG_FILE, config)
-        except OSError:
-            logger.warning("Could not save announcement state", exc_info=True)
+        if not _save_app_config(config):
             return {"ok": False}, 503
     return {"ok": True}
 
@@ -1953,7 +2058,10 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
     # Erststart: noch kein Datenordner gewählt UND keine Stammdaten -> beim ersten
     # Öffnen aktiv nach dem Speicherort fragen (Vorschlag: sichtbarer Dokumente-Ordner
     # statt des versteckten Application-Support-Standards).
-    first_run = not TEST_MODE and "data_dir" not in _load_app_config() and not SELLER_FILE.exists()
+    config = _load_app_config()
+    if config is None:
+        return _config_recovery()
+    first_run = not TEST_MODE and "data_dir" not in config and not SELLER_FILE.exists()
     active_profiles = [p for p in profiles if not p["deleted"]]
     return render_template(
         "form.html",
