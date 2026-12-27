@@ -6,10 +6,7 @@ Recovery accepts only the captured old or newly validated bytes at each target.
 from __future__ import annotations
 
 import json
-import os
 import re
-import shutil
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
@@ -18,16 +15,21 @@ from invoice_archive import (
     ArchiveError,
     _finish_journal,
     _matches,
+    _number_inventory,
     _read,
+    _rename_exclusive,
+    _stage_with_backup,
     _sync_dir,
     _write,
     archive_bundle_names,
+    archive_created_at,
     archive_row_revision,
     archived_number_files,
     canonical,
     comparison_fingerprint,
     data_lock,
     digest,
+    has_alternate_invoice,
     invoice_stems,
     published_revision,
     recover_archive,
@@ -139,8 +141,9 @@ def capture_bundle(output: Path, source: str, issuer: str, *, for_deletion: bool
 def snapshot(output: Path, source: str, issuer: str) -> tuple[dict, dict]:
     """Capture a complete modern archive record, never guess from a loose PDF."""
     data, captured = capture_bundle(output, source, issuer, for_deletion=False)
-    if archived_number_files(output, strict=True).get(data["invoice"]["number"]) != [_stem(source) + ".json"]:
+    if archive_created_at(data) is None:
         _fail()
+    _check_owner(output, _stem(source), data["invoice"]["number"])
     return data, captured
 
 
@@ -165,6 +168,35 @@ def source_for_grant(output: Path, grant: dict) -> dict:
     return original
 
 
+def _check_owner(output: Path, stem: str, number: str, *, missing_sidecar: bool = False) -> None:
+    """An interrupted revision owns exactly its own sidecar, even across a format change."""
+    # Between the two exclusive renames the original sidecar is in the
+    # journal. Recovery verifies its checksum before allowing this gap.
+    expected = [] if missing_sidecar else [stem + ".json"]
+    if (has_alternate_invoice(output / (stem + ".pdf"))
+            or archived_number_files(output, strict=True).get(number, []) != expected):
+        _fail()
+
+
+def _displace(target: Path, checksum: str) -> None:
+    """Capture the exact file we remove. Never replace a concurrent arrival."""
+    displaced = target.parent / ".archive-pending" / (target.name + ".displaced")
+    if target.exists() or target.is_symlink():
+        if not _matches(target, checksum):
+            _fail()
+        _rename_exclusive(target, displaced)
+        _sync_dir(displaced.parent)
+        _sync_dir(target.parent)
+        # A sync can replace the file between the read and rename. Restore
+        # that arrival without clobbering a second one, keeping both on conflict.
+        if not _matches(displaced, checksum):
+            _rename_exclusive(displaced, target)
+            _sync_dir(target.parent)
+            _fail()
+    elif not _matches(displaced, checksum):
+        _fail()
+
+
 def recover_revision(output: Path, manifest: dict) -> None:
     pending = output / ".archive-pending"
     source, version = manifest.get("source", ""), manifest.get("id", "")
@@ -182,18 +214,50 @@ def recover_revision(output: Path, manifest: dict) -> None:
         _fail()
     _verify_files(previous, old)
     record = _read(previous / "version.json")
-    if record != manifest.get("record") or record.get("sha256") != old:
+    number = record.get("number")
+    invoice = _read(pending / (stem + ".json")).get("invoice")
+    if (record != manifest.get("record") or record.get("sha256") != old
+            or not isinstance(number, str) or stem not in invoice_stems(number)
+            or not isinstance(invoice, dict) or invoice.get("number") != number):
         _fail()
     # Complete preflight before changing anything, including after a crash.
+    missing_sidecar = False
     for name in old.keys() | new.keys():
         path = output / name
-        if path.is_symlink():
+        displaced = pending / (name + ".displaced")
+        if path.is_symlink() or displaced.is_symlink():
+            _fail()
+        if displaced.exists() and (name not in old or not _matches(displaced, old[name])):
             _fail()
         if path.exists():
             if not ((name in old and _matches(path, old[name])) or (name in new and _matches(path, new[name]))):
                 _fail()
         elif name in old and name in new:
-            _fail()  # os.replace never leaves a missing old target.
+            if not displaced.exists():
+                _fail()
+            if name.endswith(".json"):
+                missing_sidecar = True
+
+    def other_files() -> dict[str, tuple[int, ...]]:
+        # Our own targets change during publication and are verified by hash.
+        inventory = _number_inventory(output)
+        for name in old.keys() | new.keys():
+            inventory.pop(name, None)
+        return inventory
+
+    before: dict[str, tuple[int, ...]] | None = None
+
+    def recheck_owner(*, missing: bool = False) -> None:
+        # Avoid rereading every archived JSON unless another invoice changed.
+        nonlocal before
+        current = other_files()
+        if before != current:
+            _check_owner(output, stem, number, missing_sidecar=missing)
+            if current != other_files():
+                _fail()
+            before = current
+
+    recheck_owner(missing=missing_sidecar)
     if previous != history:
         history.parent.mkdir(parents=True, exist_ok=True)
         _sync_dir(output)
@@ -216,18 +280,28 @@ def recover_revision(output: Path, manifest: dict) -> None:
                 # Only this disposable publication copy may be incomplete after
                 # a failed write. Its staged source and the original backup have
                 # already been verified above; never repair either of those.
+                if not (pending / name).read_bytes().startswith(temporary.read_bytes()):
+                    _fail()
                 temporary.unlink()
         if not temporary.exists():
             _write(temporary, (pending / name).read_bytes())
-        os.replace(temporary, target)
+        if not _matches(temporary, new[name]):
+            _fail()
+        if name.endswith(".pdf"):
+            recheck_owner()
+        if name in old:
+            _displace(target, old[name])
+        _rename_exclusive(temporary, target)
         _sync_dir(output)
+        _sync_dir(pending)
     for name in old.keys() - new.keys():
         target = output / name
-        if target.exists():
-            if not _matches(target, old[name]):
+        if target.exists() or target.is_symlink():
+            _displace(target, old[name])
+            if target.exists() or target.is_symlink():
                 _fail()
-            target.unlink()
-            _sync_dir(output)
+    _verify_files(output, new)
+    recheck_owner()
     # The number is unchanged; never rewind or consume the next number.
     _finish_journal(output, manifest)
 
@@ -272,26 +346,26 @@ def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file
         record = {"id": grant["id"], "source": grant["source"], "saved_at": stamp,
                   "number": data["invoice"]["number"], "sha256": hashes,
                   "declaration": "not_sent_or_booked"}
-        stage = Path(tempfile.mkdtemp(prefix=".archive-stage-", dir=output))
-        try:
-            (stage / "previous").mkdir()
+        with _stage_with_backup(output) as (stage, written, backed_up):
             for name in hashes:
                 _write(stage / "previous" / name, (output / name).read_bytes())
+                backed_up[name] = hashes[name]
             _write(stage / "previous" / "version.json", canonical(record))
+            backed_up["version.json"] = digest(canonical(record))
             _sync_dir(stage / "previous")
             for name, raw in payloads.items():
                 _write(stage / name, raw)
-            _write(stage / "manifest.json", canonical({
+                written[name] = digest(raw)
+            manifest = canonical({
                 "type": "revision", "id": grant["id"], "source": grant["source"],
                 "previous": hashes, "record": record,
-                "sha256": {n: digest(raw) for n, raw in payloads.items()},
-            }))
+                "sha256": written,
+            })
+            _write(stage / "manifest.json", manifest)
+            written["manifest.json"] = digest(manifest)
             _sync_dir(stage)
             stage.rename(output / ".archive-pending")
             _sync_dir(output)
-        finally:
-            if stage.exists():
-                shutil.rmtree(stage)
         recover_archive(output, seller_file)
         return {"reused": False, "filename": stem + ".pdf",
                 "archive_revision": published_revision(output, stem, sidecar["issuer_id"], payloads)}

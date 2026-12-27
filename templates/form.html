@@ -298,6 +298,9 @@
 </details>
 
 <form method="post" action="{{ url_for('generate') }}" id="invoice-form">
+  {% if not archive_ready %}
+  <div class="callout" id="issuer-archive-missing" role="alert">{{ t.issuer_archive_missing }}</div>
+  {% endif %}
   {% if validation_errors %}
   <div class="callout" id="export-validation-errors" role="alert">
     <strong>{{ t.valid_err }}</strong>
@@ -570,7 +573,7 @@
     </div>
   </div>
   <div class="preview-actions">
-    <button type="submit" form="invoice-form" id="generate-btn" data-check="{{ t.check }}" data-zug="{{ t.revision_export if revision_mode else t.generate }}" data-xr="{{ t.revision_export if revision_mode else t.generate_xr }}">{{ t.revision_export if revision_mode else t.generate }}</button>
+    <button type="submit" form="invoice-form" id="generate-btn" {% if not archive_ready %}disabled{% endif %} data-check="{{ t.check }}" data-zug="{{ t.revision_export if revision_mode else t.generate }}" data-xr="{{ t.revision_export if revision_mode else t.generate_xr }}">{{ t.revision_export if revision_mode else t.generate }}</button>
     <button type="button" id="settings-toggle" class="btn-secondary" aria-expanded="false" aria-controls="settings-pane" data-open="{{ t.settings }}" data-close="{{ t.settings_close }}">{{ t.settings }}</button>
   </div>
 </aside>

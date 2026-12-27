@@ -289,6 +289,8 @@ def _issuer_data_files(directory: Path) -> list[Path]:
     for profile in profiles:
         paths = [profile / "seller.json"]
         out = profile / "output"
+        if profile != directory and paths[0].is_file() and (out.is_symlink() or not out.is_dir()):
+            raise OSError("Missing issuer archive")
         if out.is_dir() and not out.is_symlink():
             if (out / ".archive-pending").exists():
                 raise OSError("Unfinished archive transaction")
@@ -1826,7 +1828,7 @@ def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
                   for item in items] if isinstance(items, list) else None,
         "seller": fields(raw.get("seller"), ("name",)),
         "buyer": fields(raw.get("buyer"), ("name",)),
-        "_archive": fields(raw.get("_archive"), ("created_at", "fingerprint")),
+        "_archive": fields(raw.get("_archive"), ("created_at", "fingerprint", "revision_id")),
     }
     if "issuer_id" in raw:
         data["issuer_id"] = raw["issuer_id"]
@@ -1940,11 +1942,12 @@ def _correction_revision() -> str:
 def index(submitted_form=None, master_conflict=False, form_errors=None, correction_conflict=False,
           validation_errors=None):
     seller = invoice_seller()
-    numbers = used_invoice_numbers()
+    archive_ready = _data_dir_ready(seller_file().parent)
+    numbers = used_invoice_numbers() if archive_ready else []
     profiles = issuer_profiles(include_deleted=True)
     today = date.today()
     defaults = {
-        "number": suggest_invoice_number(seller, numbers),
+        "number": suggest_invoice_number(seller, numbers) if archive_ready else "",
         "issue_date": today.isoformat(),
         "due_date": (today + timedelta(days=DEFAULT_TERM_DAYS)).isoformat(),
     }
@@ -1991,6 +1994,7 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         seller_revision=seller_revision(seller),
         correction_revision=_correction_revision(),
         correction_conflict=correction_conflict,
+        archive_ready=archive_ready,
         issuers=active_profiles,
         retired_issuers=[p for p in profiles if p["deleted"]],
         default_issuer_id=default_issuer(active_profiles),
@@ -2319,6 +2323,8 @@ def generate():
     ui = translate(get_ui_lang(request))
     # Keep one snapshot from review through rendering. A retired issuer may
     # supply only a marker, so compare the raw file again at publication.
+    if not _data_dir_ready(seller_file().parent):
+        return index(submitted_form=request.form), 409
     expected_seller = None if g.get("revision_original") else load_seller()
     verified_seller = invoice_seller(expected_seller)
     master_changed = request.form.get("seller_revision") != seller_revision(verified_seller)
@@ -2610,11 +2616,12 @@ def archive_delete():
     # Pfad-Traversal verhindern: nur einfache Dateinamen direkt im Ausgabeordner.
     if (filename and path.name == filename and path.suffix.lower() in {".pdf", ".xml"}
             and not path.is_symlink() and path.is_file()):
-        if invoice_revisions.versions(output_dir(), filename):
-            return translate(get_ui_lang(request))["revision_delete_protected"], 409
         ui = translate(get_ui_lang(request))
         try:
             data, hashes = invoice_revisions.capture_bundle(path.parent, filename, current_issuer(), for_deletion=True)
+            # History can be missing on a partially synced device.
+            if "revision_id" in data.get("_archive", {}) or invoice_revisions.versions(output_dir(), filename):
+                return ui["revision_delete_protected"], 409
             _guard_archive_action()
             confirm_change(ui["confirm_delete_title"], _archive_delete_message(data, ui), hashes, None,
                            [{"label": name, "before": ui["change_exists"], "after": ui["change_deleted"]}
@@ -2928,6 +2935,7 @@ def _settings_context() -> dict:
                 "can_correct": not problem and _correction_record(d, identity),
                 "can_revise": not problem and has_receipt and not profile["deleted"],
                 "has_versions": (p.parent / ".versions" / p.stem).is_dir(),
+                "revised": bool(d and "revision_id" in (d.get("_archive") or {})),
                 "xml_filename": (checked_file.name if profile_kind == "xrechnung"
                                  and checked_file.is_file() and not checked_file.is_symlink() else None),
                 "number": number,
@@ -3092,6 +3100,15 @@ def export_csv():
             raise JournalConflict("issuers", "issuer") from exc
 
     profiles = journal_profiles()
+    # Use the same labels across selections and date ranges. Profile labels
+    # are editable, so only a stable issuer ID can distinguish namesakes.
+    labels = {p["label"].strip().casefold() for p in profiles.values()}
+    # In a mixed export append the ID to every label if any collide. This
+    # also disambiguates an existing literal label such as "Acme [default]".
+    issuer_labels = {
+        identity: (f"{p['label']} [{identity}]" if len(labels) < len(profiles) else p["label"])
+        for identity, p in profiles.items()
+    }
     inventory = None
     sources = []
     selected_revisions: dict[Path, str] = {}
@@ -3192,7 +3209,7 @@ def export_csv():
                 fnum(sign * record["prepaid"] if record["prepaid"] else Decimal("0")),
                 fnum(sign * record["due"] if record["due"] else Decimal("0")),
                 record["currency"], record["type"], record["reference"],
-                *([profiles[identity]["label"]] if all_issuers else []),
+                *([issuer_labels[identity]] if all_issuers else []),
             ])
         except (ValueError, ArithmeticError, AttributeError, TypeError, KeyError):
             raise JournalConflict(p.name, "unreadable") from None

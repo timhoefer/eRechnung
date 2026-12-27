@@ -52,15 +52,15 @@ def test_interrupted_revision_blocks_existing_links_without_recovery(client, mon
     other_issuer, directory = add_issuer(client)
     (directory / "output" / SOURCE).write_bytes(b"Another issuer's invoice")
     url = begin(client)
-    replace = revisions.os.replace
+    displace = revisions._displace
 
-    def interrupt(source, target):
+    def interrupt(target, checksum):
         if Path(target) == appmod.OUTPUT_DIR / SOURCE:
             raise OSError("Interrupted before replacing PDF")
-        return replace(source, target)
+        return displace(target, checksum)
 
     with monkeypatch.context() as patch:
-        patch.setattr(revisions.os, "replace", interrupt)
+        patch.setattr(revisions, "_displace", interrupt)
         assert save(client, url, profile="xrechnung", description="Corrected description").status_code == 409
     pdf = appmod.OUTPUT_DIR / SOURCE
     xml = pdf.with_suffix(".xml")

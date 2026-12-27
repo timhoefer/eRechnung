@@ -210,7 +210,7 @@
                 {% endif %}
               {% endif %}
               {% if not is_desktop and a.xml_filename and a.xml_filename != a.filename %}<a href="{{ url_for('download', filename=a.xml_filename, **a.action) }}" role="menuitem">XML</a>{% endif %}
-              {% if not a.issuer_deleted and not a.has_versions %}<button type="button" class="js-delete danger-item" data-url="{{ url_for('archive_delete', **a.action) }}" data-filename="{{ a.filename }}" role="menuitem">{{ t.act_delete }}</button>{% endif %}
+              {% if not a.issuer_deleted and not a.has_versions and not a.revised %}<button type="button" class="js-delete danger-item" data-url="{{ url_for('archive_delete', **a.action) }}" data-filename="{{ a.filename }}" role="menuitem">{{ t.act_delete }}</button>{% endif %}
             </div>
           </details>
         </td>
