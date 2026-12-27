@@ -363,6 +363,7 @@
           {% endif %}
         </div>
       </label>
+      <input type="hidden" name="_auto_ref_number" value="">
       <label class="ref-field" hidden>{{ t.ref_date }}<input name="ref_date" type="date" value="{{ defaults.ref_date or '' }}" {{ 'readonly' if correction_source or revision_mode else '' }}></label>
       <p class="{{ 'callout callout-why' if correction_source or revision_mode else 'hint' }} wide ref-field" id="ref-hint" hidden>{{ t.issuer_reference_hint if correction_source or revision_mode else t.ref_hint }}</p>
       <label>{{ t.invoice_no }}<input name="number" id="invoice-number" value="{{ defaults.number }}" {{ "readonly" if revision_mode else "" }} required></label>
