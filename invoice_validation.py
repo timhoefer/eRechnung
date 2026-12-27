@@ -5,9 +5,9 @@ import re
 from datetime import date
 from decimal import Decimal
 
-from zugferd import TAX_TREATMENTS
+from zugferd import PROFILE_GUIDELINES, TAX_TREATMENTS
 
-PROFILES = ("en16931", "xrechnung")
+PROFILES = tuple(PROFILE_GUIDELINES)
 DOCUMENT_TYPES = ("380", "381", "384", "386")
 
 # Keep entered values inside the calculation/rendering range. In particular,

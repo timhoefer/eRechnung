@@ -11,6 +11,12 @@ from seller_legal import legal_information
 
 TWO = Decimal("0.01")
 
+# BT-24 identifiers written by this app and expected when checking its documents.
+PROFILE_GUIDELINES = {
+    "en16931": "urn:cen.eu:en16931:2017",
+    "xrechnung": "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0",
+}
+
 
 def q(value) -> Decimal:
     """Auf 2 Nachkommastellen kaufmännisch runden."""
@@ -326,16 +332,12 @@ def build_xml(data) -> bytes:
     profile = inv.get("profile", "en16931")
 
     doc = Document()
+    doc.context.guideline_parameter.id = PROFILE_GUIDELINES[profile]
     if profile == "xrechnung":
-        # XRechnung 3.0 CIUS: eigene Spec-ID (BT-24) + Geschäftsprozess (BT-23)
-        doc.context.guideline_parameter.id = (
-            "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
-        )
+        # XRechnung 3.0 CIUS: Geschäftsprozess (BT-23)
         doc.context.business_parameter.id = (
             "urn:fdc:peppol.eu:2017:poacc:billing:01:1.0"
         )
-    else:
-        doc.context.guideline_parameter.id = "urn:cen.eu:en16931:2017"
     doc.header.id = inv["number"]
     # BT-3 Belegart: 380 Rechnung, 381 Gutschrift/Storno, 384 Korrekturrechnung
     doc.header.type_code = inv.get("doc_type") or "380"
@@ -772,13 +774,32 @@ def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
     return document.write_pdf(**({"pdf_variant": "pdf/a-3b"} if pdf_a else {}))
 
 
+def _guideline_id(xml: bytes) -> str:
+    """Read BT-24 exactly, including whitespace and text after XML comments."""
+    from lxml import etree
+
+    root = etree.fromstring(xml, _safe_parser())
+    return root.xpath(
+        "string(rsm:ExchangedDocumentContext/ram:GuidelineSpecifiedDocumentContextParameter/ram:ID)",
+        smart_strings=False,
+        namespaces={
+            "rsm": "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100",
+            "ram": "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100",
+        },
+    )
+
+
 def build_pdf(html: str, xml: bytes) -> bytes:
     """HTML zu PDF/A-3 rendern und das XML als ZUGFeRD-Anhang einbetten."""
     from drafthorse.pdf import attach_xml
 
     base_pdf = render_html_pdf(html, pdf_a=True)
-    # level=None: drafthorse erkennt EN 16931 bzw. XRECHNUNG aus der Spec-ID im XML.
-    return attach_xml(base_pdf, xml)
+    # Drafthorse's auto-detection reads only the text before the first comment.
+    level = {
+        PROFILE_GUIDELINES["en16931"]: "EN 16931",
+        PROFILE_GUIDELINES["xrechnung"]: "XRECHNUNG",
+    }.get(_guideline_id(xml))
+    return attach_xml(base_pdf, xml, level=level)
 
 
 def _xsd_path() -> str:
@@ -884,6 +905,10 @@ def schematron_available() -> bool:
     return True
 
 
+# Bump when validation or extraction changes. Earlier exports did not verify the requested profile.
+_VALIDATION_REVISION = 5
+
+
 def validation_ruleset() -> str | None:
     """Fingerprint the shipped rules and validators, independent of UI releases."""
     import hashlib
@@ -898,8 +923,7 @@ def validation_ruleset() -> str | None:
         rules = Path(_schematron_dir())
         if not all(p.is_file() for p in (schema, rules / _SCH_EN16931, rules / _SCH_XRECHNUNG)):
             return None
-        # Bump this revision when the validation/extraction policy changes.
-        engine = (4, pypdf.__version__, saxonche.__version__, etree.LXML_VERSION, etree.LIBXML_VERSION)
+        engine = (_VALIDATION_REVISION, pypdf.__version__, saxonche.__version__, etree.LXML_VERSION, etree.LIBXML_VERSION)
         digest = hashlib.sha256(repr(engine).encode())
         for root, pattern in ((schema.parent, "*.xsd"), (rules, "*.xsl*")):
             for path in sorted(root.rglob(pattern)):
@@ -948,14 +972,15 @@ def validate_schematron(xml: bytes) -> dict:
 
     Das XRechnung-Profil wird automatisch an der Spec-ID im XML erkannt; dann
     laufen zusätzlich die BR-DE-Regeln. Rückgabe:
-    {"available", "ok", "errors", "warnings", "error", "xrechnung"}.
+    {"available", "ok", "errors", "warnings", "error", "xrechnung", "guideline"}.
     Robust: fehlt saxonche/XSLT oder wirft Saxon, bleibt die Seite heil.
     """
     import os
 
     from lxml import etree
 
-    out: dict[str, Any] = {"available": False, "ok": None, "errors": [], "warnings": [], "error": None, "xrechnung": False}
+    out: dict[str, Any] = {"available": False, "ok": None, "errors": [], "warnings": [],
+                           "error": None, "xrechnung": False, "guideline": None}
     # XXE-Schutz: SaxonC löst externe Entities auf -> DOCTYPE-XML niemals an Saxon geben.
     if has_doctype(xml):
         out["available"] = True
@@ -973,18 +998,11 @@ def validate_schematron(xml: bytes) -> dict:
     # Nur BT-24 bestimmt das Profil; das Wort kann auch in Freitext, Namen oder
     # E-Mail-Adressen einer normalen EN16931-Rechnung stehen.
     try:
-        root = etree.fromstring(xml, _safe_parser())
+        guideline = _guideline_id(xml)
     except etree.XMLSyntaxError as exc:
         out["error"] = str(exc)
         return out
-    guideline = root.findtext(
-        "rsm:ExchangedDocumentContext/ram:GuidelineSpecifiedDocumentContextParameter/ram:ID",
-        default="",
-        namespaces={
-            "rsm": "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100",
-            "ram": "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100",
-        },
-    )
+    out["guideline"] = guideline
     paths = [en_path]
     is_xr = "xrechnung" in guideline.lower()
     if is_xr:

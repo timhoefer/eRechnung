@@ -2012,7 +2012,7 @@ def _correction_revision() -> str:
 
 @app.route("/")
 def index(submitted_form=None, master_conflict=False, form_errors=None, correction_conflict=False,
-          validation_errors=None):
+          validation_errors=None, validation_intro=None):
     seller = invoice_seller()
     archive_ready = _data_dir_ready(seller_file().parent)
     numbers = used_invoice_numbers() if archive_ready else []
@@ -2084,6 +2084,7 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         master_conflict=master_conflict,
         form_errors=form_errors or [],
         validation_errors=validation_errors,
+        validation_intro=validation_intro,
         used_numbers=numbers,
         ref_invoices=archived_invoices(),
         first_run=first_run,
@@ -2391,6 +2392,64 @@ def bank_selection_error(error):
     return {"ok": False, "message": message}, 422
 
 
+_PROFILE_NAMES = {"en16931": "ZUGFeRD (EN 16931)", "xrechnung": "XRechnung"}
+
+
+def _document_xml(raw: bytes, *, is_xml: bool, label: str) -> bytes | None:
+    if is_xml:
+        return raw
+    try:
+        return extract_xml_from_pdf(raw)
+    except Exception:  # A damaged PDF must fail validation without crashing the request.
+        logger.warning("extract_xml_from_pdf failed for %s", label, exc_info=True)
+        return None
+
+
+def _check_reused_document(path: Path, revision: str, generated_xml: bytes,
+                           checked: document_validation.DocumentValidation) -> document_validation.DocumentValidation:
+    """Only reuse the check if the original invoice contains the very same XML."""
+    issuer = current_issuer()
+    if (not revision or path.parent.is_symlink() or path.is_symlink() or not path.is_file()
+            or archive_row_revision(path, issuer) != revision):
+        raise OSError("Archived invoice changed before validation")
+    xml = _document_xml(path.read_bytes(), is_xml=path.suffix.lower() == ".xml", label=path.name)
+    if xml != generated_xml:
+        checked = document_validation.check_xml(xml, expected_profile=checked.expected_profile)
+    if archive_row_revision(path, issuer) != revision:
+        raise OSError("Archived invoice changed during validation")
+    return checked
+
+
+def _xml_messages(checked: document_validation.DocumentValidation) -> list[str]:
+    if checked.missing_xml:
+        return [translate(get_ui_lang(request))["validation_missing_xml"]]
+    return list(checked.xsd_messages)
+
+
+def _failed_export(checked: document_validation.DocumentValidation, *, archived_file: str | None = None):
+    # Keep the draft and diagnostics together. Large validator reports do
+    # not belong in the session cookie or a transient notification.
+    lang = get_ui_lang(request)
+    ui = translate(lang)
+    messages = _xml_messages(checked)
+    if checked.profile_mismatch and checked.expected_profile is not None:
+        key = "validation_profile_mismatch" if archived_file else "export_profile_mismatch"
+        messages.append(ui[key].format(profile=_PROFILE_NAMES[checked.expected_profile]))
+    sch = checked.sch or {}
+    rules = sch.get("errors", [])
+    messages.extend(localize_rule(msg, lang) for msg in rules)
+    if sch.get("error"):
+        messages.append(sch["error"])
+    elif checked.sch and not sch.get("available"):
+        messages.append(ui["val_sch_unavailable"])
+    field_errors = []
+    if not archived_file and any("BR-CL-04" in msg for msg in rules):
+        field_errors.append({"field": "currency", "index": 0, "message": ui["input_currency_invalid"]})
+    intro = ui["archive_retry_failed"].format(filename=archived_file) if archived_file else None
+    return index(submitted_form=request.form, form_errors=field_errors, validation_intro=intro,
+                 validation_errors=messages or [ui["input_xml_invalid"]]), 422
+
+
 @app.route("/generate", methods=["POST"])
 def generate():
     from lxml.etree import XMLSyntaxError
@@ -2438,7 +2497,9 @@ def generate():
             return invalid_form(ui["need_ref"], [{"field": "ref_number", "index": 0, "message": ui["need_ref"]}])
         if not g.get("revision_original") and inv["number"] == inv["ref_number"]:
             return invalid_form(ui["self_ref"], [{"field": "number", "index": 0, "message": ui["self_ref"]}])
-    if data["invoice"]["profile"] == "xrechnung":
+    requested_profile = inv["profile"]
+    is_xr = requested_profile == "xrechnung"
+    if is_xr:
         missing = xrechnung_missing(seller, data["buyer"])
         if missing:
             fields = {"xr_seller_phone": "phone", "xr_seller_email": "email",
@@ -2452,45 +2513,26 @@ def generate():
     customers = prepare_customer_update(data["buyer"], previous, existing=before)
     confirm_customer_changes(customers, before)
 
-    is_xr = data["invoice"]["profile"] == "xrechnung"
     try:
         xml = build_xml(data)
     except (ValueError, XMLSyntaxError):
         # XML-incompatible characters and schema errors must leave the entire
         # draft editable, without exposing library diagnostics or customer data.
         return invalid_form(ui["input_xml_invalid"])
-    # XRechnung: die einreichbare .xml ist der Hauptbeleg; das PDF ist nur ein
-    # visuelles Sichtexemplar (kein eingebettetes XML). ZUGFeRD: ein hybrides PDF.
-    # Only the hybrid container needs to exist before checking its embedded XML.
-    pdf = b"" if is_xr else build_pdf(html, xml)
-
-    # Validierung: XSD-Struktur + EN16931/BR-DE-Geschäftsregeln (Schematron).
-    # XRechnung direkt aus der standalone-XML, ZUGFeRD aus dem eingebetteten XML.
+    # Check the profile before embedding the XML.
     ruleset = validation_ruleset()
-    checked_xml = xml if is_xr else extract_xml_from_pdf(pdf)
-    checked = document_validation.check_xml(checked_xml)
-    if not is_xr and checked_xml is not None and checked_xml != xml:
-        checked.xsd_ok = False
-        checked.xsd_messages.append(ui["archive_xml_mismatch"])
+    checked = document_validation.check_xml(xml, expected_profile=requested_profile)
     if not checked.ok:
-        # Keep the draft and diagnostics together. Large validator reports do
-        # not belong in the session cookie or a transient notification.
-        messages = list(checked.xsd_messages)
-        sch = checked.sch or {}
-        rules = sch.get("errors", [])
-        messages.extend(localize_rule(msg, get_ui_lang(request)) for msg in rules)
-        if sch.get("error"):
-            messages.append(sch["error"])
-        elif checked.sch and not sch.get("available"):
-            messages.append(ui["val_sch_unavailable"])
-        field_errors = []
-        if any("BR-CL-04" in msg for msg in rules):
-            field_errors.append({"field": "currency", "index": 0, "message": ui["input_currency_invalid"]})
-        return index(submitted_form=request.form, form_errors=field_errors,
-                     validation_errors=messages or [ui["input_xml_invalid"]]), 422
+        return _failed_export(checked)
 
     if is_xr:
+        # The standalone XML is the invoice. The PDF is a viewing copy.
         pdf = render_html_pdf(html)
+    else:
+        pdf = build_pdf(html, xml)
+        # The hybrid PDF must contain the exact bytes that passed validation.
+        if _document_xml(pdf, is_xml=False, label="export") != xml:
+            return index(submitted_form=request.form, validation_errors=[ui["archive_xml_mismatch"]]), 422
 
     validation_save_failed = False
     customer_save_failed = False
@@ -2505,15 +2547,22 @@ def generate():
     except (OSError, ValueError) as exc:
         logger.exception("Invoice could not be archived")
         raise ArchiveError("archive_io", str(exc)) from exc
-    # A later profile sync must not change the issuer or hide a committed receipt.
-    g.receipt_seller = verified_seller
     filename = archived["filename"]
     reused = archived["reused"]
     xml_filename = str(Path(filename).with_suffix(".xml")) if is_xr else None
-    if not reused:
-        validation_save_failed = not _remember_validation(
-            output_dir() / (xml_filename or filename), xml if is_xr else pdf, ruleset, "valid",
-            data["invoice"]["profile"])
+    document = output_dir() / (xml_filename or filename)
+    if reused:
+        try:
+            original = _check_reused_document(document, archived["archive_revision"], xml, checked)
+        except OSError:
+            flash(ui["archive_changed"], "err")
+            return index(submitted_form=request.form), 409
+        if not original.ok:
+            return _failed_export(original, archived_file=document.name)
+    else:
+        validation_save_failed = not _remember_validation(document, xml if is_xr else pdf, ruleset, checked)
+    # A later profile sync must not change the issuer or hide a committed receipt.
+    g.receipt_seller = verified_seller
     # Only update customer data after a successful final archive operation.
     customer_conflict = False
     try:
@@ -3460,15 +3509,15 @@ def data_dir_browse():
     return {"ok": True, "path": r.stdout.strip() or None}
 
 
-def _remember_validation(path: Path, raw: bytes, ruleset: str | None, state: str,
-                         profile: str | None = None) -> bool:
+def _remember_validation(path: Path, raw: bytes, ruleset: str | None,
+                         checked: document_validation.DocumentValidation) -> bool:
     if not ruleset or ruleset != validation_ruleset():
         return False  # Rules changed during the check, or their version is unavailable.
     try:
-        return validation_status.save(path, raw, ruleset, state, profile)
+        return validation_status.save(path, raw, ruleset, checked.state, checked.expected_profile)
     except OSError:
         # A disposable receipt must not turn a successful invoice into a failure.
-        validation_status.remember_unsaved(path, raw, ruleset, state, profile)
+        validation_status.remember_unsaved(path, raw, ruleset, checked.state, checked.expected_profile)
         logger.warning("Could not save validation status for %s", path.name, exc_info=True)
         return False
 
@@ -3494,7 +3543,7 @@ def _validate_request():
             try:
                 draft = json.loads(sidecar.read_text(encoding="utf-8"))
                 profile = (draft.get("invoice") or {}).get("profile")
-                if profile in ("en16931", "xrechnung"):
+                if profile in PROFILES:
                     expected_profile = profile
             except (OSError, ValueError, AttributeError, TypeError):
                 pass  # Legacy files without usable metadata still allow a file check.
@@ -3503,42 +3552,27 @@ def _validate_request():
 
     ruleset = validation_ruleset()
 
-    def finish(result):
-        if archive_path is not None:
-            state = "valid" if result["ok"] else "invalid"
-            sch = result.get("sch")
-            if result.get("xsd_ok") and sch and (not sch["available"] or sch.get("error")):
-                state = "unavailable"
-            result["save_failed"] = not _remember_validation(archive_path, raw, ruleset, state, expected_profile)
-        return result
-
     # Archived files have a known container: an XML named .pdf (or vice versa)
     # must not acquire a successful persisted status through content sniffing.
     is_xml = (archive_path.suffix.lower() == ".xml" if archive_path is not None
               else raw.removeprefix(codecs.BOM_UTF8).lstrip().startswith(b"<"))
-    if is_xml:
-        xml = raw
-    else:
-        try:
-            xml = extract_xml_from_pdf(raw)
-        except Exception:  # defektes/manipuliertes PDF darf nicht crashen
-            logger.warning("extract_xml_from_pdf failed for upload %s", label, exc_info=True)
-            xml = None
-    if not xml:
-        return finish({"label": label, "ok": False, "xsd_messages": ["Kein eingebettetes XML gefunden."], "sch": None})
-    checked = document_validation.check_xml(xml, expected_profile)
+    xml = _document_xml(raw, is_xml=is_xml, label=label)
+    checked = document_validation.check_xml(xml, expected_profile=expected_profile)
     profile_message = None
-    if checked.profile_mismatch:
+    if checked.profile_mismatch and expected_profile is not None:
         profile_message = translate(get_ui_lang(request))["validation_profile_mismatch"].format(
-            profile="XRechnung" if expected_profile == "xrechnung" else "ZUGFeRD (EN 16931)")
-    return finish({
+            profile=_PROFILE_NAMES[expected_profile])
+    result = {
         "label": label,
         "ok": checked.ok,
         "xsd_ok": checked.xsd_ok,
-        "xsd_messages": checked.xsd_messages,
+        "xsd_messages": _xml_messages(checked),
         "sch": checked.sch,
         "profile_message": profile_message,
-    })
+    }
+    if archive_path is not None:
+        result["save_failed"] = not _remember_validation(archive_path, raw, ruleset, checked)
+    return result
 
 
 if __name__ == "__main__":
