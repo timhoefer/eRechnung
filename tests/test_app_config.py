@@ -68,6 +68,34 @@ def test_invalid_config_blocks_startup_and_recovers_only_the_restored_archive(cl
     assert not app.BASE.exists()
 
 
+@pytest.mark.parametrize("language, restart", [("de", "starte eRechnung neu"), ("en", "restart eRechnung")])
+def test_retry_in_running_app_requires_the_same_archive(client, tmp_path, language, restart):
+    client.set_cookie("lang", language)
+    active = app.DATA_DIR
+    settings = json.dumps({"data_dir": str(active)})
+    app.CONFIG_FILE.write_text(settings, encoding="utf-8")
+    assert client.get("/").status_code == 200
+    app.CONFIG_FILE.write_bytes(b"{")
+    assert client.get("/").status_code == 503
+
+    other = tmp_path / "other"
+    (other / "output").mkdir(parents=True)
+    restored = json.dumps({"data_dir": str(other)})
+    app.CONFIG_FILE.write_text(restored, encoding="utf-8")
+    retry = client.get("/")
+    assert retry.status_code == 503 and restart in retry.text
+    assert 'id="invoice-form"' not in retry.text
+    for path in ("/generate", "/settings/autosave", "/whats-new/seen", "/data-dir", "/data-dir/reconnect"):
+        result = client.post(path, json={"data_dir": str(active)})
+        assert result.status_code == 503 and restart in result.json["message"]
+    assert app.DATA_DIR == active and app.CONFIG_FILE.read_text(encoding="utf-8") == restored
+
+    app.CONFIG_FILE.write_text(settings, encoding="utf-8")
+    retry = client.get("/")
+    assert retry.status_code == 200 and 'id="invoice-form"' in retry.text
+    assert app.DATA_DIR == active
+
+
 def test_missing_config_after_an_acknowledged_write_cannot_be_reinitialized(client):
     assert _acknowledge(client).status_code == 200
     app.CONFIG_FILE.unlink()

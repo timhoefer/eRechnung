@@ -194,9 +194,18 @@ elif FROZEN and sys.platform == "win32":
 
 CONFIG_FILE = BASE / "config.json"  # Datenordner und lokal gelesene Feature-Hinweise
 _known_config: Path | None = None
+_failed_config: Path | None = None
 
 
 def _load_app_config() -> dict | None:
+    global _failed_config
+    config = _read_app_config()
+    if config is None:
+        _failed_config = CONFIG_FILE
+    return config
+
+
+def _read_app_config() -> dict | None:
     """Only a genuinely absent first-run file permits an empty configuration."""
     global _known_config
     try:
@@ -365,11 +374,12 @@ OUTPUT_DIR: Path
 
 
 def _bind_data_dir(directory: Path) -> None:
-    global DATA_DIR, SELLER_FILE, CUSTOMERS_FILE, OUTPUT_DIR
+    global DATA_DIR, SELLER_FILE, CUSTOMERS_FILE, OUTPUT_DIR, _failed_config
     DATA_DIR = directory
     SELLER_FILE = directory / "seller.json"
     CUSTOMERS_FILE = directory / "customers.json"
     OUTPUT_DIR = directory / "output"
+    _failed_config = None
 
 
 def _open_configured_archive() -> bool:
@@ -871,23 +881,35 @@ ARCHIVE_READ_ENDPOINTS = {
 }
 
 
-def _config_recovery():
+def _config_recovery(*, changed=False):
     lang = get_ui_lang(request)
     ui = translate(lang)
+    message = ui["config_restart" if changed else "config_unreadable"]
     if request.is_json or request.headers.get("X-Requested-With") == "fetch":
-        return {"ok": False, "message": ui["config_unreadable"]}, 503
+        return {"ok": False, "message": message}, 503
     # The normal template context itself reads config.json.
     page = app.jinja_env.get_template("data_recovery.html")
-    return page.render(t=ui, lang=lang, path=CONFIG_FILE, title=ui["config_unreadable"],
-                       retry=url_for("index", issuer=None)), 503
+    return page.render(t=ui, lang=lang, path=CONFIG_FILE, title=message,
+                       retry=None if changed else url_for("index", issuer=None)), 503
 
 
 @app.before_request
 def _guard_configuration():
     """Do not touch an archive or acquire its lock until its location is known."""
-    global _archive_initialized
-    if _archive_initialized or request.endpoint == "static":
+    global _archive_initialized, _failed_config
+    if request.endpoint == "static":
         return
+    if _archive_initialized:
+        if _failed_config != CONFIG_FILE:
+            return
+        # Open forms still belong to the active archive. Only recheck the
+        # folder after a read failure, never on every live preview.
+        with DATA_LOCK:
+            restored = _resolve_data_dir()
+            if restored != DATA_DIR:
+                return _config_recovery(changed=restored is not None)
+            _failed_config = None
+            return
     if request.method == "GET" and request.endpoint == "index":
         with DATA_LOCK:
             if not _archive_initialized:
