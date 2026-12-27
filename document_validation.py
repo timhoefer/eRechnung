@@ -15,6 +15,7 @@ class DocumentValidation:
     xsd_messages: list[str]
     sch: dict | None
     profile_mismatch: bool = False
+    missing_xml: bool = False
 
     @property
     def ok(self) -> bool:
@@ -29,7 +30,7 @@ def check_xml(xml: bytes | None, *, expected_profile: str | None) -> DocumentVal
     """
     if not xml:
         return DocumentValidation(state="invalid", expected_profile=expected_profile, xsd_ok=False,
-                                  xsd_messages=["Kein eingebettetes XML gefunden."], sch=None)
+                                  xsd_messages=[], sch=None, missing_xml=True)
 
     xsd_ok, messages = validate_xml_bytes(xml)
     sch = validate_schematron(xml)

@@ -60,4 +60,5 @@ def test_missing_xml_is_invalid_without_invoking_validators(monkeypatch, raw):
     monkeypatch.setattr(validation, 'validate_schematron', unexpected)
     result = validation.check_xml(raw, expected_profile='en16931')
     assert result.state == 'invalid' and result.expected_profile == 'en16931'
-    assert not result.ok and result.sch is None and result.xsd_messages
+    assert not result.ok and result.sch is None and result.missing_xml
+    assert not result.xsd_ok and not result.xsd_messages

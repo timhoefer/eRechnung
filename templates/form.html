@@ -304,7 +304,7 @@
   {% if validation_errors %}
   <div class="callout" id="export-validation-errors" role="alert">
     <strong>{{ t.valid_err }}</strong>
-    <p>{{ t.archive_not_saved }}</p>
+    <p>{{ validation_intro or t.archive_not_saved }}</p>
     <ul>{% for message in validation_errors %}<li>{{ message }}</li>{% endfor %}</ul>
   </div>
   {% endif %}
