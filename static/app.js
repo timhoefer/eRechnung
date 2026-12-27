@@ -381,11 +381,20 @@ function toggleRefFields() {
 const REF_DATES = Object.fromEntries(
   (Array.isArray(window.REF_INVOICES) ? window.REF_INVOICES : []).map((r) => [r.number, r.date])
 );
-function fillRefDate(input) {
-  const d = REF_DATES[input.value.trim()];
-  if (!d) return;
+function fillRefDate(input, selected = false) {
   const dateEl = document.querySelector("[name='ref_date']");
-  if (dateEl) dateEl.value = d;
+  // Keep the source of a suggested date in drafts across language changes
+  // and rejected submissions. A manually edited date belongs to the user.
+  const source = document.querySelector("[name='_auto_ref_number']");
+  if (!dateEl || !source || dateEl.readOnly) return;
+  const number = input.value.trim();
+  if (source.value && source.value !== number) {
+    dateEl.value = source.value = "";
+  }
+  if (Object.hasOwn(REF_DATES, number) && REF_DATES[number] && (selected || !dateEl.value)) {
+    dateEl.value = REF_DATES[number];
+    source.value = number;
+  }
 }
 
 // Bundesländer/Staaten je Land: [Code, Anzeigename]. Code wandert ins XML (BT-54).
@@ -598,11 +607,18 @@ function fillCustomer(idx) {
   // Zahlungsziel: eigenes des Kunden, sonst Default 14 Tage – Feld ist immer
   // befüllt, "Fällig am" wird daraus vorbelegt (pro Rechnung manuell änderbar).
   const termEl = document.querySelector('[name="buyer_payment_term_days"]');
-  const own = parseInt(c.payment_term_days, 10);
-  const days = own >= 0 ? own : 14;
+  const days = paymentTermDays(c.payment_term_days) ?? 14;
   if (termEl) termEl.value = days;
   applyCustomerTerm(days);
   updateCustomerActions();
+}
+
+// Parse the entire HTML number, including e.g. 1e2, also for saved customers.
+function paymentTermDays(value) {
+  const text = String(value ?? "").trim();
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) return null;
+  const days = Number(text);
+  return Number.isSafeInteger(days) && days >= 0 ? days : null;
 }
 
 function applyCustomerTerm(days) {
@@ -620,7 +636,7 @@ function setDueDateFromTerm(days) {
   const d = new Date(issue.value + "T00:00:00Z");
   if (isNaN(d)) return;
   d.setUTCDate(d.getUTCDate() + days);
-  due.value = d.toISOString().slice(0, 10);
+  due.value = Number.isFinite(d.getTime()) && d.getUTCFullYear() <= 9999 ? d.toISOString().slice(0, 10) : "";
   schedulePreview();
 }
 
@@ -664,8 +680,8 @@ function applyDraft() {
     set("service_end", inv.service_end || fallbackDate);
   } else {
     // Templates start with a new issue date. Apply the saved term, including zero days.
-    const days = parseInt(d.buyer?.payment_term_days, 10);
-    if (days >= 0) setDueDateFromTerm(days);
+    const days = paymentTermDays(d.buyer?.payment_term_days);
+    if (days !== null) setDueDateFromTerm(days);
   }
   const bank = form.querySelector('[name="bank_account"]');
   if (bank) restoreBankSelection(bank, inv.bank_account);
@@ -887,8 +903,8 @@ function customerHasUnsavedChanges(includeName = false) {
     let value = saved[key] || "";
     if (key === "country") value ||= "DE";
     if (key === "payment_term_days") {
-      const days = parseInt(saved[key], 10);
-      value = days >= 0 ? days : 14;
+      value = paymentTermDays(saved[key]) ?? 14;
+      if (paymentTermDays(el.value) === value) return false;
     }
     return el.value.trim() !== String(value).trim();
   });
@@ -999,9 +1015,11 @@ function chooseRef(r) {
     closeRefMenu();
     return loadReference(r);
   }
-  if (referenceDropdown.input) referenceDropdown.input.value = r.number || "";
-  const dateEl = document.querySelector("[name='ref_date']");
-  if (dateEl && r.date) dateEl.value = r.date;
+  if (referenceDropdown.input) {
+    referenceDropdown.input.value = r.number || "";
+    fillRefDate(referenceDropdown.input, true);
+    schedulePreview();
+  }
   closeRefMenu();
   return loadReference(r);
 }
@@ -1473,8 +1491,8 @@ document.addEventListener("input", (e) => {
   // A correction keeps its original deadline unless the payment term is edited.
   if (e.target.name === "buyer_payment_term_days"
       || (e.target.name === "issue_date" && !window.CORRECTION_SOURCE && !window.REVISION_TICKET)) {
-    const t = parseInt((document.querySelector('[name="buyer_payment_term_days"]') || {}).value, 10);
-    if (t >= 0) setDueDateFromTerm(t);
+    const days = paymentTermDays(document.querySelector('[name="buyer_payment_term_days"]')?.value);
+    if (days !== null) setDueDateFromTerm(days);
   }
   if (e.target.classList.contains("qty")) {
     const qu = e.target.closest(".qtyunit");
@@ -1482,6 +1500,7 @@ document.addEventListener("input", (e) => {
   }
   if (e.target.name && e.target.name.startsWith("buyer_")) scheduleCustomerSave();
   if (e.target.name === "service_start" || e.target.name === "service_end") updatePeriodHint();
+  if (e.target.name === "ref_date") document.querySelector("[name='_auto_ref_number']").value = "";
   if (e.target.classList.contains("ref-name")) { fillRefDate(e.target); openRefMenu(e.target); }
   if (e.target.matches('#items [name="description"]')) openComboMenu(e.target);
   if (e.target.classList.contains("cust-name")) openCustMenu(e.target);
