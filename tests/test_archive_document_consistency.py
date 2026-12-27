@@ -1,0 +1,172 @@
+"""Archive rows and templates must describe the document actually on disk."""
+
+import json
+from pathlib import Path
+
+import pytest
+from pypdf import PdfReader
+from test_archive_action_revisions import archive_row, issue
+from test_invoice_inputs import injected
+from test_invoice_revisions import SOURCE, begin, save
+from test_issuer_profiles import FORM, add_issuer
+from test_issuer_profiles import client as client
+from test_issuer_profiles import fast_generation as fast_generation
+
+import app
+
+
+def assert_conflict(row, buyer):
+    assert buyer not in row.text_content()
+    assert buyer not in row.get("aria-label")
+    assert not row.xpath('.//span[@class="arch-amt"]')
+    assert not row.xpath('.//span[@class="arch-validation valid"]')
+    assert not row.xpath('.//a[@data-load-invoice]')
+    assert not row.xpath('.//form[@class="archive-revise-form"]')
+    assert row.xpath('.//input[@data-archive-entry and @disabled]')
+    assert row.xpath('.//td[@class="arch-buyer"]//span[@class="hint" and normalize-space()]')
+
+
+def assert_template_blocked(client, filename):
+    # A direct request has no revision token that would catch a later file change.
+    response = client.get("/", query_string={"from": filename})
+    assert response.status_code == 409
+    assert "window.DRAFT" not in response.text
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_prior_sidecar_cannot_supply_a_newer_document(client, profile):
+    issue(client, profile=profile)
+    pdf = app.OUTPUT_DIR / SOURCE
+    sidecar = pdf.with_suffix(".json")
+    previous = sidecar.read_bytes()
+    assert "EUR 119,00" in archive_row(client).text_content()
+    assert save(client, begin(client), profile=profile, unit_price="200", buyer_name="New Studio").status_code == 200
+    assert "238.00" in PdfReader(pdf).pages[0].extract_text()
+    current = sidecar.read_bytes()
+
+    # Simulate the old metadata arriving alongside the new document and validation.
+    sidecar.write_bytes(previous)
+    assert client.get("/export/csv").status_code == 409
+    assert_template_blocked(client, pdf.name)
+    conflict = archive_row(client)
+    assert_conflict(conflict, FORM["buyer_name"])
+    # The independent history is still accessible for recovery.
+    history = conflict.xpath('.//a[@data-archive-history]/@href')[0]
+    assert client.get(history).status_code == 200
+
+    # A complete sync should repair the view without restarting the app.
+    sidecar.write_bytes(current)
+    row = archive_row(client)
+    assert "EUR 238,00" in row.text_content() and "New Studio" in row.text_content()
+    assert row.xpath('.//span[@class="arch-validation valid"]')
+    url = row.xpath('.//a[@data-load-invoice and contains(@href, "from=")]/@href')[0]
+    draft = injected(client.get(url), "DRAFT")
+    assert draft["buyer"]["name"] == "New Studio"
+    assert draft["items"][0]["unit_price"] == "200"
+    assert client.get("/export/csv").status_code == 200
+
+
+@pytest.mark.parametrize(("profile", "changed"), [
+    ("en16931", ".pdf"),
+    ("xrechnung", ".xml"),
+    ("xrechnung", ".pdf"),
+])
+def test_document_change_invalidates_cached_row_without_metadata_change(client, fast_generation, profile, changed):
+    issue(client, profile=profile)
+    pdf = app.OUTPUT_DIR / SOURCE
+    document = pdf.with_suffix(changed)
+    original = document.read_bytes()
+    assert "EUR 119,00" in archive_row(client).text_content()
+    document.write_bytes(original + b"\n")
+    assert_conflict(archive_row(client), FORM["buyer_name"])
+    assert_template_blocked(client, pdf.name)
+    document.write_bytes(original)
+    assert "EUR 119,00" in archive_row(client).text_content()
+
+
+def test_standalone_xrechnung_can_supply_a_template_without_view_copy(client, fast_generation):
+    issue(client, profile="xrechnung")
+    pdf = app.OUTPUT_DIR / SOURCE
+    xml = pdf.with_suffix(".xml")
+    pdf.unlink()
+    row = archive_row(client)
+    assert row.get("data-preview-type") == "xml"
+    assert "EUR 119,00" in row.text_content()
+    response = client.get("/", query_string={"from": xml.name})
+    assert injected(response, "DRAFT")["items"][0]["unit_price"] == FORM["unit_price"]
+    xml.write_bytes(xml.read_bytes() + b"\n")
+    assert_template_blocked(client, xml.name)
+    assert_conflict(archive_row(client), FORM["buyer_name"])
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_warm_legacy_row_rechecks_documents_and_template_uses_fresh_bytes(client, fast_generation, monkeypatch, profile):
+    issue(client, profile=profile)
+    pdf = app.OUTPUT_DIR / SOURCE
+    primary = pdf.with_suffix(".xml") if profile == "xrechnung" else pdf
+    sidecar = pdf.with_suffix(".json")
+    data = json.loads(sidecar.read_bytes())
+    del data["_archive"]
+    app._write_json(sidecar, data)
+    original = primary.read_bytes()
+    read, reads = Path.read_bytes, []
+
+    def counted(path):
+        if path == primary:
+            reads.append(path)
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", counted)
+    for _ in range(2):
+        assert "EUR 119,00" in archive_row(client).text_content()
+    assert len(reads) == 1
+    assert client.get("/", query_string={"from": pdf.name}).status_code == 200
+    assert len(reads) == 2
+
+    data["items"][0]["unit_price"] = "200"
+    app._write_json(sidecar, data)
+    assert_conflict(archive_row(client), FORM["buyer_name"])
+    assert_template_blocked(client, pdf.name)
+    data["items"][0]["unit_price"] = "100"
+    app._write_json(sidecar, data)
+    primary.write_bytes(b"partial sync")
+    assert_conflict(archive_row(client), FORM["buyer_name"])
+    assert_template_blocked(client, pdf.name)
+    primary.write_bytes(original)
+    assert "EUR 119,00" in archive_row(client).text_content()
+
+
+def test_sidecar_changes_outside_summary_invalidate_receipt(client, fast_generation):
+    issue(client)
+    pdf = app.OUTPUT_DIR / SOURCE
+    assert "EUR 119,00" in archive_row(client).text_content()
+    sidecar = pdf.with_suffix(".json")
+    data = json.loads(sidecar.read_bytes())
+    data["items"][0]["description"] = "Description from another version"
+    app._write_json(sidecar, data)
+    assert_conflict(archive_row(client), FORM["buyer_name"])
+    assert_template_blocked(client, pdf.name)
+
+
+def test_receipt_without_issuer_only_belongs_to_default_issuer(client, fast_generation):
+    issue(client)
+    issuer, directory = add_issuer(client)
+    copy = directory / "output" / SOURCE
+    pdf = app.OUTPUT_DIR / SOURCE
+    copy.write_bytes(pdf.read_bytes())
+    data = json.loads(pdf.with_suffix(".json").read_bytes())
+    data.pop("issuer_id", None)
+    app._write_json(copy.with_suffix(".json"), data)
+    assert_conflict(archive_row(client, f"/settings/panel?issuer={issuer}"), FORM["buyer_name"])
+    assert client.get("/", query_string={"issuer": issuer, "from": SOURCE}).status_code == 409
+    assert client.get("/", query_string={"issuer": "default", "from": SOURCE}).status_code == 200
+
+
+def test_standalone_template_checks_explicit_issuer(client):
+    sidecar = (app.OUTPUT_DIR / SOURCE).with_suffix(".json")
+    data = {"issuer_id": "a" * 32, "invoice": {"number": "OLD"}, "items": []}
+    app._write_json(sidecar, data)
+    assert_template_blocked(client, SOURCE)
+    del data["issuer_id"]
+    app._write_json(sidecar, data)
+    assert injected(client.get("/", query_string={"from": SOURCE}), "DRAFT")["invoice"]["number"] == "OLD"

@@ -38,6 +38,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 import designer_preview
 import document_validation
 import invoice_design
+import invoice_documents
 import invoice_revisions
 import issuer_store
 import validation_status
@@ -57,7 +58,6 @@ from invoice_archive import (
     correction_snapshot,
     data_lock,
     delete_archive_bundle,
-    digest,
     has_alternate_invoice,
     is_sync_conflict,
     lower_suffix_alias,
@@ -89,7 +89,9 @@ from invoice_journal import (
     verify_csv_inventory,
     verify_csv_snapshots,
     verify_csv_source,
-    verify_document,
+)
+from invoice_journal import (
+    journal_record as _journal_record,
 )
 from invoice_validation import DOCUMENT_TYPES, PROFILES, input_number, invoice_input_errors
 from invoice_validation import normalize_number as _num_str
@@ -1603,68 +1605,31 @@ def load_draft(src: str | None) -> dict | None:
     """Sidecar-JSON einer archivierten Rechnung laden (für „als Vorlage öffnen")."""
     if not src:
         return None
-    name = Path(src).stem + ".json"  # Verzeichnis-/Endungsanteile entfernen (kein Traversal)
-    path = output_dir() / name
-    if path.name != name or not path.exists():
+    if Path(src).name != src or Path(src).suffix.lower() not in {".pdf", ".xml"}:
         return None
-    if path.is_symlink():
+    document = output_dir() / src
+    path = document.with_suffix(".json")
+    issuer = current_issuer()
+    revision = archive_row_revision(document, issuer)
+    if path.is_symlink() or path.parent.is_symlink():
         raise MasterDataError(path)
+    if not path.exists():
+        return None
     draft = _read_master(path, None)
     if (not isinstance(draft, dict) or not isinstance(draft.get("invoice", {}), dict)
             or not isinstance(draft.get("buyer", {}), dict) or not isinstance(draft.get("items", []), list)
             or any(not isinstance(item, dict) for item in draft.get("items", []))):
         raise MasterDataError(path)
+    # Early versions also stored standalone JSON templates. A receipt, on
+    # the other hand, always requires the matching archived document.
+    if draft.get("issuer_id", issuer) != issuer or is_sync_conflict(document):
+        raise ArchiveError("revision_conflict", "This template does not belong to this archive.")
+    siblings = {document, document.with_suffix(".pdf"), document.with_suffix(".xml")}
+    if "_archive" in draft or any(p.exists() or p.is_symlink() for p in siblings):
+        invoice_documents.verified_documents(document, draft, issuer)
+    if not revision or revision != archive_row_revision(document, issuer):
+        raise ArchiveError("revision_conflict", "The template changed during loading.")
     return draft
-
-
-def _journal_record(data: dict) -> dict:
-    """Accounting values shared by CSV verification and older correction sources."""
-    inv = data["invoice"]
-    treatment = TAX_TREATMENTS[inv.get("tax_treatment") or "de_19"]
-    *_, net, vat, gross = compute_totals(
-        data.get("items") or [], cast(Decimal, treatment["rate"]),
-        _dec(inv.get("discount") or "0"), inv.get("discount_type") or "abs",
-    )
-    prepaid, due = payment_amounts(gross, inv.get("prepaid"))
-    buyer = data.get("buyer") or {}
-    return {
-        "number": inv.get("number", ""), "date": inv.get("issue_date") or "",
-        "buyer": buyer.get("name", ""), "country": buyer.get("country", ""),
-        "seller": (data.get("seller") or {}).get("name", ""),
-        "currency": inv.get("currency", "EUR"), "type": inv.get("doc_type") or "380",
-        "reference": inv.get("ref_number") or "", "category": treatment["category"],
-        "rate": treatment["rate"], "net": net, "vat": vat, "gross": gross,
-        "prepaid": prepaid, "due": due, "tax_basis": net, "tax_amount": vat,
-    }
-
-
-def _verified_documents(document: Path, data: dict, issuer: str, *, include_view_copy: bool = True) -> dict[str, bytes]:
-    """Capture exactly the verified bytes, also for an XML-only XRechnung."""
-    checking = document.with_suffix(".json")
-    try:
-        if document.parent.is_symlink() or data.get("issuer_id", issuer) != issuer:
-            raise ValueError("Invalid archive location or issuer")
-        primary = document.with_suffix(".xml") if data["invoice"].get("profile") == "xrechnung" else document
-        paths = {document, primary}
-        pdf = document.with_suffix(".pdf")
-        if include_view_copy and (pdf.exists() or pdf.is_symlink()):
-            paths.add(pdf)
-        expected = invoice_revisions.receipt_hashes(data, document.name, issuer) if "_archive" in data else None
-        contents = {}
-        for checking in sorted(paths):
-            if checking.is_symlink() or not checking.is_file():
-                raise ValueError("Missing or linked invoice document")
-            raw = checking.read_bytes()
-            if expected is not None and digest(raw) != expected.get(checking.name):
-                raise ValueError("Archived document changed")
-            contents[checking.name] = raw
-        if expected is None:
-            checking = primary
-            verify_document(primary, contents[primary.name], _journal_record(data))
-        return contents
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError,
-            ArchiveError, JournalConflict) as exc:
-        raise ArchiveError("revision_conflict", "Cannot verify the original invoice.", filename=checking.name) from exc
 
 
 def correction_original(source: str, *, issuer: str | None = None) -> dict | None:
@@ -1822,12 +1787,14 @@ def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
     # Keep neither the logo and design snapshot nor free-text line descriptions.
     items = raw.get("items")
     data: dict[str, Any] = {
+        "_document_hashes": invoice_documents.display_hashes(path, raw),
         "invoice": fields(raw.get("invoice"), ("number", "issue_date", "currency", "profile",
+                                              "prepaid", "doc_type", "ref_number",
                                               "tax_treatment", "discount", "discount_type")),
         "items": [fields(item, ("quantity", "unit_price", "item_discount", "item_discount_type"))
                   for item in items] if isinstance(items, list) else None,
         "seller": fields(raw.get("seller"), ("name",)),
-        "buyer": fields(raw.get("buyer"), ("name",)),
+        "buyer": fields(raw.get("buyer"), ("name", "country")),
         "_archive": fields(raw.get("_archive"), ("created_at", "fingerprint", "revision_id")),
     }
     if "issuer_id" in raw:
@@ -1929,7 +1896,7 @@ def _correction_revision() -> str:
     if "correction_revision" not in g:
         try:
             path = output_dir() / g.correction_source
-            contents = _verified_documents(path, g.correction_original, current_issuer())
+            contents = invoice_documents.verified_documents(path, g.correction_original, current_issuer())
             g.correction_revision, g.correction_files = correction_snapshot(
                 path, g.correction_original, current_issuer(), issuer_scope(), contents,
             )
@@ -2472,6 +2439,8 @@ def archive_error(error):
     if error.code == "stale_seller" and request.endpoint == "generate":
         return index(submitted_form=request.form, master_conflict=True), 409
     ui = translate(get_ui_lang(request))
+    if error.code == "revision_conflict" and request.endpoint == "index" and request.args.get("from"):
+        return render_template("revision_error.html", title=ui["archive"], message=ui["archive_document_conflict"]), 409
     bundle_conflict = error.code == "revision_conflict" and request.endpoint == "download_zip" and error.filename
     key = ("archive_number_conflict" if error.code == "number_conflict" else
            "revision_conflict" if error.code == "revision_conflict" else "archive_save_failed")
@@ -2520,7 +2489,7 @@ def download_zip(filename):
     data = correction_original(filename)
     if not data or data["invoice"].get("profile") != "xrechnung":
         raise ArchiveError("revision_conflict", "Invalid XRechnung metadata.", filename=path.with_suffix(".json").name)
-    contents = _verified_documents(path, data, current_issuer())
+    contents = invoice_documents.verified_documents(path, data, current_issuer())
     _guard_archive_action()
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -2719,7 +2688,7 @@ def _read_archive_file(path: Path) -> bytes:
                 # prevent downloading the original, independently verified XML.
                 if data["invoice"].get("profile") != "xrechnung" and path.with_suffix(".pdf").exists():
                     abort(404)
-                raw = _verified_documents(source, data, current_issuer(), include_view_copy=False)[source.name]
+                raw = invoice_documents.verified_documents(source, data, current_issuer(), include_view_copy=False)[source.name]
             else:
                 # Only a genuinely standalone legacy XML may lack metadata.
                 # A rejected or unreadable sidecar is not evidence of its absence.
@@ -2922,7 +2891,7 @@ def _settings_context() -> dict:
                 "created_sort": sort_date.timestamp() if sort_date else float("-inf"),
                 "has_draft": not problem and sidecar.is_file() and not sidecar.is_symlink(),
                 "data_error": problem,
-                "amount_source": d if exportable else None,
+                "amount_source": d if not problem else None,
                 "can_export": exportable,
                 "validation": None,
                 "profile_kind": profile_kind,
@@ -2975,7 +2944,13 @@ def _settings_context() -> dict:
     archive = archive[(page - 1) * 100:page * 100]
     for row in archive:
         source = row.pop("amount_source")
-        if source is not None:
+        document = issuer_output_dir(row["issuer_id"]) / row["filename"]
+        if source is not None and not invoice_documents.matches_summary(document, source, row["issuer_id"]):
+            csv_problem = csv_problem or row["filename"]
+            row.update(document_conflict=True, number=number_from_stem(document.stem), buyer=None,
+                       can_export=False, can_correct=False,
+                       can_revise=False, has_draft=False)
+        elif source is not None:
             try:
                 inv = source["invoice"]
                 treatment = TAX_TREATMENTS.get(inv.get("tax_treatment") or "de_19", TAX_TREATMENTS["de_19"])
@@ -2986,8 +2961,11 @@ def _settings_context() -> dict:
             except (ValueError, ArithmeticError, KeyError, TypeError, AttributeError):
                 csv_problem = csv_problem or row["filename"]
                 row.update(data_error=True, can_export=False, can_correct=False, can_revise=False, has_draft=False)
-        checked_file = issuer_output_dir(row["issuer_id"]) / row["validation_file"]
-        row["validation"] = validation_status.read(checked_file, ruleset, row["profile_kind"])
+        checked_file = document.with_name(row["validation_file"])
+        status = validation_status.read(checked_file, ruleset, row["profile_kind"])
+        if row.get("document_conflict") and status and status["state"] == "valid":
+            status = dict(status, state="file_changed")
+        row["validation"] = status
     candidates = [[row["issuer_id"], row["filename"], f'{row["year"]}-Q{row["quarter"]}',
                    row["action"]["archive_revision"]]
                   for row in filtered_rows if row["can_export"]]

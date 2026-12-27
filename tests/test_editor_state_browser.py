@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
-from helpers import confirmed_post, export_invoice
+from helpers import confirmed_post, export_invoice, write_receipted_sidecar
 from lxml import etree, html
 from test_browser_workflows import browser as browser
 from test_browser_workflows import fill_invoice, open_editor, submit_invoice
@@ -44,6 +44,7 @@ def test_unknown_profile_gets_actionable_visible_feedback(client, live_page, leg
     assert export_invoice(client, data=FORM).status_code == 200
     path = (app.OUTPUT_DIR / SOURCE).with_suffix(".json")
     draft = json.loads(path.read_bytes())
+    draft.pop("_archive")  # Legacy profile, verified against the PDF's XML.
     draft["invoice"]["profile"] = legacy
     app._write_json(path, draft)
     page = open_editor(live_page, f"/?from={SOURCE}")
@@ -121,7 +122,8 @@ def test_unknown_tax_in_template_blocks_export(client, live_page, also_bad_disco
     draft["invoice"]["tax_treatment"] = "unexpected"
     if also_bad_discount:
         draft["invoice"]["discount_type"] = "unknown"
-    app._write_json(sidecar, draft)
+    # The obsolete codes were already present when this invoice was archived.
+    write_receipted_sidecar(source, draft)
     url = html.fromstring(client.get("/settings/panel").data).xpath('//a[contains(@href,"from=")]/@href')[0]
     page = open_editor(live_page, url)
     field = page.locator("#tax_treatment")
@@ -156,9 +158,9 @@ def test_unknown_archived_discount_requires_choice_before_export(live_page, clie
     assert export_invoice(client, data=dict(FORM, unit_price="500", **fields)).status_code == 200
     sidecar = (app.OUTPUT_DIR / SOURCE).with_suffix(".json")
     draft = json.loads(sidecar.read_bytes())
+    # Both legacy spellings must still yield the amounts in the original PDF.
+    draft.pop("_archive")
     if line:
-        # A legacy correction source is verified against the amounts in the PDF.
-        draft.pop("_archive")
         draft["items"][0]["item_discount_type"] = "percent"
         path = f"/?issuer=default&correction_source={SOURCE}&doc_type=384"
     else:
@@ -191,13 +193,16 @@ def test_unknown_archived_discount_requires_choice_before_export(live_page, clie
 
 
 def test_discount_modes_preserve_row_alignment_and_legacy_defaults(live_page, client):
-    assert export_invoice(client, data=dict(FORM, unit_price="500", discount="10", discount_type="abs")).status_code == 200
+    data = dict(FORM, description=["First", "Second", "Third"], quantity=["1"] * 3, unit=["C62"] * 3,
+                unit_price=["500"] * 3, item_discount=["5"] * 3, item_discount_type=["pct", "abs", "pct"],
+                discount="10", discount_type="abs")
+    assert export_invoice(client, data=data).status_code == 200
     sidecar = (app.OUTPUT_DIR / SOURCE).with_suffix(".json")
     draft = json.loads(sidecar.read_bytes())
+    draft.pop("_archive")
     del draft["invoice"]["discount_type"]
-    item = draft["items"][0]
-    draft["items"] = [dict(item, item_discount="5", item_discount_type=mode)
-                      for mode in ("unknown", "abs", "")]
+    draft["items"][0]["item_discount_type"] = "unknown"
+    draft["items"][2]["item_discount_type"] = ""
     app._write_json(sidecar, draft)
     page = open_editor(live_page, f"/?from={SOURCE}")
     form = page.locator("#invoice-form")

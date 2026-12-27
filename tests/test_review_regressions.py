@@ -5,7 +5,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from helpers import export_invoice
+from helpers import export_invoice, write_invoice_pdf
 from lxml import html
 from pypdf import PdfReader
 from test_issuer_profiles import FORM, SELLER, YEAR
@@ -57,15 +57,18 @@ def test_unsupported_numbers_remain_editable_in_preview(client, value):
     assert response.status_code == 200 and b'Design' in response.data
 
 
-def seed_archive(count):
+def seed_archive(count, *, metadata_only=False):
     for i in range(count):
         document = m.OUTPUT_DIR / f'Rechnung_TEST-{i:04d}.pdf'
-        document.write_bytes(b'Fictional document for archive listing only')
         document.with_suffix('.json').write_text(json.dumps({
             'seller': dict(SELLER, logo='data:image/png;base64,' + 'A' * 1000),
-            'buyer': {'name': f'Client {i:04d}'}, 'items': [],
+            'buyer': {'name': f'Client {i:04d}'}, 'items': [{'quantity': '1', 'unit_price': '100'}],
             'invoice': {'number': f'TEST-{i:04d}', 'issue_date': f'{YEAR}-01-01', 'profile': 'en16931'},
         }))
+        if metadata_only:
+            document.touch()
+        else:
+            write_invoice_pdf(document)
 
 
 def test_editor_and_archive_reuse_only_unchanged_display_metadata(client, monkeypatch):

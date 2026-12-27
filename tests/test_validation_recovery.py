@@ -199,11 +199,11 @@ def test_recheck_rejects_profile_switch_and_recovers(archive, endpoint, expected
     pdf = folders['default'] / FILE
     sidecar = pdf.with_suffix('.json')
     metadata = json.loads(sidecar.read_text())
-    metadata['invoice']['profile'] = expected
-    sidecar.write_text(json.dumps(metadata))
     data = make_data()
     data['buyer']['reference'] = 'TEST'
-    data['invoice']['profile'] = expected
+    data['invoice'].update(profile=expected, number=metadata['invoice']['number'],
+                           issue_date=metadata['invoice']['issue_date'])
+    sidecar.write_text(json.dumps(data))
     document = pdf.with_suffix('.xml') if expected == 'xrechnung' else pdf
 
     def content():

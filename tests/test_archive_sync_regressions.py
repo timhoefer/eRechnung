@@ -196,7 +196,7 @@ def test_missing_output_is_not_empty(client, fast_generation, tmp_path):
 
 @pytest.mark.parametrize("count", [2048, 2049])
 def test_warm_list_read_count(client, monkeypatch, count):
-    seed_archive(count)
+    seed_archive(count, metadata_only=True)
     assert client.get("/").status_code == 200
     read = Path.read_text
     reads = 0
