@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
@@ -47,8 +48,83 @@ def input_number(value) -> Decimal | None:
         return None
 
 
-def invoice_input_errors(form, *, items_only=False) -> list[dict]:
-    """Return field/index/message-key triples; keep the original form untouched."""
+def preview_number(value: str) -> str:
+    """Allow a preview while the user is still editing an incomplete number."""
+    return normalize_number(value) if input_number(value) is not None else "0"
+
+
+_BASE_FIELDS = ("description", "quantity", "unit", "unit_price")
+_INVOICE_FIELDS = ("item_discount", "item_discount_type", "item_discount_reason", "item_start", "item_end")
+
+
+@dataclass(frozen=True, slots=True)
+class _ItemRow:
+    """One submitted row. Defaults apply to missing cells only, never cleared inputs."""
+    description: str = ""
+    quantity: str = "1"
+    unit: str = "C62"
+    unit_price: str = "0"
+    item_discount: str = "0"
+    item_discount_type: str = "pct"
+    item_discount_reason: str = ""
+    item_start: str = ""
+    item_end: str = ""
+
+    def normalized(self, *, preview: bool, items_only: bool) -> dict[str, str | None]:
+        number = preview_number if preview else normalize_number
+        item: dict[str, str | None] = {
+            "description": self.description.strip(),
+            "quantity": "1" if self.unit == "LS" else number(self.quantity),
+            "unit": self.unit or "C62",
+            "unit_price": number(self.unit_price),
+        }
+        if not items_only:
+            item.update(
+                item_start=self.item_start or None,
+                item_end=self.item_end or None,
+                item_discount=number(self.item_discount),
+                item_discount_type=self.item_discount_type or "pct",
+                item_discount_reason=self.item_discount_reason.strip() or None,
+            )
+        return item
+
+
+def _read_rows(form, *, items_only: bool) -> tuple[list[_ItemRow], list[dict]]:
+    """Read each column once. Keep empty rows until all field indices have been checked."""
+    optional = () if items_only else _INVOICE_FIELDS
+    columns = {name: form.getlist(name) for name in _BASE_FIELDS + optional}
+    count = max(len(columns[name]) for name in _BASE_FIELDS)
+    errors = []
+    for name in _BASE_FIELDS:
+        if len(columns[name]) != count:
+            errors.append({"field": name, "index": len(columns[name]), "key": "input_item_incomplete"})
+    # Older clients omit optional columns, or stop at the last nonempty row.
+    used = max((i + 1 for i, desc in enumerate(columns["description"]) if desc.strip()), default=0)
+    for name in optional:
+        size = len(columns[name])
+        if 0 < size < used or size > count:
+            errors.append({"field": name, "index": min(size, count), "key": "input_item_incomplete"})
+    rows = [
+        _ItemRow(**{name: values[i] for name, values in columns.items() if i < len(values)})
+        for i in range(count)
+    ]
+    return rows, errors
+
+
+def parse_items(form) -> list[dict]:
+    """Tolerant preview only. Never truncate the preview at a partial column."""
+    rows, _ = _read_rows(form, items_only=False)
+    return [row.normalized(preview=True, items_only=False) for row in rows if row.description.strip()]
+
+
+@dataclass(frozen=True)
+class ValidatedInputs:
+    items: list[dict]
+    errors: list[dict]
+
+
+def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInputs:
+    """Return usable items only after all checks on the original input have passed."""
     errors = []
 
     def error(field, key, index=0):
@@ -108,39 +184,24 @@ def invoice_input_errors(form, *, items_only=False) -> list[dict]:
         if form.get("ref_date") and form.get("doc_type") in ("381", "384"):
             checked_date("ref_date", form["ref_date"])
 
-    required = ("description", "quantity", "unit", "unit_price")
-    optional = () if items_only else (
-        "item_discount", "item_discount_type", "item_discount_reason", "item_start", "item_end",
-    )
-    fields = {name: form.getlist(name) for name in required + optional}
-    row_count = max(len(fields[name]) for name in required)
-    for name in required:
-        if len(fields[name]) != row_count:
-            error(name, "input_item_incomplete", len(fields[name]))
-    # Older clients omit whole optional columns, or stop at the last nonempty
-    # row. Never guess which of two filled rows a partial column belongs to.
-    used = max((i + 1 for i, desc in enumerate(fields["description"]) if desc.strip()), default=0)
-    for name in optional:
-        count = len(fields[name])
-        if 0 < count < used or count > row_count:
-            error(name, "input_item_incomplete", min(count, row_count))
-    for index in range(row_count):
-        def value(name, default="", index=index):
-            values = fields.get(name, ())
-            return values[index] if index < len(values) else default
-
-        description = value("description").strip()
-        if description and not value("unit").strip() and index < len(fields["unit"]):
+    rows, column_errors = _read_rows(form, items_only=items_only)
+    errors.extend(column_errors)
+    for index, row in enumerate(rows):
+        description = row.description.strip()
+        if description and not row.unit.strip():
             error("unit", "input_required", index)
-        quantity = number("quantity", value("quantity", "1"), index, required=bool(description))
-        price = number("unit_price", value("unit_price", "0"), index, required=bool(description))
-        discount = number("item_discount", value("item_discount", "0"), index)
-        check_discount(discount, value("item_discount_type"), "item_discount_type", index)
-        start, end = value("item_start"), value("item_end")
+        quantity = number("quantity", row.quantity, index, required=bool(description))
+        price = number("unit_price", row.unit_price, index, required=bool(description))
+        discount = number("item_discount", row.item_discount, index)
+        check_discount(discount, row.item_discount_type, "item_discount_type", index)
+        start, end = row.item_start, row.item_end
         period("item_start", "item_end", start, end, index)
         # A fresh empty row has quantity 1 and price/discount 0. Never discard a
         # line on which the user already entered an amount or other line details.
-        if not description and ((value("quantity", "1").strip() and quantity != 1) or price != 0
-                                or discount != 0 or start or end or value("item_discount_reason").strip()):
+        if not description and ((row.quantity.strip() and quantity != 1) or price != 0
+                                or discount != 0 or start or end or row.item_discount_reason.strip()):
             error("description", "input_description_required", index)
-    return errors
+    if errors:
+        return ValidatedInputs(items=[], errors=errors)
+    items = [row.normalized(preview=False, items_only=items_only) for row in rows if row.description.strip()]
+    return ValidatedInputs(items=items, errors=[])

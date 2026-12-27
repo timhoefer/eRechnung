@@ -93,7 +93,13 @@ from invoice_journal import (
 from invoice_journal import (
     journal_record as _journal_record,
 )
-from invoice_validation import DOCUMENT_TYPES, PROFILES, input_number, invoice_input_errors
+from invoice_validation import (
+    DOCUMENT_TYPES,
+    PROFILES,
+    parse_items,
+    preview_number,
+    validate_invoice_inputs,
+)
 from invoice_validation import normalize_number as _num_str
 from issuer_store import SELLER_FIELDS, valid_seller
 from issuer_store import seller_revision as seller_revision
@@ -1660,52 +1666,6 @@ def buyer_from_form(form) -> dict:
 # --- Helfer ----------------------------------------------------------------
 
 
-def parse_items(form) -> list[dict]:
-    items = []
-    starts = form.getlist("item_start")
-    ends = form.getlist("item_end")
-    discounts = form.getlist("item_discount")
-    discount_types = form.getlist("item_discount_type")
-    discount_reasons = form.getlist("item_discount_reason")
-    quantities = form.getlist("quantity")
-    units = form.getlist("unit")
-    prices = form.getlist("unit_price")
-    # Export und Vorlagen prüfen die vollständige Zuordnung vorab. Während
-    # der Eingabe darf eine fehlende Spalte die Vorschau nicht abschneiden.
-    for i, desc in enumerate(form.getlist("description")):
-        if not desc.strip():
-            continue
-        # A missing column keeps the legacy default. A cleared input is incomplete.
-        qty = quantities[i] if i < len(quantities) else "1"
-        unit = units[i] if i < len(units) else ""
-        price = prices[i] if i < len(prices) else ""
-        unit_code = unit or "C62"
-        items.append(
-            {
-                "description": desc.strip(),
-                # Pauschal (LS) = Festbetrag: Menge immer 1 (Client sperrt das Feld,
-                # hier zusätzlich normalisiert für No-JS/alte Drafts).
-                "quantity": "1" if unit_code == "LS" else _num_str(qty or "0"),
-                "unit": unit_code,
-                "unit_price": _num_str(price or "0"),
-                "item_start": (starts[i] if i < len(starts) else "") or None,
-                "item_end": (ends[i] if i < len(ends) else "") or None,
-                "item_discount": _num_str((discounts[i] if i < len(discounts) else "0") or "0"),
-                "item_discount_type": (discount_types[i] if i < len(discount_types) else "pct") or "pct",
-                "item_discount_reason": (discount_reasons[i].strip() if i < len(discount_reasons) else "") or None,
-            }
-        )
-    return items
-
-
-# Felder, die eine gespeicherte Kunden-Position bilden (ohne datumsabhängigen Zeitraum).
-SAVED_ITEM_FIELDS = ("description", "quantity", "unit", "unit_price")
-
-
-def stored_items(items: list[dict]) -> list[dict]:
-    return [{k: it[k] for k in SAVED_ITEM_FIELDS} for it in items]
-
-
 def load_draft(src: str | None) -> dict | None:
     """Sidecar-JSON einer archivierten Rechnung laden (für „als Vorlage öffnen")."""
     if not src:
@@ -1774,14 +1734,15 @@ def invoice_seller(seller: dict | None = None) -> dict:
     return seller
 
 
-def _assemble(form, *, design_override=None, seller_override=None):
+def _assemble(form, *, items=None, design_override=None, seller_override=None):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
-    if request.endpoint in {"preview", "preview_html", "preview_pdf", "design_preview"}:
-        form = form.copy()
-        for field in ("quantity", "unit_price", "item_discount", "discount", "prepaid"):
-            form.setlist(field, [value if input_number(value) is not None else "0" for value in form.getlist(field)])
+    # Export supplies the exact rows already validated. Previews allow unfinished input.
+    if items is None:
+        items = parse_items(form)
+        number = preview_number
+    else:
+        number = _num_str
     seller = invoice_seller() if seller_override is None else seller_override
-    items = parse_items(form)
     inv_lang = form.get("language", "") or get_ui_lang(request)
     _pay_days = payment_days(form)
     # Older clients may omit these fields. Never render a plausible preview
@@ -1815,10 +1776,10 @@ def _assemble(form, *, design_override=None, seller_override=None):
         "ref_number": (form.get("ref_number", "").strip() or None) if show_reference else None,
         "ref_date": (form.get("ref_date") or None) if show_reference else None,
         "order_reference": form.get("order_reference", "").strip() or None,
-        "discount": _num_str(form.get("discount", "0")),
+        "discount": number(form.get("discount", "0")),
         "discount_type": "abs" if form.get("discount_type") == "abs" else "pct",
         "discount_reason": form.get("discount_reason", "").strip() or None,
-        "prepaid": _num_str(form.get("prepaid", "0")),
+        "prepaid": number(form.get("prepaid", "0")),
         "prepaid_ref": form.get("prepaid_ref", "").strip() or None,
         "bank_account": form.get("bank_account", ""),
     }
@@ -2131,11 +2092,11 @@ def customers_items_save():
     ui = translate(get_ui_lang(request))
     if not name:
         return {"ok": False, "error": "no_name", "message": ui["customer_name_missing"]}, 400
-    errors = invoice_input_errors(request.form, items_only=True)
-    if errors:
+    inputs = validate_invoice_inputs(request.form, items_only=True)
+    if inputs.errors:
         return {"ok": False, "error": "invalid_items", "message": ui["input_check_fields"],
-                "errors": [dict(error, message=ui[error["key"]]) for error in errors]}, 422
-    items = stored_items(parse_items(request.form))
+                "errors": [dict(error, message=ui[error["key"]]) for error in inputs.errors]}, 422
+    items = inputs.items
     if not items:
         return {"ok": False, "error": "no_items", "message": ui["need_item"]}, 400
     saved = save_customer_items(name, items, buyer_from_form(request.form), previous_customer_name(request.form))
@@ -2477,11 +2438,11 @@ def generate():
         flash(message, "err")
         return index(submitted_form=request.form, form_errors=errors), 422
 
-    errors = invoice_input_errors(request.form)
-    if errors:
-        return invalid_form(ui["input_check_fields"], [dict(error, message=ui[error["key"]]) for error in errors])
+    inputs = validate_invoice_inputs(request.form)
+    if inputs.errors:
+        return invalid_form(ui["input_check_fields"], [dict(error, message=ui[error["key"]]) for error in inputs.errors])
     try:
-        data, html, totals = _assemble(request.form, seller_override=verified_seller)
+        data, html, totals = _assemble(request.form, items=inputs.items, seller_override=verified_seller)
     except ArithmeticError:
         return invalid_form(ui["input_number_range"],
                             [{"field": "unit_price", "index": 0, "message": ui["input_number_range"]}])
