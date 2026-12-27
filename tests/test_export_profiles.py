@@ -40,6 +40,7 @@ def test_export_rejects_valid_xml_for_another_profile(client, monkeypatch, reque
 
 @pytest.mark.parametrize("profile,original,replacement", [
     ("en16931", b"urn:cen.eu:en16931:2017", b"urn:factur-x.eu:1p0:basic"),
+    ("en16931", b"urn:cen.eu:en16931:2017", b"urn:cen.eu:en16931:2017<!--note-->#alternate"),
     ("xrechnung", b"xrechnung_3.0", b"not_xrechnung"),
 ])
 def test_profile_requires_the_actual_guideline_id(profile, original, replacement):
@@ -53,6 +54,15 @@ def test_profile_requires_the_actual_guideline_id(profile, original, replacement
     checked = app.document_validation.check_xml(changed, expected_profile=profile)
     assert checked.xsd_ok and checked.sch["ok"]
     assert checked.profile_mismatch and not checked.ok
+
+
+def test_comment_inside_guideline_does_not_change_profile_or_skip_br_de():
+    data = make_data()
+    data["buyer"]["reference"] = "TEST"
+    data["invoice"]["profile"] = "xrechnung"
+    xml = app.build_xml(data).replace(b"xrechnung_3.0", b"xrech<!--note-->nung_3.0", 1)
+    checked = app.document_validation.check_xml(xml, expected_profile="xrechnung")
+    assert checked.sch["xrechnung"] and checked.ok
 
 
 @pytest.mark.parametrize("profile,suffix", [("en16931", ".pdf"), ("xrechnung", ".xml")])

@@ -983,15 +983,15 @@ def validate_schematron(xml: bytes) -> dict:
     except etree.XMLSyntaxError as exc:
         out["error"] = str(exc)
         return out
-    guideline = root.findtext(
-        "rsm:ExchangedDocumentContext/ram:GuidelineSpecifiedDocumentContextParameter/ram:ID",
-        default="",
+    # XPath string() includes all text fragments, even across XML comments.
+    guideline = root.xpath(
+        "string(rsm:ExchangedDocumentContext/ram:GuidelineSpecifiedDocumentContextParameter/ram:ID)",
         namespaces={
             "rsm": "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100",
             "ram": "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100",
         },
-    )
-    out["guideline"] = guideline.strip()
+    ).strip()
+    out["guideline"] = guideline
     paths = [en_path]
     is_xr = "xrechnung" in guideline.lower()
     if is_xr:
