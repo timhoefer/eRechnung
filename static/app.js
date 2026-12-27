@@ -2629,7 +2629,7 @@ async function revealArchiveFile(button) {
     if (e.target.closest(".row-menu-list")) {
       const menu = e.target.closest("details.row-menu");
       if (menu) menu.removeAttribute("open");
-      const link = e.target.closest("a[data-load-invoice]");
+      const link = e.target.closest("a[data-load-invoice], a[data-archive-history]");
       if (link && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         menu?.querySelector("summary")?.focus();

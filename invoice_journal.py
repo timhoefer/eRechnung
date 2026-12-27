@@ -7,9 +7,18 @@ from collections.abc import Iterable
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import cast
 
 from invoice_archive import digest, is_sync_conflict, number_from_stem
-from zugferd import _safe_parser, extract_xml_from_pdf, has_doctype
+from zugferd import (
+    TAX_TREATMENTS,
+    _dec,
+    _safe_parser,
+    compute_totals,
+    extract_xml_from_pdf,
+    has_doctype,
+    payment_amounts,
+)
 
 NS = {"rsm": "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100",
       "ram": "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100",
@@ -93,6 +102,27 @@ def verify_csv_inventory(root: Path, available: set[str], documents: Iterable[tu
     return inventory
 
 
+def journal_record(data: dict) -> dict:
+    """Accounting values shared by CSV verification and older correction sources."""
+    inv = data["invoice"]
+    treatment = TAX_TREATMENTS[inv.get("tax_treatment") or "de_19"]
+    *_, net, vat, gross = compute_totals(
+        data.get("items") or [], cast(Decimal, treatment["rate"]),
+        _dec(inv.get("discount") or "0"), inv.get("discount_type") or "abs",
+    )
+    prepaid, due = payment_amounts(gross, inv.get("prepaid"))
+    buyer = data.get("buyer") or {}
+    return {
+        "number": inv.get("number", ""), "date": inv.get("issue_date") or "",
+        "buyer": buyer.get("name", ""), "country": buyer.get("country", ""),
+        "seller": (data.get("seller") or {}).get("name", ""),
+        "currency": inv.get("currency", "EUR"), "type": inv.get("doc_type") or "380",
+        "reference": inv.get("ref_number") or "", "category": treatment["category"],
+        "rate": treatment["rate"], "net": net, "vat": vat, "gross": gross,
+        "prepaid": prepaid, "due": due, "tax_basis": net, "tax_amount": vat,
+    }
+
+
 def _record(xml: bytes) -> dict:
     from lxml import etree
 
@@ -148,17 +178,21 @@ def _record(xml: bytes) -> dict:
     }
 
 
-def verify_document(document: Path, raw: bytes, expected: dict) -> None:
-    """Compare the supplied bytes with the accounting record, including legacy invoices."""
+def document_record(document: Path, raw: bytes) -> dict:
+    """Extract the actual journal fields from the supplied PDF or XML bytes."""
     try:
         xml = raw if document.suffix.lower() == ".xml" else extract_xml_from_pdf(raw)
         if not xml:
             raise ValueError("No embedded XML")
-        actual = _record(xml)
+        return _record(xml)
     except Exception as exc:
         # A corrupt external PDF can raise different parser exceptions.
         raise JournalConflict(document.name, "unreadable") from exc
-    if actual != expected:
+
+
+def verify_document(document: Path, raw: bytes, expected: dict) -> None:
+    """Compare the supplied bytes with the accounting record, including legacy invoices."""
+    if document_record(document, raw) != expected:
         raise JournalConflict(document.name)
 
 

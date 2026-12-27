@@ -151,7 +151,8 @@
         <td class="arch-buyer">
           <div class="arch-line">
             <span class="arch-name">{{ a.buyer or "" }}</span>
-            {% if a.data_error %}<span class="hint">{{ t.archive_data_error }}</span>{% endif %}
+            {% if a.document_conflict %}<span class="hint">{{ t.archive_document_conflict }}</span>
+            {% elif a.data_error %}<span class="hint">{{ t.archive_data_error }}</span>{% endif %}
             {% if a.amount is not none %}<span class="arch-amt">{{ a.currency }} {{ a.amount|money(lang) }}</span>{% endif %}
           </div>
           {% if is_desktop and a.has_draft %}<span class="hint" data-archive-csv-status role="status" aria-live="polite"></span>{% endif %}
@@ -159,7 +160,7 @@
         <td class="arch-status">
             {% set status_state = a.validation.state if a.validation else 'unchecked' %}
             {% if a.validation %}
-            {% set status_text = t['archive_validation_' ~ a.validation.state].format(date=a.validation.checked_at) ~ ' · ' ~ a.validation_file %}
+            {% set status_text = (t.archive_document_conflict if a.document_conflict else t['archive_validation_' ~ a.validation.state].format(date=a.validation.checked_at)) ~ ' · ' ~ a.validation_file %}
             {% if not a.validation.saved %}{% set status_text = status_text ~ ' · ' ~ t.validation_save_failed %}{% endif %}
             {% else %}
             {% set status_text = t.archive_validation_unchecked ~ ' · ' ~ a.validation_file %}
@@ -195,7 +196,7 @@
                 <button type="submit" role="menuitem">{{ t.revision_action }}</button>
               </form>
               {% endif %}
-              {% if a.has_versions %}<a data-load-invoice href="{{ url_for('archive_versions', filename=a.filename, **a.action) }}" role="menuitem">{{ t.revision_history }}</a>{% endif %}
+              {% if a.has_versions %}<a data-archive-history href="{{ url_for('archive_versions', filename=a.filename, **a.action) }}" role="menuitem">{{ t.revision_history }}</a>{% endif %}
               {% if a.issuer_deleted and a.can_correct %}
               <a data-load-invoice href="{{ url_for('index', correction_source=a.filename, doc_type='381', **a.action) }}" role="menuitem">{{ t.issuer_cancel_invoice }}</a>
               {% endif %}
@@ -210,7 +211,7 @@
                 {% endif %}
               {% endif %}
               {% if not is_desktop and a.xml_filename and a.xml_filename != a.filename %}<a href="{{ url_for('download', filename=a.xml_filename, **a.action) }}" role="menuitem">XML</a>{% endif %}
-              {% if not a.issuer_deleted and not a.has_versions %}<button type="button" class="js-delete danger-item" data-url="{{ url_for('archive_delete', **a.action) }}" data-filename="{{ a.filename }}" role="menuitem">{{ t.act_delete }}</button>{% endif %}
+              {% if not a.issuer_deleted and not a.has_versions and not a.revised %}<button type="button" class="js-delete danger-item" data-url="{{ url_for('archive_delete', **a.action) }}" data-filename="{{ a.filename }}" role="menuitem">{{ t.act_delete }}</button>{% endif %}
             </div>
           </details>
         </td>

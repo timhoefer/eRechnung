@@ -601,7 +601,6 @@ def test_archive_check_targets_xml_for_xrechnung(client):
 def test_archive_shows_buyer_and_amount(client):
     """Archiv-Zeile zeigt Kunde (zweite Zeile) und Brutto-Betrag aus dem Sidecar."""
     out = appmod.OUTPUT_DIR
-    (out / "Rechnung_2026-003.pdf").write_bytes(b"%PDF-1.4")
     (out / "Rechnung_2026-003.json").write_text(json.dumps({
         "invoice": {"number": "2026-003", "issue_date": "2026-03-15",
                     "currency": "EUR", "tax_treatment": "de_19"},
@@ -609,6 +608,7 @@ def test_archive_shows_buyer_and_amount(client):
         "items": [{"description": "L", "quantity": "2", "unit": "C62",
                    "unit_price": "100"}],
     }), encoding="utf-8")
+    write_invoice_pdf(out / "Rechnung_2026-003.pdf")
     # Eintrag ohne Sidecar: Zeile bleibt ohne Kunde/Betrag, Panel rendert trotzdem.
     (out / "Rechnung_2026-004.pdf").write_bytes(b"%PDF-1.4")
     html = client.get("/settings/panel?year=all").get_data(as_text=True)

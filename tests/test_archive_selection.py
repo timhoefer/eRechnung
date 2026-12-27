@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from helpers import confirmed_post, write_invoice_pdf
+from helpers import confirmed_post, write_invoice_pdf, write_receipted_sidecar
 from lxml import html
 from werkzeug.datastructures import MultiDict
 
@@ -90,9 +90,14 @@ def test_sort_spans_quarters_and_quarter_controls_stay_in_selection(archive, sor
     for identity, number, modified in [("default", "010", 300), (COMPANY, "07", 100), (RETIRED, "011", 200)]:
         pdf = folders[identity] / FILE
         data = json.loads(pdf.with_suffix(".json").read_text())
-        data["invoice"]["number"] = f"{YEAR}-{number}"
+        pdf.with_suffix(".json").unlink()
+        pdf.unlink()
+        pdf = pdf.with_name(f"Rechnung_{YEAR}-{number}.pdf")
+        data["invoice"].update(number=f"{YEAR}-{number}", profile="en16931")
         data["_archive"] = {"created_at": datetime.fromtimestamp(modified, UTC).isoformat()}
         pdf.with_suffix(".json").write_text(json.dumps(data))
+        write_invoice_pdf(pdf)
+        write_receipted_sidecar(pdf, data)
         os.utime(pdf, (modified, modified))
     page = html.fromstring(client.get("/settings/panel", query_string={"issuer": "all", "sort": sort}).data)
     rows = page.xpath('//tr[contains(@class,"arch-row")]')

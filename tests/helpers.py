@@ -45,6 +45,24 @@ def write_invoice_pdf(document):
     document.write_bytes(pdf_with_xml(build_xml(data)))
 
 
+def write_receipted_sidecar(document, data):
+    """Build the receipt for a matching historical invoice fixture."""
+    import json
+
+    from invoice_archive import canonical, digest, seller_details
+
+    identity = {key: data[key] for key in ("seller", "buyer", "invoice", "items")}
+    identity.update(issuer_id=data.get("issuer_id", "default"), seller=seller_details(data["seller"]))
+    documents = [document]
+    if data["invoice"]["profile"] == "xrechnung":
+        documents.append(document.with_suffix(".xml"))
+    data.setdefault("_archive", {}).update(
+        fingerprint=digest(canonical(identity)),
+        sha256={path.name: digest(path.read_bytes()) for path in documents},
+    )
+    document.with_suffix(".json").write_text(json.dumps(data), encoding="utf-8")
+
+
 def pdf_with_xml(xml):
     import io
 

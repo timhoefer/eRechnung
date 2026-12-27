@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -421,6 +422,51 @@ def _link_or_copy_checked(source: Path, target: Path, checksum: str, *, publishi
         raise ArchiveError("changed_archive", f"Archive copy conflict: {target.name}.")
 
 
+def _remove_known(directory: Path, files: dict[str, str]) -> None:
+    """Only clean up our own unchanged files, never a sync arrival."""
+    if directory.is_symlink() or directory.is_junction():
+        return
+    for name, checksum in files.items():
+        path = directory / name
+        with suppress(FileNotFoundError):
+            before = path.lstat()
+            if not _matches(path, checksum):
+                continue
+            # A sync client may replace a file while we read it.
+            after = path.lstat()
+            if (os.path.samestat(before, after) and before.st_mtime_ns == after.st_mtime_ns
+                    and before.st_size == after.st_size):
+                path.unlink()
+
+
+@contextmanager
+def _stage_with_backup(output: Path) -> Iterator[tuple[Path, dict[str, str], dict[str, str]]]:
+    """Track only successful writes until a deletion or revision enters the journal."""
+    stage = Path(tempfile.mkdtemp(prefix=".archive-stage-", dir=output))
+    stage_id = stage.lstat()
+    previous = stage / "previous"
+    written: dict[str, str] = {}
+    backed_up: dict[str, str] = {}
+    try:
+        previous.mkdir()
+        previous_id = previous.lstat()
+        try:
+            yield stage, written, backed_up
+        finally:
+            # Once renamed, the journal owns these files. A re-created stage
+            # or backup belongs to somebody else, even under the same name.
+            with suppress(OSError):
+                if os.path.samestat(stage_id, stage.lstat()):
+                    _remove_known(stage, written)
+                    if os.path.samestat(previous_id, previous.lstat()):
+                        _remove_known(previous, backed_up)
+                        previous.rmdir()
+    finally:
+        with suppress(OSError):
+            if os.path.samestat(stage_id, stage.lstat()):
+                stage.rmdir()
+
+
 def _finish_journal(output: Path, manifest: dict) -> None:
     """Commit first, then remove only unchanged files owned by this transaction.
 
@@ -437,20 +483,6 @@ def _finish_journal(output: Path, manifest: dict) -> None:
     pending.rename(completed)
     _sync_dir(output)
 
-    def remove_known(directory: Path, files: dict[str, str]) -> None:
-        if directory.is_symlink() or directory.is_junction():
-            return
-        for name, checksum in files.items():
-            path = directory / name
-            before = path.lstat()
-            if not _matches(path, checksum):
-                continue
-            # A sync client may replace a file while we read it.
-            after = path.lstat()
-            if (os.path.samestat(before, after) and before.st_mtime_ns == after.st_mtime_ns
-                    and before.st_size == after.st_size):
-                path.unlink()
-
     # A busy file or a nonempty directory after commit must not turn a
     # successful export into a failed one. Never sweep up unknown files.
     with suppress(OSError):
@@ -460,12 +492,14 @@ def _finish_journal(output: Path, manifest: dict) -> None:
             backup = completed / "previous"
             if backup.is_symlink() or backup.is_junction():
                 return
-            remove_known(backup, manifest["sha256"])
+            _remove_known(backup, manifest["sha256"])
             backup.rmdir()
-            remove_known(completed, {manifest["source"]: digest(b"")})
+            _remove_known(completed, {manifest["source"]: digest(b"")})
         else:
-            remove_known(completed, manifest["sha256"])
-        remove_known(completed, {"manifest.json": digest(canonical(manifest))})
+            if manifest.get("type") == "revision":
+                _remove_known(completed, {name + ".displaced": h for name, h in manifest["previous"].items()})
+            _remove_known(completed, manifest["sha256"])
+        _remove_known(completed, {"manifest.json": digest(canonical(manifest))})
         completed.rmdir()
 
 
@@ -497,25 +531,23 @@ def delete_archive_bundle(document: Path, hashes: dict[str, str]) -> None:
             or output.is_symlink() or pending.is_symlink() or pending.exists()):
         raise ArchiveError("invalid_archive", "Cannot start archive deletion.")
     manifest = {"type": "deletion", "source": document.name, "sha256": hashes}
-    staging = Path(tempfile.mkdtemp(prefix=".archive-stage-", dir=output))
-    try:
+    with _stage_with_backup(output) as (staging, written, backed_up):
         backup = staging / "previous"
-        backup.mkdir()
         for name, checksum in hashes.items():
             path = output / name
             if not _matches(path, checksum):
                 raise ArchiveError("changed_archive", f"Archive deletion conflict: {name}.")
             _link_or_copy_checked(path, backup / name, checksum)
+            backed_up[name] = checksum
         _sync_dir(backup)
         # Keep the entire invoice hidden from archive_documents during deletion.
         _write(staging / document.name, b"")
+        written[document.name] = digest(b"")
         _write(staging / "manifest.json", canonical(manifest))
+        written["manifest.json"] = digest(canonical(manifest))
         _sync_dir(staging)
         staging.rename(pending)
         _sync_dir(output)
-    finally:
-        if staging.exists():
-            shutil.rmtree(staging)
     try:
         for name, checksum in hashes.items():
             path = output / name
@@ -816,7 +848,13 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
             raise ArchiveError("issuer_inactive", "This issuer is inactive. Reactivate it in the app before creating invoices.")
         if expected_seller is not None and seller_details(current_seller) != seller_details(expected_seller):
             raise ArchiveError("stale_seller", "Issuer details changed. Create and review a fresh draft.")
-        output.mkdir(parents=True, exist_ok=True)
+        # Issuer creation provisions the archive before writing seller.json.
+        # Only a standalone first export may create a new output directory.
+        if identity["issuer_id"] != "default" or lock_directory is not None:
+            if output.is_symlink() or not output.is_dir():
+                raise ArchiveError("archive_io", "Issuer archive unavailable.")
+        else:
+            output.mkdir(parents=True, exist_ok=True)
         # A sync or folder merge may have populated both names since the last
         # export. Never report success for one of two conflicting originals.
         occupied = [stem for stem in stems if _stem_in_use(output, stem)]

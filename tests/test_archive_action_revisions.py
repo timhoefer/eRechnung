@@ -208,7 +208,9 @@ def test_xml_download_never_supplies_a_different_invoice(client, fast_generation
     xml = (app.OUTPUT_DIR / SOURCE).with_suffix(".xml")
     xml.write_bytes(foreign)
     page = html.fromstring(client.get("/settings/panel").data)
-    row = page.xpath('//tr[@class="arch-row" and contains(., "Alpha")]')[0]
+    row = page.xpath('//tr[@class="arch-row" and .//span[@class="arch-id" and text()=$number]]',
+                     number=FORM["number"])[0]
+    assert ("Alpha" in row.text_content()) == (profile == "en16931")
     links = row.xpath('.//a[text()="XML"]/@href')
     if profile == "en16931":
         assert not links

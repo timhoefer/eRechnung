@@ -15,6 +15,7 @@ from test_archive_storage import setup as setup
 
 import app as m
 import invoice_archive as archive
+import invoice_journal
 from zugferd import TAX_TREATMENTS, build_xml
 
 
@@ -219,12 +220,12 @@ def test_successful_revalidation_does_not_approve_stale_accounting_data(invoice)
 
 def test_current_calculation_changes_cannot_bypass_xml_comparison(invoice, monkeypatch):
     client, document, _ = invoice
-    original = m.compute_totals
+    original = invoice_journal.compute_totals
     def changed_calculation(*args):
         values = list(original(*args))
         values[-1] += Decimal("0.01")
         return values
-    monkeypatch.setattr(m, "compute_totals", changed_calculation)
+    monkeypatch.setattr(invoice_journal, "compute_totals", changed_calculation)
     assert export(client, document).status_code == 409
 
 

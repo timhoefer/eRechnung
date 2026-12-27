@@ -23,7 +23,7 @@ def is_receipt(path: Path) -> bool:
             and path.name.endswith((".pdf.validation", ".xml.validation")))
 
 
-def _stamp(document: Path) -> tuple[int, ...]:
+def document_stamp(document: Path) -> tuple[int, ...]:
     if document.is_symlink() or not document.is_file():
         raise OSError("Document is missing or linked")
     info = document.stat()
@@ -34,9 +34,14 @@ def _stamp(document: Path) -> tuple[int, ...]:
 def _digest(document: Path, stamp: tuple[int, ...]) -> str:
     with document.open("rb") as stream:
         value = hashlib.file_digest(stream, "sha256").hexdigest()
-    if _stamp(document) != stamp:
+    if document_stamp(document) != stamp:
         raise OSError("Document changed while hashing")
     return value
+
+
+def document_digest(document: Path) -> str:
+    """Share the file-version cache between document and metadata checks."""
+    return _digest(document, document_stamp(document))
 
 
 def _write(target: Path, raw: bytes) -> None:
@@ -70,7 +75,7 @@ def _record(raw: bytes, ruleset: str, status: str, profile: str | None = None) -
 def save(document: Path, checked_bytes: bytes, ruleset: str, status: str, profile: str | None = None) -> bool:
     """Caller holds the data lock. Cache only the exact bytes actually checked."""
     record = _record(checked_bytes, ruleset, status, profile)
-    if _digest(document, _stamp(document)) != record["sha256"]:
+    if document_digest(document) != record["sha256"]:
         return False  # An external edit must never inherit the previous result.
     _write(receipt_path(document), json.dumps(record).encode("utf-8"))
     _unsaved.pop(document.absolute(), None)
@@ -122,7 +127,7 @@ def read(document: Path, ruleset: str | None, profile: str | None = None) -> dic
         if profile in ("en16931", "xrechnung") and record.get("profile") != profile:
             state = "file_changed"  # The archive's expected profile changed.
         try:
-            if _digest(document, _stamp(document)) != record["sha256"]:
+            if document_digest(document) != record["sha256"]:
                 state = "file_changed"
         except OSError:
             state = "file_changed"

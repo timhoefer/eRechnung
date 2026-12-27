@@ -280,15 +280,15 @@ def test_interrupted_revision_recovers_without_losing_either_version(client, fas
     export_invoice(client, data=FORM)
     before = files(appmod.OUTPUT_DIR)
     url = begin(client)
-    replace = revisions.os.replace
+    displace = revisions._displace
 
-    def interrupt(source, target):
+    def interrupt(target, checksum):
         if str(target) == str(appmod.OUTPUT_DIR / SOURCE):
             raise OSError("Simulated interruption before PDF publication")
-        return replace(source, target)
+        return displace(target, checksum)
 
     with monkeypatch.context() as patch:
-        patch.setattr(revisions.os, "replace", interrupt)
+        patch.setattr(revisions, "_displace", interrupt)
         response = save(client, url, description="Recovered revision")
         assert response.status_code == 409
     assert archive.archive_documents(appmod.OUTPUT_DIR) == []
@@ -341,7 +341,8 @@ def test_partial_publication_recovers_and_allows_further_exports(client, fast_ge
     assert len(archive.archive_documents(appmod.OUTPUT_DIR)) == 2
 
 
-@pytest.mark.parametrize("conflict", ["staged", "original", "history", "scratch_symlink", "scratch_directory"])
+@pytest.mark.parametrize("conflict", ["staged", "original", "history", "scratch_symlink", "scratch_directory",
+                                      "scratch_replaced"])
 def test_partial_publication_never_repairs_authoritative_or_linked_files(client, fast_generation, monkeypatch,
                                                                       tmp_path, conflict):
     export_invoice(client, data=FORM)
@@ -365,6 +366,8 @@ def test_partial_publication_never_repairs_authoritative_or_linked_files(client,
     elif conflict == "history":
         history = revisions.versions(appmod.OUTPUT_DIR, SOURCE)[0]
         revisions.version_file(appmod.OUTPUT_DIR, SOURCE, history["id"], "pdf").write_bytes(b"Changed original")
+    elif conflict == "scratch_replaced":
+        scratch.write_bytes(b"Unrelated file")
     else:
         scratch.unlink()
         if conflict == "scratch_symlink":
@@ -392,23 +395,16 @@ def test_interrupted_format_change_hides_all_invoice_documents(client, fast_gene
     assert export_invoice(client, data=dict(FORM, number=f"{YEAR}-012")).status_code == 200
     seller_before = appmod.SELLER_FILE.read_bytes()
     url = begin(client)
-    unlink, replace = Path.unlink, revisions.os.replace
+    displace = revisions._displace
+    blocked = (appmod.OUTPUT_DIR / SOURCE).with_suffix(".xml" if old_profile == "xrechnung" else ".pdf")
 
-    def interrupt_cleanup(path, *args, **kwargs):
-        if path == (appmod.OUTPUT_DIR / SOURCE).with_suffix(".xml"):
-            raise OSError("Obsolete XML is locked")
-        return unlink(path, *args, **kwargs)
-
-    def interrupt_publication(source, target):
-        if target == appmod.OUTPUT_DIR / SOURCE:
-            raise OSError("Interrupted before PDF publication")
-        return replace(source, target)
+    def interrupt(target, checksum):
+        if target == blocked:
+            raise OSError("Interrupted format change")
+        return displace(target, checksum)
 
     with monkeypatch.context() as patch:
-        if old_profile == "xrechnung":
-            patch.setattr(Path, "unlink", interrupt_cleanup)
-        else:
-            patch.setattr(revisions.os, "replace", interrupt_publication)
+        patch.setattr(revisions, "_displace", interrupt)
         assert save(client, url, profile=new_profile, unit_price="250").status_code == 409
     current = json.loads((appmod.OUTPUT_DIR / SOURCE).with_suffix(".json").read_bytes())
     assert current["invoice"]["profile"] == new_profile
@@ -548,15 +544,15 @@ def test_revision_storage_failure_keeps_original_untouched(client, fast_generati
 def test_recovery_refuses_conflicting_files_and_keeps_history(client, fast_generation, monkeypatch):
     export_invoice(client, data=FORM)
     url = begin(client)
-    replace = revisions.os.replace
+    displace = revisions._displace
 
-    def interrupt(source, target):
+    def interrupt(target, checksum):
         if str(target) == str(appmod.OUTPUT_DIR / SOURCE):
             raise OSError("Interrupted")
-        return replace(source, target)
+        return displace(target, checksum)
 
     with monkeypatch.context() as patch:
-        patch.setattr(revisions.os, "replace", interrupt)
+        patch.setattr(revisions, "_displace", interrupt)
         assert save(client, url, description="Revised").status_code == 409
     (appmod.OUTPUT_DIR / SOURCE).write_bytes(b"External conflicting version")
     before = files(appmod.OUTPUT_DIR)

@@ -417,9 +417,6 @@ def test_archive_preview_download_csv_template_and_delete_are_scoped(client, fas
     filename = f"Invoice_{YEAR}-011.pdf"
     assert client.get(f"/download-zip/{filename}?issuer={issuer}").status_code == 200
     original = (directory / "output" / filename).read_bytes()
-    (directory / "output" / filename).write_bytes(b"%PDF-company-original")
-    assert client.get(f"/archive/preview/{filename}?issuer={issuer}").data == b"%PDF-company-original"
-    assert client.get(f"/download/{filename}?issuer={issuer}").data == b"%PDF-company-original"
     page = html.fromstring(client.get(f"/settings/panel?issuer={issuer}").data)
     for url in page.xpath('//*[@data-preview-url]/@data-preview-url | //a/@href'):
         if url.startswith(("/view/", "/download/", "/archive/", "/?", "/export/")):
@@ -435,6 +432,11 @@ def test_archive_preview_download_csv_template_and_delete_are_scoped(client, fas
     confirmed_post(client, f"/reveal/{filename}?issuer={issuer}")
     assert paths == [directory / "output" / filename]
     # The chosen issuer's view PDF was replaced. The other archive is unaffected.
+    (directory / "output" / filename).write_bytes(b"%PDF-company-original")
+    assert client.get(f"/archive/preview/{filename}?issuer={issuer}").data == b"%PDF-company-original"
+    assert client.get(f"/download/{filename}?issuer={issuer}").data == b"%PDF-company-original"
+    assert client.get(f"/?issuer={issuer}&from={filename}").status_code == 409
+    assert "Company Client" not in client.get(f"/settings/panel?issuer={issuer}").text
     assert client.get(f"/download-zip/{filename}?issuer={issuer}").status_code == 409
     assert client.get(f"/download-zip/{filename}?issuer=default").status_code == 200
     delete_url = f"/archive/delete?issuer={issuer}"
