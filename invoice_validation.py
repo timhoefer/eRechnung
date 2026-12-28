@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date
 from decimal import Decimal
 from typing import NamedTuple, TypedDict
 
+from invoice_dates import InvoiceDates, period_errors, read_invoice_dates
 from zugferd import PROFILE_GUIDELINES, TAX_TREATMENTS
 
 PROFILES = tuple(PROFILE_GUIDELINES)
@@ -196,9 +196,10 @@ class ValidatedInputs:
     items: list[dict]
     errors: list[dict]
     adjustments: InvoiceAdjustments | None = None
+    dates: InvoiceDates | None = None
 
 
-def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInputs:
+def validate_invoice_inputs(form, *, items_only: bool = False, revision_type: str | None = None) -> ValidatedInputs:
     """Return usable items only after all checks on the original input have passed."""
     errors = []
 
@@ -211,33 +212,17 @@ def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInput
             error(field, "input_number_invalid", index)
         return parsed.value
 
-    def checked_date(field, value, index=0):
-        try:
-            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-                raise ValueError("Invalid ISO date")
-            return date.fromisoformat(value)
-        except ValueError:
-            error(field, "input_date_invalid", index)
-            return None
-
-    def period(start_field, end_field, start, end, index=0):
-        if not start and not end:
-            return
-        if not start or not end:
-            error(start_field if not start else end_field, "input_period_incomplete", index)
-            return
-        first = checked_date(start_field, start, index)
-        last = checked_date(end_field, end, index)
-        if first and last and first > last:
-            error(end_field, "input_period_order", index)
-
     adjustments = None
+    dates = None
     if not items_only:
         # Legacy forms may omit these options. Never silently change an
         # explicitly selected tax rate, file format or document type.
-        for field, allowed in (("tax_treatment", TAX_TREATMENTS), ("profile", PROFILES), ("doc_type", DOCUMENT_TYPES)):
+        dates, date_errors = read_invoice_dates(form, revision_type=revision_type)
+        for field, allowed in (("tax_treatment", TAX_TREATMENTS), ("profile", PROFILES)):
             if field in form and form[field] not in allowed:
                 error(field, "input_option_invalid")
+        if dates.submitted_type not in DOCUMENT_TYPES:
+            error("doc_type", "input_option_invalid")
         if not re.fullmatch(r"[A-Za-z]{3}", form.get("currency", "EUR").strip()):
             error("currency", "input_currency_invalid")
         note = form.get("closing_note", "").replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -246,12 +231,7 @@ def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInput
 
         adjustments, adjustment_errors = read_adjustments(form)
         errors.extend(adjustment_errors)
-        period("service_start", "service_end", form.get("service_start"), form.get("service_end"))
-        checked_date("issue_date", form.get("issue_date", ""))
-        if form.get("due_date") and form.get("doc_type") != "381":
-            checked_date("due_date", form["due_date"])
-        if form.get("ref_date") and form.get("doc_type") in ("381", "384"):
-            checked_date("ref_date", form["ref_date"])
+        errors.extend(date_errors)
 
     if "_review_items" in form:
         error("_review_items", "item_review_hint")
@@ -268,7 +248,7 @@ def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInput
         if _invalid_discount_mode(discount, row.item_discount_type):
             error("item_discount_type", "input_option_invalid", index)
         start, end = row.item_start, row.item_end
-        period("item_start", "item_end", start, end, index)
+        errors.extend(period_errors("item", start, end, index))
         # A fresh empty row has quantity 1 and price/discount 0. Never discard a
         # line on which the user already entered an amount or other line details.
         if not description and ((row.quantity.strip() and quantity != 1) or price != 0
@@ -277,4 +257,4 @@ def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInput
     if errors:
         return ValidatedInputs(items=[], errors=errors)
     items = [row.normalized(preview=False, items_only=items_only) for row in rows if row.description.strip()]
-    return ValidatedInputs(items=items, errors=[], adjustments=adjustments)
+    return ValidatedInputs(items=items, errors=[], adjustments=adjustments, dates=dates)
