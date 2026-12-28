@@ -3,7 +3,7 @@ import json
 from datetime import date
 
 import pytest
-from helpers import configure_test_store
+from helpers import configure_test_store, editor_client
 
 import app as appmod
 
@@ -27,7 +27,7 @@ def client(tmp_path, monkeypatch):
     (root / ".erechnung.lock").touch()
     appmod.SELLER_FILE.write_text(json.dumps(SELLER))
     appmod.CUSTOMERS_FILE.write_text(json.dumps([BUYER]))
-    return appmod.app.test_client()
+    return editor_client()
 
 
 def snapshot():

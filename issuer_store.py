@@ -82,7 +82,12 @@ def default_issuer(root: Path, profiles: list[dict]) -> str:
 
 
 def issuer_scope(root: Path) -> str:
-    return hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]
+    """Keep edits bound to the same directories even if a mount path is reused."""
+    digest = hashlib.sha256(str(root.resolve()).encode())
+    for directory in (root, root / "output"):
+        info = directory.stat()
+        digest.update(f"\0{info.st_dev}:{info.st_ino}".encode())
+    return digest.hexdigest()[:16]
 
 
 def seller_revision(seller: dict) -> str:

@@ -9,7 +9,13 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from helpers import configure_test_store, confirmed_post, export_invoice, write_invoice_pdf
+from helpers import (
+    configure_test_store,
+    confirmed_post,
+    editor_client,
+    export_invoice,
+    write_invoice_pdf,
+)
 
 import app as appmod
 from invoice_validation import normalize_number
@@ -32,7 +38,7 @@ def client(tmp_path, monkeypatch):
         "bank_name": "Testbank", "account_name": "Selftest GmbH",
         "show_tax_number": False,
     }), encoding="utf-8")
-    return appmod.app.test_client()
+    return editor_client()
 
 
 def test_index_ok(client):

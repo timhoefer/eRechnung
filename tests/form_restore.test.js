@@ -753,12 +753,18 @@ test("moving data updates language draft storage without resetting the invoice",
   app.window.ISSUER_SCOPE = "old";
   app.window.ISSUER_ID = "company";
   const oldKey = app.languageDraftKey();
+  const scopes = [{value: "old"}, {value: "old"}];
+  app.document.querySelectorAll = selector => selector === 'input[name="data_scope"]' ? scopes : [];
   app.FormData = class {};
   app.flashOk = () => {};
-  app.fetch = async () => ({ok: true, json: async () => ({ok: true, issuer_scope: "new"})});
+  app.fetch = async (url, options) => {
+    assert.equal(options.headers["X-Data-Scope"], "old");
+    return {ok: true, json: async () => ({ok: true, issuer_scope: "new"})};
+  };
   app.loadSettingsPanel = async () => true;
   await app.saveDataDirectory({action: "/data-dir?issuer=company"});
   assert.equal(app.window.ISSUER_SCOPE, "new");
+  assert.deepEqual(scopes.map(field => field.value), ["new", "new"]);
   assert.notEqual(app.languageDraftKey(), oldKey);
   assert.equal(app.window.ISSUER_ID, "company");
   assert.equal(content.hidden, false);

@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from helpers import export_invoice
+from helpers import editor_client, export_invoice
 from test_invoice_revisions import SOURCE, begin, save
 from test_issuer_profiles import FORM, SELLER, add_issuer
 from test_issuer_profiles import client as client
@@ -55,6 +55,7 @@ def test_open_existing_archive_without_adding_a_number_owner(client, fast_genera
         shutil.copyfile(pdf.with_suffix(".json"), legacy.with_suffix(".json"))
     expected = {p: p.read_bytes() for p in output.iterdir() if p.is_file()}
     assert not list(m.OUTPUT_DIR.iterdir()) and not m.SELLER_FILE.exists()
+    client = editor_client()  # The fixture has just replaced output with a fresh directory.
     result = client.post("/data-dir", data={"data_dir": str(m.BASE), "origin": "onboarding"},
                          headers={"X-Requested-With": "fetch"}).json
     assert result["ok"] and m.DATA_DIR == m.BASE

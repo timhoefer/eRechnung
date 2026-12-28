@@ -54,7 +54,8 @@ def test_row_actions_reject_a_reused_filename(client, fast_generation, monkeypat
     else:
         assert confirmed_post(client, delete, data=fields).status_code == 302
         assert not (app.OUTPUT_DIR / SOURCE).exists()
-    issue(client, buyer_name="Replacement", unit_price="1500")
+    # Create the replacement in a fresh editor, then exercise the old tab's links.
+    issue(app.app.test_client(), buyer_name="Replacement", unit_price="1500")
     document = app.OUTPUT_DIR / SOURCE
     before = document.read_bytes()
     for link in links:

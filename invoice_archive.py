@@ -228,10 +228,10 @@ def _remember_number(seller_file: Path, number: str, expected_revision: str) -> 
     # Sync may have advanced the counter since the pre-publication check.
     seller = _read_seller(seller_file, expected_revision)
     previous = seller.get("last_invoice_number", "")
-    # A delayed/older invoice must not move the normal YYYY-NNN counter back.
+    # A free-form number or delayed invoice must not displace the YYYY-NNN counter.
     old = re.fullmatch(r"(\d{4})-(\d+)", previous or "")
     new = re.fullmatch(r"(\d{4})-(\d+)", number)
-    if old and new and tuple(map(int, old.groups())) >= tuple(map(int, new.groups())):
+    if old and (not new or tuple(map(int, old.groups())) >= tuple(map(int, new.groups()))):
         return
     if number == previous:
         return

@@ -104,6 +104,7 @@
   {% if issuer_deleted and not archive_all %}
   <p class="hint">{{ t.issuer_archive_hint }}</p>
   <form method="post" action="{{ url_for('issuer_restore') }}" class="issuer-restore-form">
+    <input type="hidden" name="data_scope" value="{{ archive_scope }}">
     <input type="hidden" name="issuer" value="{{ issuer_id }}">
     <input type="hidden" name="confirm" value="restore">
     <button type="submit" class="secondary small">{{ t.issuer_restore }}</button>
@@ -246,6 +247,7 @@
   <h2>{{ t.datadir_title }}</h2>
   <p class="hint settings-description">{{ t.datadir_hint }}</p>
   <form method="post" action="{{ url_for('data_dir_set') }}" class="datadir-form">
+    <input type="hidden" name="data_scope" value="{{ archive_scope }}">
     <label class="wide">{{ t.datadir_label }}
       <input name="data_dir" id="data-dir-input" value="{{ data_dir if data_dir_custom else '' }}" placeholder="{{ data_dir }}">
     </label>

@@ -2,6 +2,15 @@
 from lxml import html
 
 
+def editor_client():
+    """Simulate an editor tab. Its scope deliberately stays fixed across reconnects."""
+    import app
+
+    client = app.app.test_client()
+    client.environ_base["HTTP_X_DATA_SCOPE"] = app.issuer_scope()
+    return client
+
+
 def configure_test_store(monkeypatch, root, *, base=None, config=None):
     """Point every app storage path at this test's temporary directory.
 
@@ -84,6 +93,7 @@ def export_invoice(client, *, data, query_string=None, follow_redirects=False):
     fields = data.copy()
     if response.status_code == 200:
         page = html.fromstring(response.data)
+        fields.setdefault("data_scope", page.xpath('//*[@id="invoice-form"]/input[@name="data_scope"]/@value')[0])
         fields["seller_revision"] = page.xpath('//*[@id="invoice-form"]/input[@name="seller_revision"]/@value')[0]
         correction = page.xpath('//*[@id="invoice-form"]/input[@name="correction_revision"]/@value')
         if correction:
