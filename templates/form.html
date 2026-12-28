@@ -304,6 +304,9 @@
 
 <form method="post" action="{{ url_for('generate') }}" id="invoice-form">
   <input type="hidden" name="data_scope" value="{{ issuer_scope }}">
+  {% if issuer_id != "default" %}
+  <input type="hidden" name="output_scope" value="{{ output_scope }}">
+  {% endif %}
   {% if not archive_ready %}
   <div class="callout" id="issuer-archive-missing" role="alert">{{ t.issuer_archive_missing }}</div>
   {% endif %}

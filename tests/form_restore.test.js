@@ -733,16 +733,18 @@ test("sorting the in-place archive restores the latest selection after a success
 
 test("data folder conflicts are shown without reloading the archive or changing draft scope", async () => {
   const {app, pane} = settingsView();
+  app.URL = URL;
+  app.window.ISSUER_ID = "current";
   app.window.ISSUER_SCOPE = "old";
   app.FormData = class {};
   let message;
   app.flashError = (text) => { message = text; };
   app.fetch = async (url, options) => {
-    assert.equal(url, "/data-dir?issuer=current");
+    assert.equal(url.href, "http://localhost/data-dir?issuer=current");
     assert.equal(options.headers["X-Requested-With"], "fetch");
     return {ok: true, json: async () => ({ok: false, message: "Conflicting archive"})};
   };
-  await app.saveDataDirectory({action: "/data-dir?issuer=current"});
+  await app.saveDataDirectory({action: "http://localhost/data-dir?issuer=current"});
   assert.equal(message, "Conflicting archive");
   assert.equal(pane.innerHTML, "Current archive");
   assert.equal(app.window.ISSUER_SCOPE, "old");
@@ -750,19 +752,24 @@ test("data folder conflicts are shown without reloading the archive or changing 
 
 test("moving data updates language draft storage without resetting the invoice", async () => {
   const {app, content} = settingsView();
+  app.URL = URL;
   app.window.ISSUER_SCOPE = "old";
   app.window.ISSUER_ID = "company";
   const oldKey = app.languageDraftKey();
   const scopes = [{value: "old"}, {value: "old"}];
+  const output = {value: "old-company"};
+  app.document.querySelector = selector => selector === '#invoice-form [name="output_scope"]' ? output : null;
   app.document.querySelectorAll = selector => selector === 'input[name="data_scope"]' ? scopes : [];
   app.FormData = class {};
   app.flashOk = () => {};
   app.fetch = async (url, options) => {
     assert.equal(options.headers["X-Data-Scope"], "old");
-    return {ok: true, json: async () => ({ok: true, issuer_scope: "new"})};
+    assert.equal(url.searchParams.get("issuer"), "company");
+    return {ok: true, json: async () => ({ok: true, issuer_scope: "new", output_scope: "new-company"})};
   };
   app.loadSettingsPanel = async () => true;
-  await app.saveDataDirectory({action: "/data-dir?issuer=company"});
+  await app.saveDataDirectory({action: "http://localhost/data-dir?issuer=default"});
+  assert.equal(output.value, "new-company");
   assert.equal(app.window.ISSUER_SCOPE, "new");
   assert.deepEqual(scopes.map(field => field.value), ["new", "new"]);
   assert.notEqual(app.languageDraftKey(), oldKey);

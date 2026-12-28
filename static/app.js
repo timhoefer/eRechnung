@@ -604,7 +604,7 @@ function restoreForm(form, data) {
   if (data._customer_identity) setCustomerIdentity(data._customer_identity[0]);
   restoreItemFields(form, InvoiceItems.fromDraft(data));
   Object.keys(data).forEach((name) => {
-    if (["issuer", "data_scope", "seller_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity", "_review_items"].includes(name) || InvoiceItems.fields.includes(name)) return;
+    if (["issuer", "data_scope", "output_scope", "seller_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity", "_review_items"].includes(name) || InvoiceItems.fields.includes(name)) return;
     if (window.REVISION_TICKET && ["number", "doc_type", "ref_number", "ref_date"].includes(name)) return;
     if (window.CORRECTION_SOURCE && (["ref_number", "ref_date"].includes(name)
       || (name === "doc_type" && !["381", "384"].includes(data[name][0])))) return;
@@ -2555,13 +2555,18 @@ async function saveDataDirectory(form) {
   try {
     // The settings pane may have been refreshed after another tab reconnected.
     // Both the original editor and this form must belong to the folder being moved.
-    const response = await fetch(form.action, {
+    // The archive filter may show a different issuer from the open invoice.
+    const url = new URL(form.action);
+    url.searchParams.set("issuer", window.ISSUER_ID);
+    const response = await fetch(url, {
       method: "POST", body: new FormData(form),
       headers: {"X-Requested-With": "fetch", "X-Data-Scope": window.ISSUER_SCOPE},
     });
     const data = await response.json();
     if (!response.ok || !data.ok) { flashError(data.message); return; }
     window.ISSUER_SCOPE = data.issuer_scope;
+    const output = document.querySelector('#invoice-form [name="output_scope"]');
+    if (output) output.value = data.output_scope;
     document.querySelectorAll('input[name="data_scope"]').forEach(field => {
       field.value = data.issuer_scope;
     });

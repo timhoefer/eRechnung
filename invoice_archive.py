@@ -25,7 +25,7 @@ from pathlib import Path
 
 from invoice_core import safe_name
 from invoice_design import design_for_comparison
-from issuer_store import seller_revision, valid_seller
+from issuer_store import issuer_scope, seller_revision, valid_seller
 
 
 class ArchiveError(Exception):
@@ -613,7 +613,14 @@ def _number_inventory(output: Path) -> dict[str, tuple[int, ...]]:
     return inventory
 
 
-def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging: Path | None = None) -> None:
+def _check_output_scope(output: Path, expected: str | None) -> None:
+    """A local lock does not stop a sync client from exchanging directories."""
+    if expected is not None and (output.is_symlink() or issuer_scope(output.parent) != expected):
+        raise ArchiveError("changed_archive", "The issuer's archive was replaced.")
+
+
+def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging: Path | None = None,
+                     expected_output_scope: str | None = None) -> None:
     """Preflight both new and resumed exports before publishing any files."""
     pending = output / ".archive-pending"
     source = staging or pending
@@ -680,6 +687,7 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
     if staging is not None:
         _read_seller(seller_file, manifest["seller_revision"])
         staged_dir = staging.lstat()
+        _check_output_scope(output, expected_output_scope)
         staging.rename(pending)
         _sync_dir(output)
         if output.is_symlink() or pending.is_symlink():
@@ -687,6 +695,7 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
     journal_files = {*checksums, "manifest.json"}
 
     def check_journal() -> None:
+        _check_output_scope(output, expected_output_scope)
         if output.is_symlink() or pending.is_symlink():
             raise ArchiveError("linked_archive", "The archive must not be a link.")
         if _read(pending / "manifest.json") != manifest:
@@ -728,6 +737,7 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
                 raise ArchiveError("changed_archive", f"Archive recovery conflict: {name}.")
         else:
             # Atomic and exclusive: the PDF cannot be observed half-written.
+            _check_output_scope(output, expected_output_scope)
             _link_or_copy_checked(pending / name, target, checksums[name], publishing=True)
             _sync_dir(output)
     # Keep a recoverable journal until the complete file set is confirmed.
@@ -827,13 +837,16 @@ def _verified_retry(output: Path, stem: str, identity: dict) -> dict | None:
 
 def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
                     seller_file: Path, *, expected_seller: dict | None = None,
+                    expected_output_scope: str | None = None,
                     lock_directory: Path | None = None, allow_inactive: bool = False,
                     correction_files: dict[str, str] | None = None,
                     revision: dict | None = None) -> dict:
     """Publish already validated invoice files; identical retries reuse originals."""
+    _check_output_scope(output, expected_output_scope)
     if revision is not None:
         from invoice_revisions import revise_invoice
-        return revise_invoice(data, pdf, xml, output, seller_file, revision, lock_directory)
+        return revise_invoice(data, pdf, xml, output, seller_file, revision, lock_directory,
+                              expected_output_scope=expected_output_scope)
     number = data["invoice"]["number"].strip()
     if not number:
         raise ArchiveError("missing_number", "An invoice number is required.")
@@ -888,7 +901,8 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
                 written.append(name)
             _sync_dir(staging)
             # On an I/O failure after rename the journal stays intact for recovery.
-            _publish_invoice(output, seller_file, manifest, staging=staging)
+            _publish_invoice(output, seller_file, manifest, staging=staging,
+                             expected_output_scope=expected_output_scope)
         finally:
             # A sync client can recreate the old staging name or add files
             # while we roll back. Never recursively delete those arrivals.

@@ -94,6 +94,9 @@ def export_invoice(client, *, data, query_string=None, follow_redirects=False):
     if response.status_code == 200:
         page = html.fromstring(response.data)
         fields.setdefault("data_scope", page.xpath('//*[@id="invoice-form"]/input[@name="data_scope"]/@value')[0])
+        output_scope = page.xpath('//*[@id="invoice-form"]/input[@name="output_scope"]/@value')
+        if output_scope:
+            fields.setdefault("output_scope", output_scope[0])
         fields["seller_revision"] = page.xpath('//*[@id="invoice-form"]/input[@name="seller_revision"]/@value')[0]
         correction = page.xpath('//*[@id="invoice-form"]/input[@name="correction_revision"]/@value')
         if correction:

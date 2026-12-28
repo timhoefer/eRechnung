@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 from collections import Counter, OrderedDict
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -289,7 +290,26 @@ def _linked_move_path(directory: Path, relative: Path) -> bool:
     return False
 
 
-def _drop_identical(src_dir: Path, ref_dir: Path, hashes: dict[Path, str]) -> None:
+def _move_directory_ids(paths: Iterable[Path]) -> dict[Path, tuple[int, int]]:
+    """Include empty archives and every parent under the data root in a move."""
+    identities = {}
+    for path in paths:
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or path.is_junction():
+            raise OSError("Invalid archive directory")
+        identities[path] = info.st_dev, info.st_ino
+    return identities
+
+
+def _same_move_directories(expected: dict[Path, tuple[int, int]]) -> bool:
+    try:
+        return _move_directory_ids(expected) == expected
+    except OSError:
+        return False
+
+
+def _drop_identical(src_dir: Path, ref_dir: Path, hashes: dict[Path, str], *,
+                    directories: dict[Path, tuple[int, int]] | None = None) -> None:
     """Finish an explicit move under both locks, using only the verified inventory."""
     def snapshot(directory: Path, relative: Path) -> tuple[int, int, int, int]:
         if _linked_move_path(directory, relative):
@@ -312,6 +332,8 @@ def _drop_identical(src_dir: Path, ref_dir: Path, hashes: dict[Path, str]) -> No
                     or _file_hash(ref_dir / relative) != expected):
                 return
             copies[relative] = source, target
+        if directories is not None and not _same_move_directories(directories):
+            return
         for relative, (source, target) in copies.items():
             if snapshot(src_dir, relative) != source or snapshot(ref_dir, relative) != target:
                 return
@@ -393,9 +415,12 @@ def _initialize_default_archive() -> None:
             except FileNotFoundError:
                 continue
             return
+        # mkdir is atomic across simultaneous first starts. Only leave the
+        # persistent lock once it succeeds, so a failed mkdir can be retried.
+        # This also marks an older output-only archive as already initialized.
+        (BASE / "output").mkdir(exist_ok=True)
         with data_lock(BASE):
-            # Also leave the persistent lock for an older output-only archive.
-            (BASE / "output").mkdir(exist_ok=True)
+            pass
     except (ArchiveError, OSError):
         # Leave the configured path bound so the normal recovery page is available.
         logger.warning("Cannot initialize the default archive", exc_info=True)
@@ -598,6 +623,13 @@ def _set_data_dir(raw: str):
             # Only start copying after every shared and per-issuer file passed.
             for relative in destination_dirs:
                 (target / relative).mkdir(parents=True, exist_ok=True)
+            # File hashes cannot identify an empty output directory. Capture
+            # the directory trees before copying, including profile parents.
+            folders = {part for d in destination_dirs for part in (*d.parents, d)}
+            source_ids = _move_directory_ids(old / part for part in folders)
+            target_ids = _move_directory_ids(target / part for part in folders)
+            if not set(source_ids.values()).isdisjoint(target_ids.values()):
+                return False, "data_dir_err_write"
             for relative in files:
                 src, dst = old / relative, target / relative
                 if not dst.exists() or validation_status.is_receipt(relative):
@@ -618,6 +650,8 @@ def _set_data_dir(raw: str):
                 return False, "issuer_move_conflict"
             if _move_bundle_conflict(old, target, set(files), existing_target):
                 return False, "issuer_move_conflict"
+            if not _same_move_directories(source_ids) or not _same_move_directories(target_ids):
+                return False, "data_dir_err_write"
         except OSError:
             return False, "data_dir_err_write"
 
@@ -627,8 +661,15 @@ def _set_data_dir(raw: str):
         return False, "data_dir_err_save"
     # Verschieben abschließen: identische Originale im alten Ordner entfernen.
     if moving:
+        if not _same_move_directories(target_ids):
+            # Activation wrote the new setting but an external process swapped
+            # out the destination. Keep the intact originals selected.
+            if (_resolve_data_dir() != target or not _same_move_directories(source_ids)
+                    or not _remember_data_dir(old)):
+                return False, "data_dir_err_save"
+            return False, "data_dir_err_write"
         validation_status.relocate_unsaved(old, target)
-        _drop_identical(old, target, hashes)
+        _drop_identical(old, target, hashes, directories=source_ids | target_ids)
     if has_request_context():
         _select_issuer()
     return True, "data_dir_ok"
@@ -637,6 +678,10 @@ def _set_data_dir(raw: str):
 def _activate_data_dir(target: Path) -> bool:
     # Recheck after the copy and cover explicit reconnection without a move.
     _check_shared_paths(target)
+    return _remember_data_dir(target)
+
+
+def _remember_data_dir(target: Path) -> bool:
     cfg = _load_app_config()
     if cfg is None:
         return False
@@ -971,6 +1016,16 @@ def _stale_editor():
     return page.render(lang=lang, t=ui, title=ui["data_dir_unavailable"], message=message), 409
 
 
+def _profile_output_scope() -> str:
+    """The selected profile may go offline independently of the shared root."""
+    if current_issuer() == "default":
+        return issuer_scope()
+    try:
+        return issuer_store.issuer_scope(seller_file().parent)
+    except OSError:
+        return ""  # An offline profile has no usable export token.
+
+
 @app.before_request
 def _lock_data_changes():
     # Serialize writes in the threaded local server, including read-modify-write
@@ -997,8 +1052,14 @@ def _lock_data_changes():
         if editor_write:
             scopes = request.form.getlist("data_scope") + request.headers.getlist("X-Data-Scope")
             try:
-                if set(scopes) != {issuer_scope()}:
+                scope = issuer_scope()
+                if set(scopes) != {scope}:
                     return _stale_editor()
+                if request.endpoint == "generate":
+                    # The receipt and any rejected draft belong to this request.
+                    # A second stat while rendering either response can fail or
+                    # silently rebind links to a different archive.
+                    g.export_scope = scope
             except OSError:
                 return _unavailable_folder()
 
@@ -1095,6 +1156,14 @@ def _select_issuer():
     g.issuer_id = issuer
     g.issuer_seller_file = SELLER_FILE if issuer == "default" else directory / "seller.json"
     g.issuer_output_dir = OUTPUT_DIR if issuer == "default" else directory / "output"
+    if request.endpoint == "generate" and request.method == "POST":
+        # A profile can be replaced independently of the shared data folder.
+        # Reject a stale form before even recovering a pending transaction.
+        g.output_scope = _profile_output_scope()
+        if issuer != "default" and (not g.output_scope or request.form.getlist("output_scope") != [g.output_scope]):
+            if _issuer_deleted(seller_file()):
+                abort(410)
+            return _stale_editor()
     # Read a stable snapshot without completing unfinished invoices as a side effect.
     if g.get("data_locked") and request.method == "POST" and request.endpoint not in ARCHIVE_READ_ENDPOINTS:
         try:
@@ -1162,6 +1231,8 @@ def issuer_output_dir(issuer: str) -> Path:
 
 def issuer_scope() -> str:
     """Stable namespace for browser drafts belonging to this data directory."""
+    if has_request_context() and "export_scope" in g:
+        return g.export_scope
     return issuer_store.issuer_scope(SELLER_FILE.parent)
 
 
@@ -1981,8 +2052,9 @@ def _correction_revision() -> str:
 @app.route("/")
 def index(submitted_form=None, master_conflict=False, form_errors=None, correction_conflict=False,
           validation_errors=None, validation_intro=None):
+    profile_scope = g.get("output_scope") or _profile_output_scope()
     seller = invoice_seller()
-    archive_ready = _data_dir_ready(seller_file().parent)
+    archive_ready = profile_scope != "" and _data_dir_ready(seller_file().parent)
     numbers = used_invoice_numbers() if archive_ready else []
     profiles = issuer_profiles(include_deleted=True)
     today = date.today()
@@ -2039,6 +2111,7 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         retired_issuers=[p for p in profiles if p["deleted"]],
         default_issuer_id=default_issuer(active_profiles),
         issuer_scope=issuer_scope(),
+        output_scope=profile_scope,
         treatments=TAX_TREATMENTS,
         buyer_states=BUYER_STATES,
         defaults=defaults,
@@ -2506,6 +2579,7 @@ def generate():
     try:
         archived = archive_invoice(dict(data, issuer_id=current_issuer()), pdf, xml, output_dir(), seller_file(),
                                    lock_directory=SELLER_FILE.parent, expected_seller=expected_seller,
+                                   expected_output_scope=g.output_scope,
                                    allow_inactive=bool(g.get("correction_original")),
                                    correction_files=g.get("correction_files"),
                                    revision=g.get("revision_grant"))
@@ -3432,7 +3506,12 @@ def data_dir_set():
     if key == "data_dir_err_archive":
         message = message.format(filename=g.invalid_archive_file)
     if request.headers.get("X-Requested-With") == "fetch":
-        return {"ok": ok, "message": message, "issuer_scope": issuer_scope()}
+        try:
+            scope = issuer_scope()
+            output_scope = scope if current_issuer() == "default" else _profile_output_scope()
+        except OSError:
+            return _unavailable_folder()
+        return {"ok": ok, "message": message, "issuer_scope": scope, "output_scope": output_scope}
     flash(message, "ok" if ok else "err")
     # Beim Erststart kommt die Auswahl aus dem Willkommens-Dialog -> zurück aufs
     # Formular (nicht in die Einstellungen).

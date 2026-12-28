@@ -1,10 +1,11 @@
 """A restart must neither reset a used archive nor finish an old migration."""
 import json
 import shutil
+from pathlib import Path
 
 import pytest
 from helpers import configure_test_store, export_invoice
-from test_issuer_profiles import FORM, SELLER, YEAR, number_on_page
+from test_issuer_profiles import FORM, SELLER, YEAR, add_issuer, number_on_page
 from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
@@ -33,12 +34,14 @@ def test_missing_default_archive_blocks_restart_until_restored(client, tmp_path,
     assert app.load_seller()["last_invoice_number"] == first
 
 
-@pytest.mark.parametrize("existing", ["seller.json", "customers.json", "issuers", "config.json"])
+@pytest.mark.parametrize("existing", [".erechnung.lock", "seller.json", "customers.json", "issuers", "config.json"])
 def test_preexisting_default_without_output_is_not_onboarding(tmp_path, monkeypatch, existing):
     base = configure_test_store(monkeypatch, tmp_path / "default")
     app.OUTPUT_DIR.rmdir()
     if existing == "issuers":
         (base / existing).mkdir()
+    elif existing == ".erechnung.lock":
+        (base / existing).touch()
     else:
         payload = {"seller.json": SELLER, "customers.json": [], "config.json": {"data_dir": ""}}
         app._write_json(base / existing, payload[existing])
@@ -56,6 +59,29 @@ def test_new_install_creates_output_only_once(tmp_path, monkeypatch):
     assert 'id="onboard-modal"' in app.app.test_client().get("/").text
 
     app.OUTPUT_DIR.rmdir()
+    assert app._open_configured_archive()
+    assert not app.OUTPUT_DIR.exists()
+
+
+def test_retry_new_install_after_temporary_output_failure(tmp_path, monkeypatch):
+    base = configure_test_store(monkeypatch, tmp_path / "default")
+    app.OUTPUT_DIR.rmdir()
+    mkdir = Path.mkdir
+
+    def blocked(path, *args, **kwargs):
+        if path == app.OUTPUT_DIR:
+            raise OSError("Temporary failure")
+        return mkdir(path, *args, **kwargs)
+
+    with monkeypatch.context() as first_start:
+        first_start.setattr(Path, "mkdir", blocked)
+        assert app._open_configured_archive()
+        assert app.app.test_client().get("/").status_code == 503
+    assert not (base / ".erechnung.lock").exists()
+    assert app._open_configured_archive()
+    assert app.app.test_client().get("/").status_code == 200
+    assert app.OUTPUT_DIR.is_dir()
+    app.OUTPUT_DIR.rename(tmp_path / "offline")
     assert app._open_configured_archive()
     assert not app.OUTPUT_DIR.exists()
 
@@ -132,6 +158,41 @@ def test_move_rechecks_links_before_cleanup(client, fast_generation, tmp_path, m
         return True
 
     monkeypatch.setattr(app, "_activate_data_dir", replace_with_link)
-    assert app.set_data_dir(str(tmp_path / "custom")) == (True, "data_dir_ok")
+    result = app.set_data_dir(str(tmp_path / "custom"))
+    if linked == "output":
+        assert result == (False, "data_dir_err_write")
+        assert app.DATA_DIR == original
+    else:
+        assert result == (True, "data_dir_ok")
+    for path, data in saved.items():
+        assert path.read_bytes() == data
+
+
+@pytest.mark.parametrize("additional", [False, True])
+@pytest.mark.parametrize("replacement", ["link", "different_directory", "missing"])
+def test_move_preserves_source_if_empty_archive_swapped_at_activation(
+        client, tmp_path, monkeypatch, additional, replacement):
+    original = app.DATA_DIR
+    profile = add_issuer(client)[1] if additional else original
+    target = tmp_path / "custom"
+    saved = {path: path.read_bytes() for path in (app.SELLER_FILE, profile / "seller.json")}
+    activate = app._activate_data_dir
+
+    def swap_empty_directory(directory):
+        assert activate(directory)
+        destination = directory / profile.relative_to(original) / "output"
+        destination.rename(tmp_path / "empty-copy")
+        if replacement == "link":
+            destination.symlink_to(profile / "output", target_is_directory=True)
+        elif replacement == "different_directory":
+            destination.mkdir()
+        return True
+
+    monkeypatch.setattr(app, "_activate_data_dir", swap_empty_directory)
+    assert app.set_data_dir(str(target)) == (False, "data_dir_err_write")
+    assert app.DATA_DIR == original
+    assert app._open_configured_archive() and app.DATA_DIR == original
+    assert client.get("/").status_code == 200
+    assert (profile / "output").is_dir() and app.OUTPUT_DIR.is_dir()
     for path, data in saved.items():
         assert path.read_bytes() == data

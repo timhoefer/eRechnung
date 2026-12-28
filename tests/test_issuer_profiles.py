@@ -742,6 +742,9 @@ def test_export_rechecks_master_revision_without_writing_and_preserves_draft(cli
         "issuer": issuer, "seller_revision": token, "address_line": "Changed in another window 42",
     }).status_code == 204
     fields = MultiDict(dict(FORM, issuer=issuer, profile=profile, note="Keep my draft", discount="10"))
+    if extra_profile:
+        page = html.fromstring(client.get("/", query_string={"issuer": issuer}).data)
+        fields["output_scope"] = page.xpath('//*[@id="invoice-form"]/input[@name="output_scope"]/@value')[0]
     fields.setlist("description", ["First line", "Second line"])
     fields.setlist("quantity", ["2", "3"])
     fields.setlist("unit", ["C62", "C62"])
