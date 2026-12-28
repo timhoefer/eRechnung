@@ -9,7 +9,12 @@ from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
-from invoice_archive import belongs_to_issuer, digest, is_sync_conflict, number_from_stem
+from invoice_archive import (
+    digest,
+    is_sync_conflict,
+    matches_issuer_identity,
+    number_from_stem,
+)
 from zugferd import (
     TAX_TREATMENTS,
     _dec,
@@ -215,8 +220,10 @@ def verify_csv_source(document: Path, data: dict, sidecar_bytes: bytes,
     This is a journal consistency check, not a new XSD/Schematron validation.
     """
     try:
-        if not belongs_to_issuer(data, issuer):
-            raise ValueError("Wrong issuer")
+        # The receipt binds the JSON to the issuer even when issuer_id is
+        # missing. Cosmetic PDF changes are still allowed if the XML agrees.
+        if not matches_issuer_identity(data, issuer):
+            raise ValueError("Wrong issuer or inconsistent archive receipt")
         source = csv_source(document, data)
         if source is None:
             raise ValueError("Missing ZUGFeRD PDF")

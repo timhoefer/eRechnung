@@ -313,6 +313,40 @@ def test_legacy_delete_rechecks_document_after_confirmation(client, fast_generat
     assert document.read_bytes() == b"partial sync" and sidecar.is_file()
 
 
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+@pytest.mark.parametrize("in_place", [True, False])
+def test_delete_preserves_external_replacement_after_last_read(client, fast_generation, profile, monkeypatch, in_place):
+    document, _, _ = legacy_document(client, profile)
+    original = document.read_bytes()
+    url = archive_row(client).xpath('.//button[contains(@class, "js-delete")]/@data-url')[0]
+    fields = {"filename": document.name}
+    change = client.post(url, data=fields, headers=FETCH).json["confirmation"]
+    headers = {**FETCH, "X-Change-Confirmation": change["token"]}
+    pending = document.parent / ".archive-pending"
+    replacement = document.parent.parent / "incoming"
+    replacement.write_bytes(b"Incoming document")
+    read = Path.read_bytes
+
+    def sync_after_read(path):
+        result = read(path)
+        if path == document and pending.exists() and replacement.exists():
+            if in_place:
+                document.write_bytes(read(replacement))
+                replacement.unlink()
+            else:
+                replacement.replace(document)
+        return result
+
+    monkeypatch.setattr(Path, "read_bytes", sync_after_read)
+    assert client.post(url, data=fields, headers=headers).status_code == 409
+    assert not replacement.exists()
+    assert document.read_bytes() == b"Incoming document"
+    assert (pending / "previous" / document.name).read_bytes() == original
+    with pytest.raises(invoice_archive.ArchiveError):
+        invoice_archive.recover_interrupted_deletion(document.parent)
+    assert document.read_bytes() == b"Incoming document"
+
+
 def test_direct_legacy_delete_rejects_sync_during_capture(client, fast_generation, monkeypatch):
     document, sidecar, _ = legacy_document(client, "en16931")
     read = Path.read_bytes

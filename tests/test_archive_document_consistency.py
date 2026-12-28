@@ -165,7 +165,7 @@ def test_receipt_without_issuer_only_belongs_to_default_issuer(client, fast_gene
     copy = directory / "output" / document.name
     copy.write_bytes(document.read_bytes())
     app._write_json(copy.with_suffix(".json"), data)
-    assert_conflict(archive_row(client, f"/settings/panel?issuer={issuer}"), FORM["buyer_name"])
+    assert_conflict(archive_row(client, f"/settings/panel?issuer={issuer}&year=unknown"), FORM["buyer_name"])
     assert client.get("/", query_string={"issuer": issuer, "from": copy.name}).status_code == 409
     assert injected(client.get("/", query_string={"issuer": issuer}), "REF_INVOICES") == []
     assert client.get("/export/csv?issuer=default").status_code == 200
@@ -177,6 +177,53 @@ def test_receipt_without_issuer_only_belongs_to_default_issuer(client, fast_gene
     ):
         assert response.status_code == 409 and "Content-Disposition" not in response.headers
         assert response.mimetype != "text/csv"
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+@pytest.mark.parametrize("forged_id", [None, "default"])
+def test_secondary_receipt_copied_to_default_cannot_duplicate_csv(client, fast_generation, profile, forged_id):
+    issuer, directory = add_issuer(client)
+    app._write_json(directory / "seller.json", dict(SELLER, name="Second Company"))
+    issue(client, issuer=issuer, profile=profile)
+    local = directory / "output" / SOURCE
+    if profile == "xrechnung":
+        local = local.with_suffix(".xml")
+    copy = app.OUTPUT_DIR / local.name
+    copy.write_bytes(local.read_bytes())
+    data = json.loads(local.with_suffix(".json").read_bytes())
+    if forged_id is None:
+        del data["issuer_id"]
+    else:
+        data["issuer_id"] = forged_id
+    app._write_json(copy.with_suffix(".json"), data)
+
+    assert_template_blocked(client, copy.name)
+    assert injected(client.get("/?issuer=default"), "REF_INVOICES") == []
+    assert client.get(f"/export/csv?issuer={issuer}").status_code == 200
+    for response in (
+        client.get("/export/csv?issuer=all"),
+        client.get("/export/csv?issuer=default"),
+        client.post("/export/csv?issuer=all", json={"entries": [["default", copy.name]]}),
+    ):
+        assert response.status_code == 409 and "Content-Disposition" not in response.headers
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_foreign_sidecar_cannot_supply_an_archive_date(client, fast_generation, profile):
+    issuer, directory = add_issuer(client)
+    issue(client, profile=profile)
+    original = app.OUTPUT_DIR / SOURCE
+    if profile == "xrechnung":
+        original = original.with_suffix(".xml")
+    copy = directory / "output" / original.name
+    copy.write_bytes(original.read_bytes())
+    data = json.loads(original.with_suffix(".json").read_bytes())
+    data["_archive"]["created_at"] = "2001-08-15T12:00:00+00:00"
+    app._write_json(copy.with_suffix(".json"), data)
+    row = archive_row(client, f"/settings/panel?issuer={issuer}&year=unknown")
+    assert_conflict(row, FORM["buyer_name"])
+    assert "2001-Q3" not in row.xpath(".//input[@data-archive-entry]/@data-quarter")
+    assert "2001-08-15" not in row.text_content()
 
 
 def test_receiptless_legacy_invoice_can_belong_to_an_additional_issuer(client, fast_generation):

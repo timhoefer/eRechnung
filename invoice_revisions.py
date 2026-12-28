@@ -15,6 +15,7 @@ from invoice_archive import (
     ArchiveError,
     _finish_journal,
     _matches,
+    _move_to_journal,
     _number_inventory,
     _read,
     _remove_known,
@@ -33,6 +34,7 @@ from invoice_archive import (
     digest,
     has_alternate_invoice,
     invoice_stems,
+    matches_issuer_identity,
     published_revision,
     recover_archive,
     seller_details,
@@ -68,7 +70,7 @@ def receipt_hashes(data: dict, source: str, issuer: str) -> dict[str, str]:
     """Validate the saved billing data before trusting its document checksums."""
     stem = _stem(source)
     inv, receipt = data.get("invoice", {}), data.get("_archive", {})
-    if (not belongs_to_issuer(data, issuer) or not isinstance(inv, dict)
+    if (not isinstance(inv, dict)
             or not isinstance(receipt, dict) or not isinstance(inv.get("number"), str)
             or inv.get("profile") not in {"en16931", "xrechnung"}
             or stem not in invoice_stems(inv["number"])):
@@ -78,13 +80,7 @@ def receipt_hashes(data: dict, source: str, issuer: str) -> dict[str, str]:
     if (not isinstance(hashes, dict) or set(hashes) != expected or source not in expected
             or not all(isinstance(value, str) for value in hashes.values())):
         _fail()
-    try:
-        identity = {k: data[k] for k in ("seller", "buyer", "invoice", "items")}
-        identity.update(issuer_id=issuer, seller=seller_details(data["seller"]))
-        fingerprint = digest(canonical(identity))
-    except (KeyError, TypeError, AttributeError, ValueError):
-        _fail()
-    if fingerprint != receipt.get("fingerprint"):
+    if not matches_issuer_identity(data, issuer):
         _fail()
     return hashes
 
@@ -199,21 +195,13 @@ def _displace(target: Path, checksum: str) -> None:
     """Capture the exact file we remove. Never replace a concurrent arrival."""
     displaced = target.parent / ".archive-pending" / (target.name + ".displaced")
     if target.exists() or target.is_symlink():
-        if not _matches(target, checksum):
-            _fail()
         # Sync may have restored the original during a crash. Only retire
         # our verified scratch duplicate, never overwrite a new arrival.
         if displaced.exists():
+            if not _matches(target, checksum):
+                _fail()
             _remove_known(displaced.parent, {displaced.name: checksum})
-        _rename_exclusive(target, displaced)
-        _sync_dir(displaced.parent)
-        _sync_dir(target.parent)
-        # A sync can replace the file between the read and rename. Restore
-        # that arrival without clobbering a second one, keeping both on conflict.
-        if not _matches(displaced, checksum):
-            _rename_exclusive(displaced, target)
-            _sync_dir(target.parent)
-            _fail()
+        _move_to_journal(target, displaced, checksum)
     elif not _matches(displaced, checksum):
         _fail()
 

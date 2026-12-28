@@ -1901,10 +1901,16 @@ def used_invoice_numbers() -> list[str]:
 def archived_invoices() -> list[dict]:
     """References and complete adjustment-editor links for the selected issuer."""
     rows = []
+    counts: Counter[str] = Counter()
     scope = issuer_scope()
     for document, data in archive_records():
         number = _record_number(data)
         if not number or data is None or not belongs_to_issuer(data, current_issuer()):
+            continue
+        # A conflicting receipt cannot supply a reference but its number
+        # still makes a second document in this archive ambiguous.
+        counts[number] += 1
+        if data.get("_document_hashes") == {}:
             continue
         issue = data["invoice"].get("issue_date")
         if issue and not isinstance(issue, str):
@@ -1918,7 +1924,6 @@ def archived_invoices() -> list[dict]:
         rows.append(row)
     # A synced duplicate must never silently select the wrong buyer or amount.
     # The archive still lets the user open a specific document by filename.
-    counts = Counter(row["number"] for row in rows)
     return sorted((row for row in rows if counts[row["number"]] == 1),
                   key=lambda row: (row["date"], row["number"]), reverse=True)
 
@@ -2919,11 +2924,11 @@ def _settings_context() -> dict:
         number, buyer_name, amount, currency = None, None, None, "EUR"
         sidecar = p.with_suffix(".json")
         issue_date = None
-        created_at = archive_created_at(d) if d is not None else None
         exportable = False
         # A conflicting sidecar must not label a document as another buyer's
         # invoice or make it selectable for export or editing.
         owner_conflict = d is not None and not belongs_to_issuer(d, identity)
+        created_at = archive_created_at(d) if d is not None and not owner_conflict else None
         if owner_conflict or (d is not None and p.suffix.lower() == ".xml" and not _correction_record(d, identity)):
             d = None
         problem = d is None and (sidecar.exists() or sidecar.is_symlink())

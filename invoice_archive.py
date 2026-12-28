@@ -110,6 +110,23 @@ def belongs_to_issuer(data: dict, issuer: str) -> bool:
     return data.get("issuer_id", implicit_owner) == issuer
 
 
+def matches_issuer_identity(data: dict, issuer: str) -> bool:
+    """Verify ownership on the complete record, independently of PDF metadata."""
+    if not belongs_to_issuer(data, issuer):
+        return False
+    if "_archive" not in data:
+        return True
+    receipt = data["_archive"]
+    if not isinstance(receipt, dict):
+        return False
+    try:
+        identity = {k: data[k] for k in ("seller", "buyer", "invoice", "items")}
+        identity.update(issuer_id=issuer, seller=seller_details(data["seller"]))
+        return digest(canonical(identity)) == receipt.get("fingerprint")
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return False
+
+
 def _stem_in_use(directory: Path, stem: str) -> bool:
     for suffix in _INVOICE_SUFFIXES:
         path = directory / (stem + suffix)
@@ -476,6 +493,22 @@ def _stage_with_backup(output: Path) -> Iterator[tuple[Path, dict[str, str], dic
                 stage.rmdir()
 
 
+def _move_to_journal(target: Path, displaced: Path, checksum: str) -> None:
+    """Take the exact file out of circulation before authorizing its removal."""
+    if not _matches(target, checksum):
+        raise ArchiveError("revision_conflict", f"Archive file changed: {target.name}.")
+    _rename_exclusive(target, displaced)
+    _sync_dir(displaced.parent)
+    _sync_dir(target.parent)
+    # A sync can replace the file between the read and rename. Restore
+    # that arrival without clobbering a second one, keeping both on conflict.
+    if not _matches(displaced, checksum):
+        _rename_exclusive(displaced, target)
+        _sync_dir(target.parent)
+        _sync_dir(displaced.parent)
+        raise ArchiveError("revision_conflict", f"Archive file changed: {target.name}.")
+
+
 def _finish_journal(output: Path, manifest: dict) -> None:
     """Commit first, then remove only unchanged files owned by this transaction.
 
@@ -501,6 +534,7 @@ def _finish_journal(output: Path, manifest: dict) -> None:
             backup = completed / "previous"
             if backup.is_symlink() or backup.is_junction():
                 return
+            _remove_known(completed, {name + ".displaced": h for name, h in manifest["sha256"].items()})
             _remove_known(backup, manifest["sha256"])
             backup.rmdir()
             _remove_known(completed, {manifest["source"]: digest(b"")})
@@ -516,13 +550,17 @@ def _rollback_deletion(output: Path, manifest: dict) -> None:
     """Replay an interrupted rollback without overwriting externally changed files."""
     backup = output / ".archive-pending" / "previous"
     source, hashes = manifest.get("source"), manifest.get("sha256")
-    if (backup.is_symlink() or not isinstance(source, str) or Path(source).name != source
+    if (backup.is_symlink() or backup.is_junction() or not isinstance(source, str) or Path(source).name != source
             or Path(source).suffix not in {".pdf", ".xml"} or not isinstance(hashes, dict)
             or source not in hashes or not set(hashes) <= archive_bundle_names(Path(source).stem)):
         raise ArchiveError("invalid_archive", "Invalid pending archive deletion.")
     for name, checksum in hashes.items():
         target = output / name
+        displaced = backup.parent / (name + ".displaced")
+        # A crash can happen between the exclusive move and its hash check.
+        # Keep both versions for recovery if an unapproved file was moved.
         if (not _matches(backup / name, checksum) or target.is_symlink()
+                or displaced.is_symlink() or (displaced.exists() and not _matches(displaced, checksum))
                 or (target.exists() and not _matches(target, checksum))):
             raise ArchiveError("changed_archive", f"Archive recovery conflict: {name}.")
     for name, checksum in hashes.items():
@@ -546,7 +584,8 @@ def delete_archive_bundle(document: Path, hashes: dict[str, str]) -> None:
             path = output / name
             if not _matches(path, checksum):
                 raise ArchiveError("changed_archive", f"Archive deletion conflict: {name}.")
-            _link_or_copy_checked(path, backup / name, checksum)
+            # A hard link would let an in-place sync overwrite the approved backup.
+            copy_new_file(path, backup / name, checksum)
             backed_up[name] = checksum
         _sync_dir(backup)
         # Keep the entire invoice hidden from archive_documents during deletion.
@@ -559,11 +598,7 @@ def delete_archive_bundle(document: Path, hashes: dict[str, str]) -> None:
         _sync_dir(output)
     try:
         for name, checksum in hashes.items():
-            path = output / name
-            if not _matches(path, checksum):
-                raise ArchiveError("changed_archive", f"Archive deletion conflict: {name}.")
-            path.unlink()
-        _sync_dir(output)
+            _move_to_journal(output / name, pending / (name + ".displaced"), checksum)
         _finish_journal(output, manifest)
     except (OSError, ArchiveError):
         if pending.exists():
