@@ -23,10 +23,10 @@ from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
+import validation_status
 from invoice_core import safe_name
 from invoice_design import design_for_comparison
 from issuer_store import seller_revision, valid_seller
-from validation_status import document_stamp
 
 
 class ArchiveError(Exception):
@@ -471,8 +471,8 @@ def _remove_known(directory: Path, files: dict[str, str], *, require_copy_in: Pa
             # during cleanup, even on volumes with coarse modification times.
             if require_copy_in is not None:
                 restored = require_copy_in / name
-                stamp = document_stamp(restored)
-                if not _matches(restored, checksum) or document_stamp(restored) != stamp:
+                stamp = validation_status.document_stamp(restored)
+                if not _matches(restored, checksum) or validation_status.document_stamp(restored) != stamp:
                     raise ArchiveError("changed_archive", f"Restored archive file changed: {name}.")
             # A sync client may replace a file while we read it.
             after = path.lstat()
@@ -534,7 +534,7 @@ def _move_to_journal(target: Path, displaced: Path, checksum: str) -> None:
 def _restored_versions(output: Path, hashes: dict[str, str]) -> dict[str, tuple[int, ...]]:
     """Track every restored member across the final hash pass and journal rename."""
     try:
-        return {name: document_stamp(output / name) for name in hashes}
+        return {name: validation_status.document_stamp(output / name) for name in hashes}
     except OSError as exc:
         raise ArchiveError("changed_archive", "Restored archive files unavailable.") from exc
 
