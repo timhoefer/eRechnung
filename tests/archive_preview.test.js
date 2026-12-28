@@ -18,6 +18,7 @@ function loadApp() {
     window: { addEventListener() {}, MSG_LIVE_PREVIEW: "Live preview" },
     sessionStorage: { getItem: () => null },
     InvoiceCalc: require("../static/calc.js"),
+    InvoiceItems: require("../static/invoice_items.js"),
     AbortController,
     URLSearchParams,
     FormData: class extends URLSearchParams {},

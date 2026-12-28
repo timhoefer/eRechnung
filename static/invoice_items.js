@@ -1,0 +1,107 @@
+/* Line item data shared by the editor's draft, archive and preview paths.
+   The editor owns the controls; calc.js owns number parsing and arithmetic. */
+(function (root) {
+  "use strict";
+  const node = typeof module !== "undefined" && module.exports;
+  const calc = node ? require("./calc.js") : root.InvoiceCalc;
+
+  // Customer templates only store these four values. An archived invoice can
+  // also carry line periods and discounts. Defaults apply to archives only.
+  const base = {description: "", quantity: "1", unit: "HUR", unit_price: "0"};
+  const defaults = {
+    ...base, item_start: "", item_end: "",
+    item_discount: "0", item_discount_type: "pct", item_discount_reason: "",
+  };
+  const customerFields = Object.freeze(Object.keys(base));
+  const fields = Object.freeze(Object.keys(defaults));
+  // These fields can legally be empty on submission, so a lost value may
+  // pass validation even when it removes a free line or a service period.
+  const reviewIfLost = new Set(["description", "item_start", "item_end", "item_discount_reason"]);
+
+  // HTML number inputs reject a leading plus and a trailing decimal point.
+  // Preserve all digits and keep deliberately cleared quantities empty.
+  function quantityInputValue(value) {
+    const text = String(value ?? "").trim();
+    if (!text) return "";
+    return calc.numericText(text)?.replace(/^\+/, "").replace(/\.(?=[eE]|$)/, "") ?? text;
+  }
+
+  function discountMode(value, fallback = "pct") {
+    if (value == null || value === "") return fallback;
+    return value === "abs" || value === "pct" ? value : "invalid";
+  }
+
+  // An empty discount means zero. A missing amount or mode must instead stay
+  // unresolved until corrected, even after another language switch.
+  function missingValue(name) {
+    if (name === "item_discount") return "?";
+    if (name === "item_discount_type") return "invalid";
+    return "";
+  }
+
+  // Only short FormData columns need rebuilding. Each cell represents one
+  // original row, including disabled fields and absent controls (null).
+  function repairColumn(name, cells) {
+    let needsReview = false;
+    const values = cells.map(cell => {
+      if (cell && !cell.omitted) return cell.value;
+      if (reviewIfLost.has(name) && (!cell || cell.value.trim())) needsReview = true;
+      return missingValue(name);
+    });
+    return {values, needsReview};
+  }
+
+  function editorRow(read) {
+    const row = {};
+    for (const name of fields) row[name] = read(name);
+    row.quantity = quantityInputValue(row.quantity);
+    row.item_discount_type = discountMode(row.item_discount_type);
+    return row;
+  }
+
+  function fromDraft(data) {
+    const columns = {};
+    for (const name of fields) columns[name] = Array.isArray(data[name]) ? data[name] : [];
+    const count = Math.max(...fields.map(name => columns[name].length));
+    const used = columns.description.reduce((end, value, i) => String(value).trim() ? i + 1 : end, 0);
+    // Older clients could omit optional columns, or stop at the last used
+    // line. A partial column has no reliable index for the missing cell.
+    const ambiguous = fields.some(name => {
+      const size = columns[name].length;
+      return size > 0 && size < (customerFields.includes(name) ? count : used);
+    });
+    const rows = Array.from({length: count}, (_, i) => editorRow(name => {
+      const column = columns[name];
+      return column[i] ?? (column.length && i < used ? missingValue(name) : "");
+    }));
+    return {rows, needsReview: !!data._review_items || ambiguous};
+  }
+
+  function fromArchive(items, {keepPeriods}) {
+    const rows = items.map(item => editorRow(name => {
+      if (!keepPeriods && (name === "item_start" || name === "item_end")) return "";
+      return item[name] ?? defaults[name];
+    }));
+    return {rows, needsReview: false};
+  }
+
+  function forPreview(row, modeReady) {
+    // Keep an unreadable row's place so later line sums remain aligned.
+    if (!row) return {item: {qty: "", price: ""}, provisional: true};
+    const description = row.description.trim();
+    const qty = row.quantity;
+    const price = row.unit_price.trim();
+    const discountReady = modeReady && calc.parseNumber(row.item_discount) !== null;
+    const complete = description && qty && price && row.unit.trim() && discountReady;
+    // An untouched blank line is optional. A genuine zero is a complete value.
+    const provisional = !complete && !!(description || !discountReady || calc.num(qty) !== 1 || calc.num(price) !== 0);
+    return {
+      item: {qty: complete ? qty : "", price, discVal: row.item_discount, discType: row.item_discount_type},
+      provisional,
+    };
+  }
+
+  const api = {fields, customerFields, repairColumn, fromDraft, fromArchive, forPreview, quantityInputValue, discountMode};
+  if (node) module.exports = api;
+  else root.InvoiceItems = api;
+})(typeof self !== "undefined" ? self : this);

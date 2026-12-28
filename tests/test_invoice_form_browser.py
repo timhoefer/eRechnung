@@ -196,6 +196,62 @@ def test_long_invoice_previews_preserve_repeated_and_hidden_fields(live_page, fa
         assert len(fields['item_discount_reason']) == 110
 
 
+def test_missing_field_names_do_not_interrupt_preview_or_shift_following_prices(live_page):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    page.locator('#add-row').click()
+    page.locator('[name=description]').last.fill('Editing')
+    page.locator('[name=unit_price]').last.fill('50')
+    # The controls still exist, but FormData omits inputs without a name.
+    first = page.locator('#items .item').first
+    first.locator('.qty, .unit, .price').evaluate_all("els => els.forEach(el => el.removeAttribute('name'))")
+    first.locator('.price').fill('200')
+    assert first.locator('.line-sum').inner_text() == '200,00'
+    assert page.locator('#t-grand').inner_text() == '297,50'
+    assert submit_invoice(page) == 422
+    assert not list(m.OUTPUT_DIR.iterdir())
+    assert first.locator('.price').input_value() == ''
+    assert page.locator('[name=unit_price]').last.input_value() == '50'
+
+
+def test_missing_control_keeps_later_sums_aligned_and_blocks_partial_customer_save(live_page):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    page.locator('#add-row').click()
+    page.locator('[name=description]').last.fill('Editing')
+    page.locator('#items .unit').first.evaluate('el => el.remove()')
+    page.locator('[name=unit_price]').last.fill('50')
+    assert page.locator('#items .line-sum').all_inner_texts() == ['—', '50,00']
+    assert page.locator('#totals-provisional').is_visible()
+    assert page.locator('#t-grand').inner_text() == '59,50'
+    page.evaluate('saveCustomerItems()')
+    assert page.locator('#toast').inner_text() == page.evaluate('window.MSG_ACTION_FAILED')
+    assert not page.evaluate('savedItemsPool().length')
+
+
+def test_customer_items_keep_row_order_and_omit_invoice_only_fields(live_page):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    page.locator('#items .add-extras').click()
+    page.locator('[name=item_discount]').fill('5')
+    page.locator('[name=item_discount_reason]').fill('Project discount')
+    page.locator('#add-row').click()  # leave an empty middle row
+    page.locator('#add-row').click()
+    page.locator('[name=description]').last.fill('Free review')
+
+    with page.expect_response('**/customers/items/save*') as response:
+        page.locator('#save-items').click()
+    assert response.value.ok
+    fields = parse_qs(response.value.request.post_data, keep_blank_values=True)
+    assert fields['description'] == ['Design', '', 'Free review']
+    assert fields['unit_price'] == ['100', '0', '0']
+    assert not any(key.startswith('item_') for key in fields)
+    assert response.value.json()['items'] == [
+        dict(description='Design', quantity='1', unit='C62', unit_price='100'),
+        dict(description='Free review', quantity='1', unit='HUR', unit_price='0'),
+    ]
+
+
 def test_saved_items_refresh_customer_and_invalid_edit_preserves_saved_items(live_page):
     from playwright.sync_api import expect
 
