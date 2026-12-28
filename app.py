@@ -2273,6 +2273,8 @@ def preview():
             status=400,
             mimetype="text/html",
         )
+    if data["invoice"]["currency"] is None:
+        return Response(translate(get_ui_lang(request))["input_currency_invalid"], status=422, mimetype="text/plain")
     if any(item["unit_price"] is None for item in data["items"]):
         return Response(translate(get_ui_lang(request))["input_number_invalid"], status=422, mimetype="text/plain")
     xml = build_xml(data)

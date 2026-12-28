@@ -417,6 +417,9 @@ def render_invoice_preview(seller, buyer, inv, items, mode=""):
     design = render_style(inv.get("design"))
     account_mm, long_iban_mm = _account_widths_mm(bank, design["font"])
     ti = translate(inv_lang)
+    # Keep the placeholder out of the invoice data used for XML.
+    if inv.get("currency", "EUR") is None:
+        inv = dict(inv, currency="?")
     column_widths = _item_column_widths(computed, inv.get("currency", "EUR"), inv_lang, design["font"])
     quantity_bank_mm = _quantity_bank_width_mm(column_widths, ti["pdf_qty"], design) if bank else None
     seller_country = format_seller_country(seller, buyer, inv_lang)

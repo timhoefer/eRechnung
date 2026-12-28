@@ -5,6 +5,14 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const calc = require("../static/calc.js");
 
+test("currency codes only normalize three ASCII letters, preserving the legacy default", () => {
+  assert.equal(calc.currencyCode(), "EUR");
+  assert.equal(calc.currencyCode(" gbP\u0085"), "GBP");
+  for (const invalid of ["", "eu", "uſd", "aß", "ıdr", "\uFEFFUSD"]) {
+    assert.equal(calc.currencyCode(invalid), null);
+  }
+});
+
 test("num: Komma und Punkt als Dezimaltrenner, robuste Defaults", () => {
   assert.equal(calc.num("1234,56"), 1234.56);
   assert.equal(calc.num("1234.56"), 1234.56);

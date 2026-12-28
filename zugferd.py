@@ -907,8 +907,8 @@ def schematron_available() -> bool:
     return True
 
 
-# Bump when validation or extraction changes. Earlier exports did not verify the requested profile.
-_VALIDATION_REVISION = 5
+# Bump when validation or extraction changes. Revision 6 recognizes informational SVRL flags.
+_VALIDATION_REVISION = 6
 
 
 def validation_ruleset() -> str | None:
@@ -965,7 +965,7 @@ def _run_schematron(xslt_path: str, xml: bytes):
         flag = (fa.get("flag") or fa.get("role") or "fatal").lower()
         text_el = fa.find("svrl:text", ns)
         msg = " ".join((text_el.text or "").split()) if text_el is not None else "(ohne Text)"
-        (warns if flag in ("warning", "info") else errs).append(msg)
+        (warns if flag in ("warning", "info", "information") else errs).append(msg)
     return errs, warns
 
 

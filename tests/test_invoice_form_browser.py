@@ -231,6 +231,34 @@ def test_missing_control_keeps_later_sums_aligned_and_blocks_partial_customer_sa
     assert not page.evaluate('savedItemsPool().length')
 
 
+def test_currency_preview_and_discount_labels_recover_after_invalid_input(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page, language='de')
+    currency = page.locator('[name=currency]')
+    hint = page.locator('#totals-invalid-currency')
+    preview = page.frame_locator('#preview-frame').locator('.grand .amt')
+    discounts = page.locator('.disc-type option[value=abs]')
+    for value in ('', 'uſd'):
+        currency.fill(value)
+        expect(discounts).to_have_text(['?', '?'])
+        expect(hint).to_be_visible()
+        expect(preview).to_have_text('? 119,00')
+    assert submit_invoice(page) == 422
+    expect(currency).to_have_value('uſd')
+    expect(currency).to_have_attribute('aria-invalid', 'true')
+    assert not list(m.OUTPUT_DIR.iterdir())
+
+    currency.fill('usd')
+    expect(hint).to_be_hidden()
+    expect(discounts).to_have_text(['$', '$'])
+    expect(preview).to_have_text('USD 119,00')
+    assert submit_invoice(page) == 200
+    _, xml = exported_files('en16931')
+    assert xml.findtext('.//{*}InvoiceCurrencyCode') == 'USD'
+
+
 def test_invalid_second_price_is_not_a_free_line(live_page, fast_generation):
     from playwright.sync_api import expect
 

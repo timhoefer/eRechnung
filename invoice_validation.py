@@ -200,7 +200,7 @@ class InvoiceHeader:
     adjustments: InvoiceAdjustments
     tax_treatment: str
     profile: str
-    currency: str
+    currency: str | None
     closing_note: str | None
 
     def invoice_fields(self, language: str) -> dict:
@@ -237,7 +237,8 @@ def read_invoice_header(form, identity: InvoiceIdentity) -> tuple[InvoiceHeader 
 
     # Uppercasing Unicode text can turn invalid currency codes into ASCII.
     errors = []
-    if not re.fullmatch(r"[A-Za-z]{3}", currency):
+    currency_code = currency.upper() if re.fullmatch(r"[A-Za-z]{3}", currency) else None
+    if currency_code is None:
         errors.append({"field": "currency", "index": 0, "key": "input_currency_invalid"})
     if not valid_note:
         errors.append({"field": "closing_note", "index": 0, "key": "input_closing_note_invalid"})
@@ -250,7 +251,7 @@ def read_invoice_header(form, identity: InvoiceIdentity) -> tuple[InvoiceHeader 
         return None, selection_errors + errors
     return InvoiceHeader(
         identity=identity, dates=dates, adjustments=adjustments, tax_treatment=tax,
-        profile=profile, currency=currency.upper(), closing_note=note or None,
+        profile=profile, currency=currency_code, closing_note=note or None,
     ), errors
 
 
