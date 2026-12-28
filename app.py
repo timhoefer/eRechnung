@@ -82,6 +82,7 @@ from invoice_core import (
 from invoice_core import safe_name as safe_name
 from invoice_core import seller_accounts as seller_accounts
 from invoice_dates import read_invoice_dates
+from invoice_identity import REFERENCE_TYPES, InvoiceIdentity, read_invoice_identity
 from invoice_journal import (
     JournalConflict,
     csv_source,
@@ -93,7 +94,6 @@ from invoice_journal import (
     journal_record as _journal_record,
 )
 from invoice_validation import (
-    DOCUMENT_TYPES,
     PROFILES,
     ValidatedInputs,
     parse_items,
@@ -1085,7 +1085,7 @@ def _select_issuer():
         original = correction_original(source) if source else None
         if original is None and request.endpoint == "generate" and request.form.get("correction_revision"):
             raise ArchiveError("revision_conflict", "The correction source is no longer available.")
-        if not invoice_context or kind not in {"381", "384"} or original is None:
+        if not invoice_context or kind not in REFERENCE_TYPES or original is None:
             abort(410)
         g.correction_source = source
         g.correction_kind = kind
@@ -1733,11 +1733,14 @@ def invoice_seller(seller: dict | None = None) -> dict:
     return seller
 
 
-def _revision_type() -> str | None:
-    """Revisions retain their original document type, including legacy invoices."""
-    if g.get("revision_original"):
-        return g.revision_original["invoice"].get("doc_type") or "380"
-    return None
+def _invoice_identity(form) -> InvoiceIdentity:
+    """Use only the archive context verified for this request and issuer."""
+    return read_invoice_identity(
+        form,
+        revision=g.revision_original["invoice"] if g.get("revision_original") else None,
+        correction=(g.correction_kind, g.correction_original["invoice"]) if g.get("correction_original") else None,
+        sample=request.endpoint == "design_preview" and form.get("design_sample") in {"short", "long"},
+    )
 
 
 def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=None, seller_override=None):
@@ -1746,27 +1749,25 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
     if inputs is None:
         items = parse_items(form)
         adjustments, _ = read_adjustments(form)
-        dates, _ = read_invoice_dates(form, revision_type=_revision_type())
+        identity = _invoice_identity(form)
+        dates, _ = read_invoice_dates(form, identity)
     else:
-        if inputs.errors or inputs.adjustments is None or inputs.dates is None:
+        if inputs.errors or inputs.adjustments is None or inputs.dates is None or inputs.identity is None:
             raise ValueError("Expected validated invoice inputs")
         items = inputs.items
         adjustments = inputs.adjustments
         dates = inputs.dates
+        identity = inputs.identity
     seller = invoice_seller() if seller_override is None else seller_override
     inv_lang = form.get("language", "") or get_ui_lang(request)
     # Older clients may omit these fields. Never render a plausible preview
     # with a substituted tax rate or invoice type for a rejected selection.
     tax_treatment = form.get("tax_treatment", "de_19")
     profile = form.get("profile", "en16931")
-    doc_type = g.get("correction_kind") or dates.submitted_type
-    if tax_treatment not in TAX_TREATMENTS or profile not in PROFILES or doc_type not in DOCUMENT_TYPES:
+    if tax_treatment not in TAX_TREATMENTS or profile not in PROFILES or not identity.valid_type:
         abort(422)
-    show_reference = doc_type in ("381", "384") or (
-        request.endpoint == "design_preview" and form.get("design_sample") in {"short", "long"}
-    )
     inv = {
-        "number": form.get("number", "").strip(),
+        **identity.invoice_fields(),
         "issue_date": dates.issue_date,
         "service_start": dates.service_start,
         "service_end": dates.service_end,
@@ -1776,9 +1777,6 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
         "profile": profile,
         "note": form.get("note", "").strip() or None,
         "closing_note": form.get("closing_note", "").replace("\r\n", "\n").replace("\r", "\n").strip() or None,
-        "doc_type": doc_type,
-        "ref_number": (form.get("ref_number", "").strip() or None) if show_reference else None,
-        "ref_date": dates.ref_date if show_reference else None,
         "order_reference": form.get("order_reference", "").strip() or None,
         **adjustments,
         "bank_account": form.get("bank_account", ""),
@@ -1788,16 +1786,7 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
     if design != invoice_design.DEFAULT:
         inv["design"] = design
     buyer = buyer_from_form(form)
-    if g.get("correction_original"):
-        original = g.correction_original["invoice"]
-        inv["ref_number"] = original["number"]
-        inv["ref_date"] = original.get("issue_date")
-    if g.get("revision_original"):
-        original = g.revision_original["invoice"]
-        inv["doc_type"] = _revision_type()
-        for key in ("number", "ref_number", "ref_date"):
-            inv[key] = original.get(key) or None
-    inv["due_date"], inv["payment_terms"] = dates.payment_terms(inv["doc_type"], inv_lang)
+    inv["due_date"], inv["payment_terms"] = dates.payment_terms(identity.doc_type, inv_lang)
     bank = select_account(seller, inv["bank_account"], strict=True)
     if bank:
         inv["bank_account"] = account_key(bank)
@@ -1941,7 +1930,7 @@ def archived_invoices() -> list[dict]:
             action = _archive_action(document, current_issuer(), scope)
             row.update({kind: url_for("index", correction_source=document.name, doc_type=kind, revision_ticket=None,
                                       **action)
-                        for kind in ("381", "384")})
+                        for kind in REFERENCE_TYPES})
         rows.append(row)
     # A synced duplicate must never silently select the wrong buyer or amount.
     # The archive still lets the user open a specific document by filename.
@@ -1986,16 +1975,13 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
     # belong to the archive row that was selected before these reads.
     if request.endpoint == "index" and (request.args.get("from") or g.get("correction_original")):
         _guard_archive_action()
-    if g.get("correction_original"):
-        draft = g.correction_original
-        defaults["doc_type"] = g.correction_kind
-        defaults["ref_number"] = draft["invoice"]["number"]
-        defaults["ref_date"] = draft["invoice"].get("issue_date") or ""
+    if g.get("correction_original") or g.get("revision_original"):
+        identity = _invoice_identity(defaults)
+        draft = g.revision_original if identity.is_revision else g.correction_original
+        defaults.update({key: value or "" for key, value in identity.invoice_fields().items()})
         defaults["due_date"] = draft["invoice"].get("due_date") or ""
-    if g.get("revision_original"):
-        draft = g.revision_original
-        for key in ("number", "issue_date", "due_date", "doc_type", "ref_number", "ref_date"):
-            defaults[key] = draft["invoice"].get(key) or ("380" if key == "doc_type" else "")
+        if identity.is_revision:
+            defaults["issue_date"] = draft["invoice"].get("issue_date") or ""
     # Render saved references expanded immediately, including after a rejected
     # export. Submitted values take precedence so removing a reference stays removed.
     defaults["order_reference"] = (submitted_form.get("order_reference", "") if submitted_form is not None
@@ -2437,7 +2423,8 @@ def generate():
         flash(message, "err")
         return index(submitted_form=request.form, form_errors=errors), 422
 
-    inputs = validate_invoice_inputs(request.form, revision_type=_revision_type())
+    identity = _invoice_identity(request.form)
+    inputs = validate_invoice_inputs(request.form, identity=identity)
     if inputs.errors:
         return invalid_form(ui["input_check_fields"], [dict(error, message=ui[error["key"]]) for error in inputs.errors])
     try:
@@ -2450,13 +2437,10 @@ def generate():
         return invalid_form(ui["need_item"], [{"field": "description", "index": 0, "message": ui["need_item"]}])
     if data["invoice"]["tax_treatment"] in ("eu_reverse", "non_eu") and not data["buyer"].get("vat_id"):
         return invalid_form(ui["need_buyer_vat"], [{"field": "buyer_vat_id", "index": 0, "message": ui["need_buyer_vat"]}])
-    # Storno (381) / Korrektur (384) brauchen den Bezug zur Originalrechnung (BT-25).
+    if reference_error := identity.reference_error():
+        field, key = reference_error
+        return invalid_form(ui[key], [{"field": field, "index": 0, "message": ui[key]}])
     inv = data["invoice"]
-    if inv["doc_type"] in ("381", "384"):
-        if not inv.get("ref_number"):
-            return invalid_form(ui["need_ref"], [{"field": "ref_number", "index": 0, "message": ui["need_ref"]}])
-        if not g.get("revision_original") and inv["number"] == inv["ref_number"]:
-            return invalid_form(ui["self_ref"], [{"field": "number", "index": 0, "message": ui["self_ref"]}])
     requested_profile = inv["profile"]
     is_xr = requested_profile == "xrechnung"
     if is_xr:

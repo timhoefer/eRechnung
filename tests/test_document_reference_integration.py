@@ -24,6 +24,10 @@ def test_revision_preserves_document_identity_across_preview_and_export(client, 
         source.update(ref_number="ORIGINAL-18", ref_date="2024-02-29")
     assert export_invoice(client, data=source).status_code == 200
     editor = begin(client)
+    page = html.fromstring(client.get(editor).data)
+    assert page.xpath('//*[@id="doc_type"]/option/@value') == [kind]
+    for key in ("number", "ref_number", "ref_date"):
+        assert page.xpath(f'//input[@name="{key}" and @readonly]/@value') == [source.get(key, "")]
     changes = dict(number="WRONG-42", doc_type=submitted, ref_number="WRONG-REF",
                    ref_date="2000-01-01", profile=profile, description="Revised design")
     preview = client.post("/preview-html?" + urlparse(editor).query, data=FORM | changes)

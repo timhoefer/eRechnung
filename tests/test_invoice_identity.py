@@ -6,6 +6,7 @@ from test_invoice_inputs import preserved
 from test_issuer_profiles import FORM
 from test_issuer_profiles import client as client
 from werkzeug.datastructures import MultiDict
+from werkzeug.exceptions import UnprocessableEntity
 
 import app
 from invoice_validation import validate_invoice_inputs
@@ -45,9 +46,25 @@ def test_legacy_revision_falls_back_to_invoice_and_retains_archived_reference(cl
     with app.app.test_request_context("/preview-html"):
         g.revision_original = {"seller": app.load_seller(), "invoice": {"number": "LOCKED", "ref_number": "OLD"}}
         invoice = app._assemble(form)[0]["invoice"]
+        checked = validate_invoice_inputs(form, identity=app._invoice_identity(form))
+        assert not checked.errors
+        assert app._assemble(form, inputs=checked)[0]["invoice"] == invoice
     assert (invoice["number"], invoice["doc_type"]) == ("LOCKED", "380")
     assert (invoice["ref_number"], invoice["ref_date"]) == ("OLD", None)
     assert invoice["due_date"] == FORM["due_date"]
+
+
+@pytest.mark.parametrize("submitted,archived", [("380", "999"), ("999", "380"), ("", "381")])
+def test_revision_rejects_an_unknown_type_in_either_source(client, submitted, archived):
+    form = MultiDict(dict(FORM, doc_type=submitted))
+    with app.app.test_request_context("/preview-html"):
+        original = {"number": "LOCKED", "doc_type": archived}
+        g.revision_original = {"seller": app.load_seller(), "invoice": original}
+        with pytest.raises(UnprocessableEntity):
+            app._assemble(form)
+        checked = validate_invoice_inputs(form, identity=app._invoice_identity(form))
+        assert checked.errors == [{"field": "doc_type", "index": 0, "key": "input_option_invalid"}]
+        assert checked.identity is None
 
 
 def test_sample_flag_does_not_expose_hidden_references_in_regular_preview(client):
