@@ -1,7 +1,7 @@
 """Export and archive rechecks must agree on the profile of the actual XML."""
 import pytest
 from helpers import export_invoice, pdf_with_xml
-from lxml import html
+from lxml import etree, html
 from pypdf import PdfReader
 from test_invoice_inputs import preserved
 from test_invoice_integration import native_dependencies as native_dependencies
@@ -80,6 +80,41 @@ def test_profile_requires_the_actual_guideline_id(profile, original, replacement
     assert checked.profile_mismatch and not checked.ok
 
 
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_xrechnung_prepayment_without_delivery_date_exports_with_notice(client, language):
+    client.set_cookie("lang", language)
+    fields = dict(FORM, profile="xrechnung", doc_type="386", language=language)
+    assert export_invoice(client, data=fields).status_code == 200
+    document, = app.OUTPUT_DIR.glob("*.xml")
+    pdf = PdfReader(document.with_suffix(".pdf"))
+    assert app.translate(language)["pdf_prepayment"] in " ".join(pdf.pages[0].extract_text().split())
+    xml = document.read_bytes()
+    root = etree.fromstring(xml)
+    assert root.findtext(".//{*}ExchangedDocument/{*}TypeCode") == "386"
+    assert root.find(".//{*}ActualDeliverySupplyChainEvent") is None
+    checked = app.document_validation.check_xml(xml, expected_profile="xrechnung")
+    assert checked.ok and checked.sch["xrechnung"] and not checked.sch["errors"]
+    assert any("BR-DE-TMP-32" in message for message in checked.sch["warnings"])
+
+    response = client.post("/validate", data={"filename": document.name})
+    result, = html.fromstring(response.data).xpath('//div[contains(@class, "validation-result ok")]')
+    assert "BR-DE-TMP-32" in result.text_content()
+
+
+def test_xrechnung_prepayment_notice_does_not_mask_missing_seller_phone(client, monkeypatch):
+    # Omit the required phone number after form validation to exercise the real BR-DE rules.
+    def missing_phone(data):
+        return zugferd.build_xml({**data, "seller": {**data["seller"], "phone": ""}})
+
+    monkeypatch.setattr(app, "build_xml", missing_phone)
+    fields = dict(FORM, profile="xrechnung", doc_type="386")
+    response = export_invoice(client, data=fields)
+    preserved(response, fields)
+    errors = html.fromstring(response.data).get_element_by_id("export-validation-errors").text_content()
+    assert "BR-DE-6" in errors and "BR-DE-TMP-32" not in errors
+    assert not list(app.OUTPUT_DIR.iterdir())
+
+
 def test_comment_inside_guideline_does_not_change_profile_or_skip_br_de():
     data = make_data()
     data["buyer"]["reference"] = "TEST"
@@ -139,9 +174,10 @@ def test_export_and_recheck_agree_on_requested_profile(client, profile, suffix):
     assert validation_status.read(document, app.validation_ruleset(), profile)["state"] == "valid"
 
 
-def test_receipt_from_before_profile_checks_requires_revalidation(client, monkeypatch):
+@pytest.mark.parametrize("revision", [4, 5])
+def test_receipt_from_earlier_validation_requires_revalidation(client, monkeypatch, revision):
     with monkeypatch.context() as previous:
-        previous.setattr(zugferd, "_VALIDATION_REVISION", 4)
+        previous.setattr(zugferd, "_VALIDATION_REVISION", revision)
         assert export_invoice(client, data=dict(FORM, profile="xrechnung")).status_code == 200
         xml, = app.OUTPUT_DIR.glob("*.xml")
         assert validation_status.read(xml, app.validation_ruleset(), "xrechnung")["state"] == "valid"
