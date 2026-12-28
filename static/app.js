@@ -564,7 +564,13 @@ function snapshotForm(form) {
   return data;
 }
 function snapshotCustomerDraft(form) {
-  return {...snapshotForm(form), _customer_identity: [lastSavedCustomerName]};
+  const draft = {...snapshotForm(form), _customer_identity: [lastSavedCustomerName]};
+  // Only the local draft needs fields temporarily disabled by the document type.
+  // Preview and export still use FormData, which omits them.
+  for (const input of form.querySelectorAll('.ref-field input:disabled, [name="due_date"]:disabled')) {
+    draft[input.name] = [input.value];
+  }
+  return draft;
 }
 function revealInvoiceExtras(form) {
   if (!form) return;
@@ -1893,13 +1899,19 @@ document.addEventListener("submit", async (e) => {
   clearTimeout(sellerSaveTimer);
   let submitted = false;
   try {
-    if (await flushSellerSaves() && form.reportValidity()) {
-      const revision = document.getElementById("settings-form")?.querySelector('[name="seller_revision"]');
-      const expected = form.querySelector('[name="seller_revision"]');
-      if (revision && expected) expected.value = revision.value;
-      form.submit();
-      submitted = true;
+    // The editor stays usable while saving. A changed invoice needs a new click.
+    const invoice = JSON.stringify(invoiceFieldValues());
+    if (!(await flushSellerSaves())) return;
+    if (sellerConflict || issuerDeletionPending || invoice !== JSON.stringify(invoiceFieldValues())) {
+      flashError(window.MSG_EXPORT_CHANGED);
+      return;
     }
+    if (!form.reportValidity()) return;
+    const revision = document.getElementById("settings-form")?.querySelector('[name="seller_revision"]');
+    const expected = form.querySelector('[name="seller_revision"]');
+    if (revision && expected) expected.value = revision.value;
+    form.submit();
+    submitted = true;
   } finally {
     if (!submitted) {
       invoiceSubmitPending = false;

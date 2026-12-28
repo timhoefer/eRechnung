@@ -1,7 +1,8 @@
 """Regression checks for the invoice form, including its non-export POSTs."""
 
 import json
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -65,7 +66,8 @@ def test_picking_saved_customer_revalidates_vat_and_price(live_page):
     assert vat.evaluate('el => el.validity.valid')
 
 
-def test_cancel_reference_and_due_date_are_only_submitted_when_applicable(live_page):
+@pytest.mark.parametrize('switch_language', [False, True])
+def test_cancel_reference_and_due_date_are_only_submitted_when_applicable(live_page, switch_language):
     from playwright.sync_api import expect
 
     page = open_editor(live_page)
@@ -79,12 +81,78 @@ def test_cancel_reference_and_due_date_are_only_submitted_when_applicable(live_p
     page.locator('[name=ref_date]').fill('2026-03-01')
     for doc_type in ('380', '386'):
         kind.select_option(doc_type)
+        if switch_language and doc_type == '380':
+            with page.expect_navigation():
+                page.locator('.langswitch a').filter(has_text='EN').click()
+            expect(kind).to_have_value(doc_type)
         values = page.evaluate('Object.fromEntries(new FormData(document.getElementById("invoice-form")))')
-        assert not {'ref_number', 'ref_date'} & values.keys()
+        assert not {'ref_number', 'ref_date', '_auto_ref_number'} & values.keys()
         assert values['due_date'] == initial_due_date
     kind.select_option('384')
     expect(page.locator('[name=ref_number]')).to_have_value('EXTERNAL-STALE')
     expect(page.locator('[name=ref_date]')).to_be_enabled()
+    expect(page.locator('[name=ref_date]')).to_have_value('2026-03-01')
+
+
+@pytest.mark.parametrize('manual', [False, True])
+def test_language_switch_during_cancellation_preserves_invoice_deadline(live_page, manual):
+    page = open_editor(live_page)
+    issue = date.today()
+    fill_invoice(page, issue_date=issue.isoformat(), buyer_payment_term_days='47')
+    due = page.locator('[name=due_date]')
+    expected = issue + timedelta(days=47)
+    assert due.input_value() == expected.isoformat()
+    if manual:
+        expected += timedelta(days=3)
+        due.fill(expected.isoformat())
+    kind = page.locator('#doc_type')
+    kind.select_option('381')
+    with page.expect_navigation():
+        page.locator('.langswitch a').filter(has_text='EN').click()
+    assert kind.input_value() == '381'
+    assert due.is_disabled() and due.is_hidden()
+    assert not page.locator('#invoice-form').evaluate('form => new FormData(form).has("due_date")')
+    kind.select_option('380')
+    assert page.locator('[name=buyer_payment_term_days]').input_value() == '47'
+    assert due.input_value() == expected.isoformat()
+    assert submit_invoice(page) == 200
+    pdf, xml = exported_files('en16931')
+    assert expected.strftime('%d.%m.%Y') in pdf
+    assert xml.findtext('.//{*}DueDateDateTime/{*}DateTimeString') == expected.strftime('%Y%m%d')
+    archived = json.loads((m.OUTPUT_DIR / SOURCE).with_suffix('.json').read_bytes())
+    assert archived['invoice']['due_date'] == expected.isoformat()
+
+
+@pytest.mark.parametrize('language,edit', [('de', True), ('en', True), ('en', False)])
+def test_export_rechecks_invoice_after_pending_seller_save(live_page, fast_generation, language, edit):
+    from playwright.sync_api import expect
+
+    page, base = live_page
+    page.context.add_cookies([{'name': 'lang', 'value': language, 'url': base}])
+    page = open_editor(live_page)
+    fill_invoice(page)
+    button = page.locator('#generate-btn')
+    held = []
+    page.route('**/settings/autosave*', lambda route: held.append(route), times=1)
+    with page.expect_request('**/settings/autosave*'):
+        button.click()
+    expect(button).to_be_disabled()
+    if edit:
+        price = page.locator('#invoice-form [name=unit_price]')
+        price.fill('123')
+        held.pop().continue_()
+        expect(page.locator('#toast')).to_have_text(m.translate(language)['export_draft_changed'])
+        expect(button).to_be_enabled()
+        expect(price).to_have_value('123')
+        assert not list(m.OUTPUT_DIR.glob('*.json'))
+        assert not list(m.OUTPUT_DIR.glob('*.pdf'))
+        assert submit_invoice(page) == 200
+    else:
+        with page.expect_navigation() as response:
+            held.pop().continue_()
+        assert response.value.status == 200
+    archived = json.loads((m.OUTPUT_DIR / SOURCE).with_suffix('.json').read_bytes())
+    assert Decimal(archived['items'][0]['unit_price']) == (123 if edit else 100)
 
 
 def test_issuer_switch_protects_partial_drafts_without_prompting_on_defaults(live_page, client):

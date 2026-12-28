@@ -888,7 +888,7 @@ for (const destination of ['https://other.example/settings/panel', '/generate'])
 function languageView() {
   const h = masterForm();
   const {app, fields, revision} = h;
-  const invoice = {};
+  const invoice = {querySelectorAll: () => []};
   const lookup = app.document.getElementById;
   app.document.getElementById = id => id === 'invoice-form' ? invoice : lookup(id);
   app.FormData = class extends URLSearchParams {
@@ -1051,13 +1051,15 @@ test("a master-data conflict preserves local fields and stops queued saves and p
 test("loading current master data preserves the invoice draft before reloading", () => {
   const app = loadApp();
   app.window.ISSUER_ID = "company";
+  const form = {querySelectorAll: () => [{name: "due_date", value: "2026-03-08"}]};
+  app.document.getElementById = id => id === "invoice-form" ? form : null;
   app.FormData = class extends Map { constructor() { super([["buyer_name", "Client"], ["description", "Work"]]); } };
   let saved;
   app.sessionStorage.setItem = (key, value) => { saved = JSON.parse(value); };
   app.window.FORM_URL = "/?issuer=company";
   app.window.location = {assign(url) {
     assert.equal(url, app.window.FORM_URL);
-    assert.deepEqual(saved, {buyer_name: ["Client"], description: ["Work"], _customer_identity: [""]});
+    assert.deepEqual(saved, {buyer_name: ["Client"], description: ["Work"], due_date: ["2026-03-08"], _customer_identity: [""]});
   }};
   app.reloadMasterData();
 });
