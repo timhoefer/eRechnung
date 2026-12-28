@@ -1911,10 +1911,10 @@ def archived_invoices() -> list[dict]:
     scope = issuer_scope()
     for document, data in archive_records():
         number = _record_number(data)
-        # Count even unavailable references, just as for used_invoice_numbers.
-        # Filtering by issuer first could silently select the other buyer.
-        if reserved := number or legacy_document_number(document):
-            counts[reserved] += 1
+        # A conflicting sidecar cannot release the number reserved by the
+        # filename. Count both claims once per document, in filename form
+        # (TR-1/02 and Invoice_TR-1_02.pdf), before filtering unusable rows.
+        counts.update({safe_name(value) for value in (number, legacy_document_number(document)) if value})
         if (not number or data is None or not belongs_to_issuer(data, current_issuer())
                 or data.get("_document_hashes") == {}):
             continue
@@ -1930,7 +1930,7 @@ def archived_invoices() -> list[dict]:
         rows.append(row)
     # A synced duplicate must never silently select the wrong buyer or amount.
     # The archive still lets the user open a specific document by filename.
-    return sorted((row for row in rows if counts[row["number"]] == 1),
+    return sorted((row for row in rows if counts[safe_name(row["number"])] == 1),
                   key=lambda row: (row["date"], row["number"]), reverse=True)
 
 

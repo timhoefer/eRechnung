@@ -26,6 +26,7 @@ from pathlib import Path
 from invoice_core import safe_name
 from invoice_design import design_for_comparison
 from issuer_store import seller_revision, valid_seller
+from validation_status import document_stamp
 
 
 class ArchiveError(Exception):
@@ -456,7 +457,7 @@ def _link_or_copy_checked(source: Path, target: Path, checksum: str, *, publishi
         raise ArchiveError("changed_archive", f"Archive copy conflict: {target.name}.")
 
 
-def _remove_known(directory: Path, files: dict[str, str]) -> None:
+def _remove_known(directory: Path, files: dict[str, str], *, require_copy_in: Path | None = None) -> None:
     """Only clean up our own unchanged files, never a sync arrival."""
     if directory.is_symlink() or directory.is_junction():
         return
@@ -466,6 +467,13 @@ def _remove_known(directory: Path, files: dict[str, str]) -> None:
             before = path.lstat()
             if not _matches(path, checksum):
                 continue
+            # Never discard the last backup if the restored file changed
+            # during cleanup, even on volumes with coarse modification times.
+            if require_copy_in is not None:
+                restored = require_copy_in / name
+                stamp = document_stamp(restored)
+                if not _matches(restored, checksum) or document_stamp(restored) != stamp:
+                    raise ArchiveError("changed_archive", f"Restored archive file changed: {name}.")
             # A sync client may replace a file while we read it.
             after = path.lstat()
             if (os.path.samestat(before, after) and before.st_mtime_ns == after.st_mtime_ns
@@ -523,7 +531,15 @@ def _move_to_journal(target: Path, displaced: Path, checksum: str) -> None:
         raise ArchiveError("revision_conflict", f"Archive file changed: {target.name}.")
 
 
-def _finish_journal(output: Path, manifest: dict) -> None:
+def _restored_versions(output: Path, hashes: dict[str, str]) -> dict[str, tuple[int, ...]]:
+    """Track every restored member across the final hash pass and journal rename."""
+    try:
+        return {name: document_stamp(output / name) for name in hashes}
+    except OSError as exc:
+        raise ArchiveError("changed_archive", "Restored archive files unavailable.") from exc
+
+
+def _finish_journal(output: Path, manifest: dict, *, restored: dict[str, tuple[int, ...]] | None = None) -> None:
     """Commit first, then remove only unchanged files owned by this transaction.
 
     All callers have already validated the names in their manifest. An earlier
@@ -539,6 +555,11 @@ def _finish_journal(output: Path, manifest: dict) -> None:
     pending.rename(completed)
     _sync_dir(output)
 
+    # A sync during the rename is too late to leave the transaction pending.
+    # Retain this completed journal and its independent copies for recovery.
+    if restored is not None and _restored_versions(output, manifest["sha256"]) != restored:
+        raise ArchiveError("changed_archive", "Restored archive files changed during commit.")
+
     # A busy file or a nonempty directory after commit must not turn a
     # successful export into a failed one. Never sweep up unknown files.
     with suppress(OSError):
@@ -549,7 +570,7 @@ def _finish_journal(output: Path, manifest: dict) -> None:
             if backup.is_symlink() or backup.is_junction():
                 return
             _remove_known(completed, {_deletion_entry(name): h for name, h in manifest["sha256"].items()})
-            _remove_known(backup, manifest["sha256"])
+            _remove_known(backup, manifest["sha256"], require_copy_in=output if restored is not None else None)
             backup.rmdir()
             _remove_known(completed, {manifest["source"]: digest(b"")})
         else:
@@ -589,8 +610,11 @@ def _rollback_deletion(output: Path, manifest: dict) -> None:
     _sync_dir(output)
     # Sync may have changed another member while we restored this bundle.
     # Keep the journal until every original and its backup are verified.
+    restored = _restored_versions(output, hashes)
     check_files(restored=True)
-    _finish_journal(output, manifest)
+    if _restored_versions(output, hashes) != restored:
+        raise ArchiveError("changed_archive", "Restored archive files changed during verification.")
+    _finish_journal(output, manifest, restored=restored)
 
 
 def delete_archive_bundle(document: Path, hashes: dict[str, str]) -> None:

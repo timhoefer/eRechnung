@@ -14,6 +14,7 @@ from test_issuer_profiles import fast_generation as fast_generation
 
 import app
 import invoice_journal
+from invoice_archive import invoice_stems
 
 
 def assert_conflict(row, buyer):
@@ -251,34 +252,38 @@ def test_invalid_xml_metadata_cannot_supply_a_timestamp(client, fast_generation,
     assert "2001-08-15" not in row.text_content()
 
 
-@pytest.mark.parametrize("twin", ["wrong_id", "foreign", "missing_sidecar", "legacy_copy"])
-def test_unusable_twin_never_selects_the_other_buyer(client, fast_generation, tmp_path, twin):
-    issue(client, language="de", buyer_name="First Customer")
+@pytest.mark.parametrize("twin", ["wrong_id", "foreign", "missing_sidecar", "legacy_copy", "wrong_number"])
+@pytest.mark.parametrize("number", [FORM["number"], "TR-1/02"])
+def test_unusable_twin_never_selects_the_other_buyer(client, fast_generation, tmp_path, twin, number):
+    issue(client, language="de", buyer_name="First Customer", number=number)
     directory = app.OUTPUT_DIR
-    first = directory / f'Rechnung_{FORM["number"]}.pdf'
+    first, second = (directory / (stem + ".pdf") for stem in invoice_stems(number))
     assert invoice_journal.document_record(first, first.read_bytes())["buyer"] == "First Customer"
+    assert [row["number"] for row in injected(client.get("/"), "REF_INVOICES")] == [number]
     if twin == "foreign":
         issuer, profile = add_issuer(client)
         app._write_json(profile / "seller.json", dict(SELLER, name="Second Company"))
-        issue(client, issuer=issuer, buyer_name="Second Customer")
-        for path in (profile / "output").glob(Path(SOURCE).stem + ".*"):
+        issue(client, issuer=issuer, buyer_name="Second Customer", number=number)
+        for path in (profile / "output").glob(second.stem + ".*"):
             (directory / path.name).write_bytes(path.read_bytes())
     else:
         saved = tmp_path / "saved"
         saved.mkdir()
         for path in directory.glob(first.stem + ".*"):
             path.rename(saved / path.name)
-        issue(client, language="en", buyer_name="Second Customer")
+        issue(client, language="en", buyer_name="Second Customer", number=number)
         for path in saved.iterdir():
             path.rename(directory / path.name)
-        sidecar = (directory / SOURCE).with_suffix(".json")
-        if twin == "wrong_id":
+        sidecar = second.with_suffix(".json")
+        if twin in {"wrong_id", "wrong_number"}:
             data = json.loads(sidecar.read_bytes())
-            data["issuer_id"] = "e" * 32
+            if twin == "wrong_id":
+                data["issuer_id"] = "e" * 32
+            else:
+                data["invoice"]["number"] = "TR-103"
             app._write_json(sidecar, data)
         else:
             sidecar.unlink()
-    second = directory / SOURCE
     assert invoice_journal.document_record(second, second.read_bytes())["buyer"] == "Second Customer"
     if twin == "legacy_copy":
         second.rename(second.with_stem(second.stem + " (2)"))

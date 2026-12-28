@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+from pathlib import Path
 
 import pytest
 from helpers import confirmed_post, export_invoice
@@ -265,6 +266,71 @@ def test_failed_delete_keeps_original_when_sync_during_restore(tmp_path, monkeyp
         with pytest.raises(archive.ArchiveError):
             archive.recover_interrupted_deletion(tmp_path)
         assert files(tmp_path) == before
+
+
+@pytest.mark.parametrize("when", ["pdf-read", "xml-read", "journal-rename", "cleanup", "cleanup-read"])
+@pytest.mark.parametrize("change", ["in-place", "replacement", "removed"])
+def test_failed_delete_preserves_backup_through_last_rollback_check(
+        client, fast_generation, tmp_path, monkeypatch, when, change):
+    assert export_invoice(client, data=dict(FORM, profile="xrechnung")).status_code == 200
+    pdf = m.OUTPUT_DIR / SOURCE
+    xml = pdf.with_suffix(".xml")
+    pending = m.OUTPUT_DIR / ".archive-pending"
+    completed = m.OUTPUT_DIR / ".archive-completed"
+    original = pdf.read_bytes()
+    rename, read, move = archive._rename_exclusive, Path.read_bytes, Path.rename
+    restored = changed = False
+
+    def deny_xml(source, target):
+        nonlocal restored
+        if source == xml:
+            raise PermissionError("XML locked")
+        rename(source, target)
+        if target == pdf:
+            restored = True
+
+    def sync():
+        nonlocal changed
+        if not restored or changed:
+            return
+        changed = True
+        if change == "replacement":
+            incoming = tmp_path / "incoming"
+            incoming.write_bytes(b"Incoming")
+            incoming.replace(pdf)
+        elif change == "removed":
+            pdf.unlink()
+        else:
+            pdf.write_bytes(b"x" * len(original))
+
+    trigger = {"pdf-read": pdf, "xml-read": pending / "previous" / xml.name,
+               "cleanup": completed / "previous" / pdf.name}.get(when)
+
+    def sync_during_check(path):
+        raw = read(path)
+        if path == trigger or (when == "cleanup-read" and path == pdf and completed.exists()):
+            sync()
+        return raw
+
+    def sync_during_commit(path, target):
+        if path == pending and when == "journal-rename":
+            sync()
+        return move(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "_rename_exclusive", deny_xml)
+        patch.setattr(Path, "read_bytes", sync_during_check)
+        patch.setattr(Path, "rename", sync_during_commit)
+        response = confirmed_post(client, "/archive/delete", data={"filename": SOURCE},
+                                  headers={"X-Requested-With": "fetch"})
+    assert response.status_code == 409 and changed
+    backup, = m.OUTPUT_DIR.glob(f".archive-*/previous/{SOURCE}")
+    assert backup.read_bytes() == original
+    assert (backup.parent.parent / "manifest.json").is_file()
+    if change == "removed":
+        assert not pdf.exists()
+    else:
+        assert pdf.read_bytes() == (b"Incoming" if change == "replacement" else b"x" * len(original))
 
 
 def test_long_legacy_filename_can_be_recovered_and_deleted(tmp_path, monkeypatch):
