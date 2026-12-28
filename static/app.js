@@ -71,6 +71,15 @@ function checkDiscountMode(select, amount, index = 0) {
   return true;
 }
 
+// The same four fields feed the live preview and reusable customer items.
+function readCustomerItem(row) {
+  const values = {};
+  for (const name of InvoiceItems.customerFields) {
+    values[name] = row.querySelector(`[name="${name}"]`).value;
+  }
+  return values;
+}
+
 function recalc() {
   const el = recalcEls();
   const opt = el.taxSel && el.taxSel.options[el.taxSel.selectedIndex];
@@ -83,19 +92,13 @@ function recalc() {
     const extra = itemExtraOf(row);
     const dInp = extra && extra.querySelector(".disc-input");
     const dType = extra && extra.querySelector(".disc-type");
-    const discountReady = checkDiscountMode(dType, dInp, index) && InvoiceCalc.parseNumber(dInp?.value) !== null;
-    const description = row.querySelector('[name="description"]').value.trim();
-    const qty = row.querySelector(".qty").value;
-    const price = row.querySelector(".price").value.trim();
-    // A blank, untouched row is optional. Only completed rows count in the preview.
-    const complete = !!(description && qty && price && row.querySelector(".unit").value.trim() && discountReady);
-    if (!complete && (description || !discountReady || num(qty) !== 1 || num(price) !== 0)) provisional = true;
-    items.push({
-      qty: complete ? qty : "",
-      price,
-      discVal: dInp ? dInp.value : 0,
-      discType: dType ? dType.value : "pct",
-    });
+    const modeReady = checkDiscountMode(dType, dInp, index);
+    const values = readCustomerItem(row);
+    values.item_discount = dInp ? dInp.value : 0;
+    values.item_discount_type = dType ? dType.value : "pct";
+    const line = InvoiceItems.forPreview(values, modeReady);
+    if (line.provisional) provisional = true;
+    items.push(line.item);
   });
   if (el.provisional) el.provisional.hidden = !provisional;
   const t = InvoiceCalc.totalsCents({
@@ -503,38 +506,22 @@ function updateDiscTypeLabels(scope = document) {
 }
 
 // Formularzustand sichern/wiederherstellen (z. B. beim Sprachwechsel).
-const ITEM_FORM_DEFAULTS = {
-  description: "", quantity: "1", unit: "HUR", unit_price: "0",
-  item_start: "", item_end: "", item_discount: "0", item_discount_type: "pct", item_discount_reason: "",
-};
-const ITEM_FIELDS = Object.keys(ITEM_FORM_DEFAULTS);
-
-// FormData drops disabled/absent controls and unselected selects. Repair only
-// short columns while the original row indices are still known, including for
-// previews and drafts saved during a language switch. An empty discount means
-// zero, so a missing amount must remain explicitly invalid until corrected.
-function missingItemValue(name) {
-  if (name === "item_discount") return "?";
-  if (name === "item_discount_type") return "invalid";
-  return "";
-}
 function alignItemFields({target: form, formData}) {
   const rows = form.querySelectorAll("#items .position-row");
   let needsReview = !!form.querySelector("#review-items:required:not(:checked)");
-  for (const name of ITEM_FIELDS) {
+  for (const name of InvoiceItems.fields) {
     if (formData.getAll(name).length >= rows.length) continue;
-    formData.delete(name);
-    for (const row of rows) {
+    const cells = Array.from(rows, row => {
       const field = row.querySelector(`[name="${name}"]`);
-      const missing = !field || field.matches(":disabled") ||
+      if (!field) return null;
+      const omitted = field.matches(":disabled") ||
         (field.tagName === "SELECT" && !field.querySelector("option:checked:enabled"));
-      // Empty text and dates are valid defaults. Losing a populated field
-      // could therefore drop a free line, a service period or a discount reason.
-      if (missing && ITEM_FORM_DEFAULTS[name] === "" && (!field || field.value.trim())) {
-        needsReview = true;
-      }
-      formData.append(name, missing ? missingItemValue(name) : field.value);
-    }
+      return {value: field.value, omitted};
+    });
+    const column = InvoiceItems.repairColumn(name, cells);
+    if (column.needsReview) needsReview = true;
+    formData.delete(name);
+    for (const value of column.values) formData.append(name, value);
   }
   if (needsReview) formData.append("_review_items", "1");
 }
@@ -566,69 +553,37 @@ function revealInvoiceExtras(form) {
     }
   }
 }
-// HTML number inputs reject a leading plus and a trailing decimal point.
-// Keep all the original digits and leave an empty draft field empty.
-function quantityInputValue(value) {
-  const text = String(value ?? "").trim();
-  if (!text) return "";
-  return InvoiceCalc.numericText(text)?.replace(/^\+/, "").replace(/\.(?=[eE]|$)/, "") ?? text;
-}
-function restoreItemFields(form, data) {
-  const column = name => Array.isArray(data[name]) ? data[name] : [];
-  // A rejected form may have fewer descriptions than prices or even extra
-  // discount/period fields. Keep every submitted index visible for correction.
-  const itemCount = Math.max(...ITEM_FIELDS.map(name => column(name).length));
-  // Older submissions have no indices. If a column is short, the omitted
-  // field may have been in the middle. Require review before reusing the rows.
-  const used = column("description").reduce((end, value, i) => String(value).trim() ? i + 1 : end, 0);
-  const ambiguous = ITEM_FIELDS.some(name => {
-    const size = column(name).length;
-    // Legacy optional columns may stop at the last nonempty description.
-    return size > 0 && size < (name.startsWith("item_") ? used : itemCount);
-  });
+function restoreItemFields(form, {rows, needsReview}) {
   const review = document.getElementById("review-items");
-  if (review && (data._review_items || ambiguous)) {
+  if (review && needsReview) {
     review.closest(".callout").hidden = false;
     review.required = true;
   }
-  let rows = form.querySelectorAll("#items .item").length;
-  while (rows < itemCount) {
-    addRow();
-    rows++;
-  }
-  ITEM_FIELDS.forEach((name) => {
+  const existing = form.querySelectorAll("#items .item").length;
+  for (let i = existing; i < rows.length; i++) addRow();
+  for (const name of InvoiceItems.fields) {
     const els = form.querySelectorAll(`[name="${name}"]`);
-    const values = column(name);
-    for (let i = 0; i < itemCount && i < els.length; i++) {
-      // Missing inputs must not silently become 1 hour at price 0 on retry.
-      const val = values[i] ?? (values.length && i < used ? missingItemValue(name) : "");
-      if (name === "unit") restoreItemUnit(els[i], val);
-      else if (name === "quantity") els[i].value = quantityInputValue(val);
-      else if (name === "item_discount_type") els[i].value = restoredDiscountMode(val);
-      else els[i].value = val;
+    for (let i = 0; i < rows.length && i < els.length; i++) {
+      if (name === "unit") restoreItemUnit(els[i], rows[i].unit);
+      else els[i].value = rows[i][name];
     }
-  });
+  }
 }
 function restoreForm(form, data) {
   if (!form || !data) return;
   if (data.issuer && data.issuer[0] !== window.ISSUER_ID) return;
   if (data._customer_identity) setCustomerIdentity(data._customer_identity[0]);
-  restoreItemFields(form, data);
+  restoreItemFields(form, InvoiceItems.fromDraft(data));
   Object.keys(data).forEach((name) => {
-    if (["issuer", "seller_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity", "_review_items"].includes(name) || ITEM_FIELDS.includes(name)) return;
+    if (["issuer", "seller_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity", "_review_items"].includes(name) || InvoiceItems.fields.includes(name)) return;
     if (window.REVISION_TICKET && ["number", "doc_type", "ref_number", "ref_date"].includes(name)) return;
     if (window.CORRECTION_SOURCE && (["ref_number", "ref_date"].includes(name)
       || (name === "doc_type" && !["381", "384"].includes(data[name][0])))) return;
     const el = form.querySelector(`[name="${name}"]`);
     if (el && name === "bank_account") restoreBankSelection(el, data[name][0]);
-    else if (el) el.value = name === "discount_type" ? restoredDiscountMode(data[name][0]) : data[name][0];
+    else if (el) el.value = name === "discount_type" ? InvoiceItems.discountMode(data[name][0]) : data[name][0];
   });
   revealInvoiceExtras(form);
-}
-
-function restoredDiscountMode(value, fallback = "pct") {
-  if (value == null || value === "") return fallback;
-  return value === "abs" || value === "pct" ? value : "invalid";
 }
 
 let lastSavedCustomerName = "";
@@ -745,7 +700,7 @@ function applyDraft() {
   const dt = form.querySelector('[name="discount_type"]');
   // Legacy archived totals used a fixed amount, unlike old submitted forms.
   if (dt) {
-    dt.value = restoredDiscountMode(inv.discount_type, num(inv.discount) ? "abs" : "pct");
+    dt.value = InvoiceItems.discountMode(inv.discount_type, num(inv.discount) ? "abs" : "pct");
     syncUnitDisplay(dt);
   }
   // Anzahlung wiederherstellen und ggf. ausklappen.
@@ -754,12 +709,8 @@ function applyDraft() {
   revealInvoiceExtras(form);
 
   if (items.length) {
-    // Share the complete line-field mapping with language/conflict restoration.
-    // Ordinary templates start with fresh service dates; adjustments retain them.
-    const fields = Object.entries(ITEM_FORM_DEFAULTS)
-      .filter(([name]) => window.CORRECTION_SOURCE || window.REVISION_TICKET || !["item_start", "item_end"].includes(name));
-    restoreForm(form, Object.fromEntries(fields.map(([name, fallback]) =>
-      [name, items.map((item) => item[name] ?? fallback)])));
+    const keepPeriods = !!(window.CORRECTION_SOURCE || window.REVISION_TICKET);
+    restoreItemFields(form, InvoiceItems.fromArchive(items, {keepPeriods}));
   }
 }
 
@@ -905,7 +856,7 @@ function chooseComboItem(input, it) {
   clearInvoiceInputError(input);
   if (it.quantity) clearInvoiceInputError(row.querySelector(".qty"));
   if (it.unit_price) clearInvoiceInputError(row.querySelector(".price"));
-  if (it.quantity) row.querySelector(".qty").value = quantityInputValue(it.quantity);
+  if (it.quantity) row.querySelector(".qty").value = InvoiceItems.quantityInputValue(it.quantity);
   const u = row.querySelector(".unit");
   if (u && it.unit != null) {
     restoreItemUnit(u, it.unit);
@@ -1150,10 +1101,7 @@ async function saveCustomerItems() {
   const fd = new URLSearchParams();
   // Positionen zeilenweise (ausgerichtet, leere Beschreibungen filtert der Server).
   form.querySelectorAll("#items .item").forEach((row) => {
-    fd.append("description", row.querySelector('[name="description"]').value);
-    fd.append("quantity", row.querySelector(".qty").value);
-    fd.append("unit", row.querySelector(".unit").value);
-    fd.append("unit_price", row.querySelector(".price").value);
+    for (const [field, value] of Object.entries(readCustomerItem(row))) fd.append(field, value);
   });
   // Käuferdaten mitsenden, falls der Kunde neu angelegt werden muss.
   form.querySelectorAll('[name^="buyer_"]').forEach((el) => fd.append(el.name, el.value));

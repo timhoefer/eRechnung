@@ -1,0 +1,74 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const items = require("../static/invoice_items.js");
+
+test("quantity restoration preserves digits and empty inputs in HTML number fields", () => {
+  for (const [value, expected] of [
+    ["+2", "2"], ["2.", "2"], ["2,e+2", "2e+2"], ["1.234,56", "1234.56"],
+    ["+1.000000000000000001", "1.000000000000000001"], ["0", "0"], ["", ""],
+  ]) assert.equal(items.quantityInputValue(value), expected);
+});
+
+test("archive defaults never fill missing draft values or overwrite explicit empty inputs", () => {
+  const [archived, cleared] = items.fromArchive([
+    {description: "Old"}, {description: "Edited", quantity: "", unit: "", unit_price: ""},
+  ], {keepPeriods: false}).rows;
+  const [draft] = items.fromDraft({description: ["Edited"]}).rows;
+  const base = row => [row.quantity, row.unit, row.unit_price];
+  assert.deepEqual(base(archived), ["1", "HUR", "0"]);
+  assert.deepEqual(base(cleared), ["", "", ""]);
+  assert.deepEqual(base(draft), ["", "", ""]);
+});
+
+test("a missing middle cell stays in place, including the unresolved discount markers", () => {
+  for (const [name, missing] of [
+    ["quantity", ""], ["unit", ""], ["unit_price", ""], ["item_discount", "?"], ["item_discount_type", "invalid"],
+  ]) {
+    const column = items.repairColumn(name, [{value: "A"}, {value: "omitted", omitted: true}, {value: "B"}]);
+    assert.deepEqual(column.values, ["A", missing, "B"]);
+    assert.equal(column.needsReview, false);
+  }
+});
+
+test("only missing or previously populated text and dates need a manual check", () => {
+  for (const field of ["description", "item_discount_reason", "item_start", "item_end"]) {
+    assert.equal(items.repairColumn(field, [null]).needsReview, true);
+    assert.equal(items.repairColumn(field, [{value: " ", omitted: true}]).needsReview, false);
+    const lost = items.repairColumn(field, [{value: "entered", omitted: true}, {value: ""}]);
+    assert.deepEqual(lost, {values: ["", ""], needsReview: true});
+  }
+});
+
+test("draft length includes optional details beyond the last description", () => {
+  const data = {description: ["Design"], item_discount_reason: ["", "Bundle"]};
+  const draft = items.fromDraft(data);
+  assert.equal(draft.needsReview, true);
+  assert.equal(draft.rows.length, 2);
+  assert.equal(draft.rows[1].item_discount_reason, "Bundle");
+  assert.equal(draft.rows[1].description, "");
+  assert.deepEqual(data.description, ["Design"]);
+});
+
+test("older optional columns may stop after the last used line", () => {
+  const data = {
+    description: ["Design", ""], quantity: ["2", "1"], unit: ["DAY", "HUR"], unit_price: ["100", "0"],
+    item_discount: ["20"], item_discount_type: ["abs"],
+  };
+  assert.equal(items.fromDraft(data).needsReview, false);
+  assert.equal(items.fromDraft({...data, _review_items: ["1"]}).needsReview, true);
+});
+
+test("preview distinguishes zero values, unused rows and unresolved amounts", () => {
+  const row = {description: "Design", quantity: "1", unit: "HUR", unit_price: "0", item_discount: "0", item_discount_type: "pct"};
+  const preview = (overrides, modeReady = true) => {
+    const {item, provisional} = items.forPreview({...row, ...overrides}, modeReady);
+    return [item.qty, provisional];
+  };
+  assert.deepEqual(preview({}), ["1", false]);
+  assert.deepEqual(preview({quantity: "0"}), ["0", false]);
+  assert.deepEqual(preview({description: " "}), ["", false]);
+  assert.deepEqual(preview({description: "", unit_price: "10"}), ["", true]);
+  assert.deepEqual(preview({unit: ""}), ["", true]);
+  assert.deepEqual(preview({item_discount: "?"}), ["", true]);
+  assert.deepEqual(preview({item_discount: "20", item_discount_type: "invalid"}, false), ["", true]);
+});

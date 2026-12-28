@@ -21,18 +21,11 @@ function loadApp() {
     },
     sessionStorage: { getItem: () => null },
     InvoiceCalc: require("../static/calc.js"),
+    InvoiceItems: require("../static/invoice_items.js"),
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8"), context);
   return context;
 }
-
-test("quantity restoration preserves digits and empty inputs in HTML number fields", () => {
-  const {quantityInputValue} = loadApp();
-  for (const [value, expected] of [
-    ["+2", "2"], ["2.", "2"], ["2,e+2", "2e+2"], ["1.234,56", "1234.56"],
-    ["+1.000000000000000001", "1.000000000000000001"], ["0", "0"], ["", ""],
-  ]) assert.equal(quantityInputValue(value), expected);
-});
 
 function bankSelect(values) {
   const label = { textContent: "" };
