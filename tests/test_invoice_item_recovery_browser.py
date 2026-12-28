@@ -1,0 +1,163 @@
+"""Exercise incomplete submissions through correction and the embedded invoice XML."""
+from decimal import Decimal
+
+import pytest
+from lxml import etree
+from test_browser_workflows import browser as browser
+from test_browser_workflows import fill_invoice, open_editor, submit_invoice
+from test_browser_workflows import live_page as live_page
+from test_issuer_profiles import client as client
+
+import app
+from zugferd import extract_xml_from_pdf
+
+
+def add_position(page, description, price):
+    page.locator("#add-row").click()
+    row = page.locator("#items .position-row").last
+    row.locator("[name=description]").fill(description)
+    row.locator("[name=unit_price]").fill(price)
+    return row
+
+
+def switch_language(page):
+    with page.expect_navigation():
+        page.locator(".langswitch a").filter(has_text="EN").click()
+
+
+def select_option(row, field, value):
+    select = row.locator(f"[name={field}]")
+    label = select.locator(f'option[value="{value}"]').inner_text()
+    row.locator(f"[name={field}] + button").click()
+    row.page.locator(".combo-menu:visible .combo-opt").get_by_text(label, exact=True).click()
+
+
+def assert_exported_totals(lines, total):
+    pdf, = app.OUTPUT_DIR.glob("*.pdf")
+    root = etree.fromstring(extract_xml_from_pdf(pdf.read_bytes()))
+    net = root.xpath('//*[local-name()="SpecifiedTradeSettlementLineMonetarySummation"]'
+                     '/*[local-name()="LineTotalAmount"]/text()')
+    assert [Decimal(amount) for amount in net] == lines
+    assert root.xpath('//*[local-name()="GrandTotalAmount"]/text()') == [total]
+
+
+@pytest.mark.parametrize("field,add_third,switch", [
+    ("item_discount", False, False),
+    ("item_discount", True, True),
+    ("item_discount_type", False, False),
+    ("item_discount_type", True, False),
+    ("item_discount_type", True, True),
+])
+def test_retry_cannot_silently_change_a_line_discount(live_page, field, add_third, switch):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page)
+    add_position(page, "Editing", "500")
+    second = page.locator("#items .position-row").nth(1)
+    second.locator(".add-extras").click()
+    second.locator("[name=item_discount]").fill("20")
+    select_option(second, "item_discount_type", "abs")
+    if add_third:
+        add_position(page, "Layout", "300")
+    # Simulate the same omitted field as the existing browser tests.
+    second.locator(f"[name={field}]").evaluate("el => el.disabled = true")
+    assert submit_invoice(page) == 422
+    if switch:
+        switch_language(page)
+    assert page.locator("#totals-provisional").is_visible()
+    line = page.frame_locator("#preview-frame").locator("table.items tbody tr").nth(1)
+    expect(line.locator("td").nth(1)).to_have_text("—")
+    expect(line.locator("td").last).to_have_text("—")
+    # Either the form or the server must prevent an uncorrected second export.
+    if page.locator("#invoice-form").evaluate("form => form.checkValidity()"):
+        assert submit_invoice(page) == 422
+    assert not list(app.OUTPUT_DIR.iterdir())
+    if field == "item_discount":
+        assert second.locator("[name=item_discount_type]").input_value() == "abs"
+        second.locator("[name=item_discount]").fill("20")
+    else:
+        assert second.locator("[name=item_discount]").input_value() == "20"
+        select_option(second, "item_discount_type", "abs")
+    assert submit_invoice(page) == 200
+    assert_exported_totals([100, 480, 300] if add_third else [100, 480], "1047.20" if add_third else "690.20")
+
+
+def test_missing_middle_price_does_not_borrow_the_next_price(live_page):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    add_position(page, "Editing", "500")
+    add_position(page, "Layout", "300")
+    prices = page.locator("#items [name=unit_price]")
+    prices.nth(1).evaluate("el => el.disabled = true")
+    assert submit_invoice(page) == 422
+    assert prices.evaluate_all("fields => fields.map(el => el.value)") == ["100", "", "300"]
+    prices.nth(1).fill("500")
+    assert submit_invoice(page) == 200
+    assert_exported_totals([100, 500, 300], "1071.00")
+
+
+def test_rejected_unit_is_provisional_after_switching_languages(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page)
+    row = add_position(page, "Editing", "500")
+    row.locator("[name=unit]").evaluate("el => el.disabled = true")
+    assert submit_invoice(page) == 422
+    switch_language(page)
+    assert row.locator("[name=unit]").input_value() == ""
+    assert page.locator("#totals-provisional").is_visible()
+    assert page.locator("#t-grand").inner_text() == "119.00"
+    preview = page.frame_locator("#preview-frame").locator("table.items tbody tr").nth(1)
+    expect(preview.locator("td").nth(1)).to_have_text("—")
+    expect(preview.locator("td").last).to_have_text("—")
+    assert submit_invoice(page) == 422
+    select_option(row, "unit", "HUR")
+    assert page.locator("#totals-provisional").is_hidden()
+    assert page.locator("#t-grand").inner_text() == "714.00"
+    expect(preview.locator("td").nth(1)).to_have_text("1 Hour")
+    expect(preview.locator("td").last).to_have_text("EUR 500.00")
+
+
+def test_rejected_unit_focus_goes_to_the_visible_control(live_page):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    for i in range(8):
+        add_position(page, f"Line {i}", "120")
+    row = add_position(page, "Editing", "500")
+    row.locator("[name=unit]").evaluate("el => el.disabled = true")
+    assert submit_invoice(page) == 422
+    picker = row.locator(".qtyunit .unitsel-btn")
+    assert picker.evaluate("el => document.activeElement === el")
+    assert picker.get_attribute("aria-invalid") == "true"
+    assert picker.get_attribute("aria-describedby")
+    select_option(row, "unit", "HUR")
+    assert picker.get_attribute("aria-invalid") is None
+    assert picker.get_attribute("aria-describedby") is None
+    assert row.locator(".input-error-message").count() == 0
+
+
+def test_legacy_partial_column_requires_review_even_after_language_switch(live_page):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    add_position(page, "Editing", "500")
+    add_position(page, "Layout", "300")
+    # Older snapshots lack the position of the omitted field.
+    page.evaluate("""() => {
+        const draft = snapshotForm(document.getElementById('invoice-form'));
+        draft.unit_price.splice(1, 1);
+        sessionStorage.setItem(languageDraftKey(), JSON.stringify(draft));
+    }""")
+    page.reload()
+    review = page.locator("#review-items")
+    assert review.is_visible()
+    switch_language(page)
+    assert review.is_visible()
+    prices = page.locator("#items [name=unit_price]")
+    prices.nth(1).fill("500")
+    prices.nth(2).fill("300")
+    assert not page.locator("#invoice-form").evaluate("el => el.checkValidity()")
+    review.check()
+    assert submit_invoice(page) == 200
+    assert_exported_totals([100, 500, 300], "1071.00")

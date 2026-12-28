@@ -28,9 +28,11 @@ def test_missing_cleared_and_zero_quantities_remain_distinct(quantities, expecte
     (["HUR", "C62"], "input_item_incomplete"),
     (["HUR", "C62", ""], "input_required"),
 ])
-def test_unit_fallback_only_for_display(units, error):
+def test_missing_unit_never_previews_an_invented_piece_or_amount(units, error):
     form = form_rows(unit=units)
-    assert parse_items(form)[1]["unit"] == "C62"
+    incomplete = parse_items(form)[1]
+    assert incomplete["unit"] == ""
+    assert incomplete["quantity"] is None
     assert validate_invoice_inputs(form).errors == [{"field": "unit", "index": 2, "key": error}]
 
 
