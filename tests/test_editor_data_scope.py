@@ -185,6 +185,10 @@ def test_read_interrupted_during_number_lookup_does_not_render_mixed_editor(clie
 def test_customer_save_refuses_replaced_root_after_publication(client, fast_generation, tmp_path, monkeypatch, stage):
     save = getattr(app, stage)
     offline = tmp_path / "offline"
+    # Windows refuses to rename a folder containing the open request lock.
+    # Hold the real lock next to the fixture so we can actually swap its root.
+    request_lock = app.data_lock
+    monkeypatch.setattr(app, "data_lock", lambda directory: request_lock(tmp_path))
 
     def replace_before_customer_write(*args, **kwargs):
         if stage == "_save_reviewed_customer" or args[0] == app.CUSTOMERS_FILE:
@@ -198,6 +202,8 @@ def test_customer_save_refuses_replaced_root_after_publication(client, fast_gene
     assert receipt.status_code == 200 and FORM["number"] in receipt.text
     assert app.translate("de")["customer_save_after_export_failed"] in receipt.text
     assert list((offline / "output").glob("*.pdf"))
+    assert json.loads(app.SELLER_FILE.read_bytes())["name"] == "Unrelated Seller"
+    assert not list((app.DATA_DIR / "output").iterdir())
     assert not app.CUSTOMERS_FILE.exists()
 
 
