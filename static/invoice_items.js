@@ -21,7 +21,7 @@
   // HTML number inputs reject a leading plus and a trailing decimal point.
   // Preserve all digits and keep deliberately cleared quantities empty.
   function quantityInputValue(value) {
-    const text = String(value ?? "").trim();
+    const text = calc.trimNumericInput(value);
     if (!text) return "";
     return calc.numericText(text)?.replace(/^\+/, "").replace(/\.(?=[eE]|$)/, "") ?? text;
   }
@@ -90,7 +90,7 @@
     if (!row) return {item: {qty: "", price: ""}, provisional: true};
     const description = row.description.trim();
     const qty = row.quantity;
-    const price = row.unit_price.trim();
+    const price = calc.trimNumericInput(row.unit_price);
     const parsedPrice = calc.parseNumber(price);
     const priceReady = price !== "" && parsedPrice !== null && parsedPrice >= 0;
     const discountReady = modeReady && calc.parseNumber(row.item_discount) !== null;

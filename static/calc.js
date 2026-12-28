@@ -5,12 +5,22 @@
 (function (root) {
   "use strict";
 
+  // Match Python str.strip() in invoice_validation.py. JS trim() would
+  // discard a BOM (U+FEFF) but keep NEXT LINE (U+0085) and U+001C–U+001F.
+  const numericSpace = /[\p{White_Space}\u001c-\u001f]/u;
+  function trimNumericInput(value) {
+    const text = String(value ?? "");
+    let start = 0, end = text.length;
+    while (start < end && numericSpace.test(text[start])) start++;
+    while (end > start && numericSpace.test(text[end - 1])) end--;
+    return text.slice(start, end);
+  }
+
   // Zahleneingabe -> normalisierter Dezimaltext. Deutsche Schreibweise: Komma = Dezimaltrenner, Punkte
   // = Tausender. Ohne Komma gilt der Punkt (falls vorhanden) als Dezimaltrenner.
   // MUSS mit _num_str() in app.py übereinstimmen, sonst weichen Vorschau und PDF ab.
   function numericText(v) {
-    if (v == null) return "0";
-    var s = String(v).trim();
+    let s = trimNumericInput(v);
     if (!s) return "0";
     if (s.length > 128) return null;
     if (s.indexOf(",") !== -1) {
@@ -117,7 +127,7 @@
     };
   }
 
-  var api = { numericText: numericText, parseNumber: parseNumber, num: num, q: q, lineNet: lineNet, totals: totals, totalsCents: totalsCents };
+  const api = { trimNumericInput, numericText, parseNumber, num, q, lineNet, totals, totalsCents };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.InvoiceCalc = api;
 })(typeof self !== "undefined" ? self : this);

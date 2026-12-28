@@ -490,7 +490,7 @@ function syncItemExtras() {
     if (!extra) return;
     const hasPeriod = [...extra.querySelectorAll('input[type="date"]')].some((i) => i.value);
     const dInp = extra.querySelector(".disc-input");
-    const hasDisc = dInp && dInp.value.trim() && InvoiceCalc.parseNumber(dInp.value) !== 0;
+    const hasDisc = dInp && InvoiceCalc.parseNumber(dInp.value) !== 0;
     const reason = extra.querySelector(".disc-reason");
     const hasReason = reason && reason.value.trim();
     showExtras(row, !!(hasPeriod || hasDisc || hasReason));
@@ -553,7 +553,7 @@ function revealInvoiceExtras(form) {
     if (!row || !add) continue;
     const amount = form.querySelector(`[name="${field}"]`);
     const note = form.querySelector(`[name="${detail}"]`);
-    if ((amount && amount.value.trim() && InvoiceCalc.parseNumber(amount.value) !== 0) || (note && note.value.trim())) {
+    if ((amount && InvoiceCalc.parseNumber(amount.value) !== 0) || (note && note.value.trim())) {
       row.hidden = false;
       add.hidden = true;
     }

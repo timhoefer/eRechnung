@@ -133,10 +133,14 @@ def test_browser_and_server_accept_the_same_numeric_notation():
               '1,200.00', '1.2.3', '12,', ',5', '.5', '0', '', '1.234,56', '1.234.567', '1e9', '-2',
               '9.99999999999999999e-13', '1e-12', '-1.000e+12', '1000000000000.00001',
               '0e-1000000000', '0e9999999999999999999999999']
+    # Numeric input may be pasted with Unicode spaces or invisible non-space characters.
+    for char in '\t\n\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2007\u2028\u2029\u202f\u205f\u3000\ufeff\u200b':
+        values.extend([char, f'{char}0', f'12{char}', f'{char}12,50{char}', f'1{char}2'])
     js = "const c=require('./static/calc.js'); console.log(JSON.stringify(JSON.parse(process.argv[1]).map(c.parseNumber)));"
     actual = json.loads(subprocess.check_output(['node', '-e', js, json.dumps(values)], text=True))
-    expected = [float(parsed) if (parsed := input_number(value)) is not None else None for value in values]
-    assert actual == expected
+    for value, result in zip(values, actual, strict=True):
+        parsed = input_number(value)
+        assert result == (float(parsed) if parsed is not None else None), repr(value)
 
 
 def test_invalid_price_does_not_hide_a_concurrent_issuer_change(client):

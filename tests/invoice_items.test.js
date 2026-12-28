@@ -6,6 +6,7 @@ test("quantity restoration preserves digits and empty inputs in HTML number fiel
   for (const [value, expected] of [
     ["+2", "2"], ["2.", "2"], ["2,e+2", "2e+2"], ["1.234,56", "1234.56"],
     ["+1.000000000000000001", "1.000000000000000001"], ["0", "0"], ["", ""],
+    ["\u0085", ""], ["\u001c+2\u0085", "2"], ["\ufeff2", "\ufeff2"],
   ]) assert.equal(items.quantityInputValue(value), expected);
 });
 
@@ -56,6 +57,16 @@ test("older optional columns may stop after the last used line", () => {
   };
   assert.equal(items.fromDraft(data).needsReview, false);
   assert.equal(items.fromDraft({...data, _review_items: ["1"]}).needsReview, true);
+});
+
+test("pasted prices use the same whitespace rules for blank checks and calculations", () => {
+  const row = {description: "Editing", quantity: "2", unit: "HUR", item_discount: "0"};
+  const preview = unit_price => items.forPreview({...row, unit_price}, true);
+  for (const price of ["\u0085", "\ufeff0", "0\ufeff", "1\u00852"]) {
+    assert.equal(preview(price).provisional, true, JSON.stringify(price));
+  }
+  assert.equal(preview("\u00850").provisional, false);
+  assert.equal(preview("12\u0085").item.qty, "2");
 });
 
 test("preview distinguishes zero values, unused rows and unresolved amounts", () => {
