@@ -196,6 +196,29 @@ def test_long_invoice_previews_preserve_repeated_and_hidden_fields(live_page, fa
         assert len(fields['item_discount_reason']) == 110
 
 
+def test_customer_items_keep_row_order_and_omit_invoice_only_fields(live_page):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    page.locator('#items .add-extras').click()
+    page.locator('[name=item_discount]').fill('5')
+    page.locator('[name=item_discount_reason]').fill('Project discount')
+    page.locator('#add-row').click()  # leave an empty middle row
+    page.locator('#add-row').click()
+    page.locator('[name=description]').last.fill('Free review')
+
+    with page.expect_response('**/customers/items/save*') as response:
+        page.locator('#save-items').click()
+    assert response.value.ok
+    fields = parse_qs(response.value.request.post_data, keep_blank_values=True)
+    assert fields['description'] == ['Design', '', 'Free review']
+    assert fields['unit_price'] == ['100', '0', '0']
+    assert not any(key.startswith('item_') for key in fields)
+    assert response.value.json()['items'] == [
+        dict(description='Design', quantity='1', unit='C62', unit_price='100'),
+        dict(description='Free review', quantity='1', unit='HUR', unit_price='0'),
+    ]
+
+
 def test_saved_items_refresh_customer_and_invalid_edit_preserves_saved_items(live_page):
     from playwright.sync_api import expect
 

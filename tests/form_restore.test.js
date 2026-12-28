@@ -1274,6 +1274,38 @@ for (const source of ["restoreForm", "applyDraft"]) {
   }
 }
 
+test("restoring an older draft distinguishes omitted options from a truncated discount column", () => {
+  const app = loadApp();
+  const notice = {hidden: true};
+  const review = {required: false, closest: () => notice};
+  app.document.getElementById = id => id === "review-items" ? review : null;
+  const fields = {};
+  for (const name of ["description", "quantity", "unit_price", "item_discount", "item_discount_type"]) {
+    fields[name] = Array.from({length: 3}, () => ({value: "template"}));
+  }
+  const form = {
+    querySelector: () => null,
+    querySelectorAll(selector) {
+      if (selector === "#items .item") return fields.description;
+      return fields[selector.match(/name="([^"]+)"/)?.[1]] || [];
+    },
+  };
+  const data = {description: ["Design", "Editing", ""], quantity: ["+2.", "0", "1"], unit_price: ["100", "", "0"]};
+  const values = name => fields[name].map(el => el.value);
+  app.restoreForm(form, data);
+  assert.equal(review.required, false);
+  assert.deepEqual(values("quantity"), ["2", "0", "1"]);
+  assert.deepEqual(values("unit_price"), ["100", "", "0"]);
+  assert.deepEqual(values("item_discount"), ["", "", ""]);
+  assert.deepEqual(values("item_discount_type"), ["pct", "pct", "pct"]);
+
+  app.restoreForm(form, {...data, item_discount: ["5"], item_discount_type: ["abs"]});
+  assert.equal(notice.hidden, false);
+  assert.equal(review.required, true);
+  assert.deepEqual(values("item_discount"), ["5", "?", ""]);
+  assert.deepEqual(values("item_discount_type"), ["abs", "invalid", "pct"]);
+});
+
 test("restoring line discounts preserves percent/amount and row alignment", () => {
   const app = loadApp();
   const data = {
