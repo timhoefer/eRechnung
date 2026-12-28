@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from i18n import t as translate
+from invoice_identity import InvoiceIdentity
 
 
 def _parse(value: str | None) -> date | None:
@@ -44,12 +45,10 @@ def period_errors(prefix: str, start: str | None, end: str | None, index: int = 
 @dataclass(frozen=True, slots=True)
 class InvoiceDates:
     """Keep the original strings for display and storage, even in a partial draft."""
-    submitted_type: str
     issue_date: str | None
     due_date: str | None
     service_start: str | None
     service_end: str | None
-    ref_date: str | None
     payment_days: int | None
 
     def payment_terms(self, doc_type: str, lang: str) -> tuple[str | None, str | None]:
@@ -66,28 +65,24 @@ class InvoiceDates:
         return self.due_date, f"Zahlbar innerhalb von {days} {unit} ohne Abzug."
 
 
-def read_invoice_dates(form, *, revision_type: str | None = None) -> tuple[InvoiceDates, list[dict]]:
+def read_invoice_dates(form, identity: InvoiceIdentity) -> tuple[InvoiceDates, list[dict]]:
     """Read each field once. Preview may use the values even while errors remain."""
-    kind = form.get("doc_type", "380")
     issue = form.get("issue_date")
     due = form.get("due_date") or None
     start = form.get("service_start") or None
     end = form.get("service_end") or None
-    reference = form.get("ref_date") or None
+    reference = identity.ref_date_to_check
 
     issued, payable = _parse(issue), _parse(due)
     errors = period_errors("service", start, end)
     if not _canonical(issue, issued):
         errors.append(_error("issue_date"))
-    # A submitted cancellation can hide a stale due date only if the archived
-    # document type won't restore that date when assembling a revision.
-    ignore_due = kind == "381" and revision_type in (None, "381")
-    if due and not ignore_due and not _canonical(due, payable):
+    if due and not identity.ignore_due_date and not _canonical(due, payable):
         errors.append(_error("due_date"))
-    if reference and kind in ("381", "384") and not _canonical(reference, _parse(reference)):
+    if reference and not _canonical(reference, _parse(reference)):
         errors.append(_error("ref_date"))
 
     # A correction can retain a deadline earlier than its new issue date.
     # Keep that deadline without inventing a negative payment term.
     days = (payable - issued).days if issued and payable and payable >= issued else None
-    return InvoiceDates(kind, issue, due, start, end, reference, days), errors
+    return InvoiceDates(issue, due, start, end, days), errors

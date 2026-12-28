@@ -60,7 +60,7 @@ def test_revision_uses_archived_type_for_payment_and_reference(client, original_
         original.update(ref_number="ORIG", ref_date="2025-05-01")
     with app.app.test_request_context("/"):
         g.revision_original = {"seller": app.load_seller(), "invoice": original}
-        checked = validate_invoice_inputs(form, revision_type=original_type)
+        checked = validate_invoice_inputs(form, identity=app._invoice_identity(form))
         assert not checked.errors
         for inputs in (None, checked):
             invoice = app._assemble(form, inputs=inputs)[0]["invoice"]
@@ -74,8 +74,8 @@ def test_revision_uses_archived_type_for_payment_and_reference(client, original_
 
 
 @pytest.mark.parametrize("preview", [True, False])
-def test_invoice_dates_are_read_once_and_export_uses_checked_values(client, preview):
-    fields = dict(doc_type="384", issue_date="2026-07-14", due_date="2026-07-25",
+def test_invoice_identity_and_dates_are_read_once_and_export_uses_checked_values(client, preview):
+    fields = dict(number="NEW", doc_type="384", ref_number="ORIG", issue_date="2026-07-14", due_date="2026-07-25",
                   service_start="2026-06-01", service_end="2026-06-30", ref_date="2026-07-01")
     seen = set()
 
@@ -86,7 +86,7 @@ def test_invoice_dates_are_read_once_and_export_uses_checked_values(client, prev
                 seen.add(key)
             return super().__getitem__(key)
 
-    form = SingleReadForm(FORM | fields | {"ref_number": "ORIG"})
+    form = SingleReadForm(FORM | fields)
     inputs = None
     if not preview:
         inputs = validate_invoice_inputs(form)
@@ -106,6 +106,7 @@ def test_customer_items_and_failed_invoices_have_no_checked_dates():
     invalid = validate_invoice_inputs(form)
     assert not customer.errors and customer.items and customer.dates is None
     assert invalid.errors and invalid.dates is None
+    assert customer.identity is None and invalid.identity is None
 
 
 def test_revision_cannot_skip_due_date_validation_by_submitting_cancellation(client, fast_generation):

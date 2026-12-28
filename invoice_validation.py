@@ -7,10 +7,10 @@ from decimal import Decimal
 from typing import NamedTuple, TypedDict
 
 from invoice_dates import InvoiceDates, period_errors, read_invoice_dates
+from invoice_identity import InvoiceIdentity, read_invoice_identity
 from zugferd import PROFILE_GUIDELINES, TAX_TREATMENTS
 
 PROFILES = tuple(PROFILE_GUIDELINES)
-DOCUMENT_TYPES = ("380", "381", "384", "386")
 
 # Keep entered values inside the calculation/rendering range. In particular,
 # finite exponents can still overflow Decimal quantization or expand huge text.
@@ -197,9 +197,10 @@ class ValidatedInputs:
     errors: list[dict]
     adjustments: InvoiceAdjustments | None = None
     dates: InvoiceDates | None = None
+    identity: InvoiceIdentity | None = None
 
 
-def validate_invoice_inputs(form, *, items_only: bool = False, revision_type: str | None = None) -> ValidatedInputs:
+def validate_invoice_inputs(form, *, items_only: bool = False, identity: InvoiceIdentity | None = None) -> ValidatedInputs:
     """Return usable items only after all checks on the original input have passed."""
     errors = []
 
@@ -217,11 +218,12 @@ def validate_invoice_inputs(form, *, items_only: bool = False, revision_type: st
     if not items_only:
         # Legacy forms may omit these options. Never silently change an
         # explicitly selected tax rate, file format or document type.
-        dates, date_errors = read_invoice_dates(form, revision_type=revision_type)
+        identity = identity or read_invoice_identity(form)
+        dates, date_errors = read_invoice_dates(form, identity)
         for field, allowed in (("tax_treatment", TAX_TREATMENTS), ("profile", PROFILES)):
             if field in form and form[field] not in allowed:
                 error(field, "input_option_invalid")
-        if dates.submitted_type not in DOCUMENT_TYPES:
+        if not identity.valid_type:
             error("doc_type", "input_option_invalid")
         if not re.fullmatch(r"[A-Za-z]{3}", form.get("currency", "EUR").strip()):
             error("currency", "input_currency_invalid")
@@ -257,4 +259,5 @@ def validate_invoice_inputs(form, *, items_only: bool = False, revision_type: st
     if errors:
         return ValidatedInputs(items=[], errors=errors)
     items = [row.normalized(preview=False, items_only=items_only) for row in rows if row.description.strip()]
-    return ValidatedInputs(items=items, errors=[], adjustments=adjustments, dates=dates)
+    return ValidatedInputs(items=items, errors=[], adjustments=adjustments, dates=dates,
+                           identity=None if items_only else identity)
