@@ -130,7 +130,9 @@ def test_sync_during_inventory_cannot_rebind_displayed_archive_actions(client, f
     assert FORM["buyer_name"] in row.text_content()
     assert client.get(reference).status_code == 409
     assert client.get(row.get("data-view-url")).status_code == 409
-    assert client.get(archive_row(client).get("data-view-url")).status_code == 200
+    refreshed = archive_row(client, "/settings/panel?year=unknown")
+    assert "New customer from sync" not in refreshed.text_content()
+    assert client.get(refreshed.get("data-view-url")).status_code == 200
 
 
 @pytest.mark.parametrize("as_json", [True, False])

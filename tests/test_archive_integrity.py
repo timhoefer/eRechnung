@@ -217,6 +217,56 @@ def test_failed_delete_rolls_back_documents_csv_and_validation_receipts(client, 
     assert not list(m.OUTPUT_DIR.iterdir())
 
 
+@pytest.mark.parametrize("change", ["in-place", "replacement", "sibling", "backup", "missing"])
+def test_failed_delete_keeps_original_when_sync_during_restore(tmp_path, monkeypatch, change):
+    pdf, xml = tmp_path / "legacy.pdf", tmp_path / "legacy.xml"
+    pdf.write_bytes(b"Original PDF")
+    xml.write_bytes(b"Original XML")
+    hashes = {path.name: archive.digest(path.read_bytes()) for path in (pdf, xml)}
+    pending = tmp_path / ".archive-pending"
+    backup = pending / "previous"
+    changed = {"sibling": xml, "backup": backup / xml.name}.get(change, pdf)
+    rename, restore = archive._rename_exclusive, archive._link_or_copy_checked
+
+    def deny_xml(source, target):
+        if source == xml:
+            raise PermissionError("XML locked")
+        return rename(source, target)
+
+    def sync_after_restore(source, target, checksum):
+        restore(source, target, checksum)
+        assert target == pdf and pdf.read_bytes() == b"Original PDF"
+        if change == "replacement":
+            incoming = tmp_path / "incoming"
+            incoming.write_bytes(b"Synced")
+            incoming.replace(changed)
+        elif change == "missing":
+            changed.unlink()
+        else:
+            changed.write_bytes(b"Synced")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "_rename_exclusive", deny_xml)
+        patch.setattr(archive, "_link_or_copy_checked", sync_after_restore)
+        with pytest.raises(archive.ArchiveError) as error:
+            archive.delete_archive_bundle(pdf, hashes)
+    assert error.value.code == "changed_archive"
+    assert (backup / pdf.name).read_bytes() == b"Original PDF"
+    assert (pending / "manifest.json").is_file()
+    if change == "missing":
+        assert not pdf.exists()
+        archive.recover_interrupted_deletion(tmp_path)
+        assert pdf.read_bytes() == b"Original PDF" and not pending.exists()
+    else:
+        assert changed.read_bytes() == b"Synced"
+        assert not pdf.samefile(backup / pdf.name)
+        assert (xml if change == "backup" else backup / xml.name).read_bytes() == b"Original XML"
+        before = files(tmp_path)
+        with pytest.raises(archive.ArchiveError):
+            archive.recover_interrupted_deletion(tmp_path)
+        assert files(tmp_path) == before
+
+
 def test_long_legacy_filename_can_be_recovered_and_deleted(tmp_path, monkeypatch):
     # Even the validation receipt fits within 255 bytes. Adding another
     # suffix to a legacy filename in the pending journal would exceed it.

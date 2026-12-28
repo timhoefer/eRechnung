@@ -101,6 +101,12 @@ def number_from_stem(stem: str) -> str | None:
     return None
 
 
+def legacy_document_number(document: Path) -> str | None:
+    """Without metadata, old duplicate filenames like Invoice_123 (2).pdf reserve 123."""
+    number = number_from_stem(document.stem)
+    return re.sub(r" \(\d+\)$", "", number) if number else None
+
+
 def belongs_to_issuer(data: dict, issuer: str) -> bool:
     """Receipts predating issuer profiles belong to the original default archive.
 
@@ -309,11 +315,9 @@ def archived_number_files(output: Path, *, strict: bool = False) -> dict[str, li
                 raise ArchiveError("invalid_archive", f"Cannot check invoice numbers in {path.name}.",
                                    filename=path.name) from exc
     for path in archive_documents(output):
-        number = number_from_stem(path.stem)
+        number = legacy_document_number(path)
         if number is None:
             continue
-        # Older app versions used " (2)", " (3)" for duplicate filenames.
-        number = re.sub(r" \(\d+\)$", "", number)
         # A distinct .JSON reserves its own number, but cannot suppress a
         # different legacy number when the document has no .json sibling.
         if sidecars.get(path.stem) != number and not path.with_suffix(".json").exists():
@@ -428,9 +432,13 @@ def copy_new_file(source: Path, target: Path, checksum: str) -> None:
 
 
 def _link_or_copy_checked(source: Path, target: Path, checksum: str, *, publishing: bool = False) -> None:
-    """Make an exclusive, verified backup, restoration or original invoice."""
+    """Only newly published invoices may share storage with a journal file."""
+    if not publishing:
+        # A sync editing a restored file in place must not change its backup.
+        copy_new_file(source, target, checksum)
+        return
     # Sync can still replace the PDF while we commit its sidecar and XML.
-    if publishing and not _matches(source, checksum):
+    if not _matches(source, checksum):
         raise ArchiveError("changed_archive", "A pending invoice file changed.")
     try:
         os.link(source, target)
@@ -438,7 +446,7 @@ def _link_or_copy_checked(source: Path, target: Path, checksum: str, *, publishi
         raise
     except (OSError, NotImplementedError) as exc:
         # Keep genuine I/O failures recoverable through the pending journal.
-        if (publishing and isinstance(exc, OSError)
+        if (isinstance(exc, OSError)
                 and exc.errno not in {errno.ENOTSUP, getattr(errno, "EOPNOTSUPP", errno.ENOTSUP),
                                       errno.EPERM, errno.ENOSYS, errno.EXDEV}
                 and getattr(exc, "winerror", None) not in {1, 50}):
@@ -556,23 +564,32 @@ def _rollback_deletion(output: Path, manifest: dict) -> None:
     """Replay an interrupted rollback without overwriting externally changed files."""
     backup = output / ".archive-pending" / "previous"
     source, hashes = manifest.get("source"), manifest.get("sha256")
-    if (backup.is_symlink() or backup.is_junction() or not isinstance(source, str) or Path(source).name != source
+    if (not isinstance(source, str) or Path(source).name != source
             or Path(source).suffix not in {".pdf", ".xml"} or not isinstance(hashes, dict)
             or source not in hashes or not set(hashes) <= archive_bundle_names(Path(source).stem)):
         raise ArchiveError("invalid_archive", "Invalid pending archive deletion.")
-    for name, checksum in hashes.items():
-        target = output / name
-        displaced = backup.parent / _deletion_entry(name)
-        # A crash can happen between the exclusive move and its hash check.
-        # Keep both versions for recovery if an unapproved file was moved.
-        if (not _matches(backup / name, checksum) or target.is_symlink()
-                or displaced.is_symlink() or (displaced.exists() and not _matches(displaced, checksum))
-                or (target.exists() and not _matches(target, checksum))):
-            raise ArchiveError("changed_archive", f"Archive recovery conflict: {name}.")
+
+    def check_files(*, restored: bool) -> None:
+        if backup.is_symlink() or backup.is_junction():
+            raise ArchiveError("invalid_archive", "Invalid pending archive deletion.")
+        for name, checksum in hashes.items():
+            target = output / name
+            displaced = backup.parent / _deletion_entry(name)
+            # A crash can happen between the exclusive move and its hash check.
+            # Keep both versions for recovery if an unapproved file was moved.
+            if (not _matches(backup / name, checksum) or target.is_symlink()
+                    or displaced.is_symlink() or (displaced.exists() and not _matches(displaced, checksum))
+                    or ((restored or target.exists()) and not _matches(target, checksum))):
+                raise ArchiveError("changed_archive", f"Archive recovery conflict: {name}.")
+
+    check_files(restored=False)
     for name, checksum in hashes.items():
         if not (output / name).exists():
             _link_or_copy_checked(backup / name, output / name, checksum)
     _sync_dir(output)
+    # Sync may have changed another member while we restored this bundle.
+    # Keep the journal until every original and its backup are verified.
+    check_files(restored=True)
     _finish_journal(output, manifest)
 
 

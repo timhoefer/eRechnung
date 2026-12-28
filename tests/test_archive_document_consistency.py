@@ -13,6 +13,7 @@ from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app
+import invoice_journal
 
 
 def assert_conflict(row, buyer):
@@ -144,7 +145,7 @@ def test_sidecar_changes_outside_summary_invalidate_receipt(client, fast_generat
     data = json.loads(sidecar.read_bytes())
     data["items"][0]["description"] = "Description from another version"
     app._write_json(sidecar, data)
-    assert_conflict(archive_row(client), FORM["buyer_name"])
+    assert_conflict(archive_row(client, "/settings/panel?year=unknown"), FORM["buyer_name"])
     assert_template_blocked(client, pdf.name)
 
 
@@ -184,7 +185,7 @@ def test_receipt_without_issuer_only_belongs_to_default_issuer(client, fast_gene
 def test_secondary_receipt_copied_to_default_cannot_duplicate_csv(client, fast_generation, profile, forged_id):
     issuer, directory = add_issuer(client)
     app._write_json(directory / "seller.json", dict(SELLER, name="Second Company"))
-    issue(client, issuer=issuer, profile=profile)
+    issue(client, issuer=issuer, profile=profile, issue_date="2001-08-15", due_date="2001-08-30")
     local = directory / "output" / SOURCE
     if profile == "xrechnung":
         local = local.with_suffix(".xml")
@@ -195,8 +196,13 @@ def test_secondary_receipt_copied_to_default_cannot_duplicate_csv(client, fast_g
         del data["issuer_id"]
     else:
         data["issuer_id"] = forged_id
+    data["_archive"]["created_at"] = "2001-08-15T12:00:00+00:00"
     app._write_json(copy.with_suffix(".json"), data)
 
+    row = archive_row(client, "/settings/panel?issuer=default&year=unknown")
+    assert_conflict(row, FORM["buyer_name"])
+    assert "2001-Q3" not in row.xpath(".//input[@data-archive-entry]/@data-quarter")
+    assert "2001-08-15" not in row.text_content()
     assert_template_blocked(client, copy.name)
     assert injected(client.get("/?issuer=default"), "REF_INVOICES") == []
     assert client.get(f"/export/csv?issuer={issuer}").status_code == 200
@@ -224,6 +230,62 @@ def test_foreign_sidecar_cannot_supply_an_archive_date(client, fast_generation, 
     assert_conflict(row, FORM["buyer_name"])
     assert "2001-Q3" not in row.xpath(".//input[@data-archive-entry]/@data-quarter")
     assert "2001-08-15" not in row.text_content()
+
+
+@pytest.mark.parametrize("with_receipt", [False, True])
+def test_invalid_xml_metadata_cannot_supply_a_timestamp(client, fast_generation, with_receipt):
+    issue(client, profile="xrechnung")
+    document = app.OUTPUT_DIR / SOURCE
+    document.unlink()
+    sidecar = document.with_suffix(".json")
+    data = json.loads(sidecar.read_bytes())
+    del data["buyer"]
+    if not with_receipt:
+        del data["_archive"]
+    else:
+        data["_archive"]["created_at"] = "2001-08-15T12:00:00+00:00"
+    app._write_json(sidecar, data)
+    row = archive_row(client, "/settings/panel?year=unknown")
+    assert row.xpath(".//input[@data-archive-entry and @disabled]")
+    assert "2001-Q3" not in row.xpath(".//input[@data-archive-entry]/@data-quarter")
+    assert "2001-08-15" not in row.text_content()
+
+
+@pytest.mark.parametrize("twin", ["wrong_id", "foreign", "missing_sidecar", "legacy_copy"])
+def test_unusable_twin_never_selects_the_other_buyer(client, fast_generation, tmp_path, twin):
+    issue(client, language="de", buyer_name="First Customer")
+    directory = app.OUTPUT_DIR
+    first = directory / f'Rechnung_{FORM["number"]}.pdf'
+    assert invoice_journal.document_record(first, first.read_bytes())["buyer"] == "First Customer"
+    if twin == "foreign":
+        issuer, profile = add_issuer(client)
+        app._write_json(profile / "seller.json", dict(SELLER, name="Second Company"))
+        issue(client, issuer=issuer, buyer_name="Second Customer")
+        for path in (profile / "output").glob(Path(SOURCE).stem + ".*"):
+            (directory / path.name).write_bytes(path.read_bytes())
+    else:
+        saved = tmp_path / "saved"
+        saved.mkdir()
+        for path in directory.glob(first.stem + ".*"):
+            path.rename(saved / path.name)
+        issue(client, language="en", buyer_name="Second Customer")
+        for path in saved.iterdir():
+            path.rename(directory / path.name)
+        sidecar = (directory / SOURCE).with_suffix(".json")
+        if twin == "wrong_id":
+            data = json.loads(sidecar.read_bytes())
+            data["issuer_id"] = "e" * 32
+            app._write_json(sidecar, data)
+        else:
+            sidecar.unlink()
+    second = directory / SOURCE
+    assert invoice_journal.document_record(second, second.read_bytes())["buyer"] == "Second Customer"
+    if twin == "legacy_copy":
+        second.rename(second.with_stem(second.stem + " (2)"))
+    assert client.get("/export/csv?issuer=default").status_code == 409
+    assert injected(client.get("/?issuer=default"), "REF_INVOICES") == []
+    row = archive_row(client, "/settings/panel?issuer=default&year=all")
+    assert row.xpath('.//a[contains(@href, "correction_source=")]')
 
 
 def test_receiptless_legacy_invoice_can_belong_to_an_additional_issuer(client, fast_generation):
