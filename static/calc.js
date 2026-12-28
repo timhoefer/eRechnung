@@ -1,7 +1,7 @@
 /* Reine Rechenlogik der Live-Vorschau – ohne DOM, damit testbar (Node + Browser).
    MUSS fachlich mit der serverseitigen compute_totals (zugferd.py) übereinstimmen.
    Daher: auf JEDER Stufe runden (wie q() im Server) und Zahlen identisch parsen
-   wie _num_str() in app.py. */
+   wie normalize_number() in invoice_validation.py. */
 (function (root) {
   "use strict";
 
@@ -18,7 +18,7 @@
 
   // Zahleneingabe -> normalisierter Dezimaltext. Deutsche Schreibweise: Komma = Dezimaltrenner, Punkte
   // = Tausender. Ohne Komma gilt der Punkt (falls vorhanden) als Dezimaltrenner.
-  // MUSS mit _num_str() in app.py übereinstimmen, sonst weichen Vorschau und PDF ab.
+  // MUSS mit normalize_number() übereinstimmen, sonst weichen Vorschau und PDF ab.
   function numericText(v) {
     let s = trimNumericInput(v);
     if (!s) return "0";

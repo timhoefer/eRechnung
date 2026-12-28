@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import NamedTuple, TypedDict
 
 from zugferd import PROFILE_GUIDELINES, TAX_TREATMENTS
 
@@ -31,34 +32,54 @@ def normalize_number(value) -> str:
     return text or "0"
 
 
-def input_number(value) -> Decimal | None:
-    """Reject partial parses, non-finite numbers and unsupported notation."""
+class _ParsedNumber(NamedTuple):
+    """Keep the original precision for storage and the exact value for validation."""
+    text: str
+    value: Decimal | None
+
+    @property
+    def nonnegative(self) -> bool:
+        return self.value is not None and self.value >= 0
+
+
+# A partial input contributes zero in a preview, but never passes validation.
+_INVALID_NUMBER = _ParsedNumber("0", None)
+
+
+def _parse_number(value) -> _ParsedNumber:
     if len(str(value or "").strip()) > 128:
-        return None
+        return _INVALID_NUMBER
     text = normalize_number(value)
     if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text):
-        return None
+        return _INVALID_NUMBER
     try:
         number = Decimal(text)
         if not number.is_finite():
-            return None
+            return _INVALID_NUMBER
         magnitude = number.copy_abs()
-        return number if magnitude == 0 or MIN_INPUT_NUMBER <= magnitude <= MAX_INPUT_NUMBER else None
+        if magnitude and not MIN_INPUT_NUMBER <= magnitude <= MAX_INPUT_NUMBER:
+            return _INVALID_NUMBER
+        return _ParsedNumber(text, number)
     except (ValueError, ArithmeticError):
-        return None
+        return _INVALID_NUMBER
+
+
+def input_number(value) -> Decimal | None:
+    """Reject partial parses, non-finite numbers and unsupported notation."""
+    return _parse_number(value).value
 
 
 def preview_number(value: str) -> str:
     """Allow a preview while the user is still editing an incomplete number."""
-    return normalize_number(value) if input_number(value) is not None else "0"
+    return _parse_number(value).text
 
 
 def _preview_price(value: str | None) -> str | None:
     """A described line needs an explicit price, including when it is free."""
     if not value or not value.strip():
         return None
-    price = input_number(value)
-    return normalize_number(value) if price is not None and price >= 0 else None
+    price = _parse_number(value)
+    return price.text if price.nonnegative else None
 
 
 _BASE_FIELDS = ("description", "quantity", "unit", "unit_price")
@@ -138,10 +159,43 @@ def parse_items(form) -> list[dict]:
     return [row.normalized(preview=True, items_only=False) for row in rows if row.description.strip()]
 
 
+class InvoiceAdjustments(TypedDict):
+    discount: str
+    discount_type: str
+    discount_reason: str | None
+    prepaid: str
+    prepaid_ref: str | None
+
+
+def read_adjustments(form) -> tuple[InvoiceAdjustments, list[dict]]:
+    """Return preview values and any errors that prevent using them for export."""
+    discount = _parse_number(form.get("discount", "0"))
+    mode = form.get("discount_type")
+    prepaid = _parse_number(form.get("prepaid", "0"))
+    errors = []
+    if not discount.nonnegative:
+        errors.append({"field": "discount", "index": 0, "key": "input_number_invalid"})
+    if _invalid_discount_mode(discount.value, mode):
+        errors.append({"field": "discount_type", "index": 0, "key": "input_option_invalid"})
+    if not prepaid.nonnegative:
+        errors.append({"field": "prepaid", "index": 0, "key": "input_number_invalid"})
+
+    # Missing modes in the editor mean percent. Existing archive records have
+    # their own defaults and must not be passed through this form reader.
+    return InvoiceAdjustments(
+        discount=discount.text,
+        discount_type="abs" if mode == "abs" else "pct",
+        discount_reason=form.get("discount_reason", "").strip() or None,
+        prepaid=prepaid.text,
+        prepaid_ref=form.get("prepaid_ref", "").strip() or None,
+    ), errors
+
+
 @dataclass(frozen=True)
 class ValidatedInputs:
     items: list[dict]
     errors: list[dict]
+    adjustments: InvoiceAdjustments | None = None
 
 
 def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInputs:
@@ -152,14 +206,10 @@ def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInput
         errors.append({"field": field, "index": index, "key": key})
 
     def number(field, value, index=0, required=False):
-        parsed = input_number(value)
-        if (required and not str(value).strip()) or parsed is None or parsed < 0:
+        parsed = _parse_number(value)
+        if (required and not str(value).strip()) or not parsed.nonnegative:
             error(field, "input_number_invalid", index)
-        return parsed
-
-    def check_discount(amount, mode, field, index=0):
-        if _invalid_discount_mode(amount, mode):
-            error(field, "input_option_invalid", index)
+        return parsed.value
 
     def checked_date(field, value, index=0):
         try:
@@ -181,6 +231,7 @@ def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInput
         if first and last and first > last:
             error(end_field, "input_period_order", index)
 
+    adjustments = None
     if not items_only:
         # Legacy forms may omit these options. Never silently change an
         # explicitly selected tax rate, file format or document type.
@@ -193,9 +244,8 @@ def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInput
         if len(note) > 500 or len(note.splitlines()) > 6 or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", note):
             error("closing_note", "input_closing_note_invalid")
 
-        discount = number("discount", form.get("discount", "0"))
-        check_discount(discount, form.get("discount_type"), "discount_type")
-        number("prepaid", form.get("prepaid", "0"))
+        adjustments, adjustment_errors = read_adjustments(form)
+        errors.extend(adjustment_errors)
         period("service_start", "service_end", form.get("service_start"), form.get("service_end"))
         checked_date("issue_date", form.get("issue_date", ""))
         if form.get("due_date") and form.get("doc_type") != "381":
@@ -215,7 +265,8 @@ def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInput
         # A missing cell already has a column error. A cleared price needs its own error.
         price = number("unit_price", row.unit_price, index, required=bool(description) and row.unit_price is not None)
         discount = number("item_discount", row.item_discount, index)
-        check_discount(discount, row.item_discount_type, "item_discount_type", index)
+        if _invalid_discount_mode(discount, row.item_discount_type):
+            error("item_discount_type", "input_option_invalid", index)
         start, end = row.item_start, row.item_end
         period("item_start", "item_end", start, end, index)
         # A fresh empty row has quantity 1 and price/discount 0. Never discard a
@@ -226,4 +277,4 @@ def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInput
     if errors:
         return ValidatedInputs(items=[], errors=errors)
     items = [row.normalized(preview=False, items_only=items_only) for row in rows if row.description.strip()]
-    return ValidatedInputs(items=items, errors=[])
+    return ValidatedInputs(items=items, errors=[], adjustments=adjustments)

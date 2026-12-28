@@ -92,14 +92,14 @@ test("num: deutsche Tausendertrennung korrekt parsen", () => {
   assert.equal(calc.num("1234.56"), 1234.56);
 });
 
-// Diese Fälle MÜSSEN mit _num_str() in app.py übereinstimmen (Server-Parität).
-// Spiegel-Test: tests/test_routes.py::test_num_str_matches_calc_js_num.
+// Diese Fälle MÜSSEN mit normalize_number() in invoice_validation.py übereinstimmen.
+// Spiegel-Test: tests/test_routes.py::test_normalize_number_matches_calc_js_num.
 const NUM_PARITY = [
   ["1234,56", 1234.56], ["1.234,56", 1234.56], ["2.500,00", 2500],
   ["1234.56", 1234.56], ["1.234.567", 1234567], ["1.234", 1.234],
   ["1234", 1234], ["", 0], ["abc", 0], ["12,", 12], ["1e9", 1000000000],
 ];
-test("num: Parität-Fälle (müssen Server _num_str spiegeln)", () => {
+test("num: Parität-Fälle (müssen normalize_number spiegeln)", () => {
   for (const [inp, exp] of NUM_PARITY) assert.equal(calc.num(inp), exp);
 });
 

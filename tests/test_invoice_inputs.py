@@ -2,6 +2,7 @@
 import json
 import re
 import subprocess
+from collections import Counter
 
 import pytest
 from helpers import export_invoice
@@ -55,9 +56,50 @@ def test_preview_keeps_editable_amounts_and_export_checks_original_values(client
     assert [error["field"] for error in result.errors] == error_fields
     assert form == MultiDict(fields)
     if error_fields:
+        assert result.adjustments is None
         errors = preserved(export_invoice(client, data=fields), fields)
         assert [error["field"] for error in errors] == error_fields
         assert not list(appmod.OUTPUT_DIR.iterdir())
+
+
+@pytest.mark.parametrize("preview", [True, False])
+def test_assembly_reads_each_adjustment_once_and_uses_the_checked_values(client, preview):
+    fields = dict(discount=" 1,005 ", discount_type="abs", discount_reason=" Loyalty ",
+                  prepaid="1,234e+1", prepaid_ref=" ADV-1 ")
+    reads = Counter()
+
+    class TrackedForm(MultiDict):
+        def get(self, key, *args, **kwargs):
+            if key in fields:
+                reads[key] += 1
+            return super().get(key, *args, **kwargs)
+
+    form = TrackedForm(FORM | fields)
+    inputs = None
+    if not preview:
+        inputs = validate_invoice_inputs(form)
+        assert not inputs.errors
+        # A later form read would silently substitute unchecked values.
+        for field in fields:
+            form[field] = "changed"
+    with appmod.app.test_request_context("/"):
+        data, _, _ = appmod._assemble(form, inputs=inputs)
+    assert reads == {key: 1 for key in fields}
+    assert {key: data["invoice"][key] for key in fields} == dict(
+        discount="1.005", discount_type="abs", discount_reason="Loyalty",
+        prepaid="1.234e+1", prepaid_ref="ADV-1")
+
+
+def test_customer_items_and_failed_checks_cannot_supply_an_invoice_for_export(client):
+    form = MultiDict(dict(FORM, discount="12 EUR", prepaid="invalid"))
+    customer = validate_invoice_inputs(form, items_only=True)
+    failed = validate_invoice_inputs(form)
+    assert customer.items and not customer.errors
+    assert failed.errors and not failed.items
+    for inputs in (customer, failed):
+        assert inputs.adjustments is None
+        with pytest.raises(ValueError, match="validated invoice inputs"):
+            appmod._assemble(form, inputs=inputs)
 
 
 @pytest.mark.parametrize('field', ['quantity', 'unit_price', 'item_discount', 'discount', 'prepaid'])
