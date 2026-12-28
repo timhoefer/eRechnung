@@ -28,6 +28,7 @@ function recalcEls() {
   _recalcEls = {
     provisional: q("#totals-provisional"),
     incompleteItems: q("#totals-incomplete-items"),
+    currency: q('[name="currency"]'), invalidCurrency: q("#totals-invalid-currency"),
     invalidDiscount: q("#totals-invalid-discount"),
     invalidPrepaid: q("#totals-invalid-prepaid"),
     taxSel: q("#tax_treatment"), docType: q("#doc_type"), discount: q("#discount"),
@@ -98,11 +99,13 @@ function updateTotalsHint(el, {incompleteItems, discountModeReady}) {
   if (!el.provisional) return;
   const invalidDiscount = invalidAdjustment(el.discount?.value);
   const invalidPrepaid = invalidAdjustment(el.prepaid?.value);
+  const invalidCurrency = InvoiceCalc.currencyCode(el.currency?.value) === null;
   const invalidOption = !discountModeReady || el.taxSel?.value === "" || el.docType?.value === "";
   el.incompleteItems.hidden = !incompleteItems;
   el.invalidDiscount.hidden = !invalidDiscount;
   el.invalidPrepaid.hidden = !invalidPrepaid;
-  el.provisional.hidden = !(incompleteItems || invalidDiscount || invalidPrepaid || invalidOption);
+  el.invalidCurrency.hidden = !invalidCurrency;
+  el.provisional.hidden = !(incompleteItems || invalidDiscount || invalidPrepaid || invalidOption || invalidCurrency);
 }
 
 function recalc() {
@@ -520,11 +523,10 @@ function syncItemExtras() {
 
 // Beschriftung der „Betrag“-Option am Währungssymbol ausrichten.
 function currencySymbol(code) {
-  return { EUR: "€", USD: "$", GBP: "£", CHF: "CHF", JPY: "¥" }[code] || code || "€";
+  return { EUR: "€", USD: "$", GBP: "£", CHF: "CHF", JPY: "¥" }[code] || code || "?";
 }
 function updateDiscTypeLabels(scope = document) {
-  const curEl = document.querySelector("[name='currency']");
-  const sym = currencySymbol((curEl ? curEl.value : "EUR").trim().toUpperCase());
+  const sym = currencySymbol(InvoiceCalc.currencyCode(recalcEls().currency?.value));
   // €-Option am Währungssymbol ausrichten und Button-Label neu setzen.
   scope.querySelectorAll('.disc-type option[value="abs"]').forEach((o) => {
     o.text = sym;
@@ -1524,6 +1526,7 @@ document.addEventListener("input", (e) => {
     validateMasterData();
     return;
   }
+  if (e.target.name === "currency") updateDiscTypeLabels();
   // The change handler first selects the tax treatment for the new country.
   if (e.target.id !== "buyer_country") {
     recalc();
@@ -1624,7 +1627,6 @@ document.addEventListener("change", (e) => {
   if (e.target.id === "tax_treatment") showNote();
   if (e.target.id === "doc_type") { toggleRefFields(); updatePeriodHint(); }
   if (e.target.classList.contains("disc-type") || e.target.name === "unit") recalc();
-  if (e.target.name === "currency") updateDiscTypeLabels();
   if (e.target.id === "buyer_country") {
     // WA and NT can refer to different states across countries.
     updateStateField("");

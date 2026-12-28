@@ -1,9 +1,11 @@
 """Normalized invoice options must agree across the preview and exported documents."""
 import json
+from io import BytesIO
 
 import pytest
 from helpers import export_invoice
 from lxml import html
+from pypdf import PdfReader
 from test_export_consistency import exported_files
 from test_invoice_integration import native_dependencies as native_dependencies
 from test_issuer_profiles import FORM
@@ -11,6 +13,22 @@ from test_issuer_profiles import client as client
 
 import app
 from zugferd import PROFILE_GUIDELINES
+
+
+def test_invalid_currency_is_a_placeholder_in_visual_previews_only(client):
+    fields = dict(FORM, currency="uſd")
+    design = dict(fields, design_scope=client.get("/designs").json["scope"], design="{}")
+    for path, data in [("/preview-html", fields), ("/designs/preview", design)]:
+        response = client.post(path, data=data)
+        assert response.status_code == 200
+        text = " ".join(" ".join(html.fromstring(response.data).itertext()).split())
+        assert "? 100.00" in text and "Total due ? 119.00" in text and "USD" not in text
+    response = client.post("/preview-pdf", data=fields)
+    assert response.status_code == 200
+    text = " ".join(PdfReader(BytesIO(response.data)).pages[0].extract_text().split())
+    assert "Total due ? 119.00" in text and "USD" not in text
+    assert client.post("/preview", data=fields).status_code == 422  # Would embed XML.
+    assert not list(app.OUTPUT_DIR.iterdir())
 
 
 @pytest.mark.parametrize("profile,treatment,category,total", [

@@ -16,6 +16,12 @@
     return text.slice(start, end);
   }
 
+  // Match read_invoice_header: check ASCII before uppercasing (e.g. uſd).
+  function currencyCode(value = "EUR") {
+    const code = trimNumericInput(value);
+    return /^[A-Za-z]{3}$/.test(code) ? code.toUpperCase() : null;
+  }
+
   // Zahleneingabe -> normalisierter Dezimaltext. Deutsche Schreibweise: Komma = Dezimaltrenner, Punkte
   // = Tausender. Ohne Komma gilt der Punkt (falls vorhanden) als Dezimaltrenner.
   // MUSS mit normalize_number() übereinstimmen, sonst weichen Vorschau und PDF ab.
@@ -127,7 +133,7 @@
     };
   }
 
-  const api = { trimNumericInput, numericText, parseNumber, num, q, lineNet, totals, totalsCents };
+  const api = { trimNumericInput, currencyCode, numericText, parseNumber, num, q, lineNet, totals, totalsCents };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.InvoiceCalc = api;
 })(typeof self !== "undefined" ? self : this);
