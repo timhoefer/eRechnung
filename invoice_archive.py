@@ -493,6 +493,12 @@ def _stage_with_backup(output: Path) -> Iterator[tuple[Path, dict[str, str], dic
                 stage.rmdir()
 
 
+def _deletion_entry(name: str) -> str:
+    # Legacy documents and validation receipts can already use the full
+    # filesystem name limit. The manifest retains the original name.
+    return digest(os.fsencode(name)) + ".displaced"
+
+
 def _move_to_journal(target: Path, displaced: Path, checksum: str) -> None:
     """Take the exact file out of circulation before authorizing its removal."""
     if not _matches(target, checksum):
@@ -534,7 +540,7 @@ def _finish_journal(output: Path, manifest: dict) -> None:
             backup = completed / "previous"
             if backup.is_symlink() or backup.is_junction():
                 return
-            _remove_known(completed, {name + ".displaced": h for name, h in manifest["sha256"].items()})
+            _remove_known(completed, {_deletion_entry(name): h for name, h in manifest["sha256"].items()})
             _remove_known(backup, manifest["sha256"])
             backup.rmdir()
             _remove_known(completed, {manifest["source"]: digest(b"")})
@@ -556,7 +562,7 @@ def _rollback_deletion(output: Path, manifest: dict) -> None:
         raise ArchiveError("invalid_archive", "Invalid pending archive deletion.")
     for name, checksum in hashes.items():
         target = output / name
-        displaced = backup.parent / (name + ".displaced")
+        displaced = backup.parent / _deletion_entry(name)
         # A crash can happen between the exclusive move and its hash check.
         # Keep both versions for recovery if an unapproved file was moved.
         if (not _matches(backup / name, checksum) or target.is_symlink()
@@ -598,7 +604,7 @@ def delete_archive_bundle(document: Path, hashes: dict[str, str]) -> None:
         _sync_dir(output)
     try:
         for name, checksum in hashes.items():
-            _move_to_journal(output / name, pending / (name + ".displaced"), checksum)
+            _move_to_journal(output / name, pending / _deletion_entry(name), checksum)
         _finish_journal(output, manifest)
     except (OSError, ArchiveError):
         if pending.exists():

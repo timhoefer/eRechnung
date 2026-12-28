@@ -427,16 +427,19 @@ def test_saved_items_refresh_customer_and_invalid_edit_preserves_saved_items(liv
 def test_locked_archive_file_shows_server_error_and_keeps_row(live_page, client, fast_generation, monkeypatch):
     from playwright.sync_api import expect
 
+    import invoice_archive
+
     assert export_invoice(client, data=dict(FORM, profile='xrechnung')).status_code == 200
     xml = (m.OUTPUT_DIR / SOURCE).with_suffix('.xml')
-    unlink = Path.unlink
+    before = xml.read_bytes()
+    rename = invoice_archive._rename_exclusive
 
-    def deny_xml(path, *args, **kwargs):
-        if path == xml:
+    def deny_xml(source: Path, target: Path):
+        if source == xml:
             raise PermissionError('XML locked')
-        return unlink(path, *args, **kwargs)
+        return rename(source, target)
 
-    monkeypatch.setattr(Path, 'unlink', deny_xml)
+    monkeypatch.setattr(invoice_archive, '_rename_exclusive', deny_xml)
     page = open_editor(live_page)
     page.locator('#settings-toggle').click()
     page.locator('.row-menu summary').click()
@@ -449,6 +452,8 @@ def test_locked_archive_file_shows_server_error_and_keeps_row(live_page, client,
     expect(page.locator('#toast')).to_have_text(response.value.json()['message'])
     expect(delete).to_be_enabled()
     expect(page.locator('.arch-row')).to_have_count(1)
+    assert xml.read_bytes() == before
+    assert not (m.OUTPUT_DIR / '.archive-pending').exists()
 
 
 def test_typing_past_known_reference_clears_only_the_suggested_date(live_page, fast_generation):

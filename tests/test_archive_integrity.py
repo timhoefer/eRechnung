@@ -217,6 +217,32 @@ def test_failed_delete_rolls_back_documents_csv_and_validation_receipts(client, 
     assert not list(m.OUTPUT_DIR.iterdir())
 
 
+def test_long_legacy_filename_can_be_recovered_and_deleted(tmp_path, monkeypatch):
+    # Even the validation receipt fits within 255 bytes. Adding another
+    # suffix to a legacy filename in the pending journal would exceed it.
+    pdf = tmp_path / ("A" * 234 + ".pdf")
+    pdf.write_bytes(b"Legacy")
+    receipt = receipt_path(pdf)
+    receipt.write_bytes(b"Validation")
+    original = files(tmp_path)
+    hashes = {path.name: archive.digest(path.read_bytes()) for path in (pdf, receipt)}
+    rename = archive._rename_exclusive
+
+    def interrupt(source, target):
+        rename(source, target)
+        if source == pdf:
+            raise RuntimeError("Interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "_rename_exclusive", interrupt)
+        with pytest.raises(RuntimeError, match="Interrupted"):
+            archive.delete_archive_bundle(pdf, hashes)
+    archive.recover_interrupted_deletion(tmp_path)
+    assert files(tmp_path) == original
+    archive.delete_archive_bundle(pdf, hashes)
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("replacement", [False, True])
 def test_interrupted_delete_rechecks_displaced_file_before_rollback(client, fast_generation, monkeypatch, replacement):
     assert export_invoice(client, data=FORM).status_code == 200
@@ -245,7 +271,7 @@ def test_interrupted_delete_rechecks_displaced_file_before_rollback(client, fast
         with pytest.raises(archive.ArchiveError):
             archive.recover_interrupted_deletion(output)
         assert not pdf.exists()
-        assert (pending / (SOURCE + ".displaced")).read_bytes() == b"Incoming document"
+        assert (pending / archive._deletion_entry(SOURCE)).read_bytes() == b"Incoming document"
         assert (pending / "previous" / SOURCE).read_bytes() == original
     else:
         archive.recover_interrupted_deletion(output)
