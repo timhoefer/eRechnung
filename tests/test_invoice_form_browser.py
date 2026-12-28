@@ -123,6 +123,41 @@ def test_language_switch_during_cancellation_preserves_invoice_deadline(live_pag
     assert archived['invoice']['due_date'] == expected.isoformat()
 
 
+@pytest.mark.parametrize('kind', ['381', '380'])
+def test_rejected_export_preserves_inactive_dates_only_in_the_editor(live_page, fast_generation, kind):
+    page = open_editor(live_page)
+    issue = date.today()
+    fill_invoice(page, issue_date=issue.isoformat(), buyer_payment_term_days='47')
+    due = (issue + timedelta(days=51)).isoformat()
+    reference = (issue - timedelta(days=7)).isoformat()
+    page.locator('[name=due_date]').fill(due)
+    doc_type = page.locator('#doc_type')
+    doc_type.select_option('381')
+    page.locator('[name=ref_number]').fill('EXTERNAL-FOO')
+    page.locator('[name=ref_date]').fill(reference)
+    doc_type.select_option(kind)
+    page.locator('[name=currency]').fill('1X2')
+    assert submit_invoice(page) == 422
+    inactive = {'due_date'} if kind == '381' else {'ref_number', 'ref_date', '_auto_ref_number'}
+    assert not inactive.intersection(page.evaluate('Object.keys(window.SUBMITTED_FORM)'))
+    assert page.locator('[name=due_date]').input_value() == due
+    with page.expect_navigation():
+        page.locator('.langswitch a').filter(has_text='EN').click()
+    doc_type.select_option('384')
+    assert page.locator('[name=buyer_payment_term_days]').input_value() == '47'
+    assert page.locator('[name=due_date]').input_value() == due
+    assert page.locator('[name=ref_number]').input_value() == 'EXTERNAL-FOO'
+    assert page.locator('[name=ref_date]').input_value() == reference
+    doc_type.select_option(kind)
+    page.locator('[name=currency]').fill('EUR')
+    assert submit_invoice(page) == 200
+    archived = json.loads((m.OUTPUT_DIR / SOURCE).with_suffix('.json').read_bytes())['invoice']
+    assert archived['due_date'] == (None if kind == '381' else due)
+    assert archived['ref_number'] == ('EXTERNAL-FOO' if kind == '381' else None)
+    assert archived['ref_date'] == (reference if kind == '381' else None)
+    assert not any(key.startswith('_draft_') for key in archived)
+
+
 @pytest.mark.parametrize('language,edit', [('de', True), ('en', True), ('en', False)])
 def test_export_rechecks_invoice_after_pending_seller_save(live_page, fast_generation, language, edit):
     from playwright.sync_api import expect
@@ -153,6 +188,61 @@ def test_export_rechecks_invoice_after_pending_seller_save(live_page, fast_gener
         assert response.value.status == 200
     archived = json.loads((m.OUTPUT_DIR / SOURCE).with_suffix('.json').read_bytes())
     assert Decimal(archived['items'][0]['unit_price']) == (123 if edit else 100)
+
+
+def test_export_requires_new_click_after_confirming_changed_default_bank(live_page, fast_generation):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page)
+    page.locator('#master-data > summary').click()
+    bank = page.locator('#bank-account-select')
+    original = bank.input_value()
+    held = []
+    page.route('**/settings/autosave*', lambda route: held.append(route), times=1)
+    with page.expect_request('**/settings/autosave*'):
+        page.locator('#generate-btn').click()
+    page.locator('#settings-form [name=iban]').fill('DE89370400440532013000')
+    changed = bank.input_value()
+    assert changed != original
+    held.pop().continue_()
+    page.locator('#change-confirm-button').click()
+    expect(page.locator('#toast')).to_have_text(m.translate('de')['export_draft_changed'])
+    expect(page.locator('#generate-btn')).to_be_enabled()
+    assert not list(m.OUTPUT_DIR.glob('*.json'))
+    assert submit_invoice(page) == 200
+    archived = json.loads((m.OUTPUT_DIR / SOURCE).with_suffix('.json').read_bytes())
+    assert archived['invoice']['bank_account'] == changed
+
+
+@pytest.mark.parametrize('export_first', [True, False])
+def test_export_and_language_switch_do_not_start_competing_saves(live_page, fast_generation, export_first):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page)
+    export = page.locator('#generate-btn')
+    english = page.locator('.langswitch a').filter(has_text='EN')
+    first, second = (export, english) if export_first else (english, export)
+    held = []
+    # Also intercept any spurious retry so a regression cannot flood the test server.
+    page.route('**/settings/autosave*', lambda route: held.append(route))
+    with page.expect_request('**/settings/autosave*'):
+        first.click()
+    price = page.locator('[name=unit_price]')
+    price.fill('123')
+    second.click()
+    if export_first:
+        held[0].continue_()
+        expect(page.locator('#toast')).to_have_text(m.translate('de')['export_draft_changed'])
+    else:
+        with page.expect_navigation():
+            held[0].continue_()
+        expect(page.locator('html')).to_have_attribute('lang', 'en')
+    assert len(held) == 1
+    expect(price).to_have_value('123')
+    expect(export).to_be_enabled()
+    assert not list(m.OUTPUT_DIR.glob('*.json'))
 
 
 def test_issuer_switch_protects_partial_drafts_without_prompting_on_defaults(live_page, client):

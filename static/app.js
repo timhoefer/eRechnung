@@ -390,7 +390,7 @@ function updatePeriodHint() {
   hint.hidden = filled;  // informativ: nur ausblenden, wenn ein Zeitraum eingetragen ist
 }
 
-// Hidden values are kept for switching back, but must not be sent or validated.
+// Inactive values may be restored in the editor, but are never invoice fields.
 function toggleRefFields() {
   const sel = document.querySelector("#doc_type");
   if (!sel) return;
@@ -563,14 +563,18 @@ function snapshotForm(form) {
   });
   return data;
 }
+const inactiveDraftFields = '.ref-field input:disabled, [name="due_date"]:disabled';
 function snapshotCustomerDraft(form) {
   const draft = {...snapshotForm(form), _customer_identity: [lastSavedCustomerName]};
-  // Only the local draft needs fields temporarily disabled by the document type.
-  // Preview and export still use FormData, which omits them.
-  for (const input of form.querySelectorAll('.ref-field input:disabled, [name="due_date"]:disabled')) {
-    draft[input.name] = [input.value];
-  }
+  for (const input of form.querySelectorAll(inactiveDraftFields)) draft[input.name] = [input.value];
   return draft;
+}
+function appendInactiveDraft({target, formData}) {
+  // Only the local export POST can return these as editor metadata on failure.
+  // A successful submission leaves no draft behind for the next invoice.
+  for (const input of target.querySelectorAll(inactiveDraftFields)) {
+    formData.set("_draft_" + input.name, input.value);
+  }
 }
 function revealInvoiceExtras(form) {
   if (!form) return;
@@ -1020,6 +1024,11 @@ function openRefMenu(input) {
     i => chooseRef(pool[i]));
 }
 let referenceLoadPending = false;
+// These actions all drain the same save queue. Two concurrent drains would
+// keep seeing each other's writes and enqueue new saves indefinitely.
+function editorActionPending() {
+  return referenceLoadPending || issuerDeletionPending || issuerSwitchPending || languageSwitchPending || invoiceSubmitPending;
+}
 function loadReference(r) {
   const kind = document.getElementById("doc_type")?.value;
   const destination = r && r[kind];
@@ -1027,8 +1036,7 @@ function loadReference(r) {
   return loadArchiveInvoice(() => window.location.assign(destination), true);
 }
 async function loadArchiveInvoice(navigate, loadingReference = false) {
-  if (referenceLoadPending || issuerDeletionPending || customerSavePending || customerSwitchPending || customerDeletionPending
-      || issuerSwitchPending || languageSwitchPending || invoiceSubmitPending) return;
+  if (editorActionPending() || customerSavePending || customerSwitchPending || customerDeletionPending) return;
   referenceLoadPending = true;
   try {
     if (invoiceHasContent(loadingReference)) {
@@ -1883,7 +1891,7 @@ document.addEventListener("submit", async (e) => {
   if (form.id !== "invoice-form") return;
   if (e.submitter && e.submitter.hasAttribute("formaction")) return; // nur der Erzeugen-Button
   e.preventDefault();
-  if (invoiceSubmitPending || referenceLoadPending) return;
+  if (editorActionPending()) return;
   if (sellerConflict) { showSellerConflict(); return; }
   const treatment = document.querySelector("#tax_treatment");
   const vat = form.querySelector('[name="buyer_vat_id"]');
@@ -1900,9 +1908,9 @@ document.addEventListener("submit", async (e) => {
   let submitted = false;
   try {
     // The editor stays usable while saving. A changed invoice needs a new click.
-    const invoice = JSON.stringify(invoiceFieldValues());
+    const invoice = JSON.stringify(invoiceFieldValues({forExport: true}));
     if (!(await flushSellerSaves())) return;
-    if (sellerConflict || issuerDeletionPending || invoice !== JSON.stringify(invoiceFieldValues())) {
+    if (sellerConflict || issuerDeletionPending || invoice !== JSON.stringify(invoiceFieldValues({forExport: true}))) {
       flashError(window.MSG_EXPORT_CHANGED);
       return;
     }
@@ -1910,6 +1918,7 @@ document.addEventListener("submit", async (e) => {
     const revision = document.getElementById("settings-form")?.querySelector('[name="seller_revision"]');
     const expected = form.querySelector('[name="seller_revision"]');
     if (revision && expected) expected.value = revision.value;
+    form.addEventListener("formdata", appendInactiveDraft, {once: true});
     form.submit();
     submitted = true;
   } finally {
@@ -2027,15 +2036,16 @@ async function deleteIssuer(form) {
   }
 }
 
-function invoiceFieldValues() {
+function invoiceFieldValues({forExport = false} = {}) {
   const form = document.getElementById("invoice-form");
   if (!form) return [];
   // Include repeating items and optional inputs. The hidden format selector is
   // user-editable, unlike issuer IDs, revision tokens and other bookkeeping.
   return [...form.querySelectorAll('input[name]:not([type=hidden]), select[name], textarea[name], #profile')]
     .map(el => {
-      // The default account's generated key also changes on master-data edits.
-      if (el.name === "bank_account" && el.selectedIndex <= 0) return [el.name, ""];
+      // Editing the default account alone doesn't create an invoice draft.
+      // Export, however, must compare the exact payment details at click time.
+      if (!forExport && el.name === "bank_account" && el.selectedIndex <= 0) return [el.name, ""];
       return [el.name, el.type === "checkbox" ? el.checked : el.value];
     });
 }
@@ -2061,7 +2071,7 @@ async function switchIssuer(form) {
   const target = select && select.value;
   // Also reset ignored changes so the selector always names the loaded form.
   if (select) select.value = window.ISSUER_ID;
-  if (issuerSwitchPending || issuerDeletionPending || referenceLoadPending) return;
+  if (editorActionPending()) return;
   if (form.id === "issuer-switch-form" && target === window.ISSUER_ID) return;
   issuerSwitchPending = true;
   if (select) select.disabled = true;
@@ -2125,8 +2135,7 @@ document.addEventListener("submit", async (event) => {
 });
 
 async function switchLanguage(url) {
-  if (languageSwitchPending || issuerSwitchPending || issuerDeletionPending || referenceLoadPending
-      || customerSavePending || customerDeletionPending || customerSwitchPending) return;
+  if (editorActionPending() || customerSavePending || customerDeletionPending || customerSwitchPending) return;
   languageSwitchPending = true;
   try {
     // Existing master-data edits are only saved after explicit confirmation.
@@ -2178,7 +2187,13 @@ let restoredFromLang = false;
   if (!window.SUBMITTED_FORM && !raw) return;
   sessionStorage.removeItem(languageDraftKey());
   try {
-    const parsed = window.SUBMITTED_FORM || JSON.parse(raw);
+    const parsed = {...(window.SUBMITTED_FORM || JSON.parse(raw))};
+    // Both a rejected export and a cancelled confirmation can return a POST.
+    // Only restore these inputs, with explicitly submitted fields taking priority.
+    for (const name of ["due_date", "ref_number", "ref_date", "_auto_ref_number"]) {
+      const draft = parsed["_draft_" + name];
+      if (draft && !parsed[name]) parsed[name] = draft;
+    }
     const form = document.getElementById("invoice-form");
     // An unchecked acknowledgement is absent from FormData. Never silently
     // adopt the new revision from a language-switch GET for an older draft.

@@ -991,6 +991,7 @@ for (const action of ["switch", "export"]) {
       const form = {
         id: action === "switch" ? "issuer-create-form" : "invoice-form",
         matches: () => false,
+        addEventListener() {},
         querySelector: (selector) => selector === '[name="seller_revision"]' ? invoiceRevision : null,
         reportValidity: () => true,
         submit() { submissions++; },
@@ -1177,7 +1178,8 @@ test("invoice export waits for master data, blocks on failure and prevents doubl
   app.clearTimeout = () => {};
   let finishSave, saves = 0, exports = 0;
   app.autosaveSeller = () => { saves++; return new Promise((resolve) => { finishSave = resolve; }); };
-  const form = {id: "invoice-form", matches: () => false, querySelector: () => null, reportValidity: () => true, submit() { exports++; }};
+  const form = {id: "invoice-form", matches: () => false, addEventListener() {}, querySelector: () => null,
+    reportValidity: () => true, submit() { exports++; }};
   const button = {disabled: false, hasAttribute: () => false};
   app.document.getElementById = (id) => id === "generate-btn" ? button : null;
   let prevented = 0;
