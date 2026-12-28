@@ -520,6 +520,7 @@ function missingItemValue(name) {
 }
 function alignItemFields({target: form, formData}) {
   const rows = form.querySelectorAll("#items .position-row");
+  let needsReview = !!form.querySelector("#review-items:required:not(:checked)");
   for (const name of ITEM_FIELDS) {
     if (formData.getAll(name).length >= rows.length) continue;
     formData.delete(name);
@@ -527,11 +528,15 @@ function alignItemFields({target: form, formData}) {
       const field = row.querySelector(`[name="${name}"]`);
       const missing = !field || field.matches(":disabled") ||
         (field.tagName === "SELECT" && !field.querySelector("option:checked:enabled"));
+      // Empty text and dates are valid defaults. Losing a populated field
+      // could therefore drop a free line, a service period or a discount reason.
+      if (missing && ITEM_FORM_DEFAULTS[name] === "" && (!field || field.value.trim())) {
+        needsReview = true;
+      }
       formData.append(name, missing ? missingItemValue(name) : field.value);
     }
   }
-  // An unchecked checkbox is normally omitted on a language switch.
-  if (form.querySelector("#review-items:required:not(:checked)")) formData.append("_review_items", "1");
+  if (needsReview) formData.append("_review_items", "1");
 }
 document.getElementById("invoice-form")?.addEventListener("formdata", alignItemFields);
 

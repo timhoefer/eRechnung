@@ -1,4 +1,5 @@
 """Exercise incomplete submissions through correction and the embedded invoice XML."""
+import json
 from decimal import Decimal
 
 import pytest
@@ -95,6 +96,38 @@ def test_missing_middle_price_does_not_borrow_the_next_price(live_page):
     prices.nth(1).fill("500")
     assert submit_invoice(page) == 200
     assert_exported_totals([100, 500, 300], "1071.00")
+
+
+@pytest.mark.parametrize("omitted", [
+    {"description": "Complimentary editing"},
+    {"item_start": "2026-01-01", "item_end": "2026-01-30"},
+    {"item_discount_reason": "Loyalty"},
+])
+def test_omitted_text_or_dates_cannot_silently_disappear(live_page, omitted):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    row = add_position(page, "Complimentary editing", "0")
+    if "description" not in omitted:
+        row.locator(".add-extras").click()
+    for name, value in omitted.items():
+        field = row.locator(f"[name={name}]")
+        field.fill(value)
+        field.evaluate("el => el.disabled = true")
+
+    assert submit_invoice(page) == 422
+    assert not list(app.OUTPUT_DIR.iterdir())
+    switch_language(page)
+    assert not page.locator("#invoice-form").evaluate("form => form.checkValidity()")
+    if "description" not in omitted and row.locator(".add-extras").is_visible():
+        row.locator(".add-extras").click()
+    for name, value in omitted.items():
+        row.locator(f"[name={name}]").fill(value)
+    page.locator("#review-items").check()
+    assert submit_invoice(page) == 200
+    sidecar, = app.OUTPUT_DIR.glob("*.json")
+    items = json.loads(sidecar.read_text(encoding="utf-8"))["items"]
+    assert [item["description"] for item in items] == ["Design", "Complimentary editing"]
+    assert {name: items[1][name] for name in omitted} == omitted
 
 
 def test_rejected_unit_is_provisional_after_switching_languages(live_page):
