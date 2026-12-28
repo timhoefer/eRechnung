@@ -390,7 +390,7 @@ function updatePeriodHint() {
   hint.hidden = filled;  // informativ: nur ausblenden, wenn ein Zeitraum eingetragen ist
 }
 
-// Hidden values are kept for switching back, but must not be sent or validated.
+// Inactive values may be restored in the editor, but are never invoice fields.
 function toggleRefFields() {
   const sel = document.querySelector("#doc_type");
   if (!sel) return;
@@ -563,8 +563,18 @@ function snapshotForm(form) {
   });
   return data;
 }
+const inactiveDraftFields = '.ref-field input:disabled, [name="due_date"]:disabled';
 function snapshotCustomerDraft(form) {
-  return {...snapshotForm(form), _customer_identity: [lastSavedCustomerName]};
+  const draft = {...snapshotForm(form), _customer_identity: [lastSavedCustomerName]};
+  for (const input of form.querySelectorAll(inactiveDraftFields)) draft[input.name] = [input.value];
+  return draft;
+}
+function appendInactiveDraft({target, formData}) {
+  // Only the local export POST can return these as editor metadata on failure.
+  // A successful submission leaves no draft behind for the next invoice.
+  for (const input of target.querySelectorAll(inactiveDraftFields)) {
+    formData.set("_draft_" + input.name, input.value);
+  }
 }
 function revealInvoiceExtras(form) {
   if (!form) return;
@@ -1014,6 +1024,15 @@ function openRefMenu(input) {
     i => chooseRef(pool[i]));
 }
 let referenceLoadPending = false;
+// These actions all drain the same save queue. Two concurrent drains would
+// keep seeing each other's writes and enqueue new saves indefinitely.
+function editorActionPending() {
+  // Once handed to the browser a POST no longer drains the save queue.
+  // A stopped navigation need not report an error to the old page, so keep
+  // navigation available while still preventing any second export.
+  return referenceLoadPending || issuerDeletionPending || issuerSwitchPending || languageSwitchPending ||
+    invoiceSubmitState === "saving";
+}
 function loadReference(r) {
   const kind = document.getElementById("doc_type")?.value;
   const destination = r && r[kind];
@@ -1021,8 +1040,7 @@ function loadReference(r) {
   return loadArchiveInvoice(() => window.location.assign(destination), true);
 }
 async function loadArchiveInvoice(navigate, loadingReference = false) {
-  if (referenceLoadPending || issuerDeletionPending || customerSavePending || customerSwitchPending || customerDeletionPending
-      || issuerSwitchPending || languageSwitchPending || invoiceSubmitPending) return;
+  if (editorActionPending() || customerSavePending || customerSwitchPending || customerDeletionPending) return;
   referenceLoadPending = true;
   try {
     if (invoiceHasContent(loadingReference)) {
@@ -1864,20 +1882,28 @@ document.addEventListener("click", (e) => {
 });
 
 // Export only after the current master data was saved and checked for conflicts.
-let invoiceSubmitPending = false;
-window.addEventListener("pageshow", (event) => {
-  // Back navigation may restore the disabled button and JS state from bfcache.
-  if (!event.persisted || !invoiceSubmitPending) return;
-  invoiceSubmitPending = false;
+let invoiceSubmitState = "idle";
+function resetInvoiceSubmission() {
+  if (invoiceSubmitState !== "submitted") return;
+  invoiceSubmitState = "idle";
   const button = document.getElementById("generate-btn");
   if (button) button.disabled = false;
+}
+window.addEventListener("pageshow", (event) => {
+  // Back navigation may restore the disabled button and JS state from bfcache.
+  if (event.persisted) resetInvoiceSubmission();
+});
+window.navigation?.addEventListener("navigate", (event) => {
+  if (event.sourceElement?.id !== "invoice-form" || !event.formData) return;
+  // Stop loading can leave this same editor on screen. Never replay a POST.
+  event.signal.addEventListener("abort", resetInvoiceSubmission, {once: true});
 });
 document.addEventListener("submit", async (e) => {
   const form = e.target;
   if (form.id !== "invoice-form") return;
   if (e.submitter && e.submitter.hasAttribute("formaction")) return; // nur der Erzeugen-Button
   e.preventDefault();
-  if (invoiceSubmitPending || referenceLoadPending) return;
+  if (invoiceSubmitState !== "idle" || editorActionPending()) return;
   if (sellerConflict) { showSellerConflict(); return; }
   const treatment = document.querySelector("#tax_treatment");
   const vat = form.querySelector('[name="buyer_vat_id"]');
@@ -1887,22 +1913,31 @@ document.addEventListener("submit", async (e) => {
     vat.focus();
     return;
   }
-  invoiceSubmitPending = true;
+  invoiceSubmitState = "saving";
   const button = e.submitter;
   if (button) button.disabled = true;
   clearTimeout(sellerSaveTimer);
-  let submitted = false;
   try {
-    if (await flushSellerSaves() && form.reportValidity()) {
-      const revision = document.getElementById("settings-form")?.querySelector('[name="seller_revision"]');
-      const expected = form.querySelector('[name="seller_revision"]');
-      if (revision && expected) expected.value = revision.value;
-      form.submit();
-      submitted = true;
+    // The editor stays usable while saving. A changed invoice needs a new click.
+    const invoice = JSON.stringify(invoiceFieldValues({forExport: true}));
+    if (!(await flushSellerSaves())) return;
+    if (sellerConflict || issuerDeletionPending || invoice !== JSON.stringify(invoiceFieldValues({forExport: true}))) {
+      flashError(window.MSG_EXPORT_CHANGED);
+      return;
     }
+    if (!form.reportValidity()) return;
+    const revision = document.getElementById("settings-form")?.querySelector('[name="seller_revision"]');
+    const expected = form.querySelector('[name="seller_revision"]');
+    if (revision && expected) expected.value = revision.value;
+    // A previous language navigation can still be waiting for its redirect.
+    // This POST carries its own draft and supersedes both saved views.
+    window.InvoiceDraft.clear(languageDraftKey());
+    form.addEventListener("formdata", appendInactiveDraft, {once: true});
+    form.submit();
+    invoiceSubmitState = "submitted";
   } finally {
-    if (!submitted) {
-      invoiceSubmitPending = false;
+    if (invoiceSubmitState === "saving") {
+      invoiceSubmitState = "idle";
       if (button) button.disabled = false;
     }
   }
@@ -1922,8 +1957,14 @@ document.addEventListener("input", (e) => {
 const settingsFormEl = document.getElementById("settings-form");
 const masterReload = document.getElementById("master-reload");
 function reloadMasterData() {
-  sessionStorage.setItem(languageDraftKey(), JSON.stringify(snapshotCustomerDraft(document.getElementById("invoice-form"))));
-  window.location.assign(window.FORM_URL);
+  const target = saveNavigationDraft();
+  // Changing only the fragment would keep the stale master data on screen.
+  if (window.location.pathname + window.location.search === window.FORM_URL) {
+    window.history.replaceState(window.history.state, "", target);
+    window.location.reload();
+  } else {
+    window.location.assign(window.FORM_URL + target);
+  }
 }
 if (masterReload) masterReload.addEventListener("click", reloadMasterData);
 if (settingsFormEl) {
@@ -2015,15 +2056,25 @@ async function deleteIssuer(form) {
   }
 }
 
-function invoiceFieldValues() {
+function invoiceFieldValues({forExport = false} = {}) {
   const form = document.getElementById("invoice-form");
   if (!form) return [];
   // Include repeating items and optional inputs. The hidden format selector is
   // user-editable, unlike issuer IDs, revision tokens and other bookkeeping.
   return [...form.querySelectorAll('input[name]:not([type=hidden]), select[name], textarea[name], #profile')]
     .map(el => {
-      // The default account's generated key also changes on master-data edits.
-      if (el.name === "bank_account" && el.selectedIndex <= 0) return [el.name, ""];
+      // Editing the default account alone doesn't create an invoice draft.
+      // Export, however, must compare the exact payment details at click time.
+      if (!forExport && el.name === "bank_account" && el.selectedIndex <= 0) return [el.name, ""];
+      if (forExport && el.name === "bank_account") {
+        // The selection key normalizes payment fields. PDF and XML keep their
+        // spelling, and the PDF falls back to the issuer name for the payee.
+        const account = collectAccounts().find(a => a.key === el.value);
+        if (account) {
+          const payee = account.holder || settingsFormEl.querySelector('[name="name"]')?.value.trim() || "";
+          return [el.name, el.value, account.paymentFields, payee];
+        }
+      }
       return [el.name, el.type === "checkbox" ? el.checked : el.value];
     });
 }
@@ -2049,7 +2100,7 @@ async function switchIssuer(form) {
   const target = select && select.value;
   // Also reset ignored changes so the selector always names the loaded form.
   if (select) select.value = window.ISSUER_ID;
-  if (issuerSwitchPending || issuerDeletionPending || referenceLoadPending) return;
+  if (editorActionPending()) return;
   if (form.id === "issuer-switch-form" && target === window.ISSUER_ID) return;
   issuerSwitchPending = true;
   if (select) select.disabled = true;
@@ -2093,6 +2144,11 @@ function languageDraftKey() {
   return window.CORRECTION_SOURCE ? key + ":correction:" + window.CORRECTION_SOURCE : key;
 }
 
+function saveNavigationDraft() {
+  const form = document.getElementById("invoice-form");
+  return window.InvoiceDraft.save(languageDraftKey(), form && snapshotCustomerDraft(form));
+}
+
 let languageSwitchPending = false;
 document.addEventListener("submit", async (event) => {
   if (!event.target.matches?.(".archive-revise-form")) return;
@@ -2113,15 +2169,13 @@ document.addEventListener("submit", async (event) => {
 });
 
 async function switchLanguage(url) {
-  if (languageSwitchPending || issuerSwitchPending || issuerDeletionPending || referenceLoadPending
-      || customerSavePending || customerDeletionPending || customerSwitchPending) return;
+  if (editorActionPending() || customerSavePending || customerDeletionPending || customerSwitchPending) return;
   languageSwitchPending = true;
   try {
     // Existing master-data edits are only saved after explicit confirmation.
     // Cancelling or a failed save leaves the current form open with all edits.
     if (!(await flushSellerSaves())) return;
-    const form = document.getElementById("invoice-form");
-    if (form) sessionStorage.setItem(languageDraftKey(), JSON.stringify(snapshotCustomerDraft(form)));
+    const target = saveNavigationDraft();
     if (settingsOpen) {
       const pane = document.getElementById("settings-pane");
       const archiveForm = pane.querySelector("#archive-issuer-form");
@@ -2138,7 +2192,7 @@ async function switchLanguage(url) {
         url: panelUrl.href, selection: window.ArchiveSelection?.capture(pane),
       }));
     }
-    window.location.assign(url);
+    window.location.assign(url + target);
   } catch (error) {
     changeError(error);
   } finally {
@@ -2162,11 +2216,16 @@ syncBankSelector();
 const initialInvoiceFields = invoiceFieldValues();
 let restoredFromLang = false;
 (function restoreAfterLangSwitch() {
-  const raw = sessionStorage.getItem(languageDraftKey());
+  const raw = window.InvoiceDraft.take(languageDraftKey());
   if (!window.SUBMITTED_FORM && !raw) return;
-  sessionStorage.removeItem(languageDraftKey());
   try {
-    const parsed = window.SUBMITTED_FORM || JSON.parse(raw);
+    const parsed = {...(window.SUBMITTED_FORM || JSON.parse(raw))};
+    // Both a rejected export and a cancelled confirmation can return a POST.
+    // Only restore these inputs, with explicitly submitted fields taking priority.
+    for (const name of ["due_date", "ref_number", "ref_date", "_auto_ref_number"]) {
+      const draft = parsed["_draft_" + name];
+      if (draft && !parsed[name]) parsed[name] = draft;
+    }
     const form = document.getElementById("invoice-form");
     // An unchecked acknowledgement is absent from FormData. Never silently
     // adopt the new revision from a language-switch GET for an older draft.
@@ -2287,13 +2346,13 @@ function collectAccounts() {
     const field = name => box.querySelector('[name="' + prefix + name + '"]')?.value.trim() || "";
     const kind = field(prefix ? "kind" : "bank_kind") || "iban";
     const intl = kind === "intl";
-    const number = normalizeBankNumber(field(intl ? "account_number" : "iban"));
+    const paymentFields = [field(intl ? "account_number" : "iban"),
+      intl ? field("routing") : "", field(intl ? "swift" : "bic")];
+    const [number, routing, code] = paymentFields.map(normalizeBankNumber);
     if (!number) return;
-    const routing = intl ? normalizeBankNumber(field("routing")) : "";
-    const code = normalizeBankNumber(field(intl ? "swift" : "bic"));
     const bank = field("bank_name"), holder = field("account_name");
     const key = "bank:v1:" + JSON.stringify([kind, number, routing, code, bank, holder]);
-    accounts.push({key, number, bank, routing, code, holder, box});
+    accounts.push({key, paymentFields, number, bank, routing, code, holder, box});
   }
   add(form, "");
   form.querySelectorAll(".extra-account").forEach(box => add(box, "acct_"));

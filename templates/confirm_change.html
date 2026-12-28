@@ -39,6 +39,7 @@
     <button type="submit" id="change-submit-button" class="{{ '' if confirmation.acknowledgement else 'danger' }}">{{ confirmation.confirm_label if confirmation.acknowledgement else t.change_confirm }}</button>
   </form>
 </main>
+<script src="{{ url_for('static', filename='invoice_draft.js') }}?v={{ asset_version('invoice_draft.js') }}"></script>
 <script src="{{ url_for('static', filename='change_confirmation.js') }}?v={{ asset_version('change_confirmation.js') }}"></script>
 </body>
 </html>

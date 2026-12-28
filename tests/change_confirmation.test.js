@@ -182,14 +182,15 @@ function cancellationPage(exportDraft = false) {
   const form = {action: '/changes/cancel', dataset: {draftKey: exportDraft ? 'erechnung:lang:scope:issuer' : ''},
     addEventListener(type, handler) { submit = handler; }};
   const original = {};
-  let stored, destination;
+  const stored = new Map();
+  let destination;
   const context = vm.createContext({
-    window: {location: {assign(url) { destination = url; }}},
+    window: {crypto: {randomUUID: () => 'one-time'}, location: {assign(url) { destination = url; }}},
     document: {getElementById: id => id === 'change-cancel-form' ? form : id === 'change-submit-form' ? original : id === 'change-cancel-error' ? error : null},
     FormData: class extends URLSearchParams { constructor(source) { super(source === original
       ? [['buyer_name', 'Customer'], ['description', 'First line'], ['description', 'Second line'], ['_change_confirmation', 'old-token']]
       : [['token', 'pending-token'], ['back', '/?issuer=default']]); } },
-    sessionStorage: {setItem(key, value) { stored = {key, fields: JSON.parse(value)}; }},
+    sessionStorage: {setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key)},
     history: {back() { navigated = true; }},
     fetch: (url, options) => {
       assert.equal(url, '/changes/cancel');
@@ -199,10 +200,11 @@ function cancellationPage(exportDraft = false) {
       return new Promise(resolve => { finish = resolve; });
     },
   });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../static/invoice_draft.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../static/change_confirmation.js'), 'utf8'), context);
   return {button, error, submit: () => submit({submitter: button, preventDefault() {}}),
     finish: response => finish(response), navigated: () => navigated,
-    stored: () => stored, destination: () => destination};
+    stored, destination: () => destination};
 }
 
 test('fallback cancellation waits for server revocation before restoring the draft', async () => {
@@ -233,12 +235,14 @@ test('failed fallback cancellation stays on the page and allows retry', async ()
 test('cancelled export restores customer and every invoice line without retaining the approval token', async () => {
   const h = cancellationPage(true);
   const pending = h.submit();
-  assert.equal(h.stored(), undefined);
+  assert.equal(h.stored.size, 0);
   h.finish({ok: true});
   await pending;
-  assert.deepEqual(h.stored(), {key: 'erechnung:lang:scope:issuer', fields: {
+  const key = 'erechnung:lang:scope:issuer';
+  assert.deepEqual(JSON.parse(h.stored.get(key)), {
     buyer_name: ['Customer'], description: ['First line', 'Second line'],
-  }});
-  assert.equal(h.destination(), '/?issuer=default');
+  });
+  assert.equal(h.stored.get(key + ':target'), '#draft-one-time');
+  assert.equal(h.destination(), '/?issuer=default' + h.stored.get(key + ':target'));
   assert.equal(h.navigated(), false);
 });

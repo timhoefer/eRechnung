@@ -16,13 +16,15 @@ function loadApp() {
   const context = vm.createContext({
     document,
     window: {
+      crypto: {randomUUID: () => "one-time"},
       listeners: {},
       addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
     },
-    sessionStorage: { getItem: () => null },
+    sessionStorage: { getItem: () => null, removeItem() {} },
     InvoiceCalc: require("../static/calc.js"),
     InvoiceItems: require("../static/invoice_items.js"),
   });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8"), context);
   return context;
 }
@@ -801,7 +803,7 @@ for (const language of ['en', 'de']) {
     app.fetch = async url => { requests.push(url); return {ok: true, text: async () => 'Translated archive'}; };
     await app.openSettings();
     await app.switchLanguage('/setlang/' + language);
-    assert.equal(destination, '/setlang/' + language);
+    assert.equal(destination, '/setlang/' + language + '#draft-one-time');
     app.closeSettings(); // Simulate the initial invoice screen after navigation.
     await app.restoreSettingsAfterLanguage();
     assert.equal(requests.at(-1), 'http://localhost/settings/panel?issuer=all&year=2025&sort=customer');
@@ -853,7 +855,7 @@ for (const language of ['en', 'de']) {
       const loading = app.switchArchive(form);
       assert.ok(controls.every(c => c.disabled));
       await app.switchLanguage('/setlang/' + language);
-      assert.equal(destination, '/setlang/' + language);
+      assert.equal(destination, '/setlang/' + language + '#draft-one-time');
       // Navigation interrupts the pending load; it must not be needed for restoration.
       finish({ok: false});
       await loading;
@@ -888,7 +890,7 @@ for (const destination of ['https://other.example/settings/panel', '/generate'])
 function languageView() {
   const h = masterForm();
   const {app, fields, revision} = h;
-  const invoice = {};
+  const invoice = {querySelectorAll: () => []};
   const lookup = app.document.getElementById;
   app.document.getElementById = id => id === 'invoice-form' ? invoice : lookup(id);
   app.FormData = class extends URLSearchParams {
@@ -900,7 +902,7 @@ function languageView() {
   };
   app.clearTimeout = () => {};
   const stored = [], destinations = [];
-  app.sessionStorage.setItem = (key, value) => stored.push({key, fields: JSON.parse(value)});
+  app.sessionStorage.setItem = (key, value) => stored.push({key, fields: key.endsWith(':target') ? value : JSON.parse(value)});
   app.window.location = {assign: url => destinations.push(url)};
   let prevented = false;
   return {...h, stored, destinations, prevented: () => prevented,
@@ -933,8 +935,9 @@ test('language click waits for master confirmation and edits made during approva
   assert.equal(requests[1].body.get('name'), 'Latest edit');
   requests[1].resolve({ok: true, headers: {get: () => 'latest-approved'}});
   await switching;
-  assert.deepEqual(destinations, ['/lang/en']);
-  assert.deepEqual(stored, [{key: app.languageDraftKey(), fields: {
+  assert.deepEqual(destinations, ['/lang/en#draft-one-time']);
+  assert.deepEqual(stored, [{key: app.languageDraftKey() + ':target', fields: '#draft-one-time'},
+    {key: app.languageDraftKey(), fields: {
     buyer_name: ['Draft customer'], description: ['First line', 'Second line'],
     _customer_identity: [''],
   }}]);
@@ -955,7 +958,7 @@ for (const failure of ['cancel', 'server', 'stale']) {
     if (failure !== 'stale') {
       app.window.ChangeConfirmation.fetch = async () => ({ok: true, headers: {get: () => 'approved'}});
       await click();
-      assert.deepEqual(destinations, ['/lang/en']);
+      assert.deepEqual(destinations, ['/lang/en#draft-one-time']);
     }
   });
 }
@@ -991,6 +994,7 @@ for (const action of ["switch", "export"]) {
       const form = {
         id: action === "switch" ? "issuer-create-form" : "invoice-form",
         matches: () => false,
+        addEventListener() {},
         querySelector: (selector) => selector === '[name="seller_revision"]' ? invoiceRevision : null,
         reportValidity: () => true,
         submit() { submissions++; },
@@ -1051,13 +1055,19 @@ test("a master-data conflict preserves local fields and stops queued saves and p
 test("loading current master data preserves the invoice draft before reloading", () => {
   const app = loadApp();
   app.window.ISSUER_ID = "company";
+  const form = {querySelectorAll: () => [{name: "due_date", value: "2026-03-08"}]};
+  app.document.getElementById = id => id === "invoice-form" ? form : null;
   app.FormData = class extends Map { constructor() { super([["buyer_name", "Client"], ["description", "Work"]]); } };
-  let saved;
-  app.sessionStorage.setItem = (key, value) => { saved = JSON.parse(value); };
+  const saved = new Map();
+  app.sessionStorage.setItem = (key, value) => saved.set(key, value);
   app.window.FORM_URL = "/?issuer=company";
   app.window.location = {assign(url) {
-    assert.equal(url, app.window.FORM_URL);
-    assert.deepEqual(saved, {buyer_name: ["Client"], description: ["Work"], _customer_identity: [""]});
+    const key = app.languageDraftKey();
+    assert.equal(saved.get(key + ":target"), "#draft-one-time");
+    assert.equal(url, app.window.FORM_URL + saved.get(key + ":target"));
+    assert.deepEqual(JSON.parse(saved.get(key)), {
+      buyer_name: ["Client"], description: ["Work"], due_date: ["2026-03-08"], _customer_identity: [""],
+    });
   }};
   app.reloadMasterData();
 });
@@ -1175,7 +1185,8 @@ test("invoice export waits for master data, blocks on failure and prevents doubl
   app.clearTimeout = () => {};
   let finishSave, saves = 0, exports = 0;
   app.autosaveSeller = () => { saves++; return new Promise((resolve) => { finishSave = resolve; }); };
-  const form = {id: "invoice-form", matches: () => false, querySelector: () => null, reportValidity: () => true, submit() { exports++; }};
+  const form = {id: "invoice-form", matches: () => false, addEventListener() {}, querySelector: () => null,
+    reportValidity: () => true, submit() { exports++; }};
   const button = {disabled: false, hasAttribute: () => false};
   app.document.getElementById = (id) => id === "generate-btn" ? button : null;
   let prevented = 0;

@@ -123,8 +123,8 @@ if (changeCancelForm) changeCancelForm.addEventListener("submit", async (event) 
       for (const [key, value] of new FormData(document.getElementById("change-submit-form"))) {
         if (key !== "_change_confirmation") (draft[key] ||= []).push(value);
       }
-      sessionStorage.setItem(changeCancelForm.dataset.draftKey, JSON.stringify(draft));
-      window.location.assign(new FormData(changeCancelForm).get("back"));
+      const target = window.InvoiceDraft.save(changeCancelForm.dataset.draftKey, draft);
+      window.location.assign(new FormData(changeCancelForm).get("back") + target);
     } else {
       history.back();
     }

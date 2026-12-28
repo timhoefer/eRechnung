@@ -365,8 +365,8 @@
           <span class="combo-caret" aria-hidden="true"></span>
           {% endif %}
         </div>
+        <input type="hidden" name="_auto_ref_number" value="">
       </label>
-      <input type="hidden" name="_auto_ref_number" value="">
       <label class="ref-field" hidden>{{ t.ref_date }}<input name="ref_date" type="date" value="{{ defaults.ref_date or '' }}" {{ 'readonly' if correction_source or revision_mode else '' }}></label>
       <p class="{{ 'callout callout-why' if correction_source or revision_mode else 'hint' }} wide ref-field" id="ref-hint" hidden>{{ t.issuer_reference_hint if correction_source or revision_mode else t.ref_hint }}</p>
       <label>{{ t.invoice_no }}<input name="number" id="invoice-number" value="{{ defaults.number }}" {{ "readonly" if revision_mode else "" }} required></label>
@@ -616,6 +616,7 @@
   window.FORM_URL = {{ url_for('index')|tojson }};
   window.ISSUER_SCOPE = {{ issuer_scope|tojson }};
   window.MSG_MASTER_SAVED = {{ t.master_saved|tojson }};
+  window.MSG_EXPORT_CHANGED = {{ t.export_draft_changed|tojson }};
   window.CUSTOMERS = {{ customers|tojson }};
   window.BUYER_STATES = {{ buyer_states|tojson }};
   window.DRAFT = {{ draft|tojson }};
@@ -666,6 +667,7 @@
   window.MSG_INVALID_OPTION = {{ t.input_option_invalid|tojson }};
   window.MSG_TAX_MISMATCH = {{ t['tax_mismatch']|tojson }};
 </script>
+<script src="{{ url_for('static', filename='invoice_draft.js') }}?v={{ asset_version('invoice_draft.js') }}"></script>
 {% include "_change_confirmation.html" %}
 <script src="{{ url_for('static', filename='calc.js') }}?v={{ asset_version('calc.js') }}"></script>
 <script src="{{ url_for('static', filename='invoice_items.js') }}?v={{ asset_version('invoice_items.js') }}"></script>

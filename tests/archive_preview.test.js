@@ -25,6 +25,7 @@ function loadApp() {
     setTimeout: () => 1,
     clearTimeout() {},
   });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8"), context);
   const frame = () => ({
     dataset: {}, style: {}, srcdoc: "Live invoice HTML",
