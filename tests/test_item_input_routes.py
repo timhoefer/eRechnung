@@ -62,3 +62,12 @@ def test_incomplete_discount_column_only_blocks_invoice_export(client):
     saved = confirmed_post(client, "/customers/items/save", data=fields)
     assert [item["description"] for item in saved.json["items"]] == ["A", "B"]
     assert all("item_discount" not in item for item in saved.json["items"])
+
+
+def test_unconfirmed_legacy_positions_cannot_be_submitted_directly(client):
+    fields = dict(FORM, _review_items="1")
+    errors = preserved(export_invoice(client, data=fields), fields)
+    assert any(e["field"] == "_review_items" for e in errors)
+    assert client.post("/customers/items/save", data=fields).status_code == 422
+    assert not app.CUSTOMERS_FILE.exists()
+    assert not list(app.OUTPUT_DIR.iterdir())

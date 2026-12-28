@@ -57,12 +57,18 @@ _BASE_FIELDS = ("description", "quantity", "unit", "unit_price")
 _INVOICE_FIELDS = ("item_discount", "item_discount_type", "item_discount_reason", "item_start", "item_end")
 
 
+def _invalid_discount_mode(amount: Decimal | None, mode: str | None) -> bool:
+    # Older forms omit the mode or leave it empty (percentage). A mode
+    # cannot change the amount when no discount was entered.
+    return bool(amount and mode and mode not in ("pct", "abs"))
+
+
 @dataclass(frozen=True, slots=True)
 class _ItemRow:
     """One submitted row. Defaults apply to missing cells only, never cleared inputs."""
     description: str = ""
     quantity: str = "1"
-    unit: str = "C62"
+    unit: str | None = None
     unit_price: str = "0"
     item_discount: str = "0"
     item_discount_type: str = "pct"
@@ -72,12 +78,19 @@ class _ItemRow:
 
     def normalized(self, *, preview: bool, items_only: bool) -> dict[str, str | None]:
         number = preview_number if preview else normalize_number
+        unit = self.unit or ""
         item: dict[str, str | None] = {
             "description": self.description.strip(),
             "quantity": "1" if self.unit == "LS" else number(self.quantity),
-            "unit": self.unit or "C62",
+            "unit": unit,
             "unit_price": number(self.unit_price),
         }
+        # None excludes the line from provisional totals and distinguishes an
+        # unresolved line from an actual zero quantity in both previews.
+        if preview:
+            discount = input_number(self.item_discount)
+            if not unit.strip() or discount is None or _invalid_discount_mode(discount, self.item_discount_type):
+                item["quantity"] = None
         if not items_only:
             item.update(
                 item_start=self.item_start or None,
@@ -137,9 +150,7 @@ def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInput
         return parsed
 
     def check_discount(amount, mode, field, index=0):
-        # Older forms omit the mode or leave it empty (percentage). A mode
-        # cannot change the amount when no discount was entered.
-        if amount and mode and mode not in ("pct", "abs"):
+        if _invalid_discount_mode(amount, mode):
             error(field, "input_option_invalid", index)
 
     def checked_date(field, value, index=0):
@@ -184,11 +195,13 @@ def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInput
         if form.get("ref_date") and form.get("doc_type") in ("381", "384"):
             checked_date("ref_date", form["ref_date"])
 
+    if "_review_items" in form:
+        error("_review_items", "item_review_hint")
     rows, column_errors = _read_rows(form, items_only=items_only)
     errors.extend(column_errors)
     for index, row in enumerate(rows):
         description = row.description.strip()
-        if description and not row.unit.strip():
+        if description and row.unit is not None and not row.unit.strip():
             error("unit", "input_required", index)
         quantity = number("quantity", row.quantity, index, required=bool(description))
         price = number("unit_price", row.unit_price, index, required=bool(description))

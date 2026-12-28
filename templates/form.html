@@ -476,6 +476,10 @@
 
   <div class="card">
     <h2>{{ t['items'] }}</h2>
+    <div class="callout" hidden role="alert">
+      <p>{{ t.item_review_hint }}</p>
+      <label class="check"><input type="checkbox" id="review-items"> {{ t.item_review_ack }}</label>
+    </div>
     <template id="position-template">{% include "_position.html" %}</template>
     <div id="items">
       {% include "_position.html" %}
