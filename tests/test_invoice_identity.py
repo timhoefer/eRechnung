@@ -64,7 +64,7 @@ def test_revision_rejects_an_unknown_type_in_either_source(client, submitted, ar
             app._assemble(form)
         checked = validate_invoice_inputs(form, identity=app._invoice_identity(form))
         assert checked.errors == [{"field": "doc_type", "index": 0, "key": "input_option_invalid"}]
-        assert checked.identity is None
+        assert checked.header is None
 
 
 def test_sample_flag_does_not_expose_hidden_references_in_regular_preview(client):

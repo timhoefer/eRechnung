@@ -81,7 +81,6 @@ from invoice_core import (
 )
 from invoice_core import safe_name as safe_name
 from invoice_core import seller_accounts as seller_accounts
-from invoice_dates import read_invoice_dates
 from invoice_identity import REFERENCE_TYPES, InvoiceIdentity, read_invoice_identity
 from invoice_journal import (
     JournalConflict,
@@ -97,7 +96,7 @@ from invoice_validation import (
     PROFILES,
     ValidatedInputs,
     parse_items,
-    read_adjustments,
+    read_invoice_header,
     validate_invoice_inputs,
 )
 from issuer_store import SELLER_FIELDS, valid_seller
@@ -1748,37 +1747,21 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
     # Only previews tolerate unfinished input. Export uses the validated snapshot.
     if inputs is None:
         items = parse_items(form)
-        adjustments, _ = read_adjustments(form)
-        identity = _invoice_identity(form)
-        dates, _ = read_invoice_dates(form, identity)
+        header, _ = read_invoice_header(form, _invoice_identity(form))
+        if header is None:
+            return abort(422)
     else:
-        if inputs.errors or inputs.adjustments is None or inputs.dates is None or inputs.identity is None:
+        if inputs.errors or inputs.header is None:
             raise ValueError("Expected validated invoice inputs")
         items = inputs.items
-        adjustments = inputs.adjustments
-        dates = inputs.dates
-        identity = inputs.identity
+        header = inputs.header
     seller = invoice_seller() if seller_override is None else seller_override
     inv_lang = form.get("language", "") or get_ui_lang(request)
-    # Older clients may omit these fields. Never render a plausible preview
-    # with a substituted tax rate or invoice type for a rejected selection.
-    tax_treatment = form.get("tax_treatment", "de_19")
-    profile = form.get("profile", "en16931")
-    if tax_treatment not in TAX_TREATMENTS or profile not in PROFILES or not identity.valid_type:
-        abort(422)
     inv = {
-        **identity.invoice_fields(),
-        "issue_date": dates.issue_date,
-        "service_start": dates.service_start,
-        "service_end": dates.service_end,
-        "currency": form.get("currency", "EUR").strip().upper(),
-        "tax_treatment": tax_treatment,
+        **header.invoice_fields(inv_lang),
         "language": inv_lang,
-        "profile": profile,
         "note": form.get("note", "").strip() or None,
-        "closing_note": form.get("closing_note", "").replace("\r\n", "\n").replace("\r", "\n").strip() or None,
         "order_reference": form.get("order_reference", "").strip() or None,
-        **adjustments,
         "bank_account": form.get("bank_account", ""),
     }
     design = (invoice_design.validate_settings(design_override) if design_override is not None else
@@ -1786,7 +1769,6 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
     if design != invoice_design.DEFAULT:
         inv["design"] = design
     buyer = buyer_from_form(form)
-    inv["due_date"], inv["payment_terms"] = dates.payment_terms(identity.doc_type, inv_lang)
     bank = select_account(seller, inv["bank_account"], strict=True)
     if bank:
         inv["bank_account"] = account_key(bank)

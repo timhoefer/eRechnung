@@ -8,6 +8,7 @@ from typing import NamedTuple, TypedDict
 
 from invoice_dates import InvoiceDates, period_errors, read_invoice_dates
 from invoice_identity import InvoiceIdentity, read_invoice_identity
+from invoice_text import read_closing_note
 from zugferd import PROFILE_GUIDELINES, TAX_TREATMENTS
 
 PROFILES = tuple(PROFILE_GUIDELINES)
@@ -191,13 +192,73 @@ def read_adjustments(form) -> tuple[InvoiceAdjustments, list[dict]]:
     ), errors
 
 
+@dataclass(frozen=True, slots=True)
+class InvoiceHeader:
+    """Values shared by the preview and the checked export, apart from line items."""
+    identity: InvoiceIdentity
+    dates: InvoiceDates
+    adjustments: InvoiceAdjustments
+    tax_treatment: str
+    profile: str
+    currency: str
+    closing_note: str | None
+
+    def invoice_fields(self, language: str) -> dict:
+        due_date, terms = self.dates.payment_terms(self.identity.doc_type, language)
+        return {
+            **self.identity.invoice_fields(),
+            "issue_date": self.dates.issue_date,
+            "due_date": due_date,
+            "payment_terms": terms,
+            "service_start": self.dates.service_start,
+            "service_end": self.dates.service_end,
+            "currency": self.currency,
+            "tax_treatment": self.tax_treatment,
+            "profile": self.profile,
+            "closing_note": self.closing_note,
+            **self.adjustments,
+        }
+
+
+def read_invoice_header(form, identity: InvoiceIdentity) -> tuple[InvoiceHeader | None, list[dict]]:
+    """Allow unfinished text in previews, but never substitute an invalid selection."""
+    tax = form.get("tax_treatment", "de_19")
+    profile = form.get("profile", "en16931")
+    currency = form.get("currency", "EUR").strip()
+    note, valid_note = read_closing_note(form.get("closing_note", ""))
+
+    selections = (
+        ("tax_treatment", tax in TAX_TREATMENTS),
+        ("profile", profile in PROFILES),
+        ("doc_type", identity.valid_type),
+    )
+    selection_errors = [{"field": field, "index": 0, "key": "input_option_invalid"}
+                        for field, valid in selections if not valid]
+
+    # Uppercasing Unicode text can turn invalid currency codes into ASCII.
+    errors = []
+    if not re.fullmatch(r"[A-Za-z]{3}", currency):
+        errors.append({"field": "currency", "index": 0, "key": "input_currency_invalid"})
+    if not valid_note:
+        errors.append({"field": "closing_note", "index": 0, "key": "input_closing_note_invalid"})
+
+    adjustments, adjustment_errors = read_adjustments(form)
+    dates, date_errors = read_invoice_dates(form, identity)
+    errors.extend(adjustment_errors)
+    errors.extend(date_errors)
+    if selection_errors:
+        return None, selection_errors + errors
+    return InvoiceHeader(
+        identity=identity, dates=dates, adjustments=adjustments, tax_treatment=tax,
+        profile=profile, currency=currency.upper(), closing_note=note or None,
+    ), errors
+
+
 @dataclass(frozen=True)
 class ValidatedInputs:
     items: list[dict]
     errors: list[dict]
-    adjustments: InvoiceAdjustments | None = None
-    dates: InvoiceDates | None = None
-    identity: InvoiceIdentity | None = None
+    header: InvoiceHeader | None = None
 
 
 def validate_invoice_inputs(form, *, items_only: bool = False, identity: InvoiceIdentity | None = None) -> ValidatedInputs:
@@ -213,27 +274,10 @@ def validate_invoice_inputs(form, *, items_only: bool = False, identity: Invoice
             error(field, "input_number_invalid", index)
         return parsed.value
 
-    adjustments = None
-    dates = None
+    header = None
     if not items_only:
-        # Legacy forms may omit these options. Never silently change an
-        # explicitly selected tax rate, file format or document type.
-        identity = identity or read_invoice_identity(form)
-        dates, date_errors = read_invoice_dates(form, identity)
-        for field, allowed in (("tax_treatment", TAX_TREATMENTS), ("profile", PROFILES)):
-            if field in form and form[field] not in allowed:
-                error(field, "input_option_invalid")
-        if not identity.valid_type:
-            error("doc_type", "input_option_invalid")
-        if not re.fullmatch(r"[A-Za-z]{3}", form.get("currency", "EUR").strip()):
-            error("currency", "input_currency_invalid")
-        note = form.get("closing_note", "").replace("\r\n", "\n").replace("\r", "\n").strip()
-        if len(note) > 500 or len(note.splitlines()) > 6 or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", note):
-            error("closing_note", "input_closing_note_invalid")
-
-        adjustments, adjustment_errors = read_adjustments(form)
-        errors.extend(adjustment_errors)
-        errors.extend(date_errors)
+        header, header_errors = read_invoice_header(form, identity or read_invoice_identity(form))
+        errors.extend(header_errors)
 
     if "_review_items" in form:
         error("_review_items", "item_review_hint")
@@ -259,5 +303,4 @@ def validate_invoice_inputs(form, *, items_only: bool = False, identity: Invoice
     if errors:
         return ValidatedInputs(items=[], errors=errors)
     items = [row.normalized(preview=False, items_only=items_only) for row in rows if row.description.strip()]
-    return ValidatedInputs(items=items, errors=[], adjustments=adjustments, dates=dates,
-                           identity=None if items_only else identity)
+    return ValidatedInputs(items=items, errors=[], header=header)

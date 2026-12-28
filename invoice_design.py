@@ -12,6 +12,8 @@ from functools import lru_cache
 from pathlib import Path
 from xml.etree import ElementTree
 
+from invoice_text import read_closing_note
+
 FILE_NAME = "invoice_designs.json"
 _NEW_FOOTER_FIELDS = {"footer_version", "page_footer_bank_align", "page_footer_bank_labels"}
 LINE_BLOCKS = ("header", "details", "page_footer")
@@ -270,8 +272,8 @@ def validate_settings(value) -> dict:
     note = result["closing_note"]
     if not isinstance(note, str):
         raise DesignError("design_closing_note_invalid")
-    note = note.replace("\r\n", "\n").replace("\r", "\n").strip()
-    if len(note) > 500 or len(note.splitlines()) > 6 or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", note):
+    note, valid_note = read_closing_note(note)
+    if not valid_note:
         raise DesignError("design_closing_note_invalid")
     result["closing_note"] = note
     if 'details_line_align' not in value:

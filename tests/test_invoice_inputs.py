@@ -56,7 +56,7 @@ def test_preview_keeps_editable_amounts_and_export_checks_original_values(client
     assert [error["field"] for error in result.errors] == error_fields
     assert form == MultiDict(fields)
     if error_fields:
-        assert result.adjustments is None
+        assert result.header is None
         errors = preserved(export_invoice(client, data=fields), fields)
         assert [error["field"] for error in errors] == error_fields
         assert not list(appmod.OUTPUT_DIR.iterdir())
@@ -97,7 +97,7 @@ def test_customer_items_and_failed_checks_cannot_supply_an_invoice_for_export(cl
     assert customer.items and not customer.errors
     assert failed.errors and not failed.items
     for inputs in (customer, failed):
-        assert inputs.adjustments is None
+        assert inputs.header is None
         with pytest.raises(ValueError, match="validated invoice inputs"):
             appmod._assemble(form, inputs=inputs)
 

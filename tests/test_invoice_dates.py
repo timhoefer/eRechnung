@@ -104,9 +104,8 @@ def test_customer_items_and_failed_invoices_have_no_checked_dates():
     form = MultiDict(FORM | {"issue_date": "2026-02-29", "service_start": "2026-02-14"})
     customer = validate_invoice_inputs(form, items_only=True)
     invalid = validate_invoice_inputs(form)
-    assert not customer.errors and customer.items and customer.dates is None
-    assert invalid.errors and invalid.dates is None
-    assert customer.identity is None and invalid.identity is None
+    assert not customer.errors and customer.items and customer.header is None
+    assert invalid.errors and invalid.header is None
 
 
 def test_revision_cannot_skip_due_date_validation_by_submitting_cancellation(client, fast_generation):
