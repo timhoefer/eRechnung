@@ -229,6 +229,45 @@ def test_missing_control_keeps_later_sums_aligned_and_blocks_partial_customer_sa
     assert not page.evaluate('savedItemsPool().length')
 
 
+def test_invalid_second_price_is_not_a_free_line(live_page, fast_generation):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page, language='de')
+    page.locator('#add-row').click()
+    row = page.locator('#items .item').nth(1)
+    row.locator('[name=description]').fill('Editing')
+    row.locator('[name=quantity]').fill('2')
+    price = row.locator('[name=unit_price]')
+    provisional = page.locator('#totals-provisional')
+    preview = page.frame_locator('#preview-frame')
+    amounts = preview.locator('table.items tbody tr').nth(1).locator('td:nth-last-child(-n+2)')
+
+    # The initial zero is a valid free line, even with a nonzero quantity.
+    assert provisional.is_hidden()
+    expect(row.locator('.line-sum')).to_have_text('0,00')
+    expect(amounts).to_have_text(['EUR 0,00', 'EUR 0,00'])
+
+    price.fill('50 EUR')
+    assert provisional.is_visible()
+    expect(row.locator('.line-sum')).to_have_text('—')
+    expect(page.locator('#t-grand')).to_have_text('119,00')
+    expect(amounts).to_have_text(['—', '—'])
+    expect(preview.locator('.grand .amt')).to_have_text('EUR 119,00')
+    assert submit_invoice(page) == 422
+    assert not list(m.OUTPUT_DIR.iterdir())
+    expect(price).to_have_value('50 EUR')
+    expect(price).to_have_attribute('aria-invalid', 'true')
+
+    price.fill('50')
+    assert provisional.is_hidden()
+    expect(row.locator('.line-sum')).to_have_text('100,00')
+    expect(page.locator('#t-grand')).to_have_text('238,00')
+    expect(amounts).to_have_text(['EUR 50,00', 'EUR 100,00'])
+    expect(preview.locator('.grand .amt')).to_have_text('EUR 238,00')
+    assert submit_invoice(page) == 200
+
+
 def test_customer_items_keep_row_order_and_omit_invoice_only_fields(live_page):
     page = open_editor(live_page)
     fill_invoice(page)

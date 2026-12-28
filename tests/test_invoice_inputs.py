@@ -130,7 +130,9 @@ def test_corrected_input_exports_matching_pdf_and_xml_with_blank_unused_row(clie
 
 def test_browser_and_server_accept_the_same_numeric_notation():
     values = ['100 EUR', '100 €', '1 000,00', '1_000', 'NaN', 'Infinity', '1e309', '0x10',
-              '1,200.00', '1.2.3', '12,', ',5', '.5', '0', '', '1.234,56', '1.234.567', '1e9', '-2']
+              '1,200.00', '1.2.3', '12,', ',5', '.5', '0', '', '1.234,56', '1.234.567', '1e9', '-2',
+              '9.99999999999999999e-13', '1e-12', '-1.000e+12', '1000000000000.00001',
+              '0e-1000000000', '0e9999999999999999999999999']
     js = "const c=require('./static/calc.js'); console.log(JSON.stringify(JSON.parse(process.argv[1]).map(c.parseNumber)));"
     actual = json.loads(subprocess.check_output(['node', '-e', js, json.dumps(values)], text=True))
     expected = [float(parsed) if (parsed := input_number(value)) is not None else None for value in values]

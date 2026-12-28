@@ -53,6 +53,14 @@ def preview_number(value: str) -> str:
     return normalize_number(value) if input_number(value) is not None else "0"
 
 
+def _preview_price(value: str | None) -> str | None:
+    """A described line needs an explicit price, including when it is free."""
+    if not value or not value.strip():
+        return None
+    price = input_number(value)
+    return normalize_number(value) if price is not None and price >= 0 else None
+
+
 _BASE_FIELDS = ("description", "quantity", "unit", "unit_price")
 _INVOICE_FIELDS = ("item_discount", "item_discount_type", "item_discount_reason", "item_start", "item_end")
 
@@ -69,7 +77,7 @@ class _ItemRow:
     description: str = ""
     quantity: str = "1"
     unit: str | None = None
-    unit_price: str = "0"
+    unit_price: str | None = None
     item_discount: str = "0"
     item_discount_type: str = "pct"
     item_discount_reason: str = ""
@@ -83,10 +91,10 @@ class _ItemRow:
             "description": self.description.strip(),
             "quantity": "1" if self.unit == "LS" else number(self.quantity),
             "unit": unit,
-            "unit_price": number(self.unit_price),
+            "unit_price": _preview_price(self.unit_price) if preview else normalize_number(self.unit_price),
         }
-        # None excludes the line from provisional totals and distinguishes an
-        # unresolved line from an actual zero quantity in both previews.
+        # None excludes the line from provisional totals. Keep the known
+        # quantity visible when only the price is unresolved.
         if preview:
             discount = input_number(self.item_discount)
             if not unit.strip() or discount is None or _invalid_discount_mode(discount, self.item_discount_type):
@@ -204,7 +212,8 @@ def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInput
         if description and row.unit is not None and not row.unit.strip():
             error("unit", "input_required", index)
         quantity = number("quantity", row.quantity, index, required=bool(description))
-        price = number("unit_price", row.unit_price, index, required=bool(description))
+        # A missing cell already has a column error. A cleared price needs its own error.
+        price = number("unit_price", row.unit_price, index, required=bool(description) and row.unit_price is not None)
         discount = number("item_discount", row.item_discount, index)
         check_discount(discount, row.item_discount_type, "item_discount_type", index)
         start, end = row.item_start, row.item_end

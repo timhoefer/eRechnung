@@ -24,6 +24,26 @@ def test_missing_cleared_and_zero_quantities_remain_distinct(quantities, expecte
         [{"field": "quantity", "index": 2, "key": error}] if error else [])
 
 
+@pytest.mark.parametrize("prices,expected,error", [
+    (["10", "0"], None, "input_item_incomplete"),
+    (["10", "0", " "], None, "input_number_invalid"),
+    (["10", "0", "1.2.3"], None, "input_number_invalid"),
+    (["10", "0", "-5"], None, "input_number_invalid"),
+    (["10", "0", "1e-13"], None, "input_number_invalid"),
+    (["10", "0", "1e309"], None, "input_number_invalid"),
+    (["10", "0", "0,00"], "0.00", None),
+    (["10", "0", "1.234,56"], "1234.56", None),
+    (["10", "0", "0.0049999999999999999"], "0.0049999999999999999", None),
+])
+def test_preview_preserves_quantity_and_only_shows_valid_prices(prices, expected, error):
+    form = form_rows(unit_price=prices)
+    item = parse_items(form)[1]
+    assert item["quantity"] == "2"
+    assert item["unit_price"] == expected
+    assert validate_invoice_inputs(form).errors == (
+        [{"field": "unit_price", "index": 2, "key": error}] if error else [])
+
+
 @pytest.mark.parametrize("units,error", [
     (["HUR", "C62"], "input_item_incomplete"),
     (["HUR", "C62", ""], "input_required"),

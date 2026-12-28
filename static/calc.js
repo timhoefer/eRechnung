@@ -21,12 +21,22 @@
       s = s.replace(/\./g, ""); // "1.234.567" = Tausender
     }
     if (!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(s)) return null;
-    const value = Number(s);
-    const magnitude = Math.abs(value);
-    // Same supported range as invoice_validation.input_number, including values
-    // that underflow to zero in JavaScript but are nonzero Decimal values.
-    const nonzero = /[1-9]/.test(s.split(/[eE]/)[0]);
-    return Number.isFinite(value) && (!nonzero || (magnitude >= 1e-12 && magnitude <= 1e12)) ? s : null;
+    return inSupportedRange(s) ? s : null;
+  }
+
+  // Compare the original digits like invoice_validation.input_number. Number()
+  // would round values just outside [1e-12, 1e12] back onto the boundary.
+  function inSupportedRange(text) {
+    const [mantissa, exponent = "0"] = text.split(/[eE]/);
+    const [whole, fraction = ""] = mantissa.split(".");
+    const digits = (whole + fraction).replace(/^[+-]?0*/, "");
+    const power = BigInt(exponent) - BigInt(fraction.length);
+    if (!digits) {
+      // Even zero must have a representable Decimal exponent (MIN_ETINY to MAX_EMAX).
+      return power >= -1999999999999999997n && power <= 999999999999999999n;
+    }
+    const order = power + BigInt(digits.length - 1);
+    return order >= -12n && (order < 12n || (order === 12n && /^10*$/.test(digits)));
   }
 
   function parseNumber(v) {

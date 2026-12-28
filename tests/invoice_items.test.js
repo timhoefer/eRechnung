@@ -67,7 +67,16 @@ test("preview distinguishes zero values, unused rows and unresolved amounts", ()
   assert.deepEqual(preview({}), ["1", false]);
   assert.deepEqual(preview({quantity: "0"}), ["0", false]);
   assert.deepEqual(preview({description: " "}), ["", false]);
+  assert.deepEqual(preview({description: "", unit_price: " "}), ["", false]);
   assert.deepEqual(preview({description: "", unit_price: "10"}), ["", true]);
+  assert.deepEqual(preview({description: "", unit_price: "12 EUR"}), ["", true]);
+  for (const unit_price of ["", " ", "12 EUR", "1.2.3", "-5", "NaN", "1e309", "1e-13", "1000000000000.00001"]) {
+    assert.deepEqual(preview({unit_price}), ["", true], unit_price);
+  }
+  for (const unit_price of ["0,00", "1.234,56", "0.0049999999999999999", "1e-12", "1e12"]) {
+    assert.deepEqual(preview({unit_price}), ["1", false], unit_price);
+    assert.equal(items.forPreview({...row, unit_price}, true).item.price, unit_price);
+  }
   assert.deepEqual(preview({unit: ""}), ["", true]);
   assert.deepEqual(preview({item_discount: "?"}), ["", true]);
   assert.deepEqual(preview({item_discount: "20", item_discount_type: "invalid"}, false), ["", true]);

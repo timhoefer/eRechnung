@@ -91,10 +91,12 @@
     const description = row.description.trim();
     const qty = row.quantity;
     const price = row.unit_price.trim();
+    const parsedPrice = calc.parseNumber(price);
+    const priceReady = price !== "" && parsedPrice !== null && parsedPrice >= 0;
     const discountReady = modeReady && calc.parseNumber(row.item_discount) !== null;
-    const complete = description && qty && price && row.unit.trim() && discountReady;
+    const complete = description && qty && priceReady && row.unit.trim() && discountReady;
     // An untouched blank line is optional. A genuine zero is a complete value.
-    const provisional = !complete && !!(description || !discountReady || calc.num(qty) !== 1 || calc.num(price) !== 0);
+    const provisional = !complete && !!(description || !discountReady || calc.num(qty) !== 1 || parsedPrice !== 0);
     return {
       item: {qty: complete ? qty : "", price, discVal: row.item_discount, discType: row.item_discount_type},
       provisional,
