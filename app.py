@@ -96,11 +96,11 @@ from invoice_journal import (
 from invoice_validation import (
     DOCUMENT_TYPES,
     PROFILES,
+    ValidatedInputs,
     parse_items,
-    preview_number,
+    read_adjustments,
     validate_invoice_inputs,
 )
-from invoice_validation import normalize_number as _num_str
 from issuer_store import SELLER_FIELDS, valid_seller
 from issuer_store import seller_revision as seller_revision
 from seller_legal import LEGAL_FIELDS
@@ -1734,14 +1734,17 @@ def invoice_seller(seller: dict | None = None) -> dict:
     return seller
 
 
-def _assemble(form, *, items=None, design_override=None, seller_override=None):
+def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=None, seller_override=None):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
-    # Export supplies the exact rows already validated. Previews allow unfinished input.
-    if items is None:
+    # Only previews tolerate unfinished input. Export uses the validated snapshot.
+    if inputs is None:
         items = parse_items(form)
-        number = preview_number
+        adjustments, _ = read_adjustments(form)
     else:
-        number = _num_str
+        if inputs.errors or inputs.adjustments is None:
+            raise ValueError("Expected validated invoice inputs")
+        items = inputs.items
+        adjustments = inputs.adjustments
     seller = invoice_seller() if seller_override is None else seller_override
     inv_lang = form.get("language", "") or get_ui_lang(request)
     _pay_days = payment_days(form)
@@ -1776,11 +1779,7 @@ def _assemble(form, *, items=None, design_override=None, seller_override=None):
         "ref_number": (form.get("ref_number", "").strip() or None) if show_reference else None,
         "ref_date": (form.get("ref_date") or None) if show_reference else None,
         "order_reference": form.get("order_reference", "").strip() or None,
-        "discount": number(form.get("discount", "0")),
-        "discount_type": "abs" if form.get("discount_type") == "abs" else "pct",
-        "discount_reason": form.get("discount_reason", "").strip() or None,
-        "prepaid": number(form.get("prepaid", "0")),
-        "prepaid_ref": form.get("prepaid_ref", "").strip() or None,
+        **adjustments,
         "bank_account": form.get("bank_account", ""),
     }
     design = (invoice_design.validate_settings(design_override) if design_override is not None else
@@ -2444,7 +2443,7 @@ def generate():
     if inputs.errors:
         return invalid_form(ui["input_check_fields"], [dict(error, message=ui[error["key"]]) for error in inputs.errors])
     try:
-        data, html, totals = _assemble(request.form, items=inputs.items, seller_override=verified_seller)
+        data, html, totals = _assemble(request.form, inputs=inputs, seller_override=verified_seller)
     except ArithmeticError:
         return invalid_form(ui["input_number_range"],
                             [{"field": "unit_price", "index": 0, "message": ui["input_number_range"]}])

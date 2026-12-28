@@ -12,6 +12,7 @@ import pytest
 from helpers import configure_test_store, confirmed_post, export_invoice, write_invoice_pdf
 
 import app as appmod
+from invoice_validation import normalize_number
 
 try:  # WeasyPrint lädt native Libs beim Import -> ohne Pango nicht verfügbar
     import weasyprint  # noqa: F401
@@ -361,8 +362,8 @@ def test_customers_delete_fetch_json(client):
                        data={"buyer_name": "Gibtsnicht"}).get_json()["ok"] is False
 
 
-def test_num_str_matches_calc_js_num():
-    # Server _num_str() muss dieselben Werte liefern wie num() in static/calc.js
+def test_normalize_number_matches_calc_js_num():
+    # normalize_number() muss dieselben Werte liefern wie num() in static/calc.js
     # (Spiegel: tests/calc.test.js::"num: Parität-Fälle"). Sonst weichen Vorschau
     # (Client) und PDF/XML (Server) bei deutscher Zahlenschreibweise ab.
     cases = [
@@ -371,7 +372,7 @@ def test_num_str_matches_calc_js_num():
         ("1234", 1234.0), ("", 0.0), ("abc", 0.0), ("12,", 12.0), ("1e9", 1e9),
     ]
     for raw, expected in cases:
-        assert float(appmod._dec(appmod._num_str(raw))) == expected, raw
+        assert float(appmod._dec(normalize_number(raw))) == expected, raw
 
 
 def test_logo_stored_only_if_valid_image_data_uri(client):
