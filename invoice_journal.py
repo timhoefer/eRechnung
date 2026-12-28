@@ -9,7 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
-from invoice_archive import digest, is_sync_conflict, number_from_stem
+from invoice_archive import belongs_to_issuer, digest, is_sync_conflict, number_from_stem
 from zugferd import (
     TAX_TREATMENTS,
     _dec,
@@ -215,7 +215,7 @@ def verify_csv_source(document: Path, data: dict, sidecar_bytes: bytes,
     This is a journal consistency check, not a new XSD/Schematron validation.
     """
     try:
-        if data.get("issuer_id", issuer) != issuer:
+        if not belongs_to_issuer(data, issuer):
             raise ValueError("Wrong issuer")
         source = csv_source(document, data)
         if source is None:

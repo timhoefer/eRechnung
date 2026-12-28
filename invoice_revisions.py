@@ -26,6 +26,7 @@ from invoice_archive import (
     archive_created_at,
     archive_row_revision,
     archived_number_files,
+    belongs_to_issuer,
     canonical,
     comparison_fingerprint,
     data_lock,
@@ -36,6 +37,7 @@ from invoice_archive import (
     recover_archive,
     seller_details,
 )
+from invoice_journal import JournalConflict, csv_source, journal_record, verify_document
 
 
 def _fail() -> NoReturn:
@@ -66,7 +68,7 @@ def receipt_hashes(data: dict, source: str, issuer: str) -> dict[str, str]:
     """Validate the saved billing data before trusting its document checksums."""
     stem = _stem(source)
     inv, receipt = data.get("invoice", {}), data.get("_archive", {})
-    if (data.get("issuer_id", "default") != issuer or not isinstance(inv, dict)
+    if (not belongs_to_issuer(data, issuer) or not isinstance(inv, dict)
             or not isinstance(receipt, dict) or not isinstance(inv.get("number"), str)
             or inv.get("profile") not in {"en16931", "xrechnung"}
             or stem not in invoice_stems(inv["number"])):
@@ -106,8 +108,11 @@ def capture_bundle(output: Path, source: str, issuer: str, *, for_deletion: bool
     stem = _stem(source)
     if output.is_symlink():
         _fail()
+    document = output / source
+    revision = archive_row_revision(document, issuer) if for_deletion else None
     data: dict = {}
     captured: dict[str, str] = {}
+    source_bytes = None
     for name in sorted(archive_bundle_names(stem)):
         if not for_deletion and name.endswith(".validation"):
             continue  # Validation receipts may be refreshed during editing.
@@ -117,18 +122,26 @@ def capture_bundle(output: Path, source: str, issuer: str, *, for_deletion: bool
         if path.is_file():
             if name == stem + ".json":
                 data, captured[name] = _read_sidecar(path)
+            elif name == source:
+                source_bytes = path.read_bytes()
+                captured[name] = digest(source_bytes)
             else:
                 captured[name] = digest(path.read_bytes())
     documents = {n: h for n, h in captured.items() if n.endswith((".pdf", ".xml"))}
-    if source not in documents or data.get("issuer_id", issuer) != issuer:
+    if source_bytes is None or not belongs_to_issuer(data, issuer):
         _fail()
     if for_deletion and "_archive" not in data:
-        # A legacy single document can still be removed. Its filename alone
-        # cannot establish ownership of a second document.
-        invoice = data.get("invoice")
-        if len(documents) != 1 or (source.endswith(".xml") and isinstance(invoice, dict)
-                                   and invoice.get("profile") not in (None, "xrechnung")):
+        # A filename cannot establish ownership of a second document. When
+        # metadata exists, verify it against the exact bytes bound to the prompt.
+        if len(documents) != 1:
             _fail()
+        if stem + ".json" in captured:
+            try:
+                if csv_source(document, data) != document:
+                    _fail()
+                verify_document(document, source_bytes, journal_record(data))
+            except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError, JournalConflict):
+                _fail()
     else:
         expected = receipt_hashes(data, source, issuer)
         # A standalone XRechnung can be deleted without its optional PDF view.
@@ -136,6 +149,9 @@ def capture_bundle(output: Path, source: str, issuer: str, *, for_deletion: bool
             expected = {source: expected[source]}
         if documents != expected:
             _fail()
+    # Direct deletion requests can arrive without a displayed row revision.
+    if for_deletion and (not revision or revision != archive_row_revision(document, issuer)):
+        _fail()
     return data, captured
 
 

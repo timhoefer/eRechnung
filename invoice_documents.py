@@ -6,7 +6,7 @@ from pathlib import Path
 
 import invoice_revisions
 import validation_status
-from invoice_archive import ArchiveError, digest, lower_suffix_alias
+from invoice_archive import ArchiveError, belongs_to_issuer, digest, lower_suffix_alias
 from invoice_journal import (
     JournalConflict,
     csv_source,
@@ -33,9 +33,7 @@ def display_hashes(sidecar: Path, data: dict) -> dict[str, str] | None:
 
 
 def _documents(document: Path, data: dict, issuer: str, include_view_copy: bool) -> tuple[Path, set[Path]]:
-    # The receipt schema predates multiple issuers. Its implicit owner is always default.
-    implicit_owner = "default" if data.get("_archive") is not None else issuer
-    if document.parent.is_symlink() or data.get("issuer_id", implicit_owner) != issuer:
+    if document.parent.is_symlink() or not belongs_to_issuer(data, issuer):
         raise ValueError("Invalid archive location or issuer")
     if document.suffix != document.suffix.lower():
         document = lower_suffix_alias(document) or document

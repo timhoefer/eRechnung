@@ -8,7 +8,7 @@ from pypdf import PdfReader
 from test_archive_action_revisions import archive_row, issue
 from test_invoice_inputs import injected
 from test_invoice_revisions import SOURCE, begin, save
-from test_issuer_profiles import FORM, add_issuer
+from test_issuer_profiles import FORM, SELLER, add_issuer
 from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
@@ -148,18 +148,48 @@ def test_sidecar_changes_outside_summary_invalidate_receipt(client, fast_generat
     assert_template_blocked(client, pdf.name)
 
 
-def test_receipt_without_issuer_only_belongs_to_default_issuer(client, fast_generation):
-    issue(client)
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_receipt_without_issuer_only_belongs_to_default_issuer(client, fast_generation, profile):
+    issue(client, profile=profile)
     issuer, directory = add_issuer(client)
-    copy = directory / "output" / SOURCE
-    pdf = app.OUTPUT_DIR / SOURCE
-    copy.write_bytes(pdf.read_bytes())
-    data = json.loads(pdf.with_suffix(".json").read_bytes())
-    data.pop("issuer_id", None)
+    document = app.OUTPUT_DIR / SOURCE
+    if profile == "xrechnung":
+        document.unlink()
+        document = document.with_suffix(".xml")
+    data = json.loads(document.with_suffix(".json").read_bytes())
+    del data["issuer_id"]
+    app._write_json(document.with_suffix(".json"), data)
+    assert client.get("/", query_string={"issuer": "default", "from": document.name}).status_code == 200
+    assert client.get("/export/csv?issuer=all").status_code == 200
+
+    copy = directory / "output" / document.name
+    copy.write_bytes(document.read_bytes())
     app._write_json(copy.with_suffix(".json"), data)
     assert_conflict(archive_row(client, f"/settings/panel?issuer={issuer}"), FORM["buyer_name"])
-    assert client.get("/", query_string={"issuer": issuer, "from": SOURCE}).status_code == 409
-    assert client.get("/", query_string={"issuer": "default", "from": SOURCE}).status_code == 200
+    assert client.get("/", query_string={"issuer": issuer, "from": copy.name}).status_code == 409
+    assert injected(client.get("/", query_string={"issuer": issuer}), "REF_INVOICES") == []
+    assert client.get("/export/csv?issuer=default").status_code == 200
+    for response in (
+        client.get("/export/csv?issuer=all"),
+        client.get(f"/export/csv?issuer={issuer}"),
+        client.get("/export/csv", query_string={"issuer": issuer, "file": copy.name}),
+        client.post("/export/csv?issuer=all", json={"entries": [["default", document.name], [issuer, copy.name]]}),
+    ):
+        assert response.status_code == 409 and "Content-Disposition" not in response.headers
+        assert response.mimetype != "text/csv"
+
+
+def test_receiptless_legacy_invoice_can_belong_to_an_additional_issuer(client, fast_generation):
+    issuer, directory = add_issuer(client)
+    app._write_json(directory / "seller.json", dict(SELLER, name="Other Company"))
+    issue(client, issuer=issuer)
+    sidecar = (directory / "output" / SOURCE).with_suffix(".json")
+    data = json.loads(sidecar.read_bytes())
+    del data["_archive"], data["issuer_id"]
+    app._write_json(sidecar, data)
+    assert FORM["buyer_name"] in archive_row(client, f"/settings/panel?issuer={issuer}").text_content()
+    assert client.get("/", query_string={"issuer": issuer, "from": SOURCE}).status_code == 200
+    assert client.get("/export/csv?issuer=all").status_code == 200
 
 
 def test_standalone_template_checks_explicit_issuer(client):

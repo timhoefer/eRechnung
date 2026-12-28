@@ -101,6 +101,15 @@ def number_from_stem(stem: str) -> str | None:
     return None
 
 
+def belongs_to_issuer(data: dict, issuer: str) -> bool:
+    """Receipts predating issuer profiles belong to the original default archive.
+
+    Only legacy files without a receipt can inherit the enclosing profile.
+    """
+    implicit_owner = "default" if "_archive" in data else issuer
+    return data.get("issuer_id", implicit_owner) == issuer
+
+
 def _stem_in_use(directory: Path, stem: str) -> bool:
     for suffix in _INVOICE_SUFFIXES:
         path = directory / (stem + suffix)

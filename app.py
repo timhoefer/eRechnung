@@ -54,6 +54,7 @@ from invoice_archive import (
     archive_invoice,
     archive_row_revision,
     archived_number_files,
+    belongs_to_issuer,
     copy_new_file,
     correction_snapshot,
     data_lock,
@@ -1685,7 +1686,7 @@ def load_draft(src: str | None) -> dict | None:
         raise MasterDataError(path)
     # Early versions also stored standalone JSON templates. A receipt, on
     # the other hand, always requires the matching archived document.
-    if draft.get("issuer_id", issuer) != issuer or is_sync_conflict(document):
+    if not belongs_to_issuer(draft, issuer) or is_sync_conflict(document):
         raise ArchiveError("revision_conflict", "This template does not belong to this archive.")
     siblings = {document, document.with_suffix(".pdf"), document.with_suffix(".xml")}
     if "_archive" in draft or any(p.exists() or p.is_symlink() for p in siblings):
@@ -1714,7 +1715,7 @@ def correction_original(source: str, *, issuer: str | None = None) -> dict | Non
 
 def _correction_record(draft, identity: str) -> bool:
     """Shared eligibility check; actual correction requests always reread their source."""
-    return (isinstance(draft, dict) and draft.get("issuer_id", identity) == identity
+    return (isinstance(draft, dict) and belongs_to_issuer(draft, identity)
             and isinstance(draft.get("invoice"), dict) and bool(draft["invoice"].get("number"))
             and isinstance(draft.get("seller"), dict) and bool(draft["seller"].get("name"))
             and isinstance(draft.get("buyer"), dict) and isinstance(draft.get("items"), list))
@@ -1829,8 +1830,9 @@ def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
                   for item in items] if isinstance(items, list) else None,
         "seller": fields(raw.get("seller"), ("name",)),
         "buyer": fields(raw.get("buyer"), ("name", "country")),
-        "_archive": fields(raw.get("_archive"), ("created_at", "fingerprint", "revision_id")),
     }
+    if "_archive" in raw:
+        data["_archive"] = fields(raw["_archive"], ("created_at", "fingerprint", "revision_id"))
     if "issuer_id" in raw:
         data["issuer_id"] = raw["issuer_id"]
     return data
@@ -1902,7 +1904,7 @@ def archived_invoices() -> list[dict]:
     scope = issuer_scope()
     for document, data in archive_records():
         number = _record_number(data)
-        if not number or data is None:
+        if not number or data is None or not belongs_to_issuer(data, current_issuer()):
             continue
         issue = data["invoice"].get("issue_date")
         if issue and not isinstance(issue, str):
@@ -2917,12 +2919,12 @@ def _settings_context() -> dict:
         number, buyer_name, amount, currency = None, None, None, "EUR"
         sidecar = p.with_suffix(".json")
         issue_date = None
-        created_at = None
+        created_at = archive_created_at(d) if d is not None else None
         exportable = False
         # A conflicting sidecar must not label a document as another buyer's
         # invoice or make it selectable for export or editing.
-        if d is not None and (d.get("issuer_id", identity) != identity or (
-                p.suffix.lower() == ".xml" and not _correction_record(d, identity))):
+        owner_conflict = d is not None and not belongs_to_issuer(d, identity)
+        if owner_conflict or (d is not None and p.suffix.lower() == ".xml" and not _correction_record(d, identity)):
             d = None
         problem = d is None and (sidecar.exists() or sidecar.is_symlink())
         profile_kind = None
@@ -2930,7 +2932,6 @@ def _settings_context() -> dict:
         if d is not None:
             try:
                 has_receipt = isinstance(d.get("_archive"), dict) and bool(d["_archive"].get("fingerprint"))
-                created_at = archive_created_at(d)
                 inv = d["invoice"]
                 profile_kind = inv.get("profile")
                 number = _record_number(d)
@@ -2976,6 +2977,7 @@ def _settings_context() -> dict:
                 "created_sort": sort_date.timestamp() if sort_date else float("-inf"),
                 "has_draft": not problem and sidecar.is_file() and not sidecar.is_symlink(),
                 "data_error": problem,
+                "document_conflict": owner_conflict,
                 "amount_source": d if not problem else None,
                 "can_export": exportable,
                 "validation": None,

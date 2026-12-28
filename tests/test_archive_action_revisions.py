@@ -251,6 +251,84 @@ def test_legacy_pair_without_receipt_cannot_be_deleted_together(client, fast_gen
         assert all(p.read_bytes() == raw for p, raw in before.items())
 
 
+def legacy_document(client, profile):
+    issue(client, profile=profile, buyer_name="Actual Buyer")
+    document = app.OUTPUT_DIR / SOURCE
+    if profile == "xrechnung":
+        document.unlink()
+        document = document.with_suffix(".xml")
+    sidecar = document.with_suffix(".json")
+    data = json.loads(sidecar.read_bytes())
+    del data["_archive"]
+    app._write_json(sidecar, data)
+    return document, sidecar, data
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_delete_rejects_conflicting_legacy_metadata_before_confirmation(client, fast_generation, profile):
+    document, sidecar, data = legacy_document(client, profile)
+    data["buyer"]["name"] = "Different Buyer"
+    data["items"][0]["unit_price"] = "777"
+    app._write_json(sidecar, data)
+    before = {p: p.read_bytes() for p in app.OUTPUT_DIR.iterdir() if p.is_file()}
+    row = archive_row(client)
+    assert row.xpath(".//input[@data-archive-entry and @disabled]")
+    assert "Different Buyer" not in row.text_content()
+    url = row.xpath('.//button[contains(@class, "js-delete")]/@data-url')[0]
+    for target in (url, "/archive/delete"):
+        response = client.post(target, data={"filename": document.name}, headers=FETCH)
+        assert response.status_code == 409 and "confirmation" not in response.json
+        assert "Different Buyer" not in response.json["message"] and "924,63" not in response.json["message"]
+        assert all(p.read_bytes() == raw for p, raw in before.items())
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+@pytest.mark.parametrize("with_metadata", [False, True])
+def test_delete_single_legacy_document_shows_only_verified_details(client, fast_generation, profile, with_metadata):
+    document, sidecar, _ = legacy_document(client, profile)
+    if not with_metadata:
+        sidecar.unlink()
+    fields = {"filename": document.name}
+    response = client.post("/archive/delete", data=fields, headers=FETCH)
+    assert response.status_code == 428 and document.exists()
+    change = response.json["confirmation"]
+    assert document.name in {detail["label"] for detail in change["details"]}
+    for part in (FORM["number"], "Actual Buyer", SELLER["name"], "EUR 119,00"):
+        assert (part in change["message"]) == with_metadata
+    headers = {**FETCH, "X-Change-Confirmation": change["token"]}
+    assert client.post("/archive/delete", data=fields, headers=headers).status_code == 302
+    assert not document.exists() and not sidecar.exists()
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_legacy_delete_rechecks_document_after_confirmation(client, fast_generation, profile):
+    document, sidecar, _ = legacy_document(client, profile)
+    assert "Actual Buyer" in archive_row(client).text_content()
+    fields = {"filename": document.name}
+    change = client.post("/archive/delete", data=fields, headers=FETCH).json["confirmation"]
+    document.write_bytes(b"partial sync")
+    headers = {**FETCH, "X-Change-Confirmation": change["token"]}
+    response = client.post("/archive/delete", data=fields, headers=headers)
+    assert response.status_code == 409 and "confirmation" not in response.json
+    assert document.read_bytes() == b"partial sync" and sidecar.is_file()
+
+
+def test_direct_legacy_delete_rejects_sync_during_capture(client, fast_generation, monkeypatch):
+    document, sidecar, _ = legacy_document(client, "en16931")
+    read = Path.read_bytes
+
+    def replace_after_read(path):
+        raw = read(path)
+        if path == document:
+            path.write_bytes(b"partial sync")
+        return raw
+
+    monkeypatch.setattr(Path, "read_bytes", replace_after_read)
+    response = client.post("/archive/delete", data={"filename": document.name}, headers=FETCH)
+    assert response.status_code == 409 and "confirmation" not in response.json
+    assert read(document) == b"partial sync" and sidecar.is_file()
+
+
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
 def test_deletion_does_not_remove_an_unrelated_xrechnung(client, profile):
     issue(client, profile="xrechnung", buyer_name="Beta", unit_price="777")
