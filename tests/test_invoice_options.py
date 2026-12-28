@@ -7,6 +7,7 @@ from test_issuer_profiles import client as client
 from werkzeug.datastructures import MultiDict
 
 import app
+import invoice_design
 from invoice_validation import validate_invoice_inputs
 
 
@@ -58,3 +59,45 @@ def test_option_errors_keep_their_order_and_are_ignored_for_customer_items():
     ]
     items = validate_invoice_inputs(form, items_only=True)
     assert items.items and not items.errors
+
+
+@pytest.mark.parametrize("text,normalized", [
+    ("  A\r\nB\rC  ", "A\nB\nC"), (" ", ""), ("x" * 500, "x" * 500),
+    ("x" * 501, None), ("a\r" * 7, None), ("a\ufffeb", None),
+])
+def test_legacy_template_and_invoice_apply_the_same_closing_note_rules(text, normalized):
+    checked = validate_invoice_inputs(MultiDict(FORM | {"closing_note": text}))
+    if normalized is None:
+        with pytest.raises(invoice_design.DesignError, match="design_closing_note_invalid"):
+            invoice_design.validate_settings({"closing_note": text})
+        assert checked.errors == [{"field": "closing_note", "index": 0, "key": "input_closing_note_invalid"}]
+        assert checked.header is None
+    else:
+        assert invoice_design.validate_settings({"closing_note": text})["closing_note"] == normalized
+        assert not checked.errors and checked.header.closing_note == (normalized or None)
+
+
+@pytest.mark.parametrize("preview", [True, False])
+def test_assembly_reads_options_once_and_preserves_checked_values(client, preview):
+    fields = dict(tax_treatment="de_7", profile="xrechnung", currency=" gbp ", closing_note=" A\r\nB ")
+    seen = set()
+
+    class SingleReadForm(MultiDict):
+        def __getitem__(self, key):
+            if key in fields:
+                assert key not in seen, key
+                seen.add(key)
+            return super().__getitem__(key)
+
+    form = SingleReadForm(FORM | fields)
+    checked = None
+    if not preview:
+        checked = validate_invoice_inputs(form)
+        assert not checked.errors
+        for field in fields:
+            form[field] = "changed"
+    with app.app.test_request_context("/preview-html"):
+        data, _, totals = app._assemble(form, inputs=checked)
+    assert seen == fields.keys()
+    assert {key: data["invoice"][key] for key in fields} == fields | {"currency": "GBP", "closing_note": "A\nB"}
+    assert totals["grand_total"] == 107
