@@ -535,7 +535,12 @@
       </div>
     </div>
 
-    <p class="hint" id="totals-provisional" role="status" hidden>{{ t.totals_provisional }}</p>
+    <p class="hint" id="totals-provisional" role="status" hidden>
+      {{ t.totals_provisional }}
+      <span id="totals-incomplete-items" hidden>{{ t.totals_incomplete_items }}</span>
+      <span id="totals-invalid-discount" hidden>{{ t.totals_invalid_discount }}</span>
+      <span id="totals-invalid-prepaid" hidden>{{ t.totals_invalid_prepaid }}</span>
+    </p>
     <div class="totals">
       <div id="t-sub-row" hidden><span>{{ t.subtotal }}</span><strong id="t-sub">0,00</strong></div>
       <div id="t-disc-row" hidden><span>{{ t.discount }}</span><strong id="t-disc">0,00</strong></div>

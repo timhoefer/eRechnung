@@ -5,10 +5,12 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qs
 
+import pytest
 from helpers import export_invoice
 from test_browser_workflows import browser as browser
 from test_browser_workflows import fill_invoice, open_editor, submit_invoice
 from test_browser_workflows import live_page as live_page
+from test_export_consistency import exported_files
 from test_invoice_revisions import SOURCE
 from test_issuer_profiles import FORM, add_issuer
 from test_issuer_profiles import client as client
@@ -266,6 +268,83 @@ def test_invalid_second_price_is_not_a_free_line(live_page, fast_generation):
     expect(amounts).to_have_text(['EUR 50,00', 'EUR 100,00'])
     expect(preview.locator('.grand .amt')).to_have_text('EUR 238,00')
     assert submit_invoice(page) == 200
+
+
+@pytest.mark.parametrize('field,invalid,label,total_selector,preview_total', [
+    ('discount', '12 EUR', 'Gesamtrabatt', '#t-due', '227,99'),
+    ('prepaid', '10 EUR', 'Anzahlung', '#t-grand', '208,25'),
+])
+def test_invalid_adjustment_warns_before_export_and_recovers(live_page, field, invalid, label,
+                                                             total_selector, preview_total):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page, language='de', unit_price='200')
+    valid = {'discount': '12,50', 'prepaid': '10,005'}
+    for name, value in valid.items():
+        page.locator('#add-' + name).click()
+        page.locator('#' + name).fill(value)
+    page.locator('[name=discount_reason]').fill(' Loyalty ')
+    page.locator('[name=prepaid_ref]').fill(' ADV-4 ')
+    hint = page.locator('#totals-provisional')
+    preview = page.frame_locator('#preview-frame').locator('.grand .amt')
+    amount = page.locator('#' + field)
+    assert hint.is_hidden()
+    amount.fill(invalid)
+    assert hint.is_visible()
+    assert label in hint.inner_text()
+    # The other, valid deduction still applies.
+    expect(page.locator(total_selector)).to_have_text(preview_total)
+    expect(preview).to_have_text('EUR ' + preview_total)
+    assert submit_invoice(page) == 422
+    assert not list(m.OUTPUT_DIR.iterdir())
+    assert hint.is_visible()
+    expect(amount).to_have_value(invalid)
+    expect(amount).to_have_attribute('aria-invalid', 'true')
+
+    amount.fill(valid[field])
+    assert hint.is_hidden()
+    expect(page.locator('#t-due')).to_have_text('198,24')
+    expect(preview).to_have_text('EUR 198,24')
+    assert submit_invoice(page) == 200
+    text, xml = exported_files('en16931')
+    assert 'EUR 198,24' in text
+    assert xml.findtext('.//{*}DuePayableAmount') == '198.24'
+    invoice = json.loads(next(m.OUTPUT_DIR.glob('*.json')).read_bytes())['invoice']
+    assert (invoice['discount'], invoice['discount_type'], invoice['prepaid']) == ('12.50', 'pct', '10.005')
+    assert (invoice['discount_reason'], invoice['prepaid_ref']) == ('Loyalty', 'ADV-4')
+
+
+def test_adjustment_hint_tracks_remaining_errors_after_language_switch_and_removal(live_page):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    hint = page.locator('#totals-provisional')
+    for field in ('discount', 'prepaid'):
+        page.locator('#add-' + field).click()
+        amount = page.locator('#' + field)
+        for value in ('', ' ', '-0', '1e-12', '1.234,56'):
+            amount.fill(value)
+            assert hint.is_hidden(), (field, value)
+        for value in ('-1', '1e-13', '\ufeff0', '12 %'):
+            amount.fill(value)
+            assert hint.is_visible(), (field, value)
+        amount.fill('0')
+    page.locator('#discount').fill('-1')
+    page.locator('#prepaid').fill('1e13')
+    with page.expect_navigation():
+        page.locator('.langswitch a').filter(has_text='EN').click()
+    assert hint.is_visible()
+    warnings = hint.inner_text().lower()
+    assert 'discount' in warnings and 'prepayment' in warnings
+    page.locator('#del-discount').click()
+    assert hint.is_visible()
+    assert 'discount' not in hint.inner_text().lower()
+    page.locator('[name=unit_price]').fill('invalid')
+    page.locator('#del-prepaid').click()
+    assert hint.is_visible()
+    assert 'prepayment' not in hint.inner_text().lower()
+    page.locator('[name=unit_price]').fill('100')
+    assert hint.is_hidden()
 
 
 def test_customer_items_keep_row_order_and_omit_invoice_only_fields(live_page):
