@@ -116,11 +116,89 @@ def test_secondary_output_scope_is_required_and_refreshed_after_move(client, tmp
     old = draft.pop("output_scope")
     assert tab.post(url, data={**draft, **FORM}).status_code == 409
     move = tab.post("/data-dir", query_string={"issuer": issuer},
-                    data={"data_scope": draft["data_scope"], "data_dir": str(tmp_path / "new")},
+                    data={"data_scope": draft["data_scope"], "output_scope": old, "data_dir": str(tmp_path / "new")},
                     headers={"X-Requested-With": "fetch"})
     assert move.json["ok"] and move.json["output_scope"] != old
     draft.update(data_scope=move.json["issuer_scope"], output_scope=move.json["output_scope"])
     assert confirmed_post(tab, url, data={**draft, **FORM}).status_code == 200
+
+
+@pytest.mark.parametrize("new_location", [False, True])
+@pytest.mark.parametrize("include_token", [False, True])
+def test_stale_secondary_editor_cannot_refresh_its_token(client, tmp_path, new_location, include_token):
+    issuer, root = add_issuer(client)
+    _, draft = _invoice_form(client, issuer)
+    (root / "output").rename(tmp_path / "offline")
+    (root / "output").mkdir()
+    old_dir = app.DATA_DIR
+    fields = {"data_dir": str(tmp_path / "target" if new_location else old_dir)}
+    if include_token:
+        fields["output_scope"] = draft["output_scope"]
+    response = client.post("/data-dir", query_string={"issuer": issuer}, data=fields,
+                           headers={"X-Requested-With": "fetch"})
+    assert response.status_code == 409 and not response.json["ok"]
+    assert "output_scope" not in response.json and app.DATA_DIR == old_dir
+
+
+def test_offline_secondary_draft_keeps_original_identity(client, fast_generation, tmp_path):
+    issuer, root = add_issuer(client)
+    app._write_json(root / "seller.json", SELLER)
+    url, draft = _invoice_form(client, issuer)
+    output = root / "output"
+    output.rename(tmp_path / "offline")
+    response = confirmed_post(client, url, data={**draft, **FORM})
+    assert response.status_code == 409
+    assert "window.SUBMITTED_FORM" in response.text and FORM["number"] in response.text
+    page = html.fromstring(response.data)
+    assert page.get_element_by_id("generate-btn").get("disabled") is not None
+    assert page.xpath('//input[@name="output_scope"]/@value') == [draft["output_scope"]]
+    output.mkdir()
+    assert confirmed_post(client, url, data={**draft, **FORM}).status_code == 409
+    assert not list(output.iterdir())
+
+
+@pytest.mark.parametrize("change", ["offline", "other_root", "other_profile"])
+def test_read_interrupted_during_number_lookup_does_not_render_mixed_editor(client, tmp_path, monkeypatch, change):
+    issuer, root = add_issuer(client) if change == "other_profile" else ("default", app.DATA_DIR)
+    lookup = app.used_invoice_numbers
+
+    def interrupt():
+        numbers = lookup()
+        if change == "other_root":
+            root.rename(tmp_path / "offline")
+            (root / "output").mkdir(parents=True)
+            app._write_json(root / "seller.json", SELLER)
+            (root / "customers.json").write_text(json.dumps([{"name": "Unrelated Customer"}]))
+        else:
+            (root / "output").rename(tmp_path / "offline")
+            if change == "other_profile":
+                (root / "output").mkdir()
+        return numbers
+
+    monkeypatch.setattr(app, "used_invoice_numbers", interrupt)
+    response = client.get("/", query_string={"issuer": issuer})
+    assert response.status_code == (503 if change == "offline" else 409)
+    assert 'id="invoice-form"' not in response.text and "Unrelated Customer" not in response.text
+
+
+@pytest.mark.parametrize("stage", ["_save_reviewed_customer", "_write_json"])
+def test_customer_save_refuses_replaced_root_after_publication(client, fast_generation, tmp_path, monkeypatch, stage):
+    save = getattr(app, stage)
+    offline = tmp_path / "offline"
+
+    def replace_before_customer_write(*args, **kwargs):
+        if stage == "_save_reviewed_customer" or args[0] == app.CUSTOMERS_FILE:
+            app.DATA_DIR.rename(offline)
+            (app.DATA_DIR / "output").mkdir(parents=True)
+            app.SELLER_FILE.write_text(json.dumps(dict(SELLER, name="Unrelated Seller")))
+        return save(*args, **kwargs)
+
+    monkeypatch.setattr(app, stage, replace_before_customer_write)
+    receipt = export_invoice(client, data=FORM)
+    assert receipt.status_code == 200 and FORM["number"] in receipt.text
+    assert app.translate("de")["customer_save_after_export_failed"] in receipt.text
+    assert list((offline / "output").glob("*.pdf"))
+    assert not app.CUSTOMERS_FILE.exists()
 
 
 @pytest.mark.parametrize("endpoint", [

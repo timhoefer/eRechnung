@@ -601,6 +601,10 @@ function restoreItemFields(form, {rows, needsReview}) {
 function restoreForm(form, data) {
   if (!form || !data) return;
   if (data.issuer && data.issuer[0] !== window.ISSUER_ID) return;
+  // A secondary archive can change while the shared folder and draft key stay
+  // the same. Keep the draft's original scope so the server can reject it.
+  const output = form.querySelector('[name="output_scope"]');
+  if (output) output.value = data.output_scope?.[0] ?? "";
   if (data._customer_identity) setCustomerIdentity(data._customer_identity[0]);
   restoreItemFields(form, InvoiceItems.fromDraft(data));
   Object.keys(data).forEach((name) => {
@@ -2558,18 +2562,24 @@ async function saveDataDirectory(form) {
     // The archive filter may show a different issuer from the open invoice.
     const url = new URL(form.action);
     url.searchParams.set("issuer", window.ISSUER_ID);
+    const body = new FormData(form);
+    const output = document.querySelector('#invoice-form [name="output_scope"]');
+    if (output) body.set("output_scope", output.value);
     const response = await fetch(url, {
-      method: "POST", body: new FormData(form),
+      method: "POST", body,
       headers: {"X-Requested-With": "fetch", "X-Data-Scope": window.ISSUER_SCOPE},
     });
     const data = await response.json();
     if (!response.ok || !data.ok) { flashError(data.message); return; }
-    window.ISSUER_SCOPE = data.issuer_scope;
-    const output = document.querySelector('#invoice-form [name="output_scope"]');
-    if (output) output.value = data.output_scope;
-    document.querySelectorAll('input[name="data_scope"]').forEach(field => {
-      field.value = data.issuer_scope;
-    });
+    // Saving the current path must not rebind a draft to a replaced archive.
+    if (data.issuer_scope !== window.ISSUER_SCOPE) {
+      if (!data.issuer_scope || (output && !data.output_scope)) { flashError(); return; }
+      window.ISSUER_SCOPE = data.issuer_scope;
+      if (output) output.value = data.output_scope;
+      document.querySelectorAll('input[name="data_scope"]').forEach(field => {
+        field.value = data.issuer_scope;
+      });
+    }
     flashOk(data.message);
     await loadSettingsPanel();
   } catch (error) {

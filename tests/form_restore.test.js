@@ -196,6 +196,19 @@ test("language drafts are scoped to both the data directory and issuer", () => {
   assert.notEqual(app.languageDraftKey(), first);
 });
 
+test("a restored secondary draft never inherits the current archive's scope", () => {
+  const app = loadApp();
+  const output = {value: "replacement"};
+  const form = {
+    querySelectorAll: () => [],
+    querySelector: selector => selector === '[name="output_scope"]' ? output : null,
+  };
+  app.restoreForm(form, {output_scope: ["original"]});
+  assert.equal(output.value, "original");
+  app.restoreForm(form, {});
+  assert.equal(output.value, "");
+});
+
 test("correction drafts cannot inherit a normal invoice or another original's draft", () => {
   const app = loadApp();
   const normal = app.languageDraftKey();
@@ -760,11 +773,12 @@ test("moving data updates language draft storage without resetting the invoice",
   const output = {value: "old-company"};
   app.document.querySelector = selector => selector === '#invoice-form [name="output_scope"]' ? output : null;
   app.document.querySelectorAll = selector => selector === 'input[name="data_scope"]' ? scopes : [];
-  app.FormData = class {};
+  app.FormData = class extends Map { constructor() { super(); } };
   app.flashOk = () => {};
   app.fetch = async (url, options) => {
     assert.equal(options.headers["X-Data-Scope"], "old");
     assert.equal(url.searchParams.get("issuer"), "company");
+    assert.equal(options.body.get("output_scope"), "old-company");
     return {ok: true, json: async () => ({ok: true, issuer_scope: "new", output_scope: "new-company"})};
   };
   app.loadSettingsPanel = async () => true;
@@ -775,6 +789,23 @@ test("moving data updates language draft storage without resetting the invoice",
   assert.notEqual(app.languageDraftKey(), oldKey);
   assert.equal(app.window.ISSUER_ID, "company");
   assert.equal(content.hidden, false);
+});
+
+test("saving the current directory cannot refresh the invoice's archive identity", async () => {
+  const {app} = settingsView();
+  app.URL = URL;
+  app.window.ISSUER_SCOPE = "same-folder";
+  app.window.ISSUER_ID = "company";
+  const output = {value: "original"};
+  app.document.querySelector = selector => selector === '#invoice-form [name="output_scope"]' ? output : null;
+  app.FormData = class extends Map { constructor() { super(); } };
+  app.flashOk = () => {};
+  app.fetch = async () => ({
+    ok: true, json: async () => ({ok: true, issuer_scope: "same-folder", output_scope: "replacement"}),
+  });
+  app.loadSettingsPanel = async () => true;
+  await app.saveDataDirectory({action: "http://localhost/data-dir?issuer=default"});
+  assert.equal(output.value, "original");
 });
 
 function masterForm() {

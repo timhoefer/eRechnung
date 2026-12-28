@@ -159,11 +159,9 @@ def test_move_rechecks_links_before_cleanup(client, fast_generation, tmp_path, m
 
     monkeypatch.setattr(app, "_activate_data_dir", replace_with_link)
     result = app.set_data_dir(str(tmp_path / "custom"))
-    if linked == "output":
-        assert result == (False, "data_dir_err_write")
-        assert app.DATA_DIR == original
-    else:
-        assert result == (True, "data_dir_ok")
+    assert result == (False, "data_dir_err_write")
+    assert app.DATA_DIR == original
+    assert app._open_configured_archive() and app.DATA_DIR == original
     for path, data in saved.items():
         assert path.read_bytes() == data
 
@@ -196,3 +194,78 @@ def test_move_preserves_source_if_empty_archive_swapped_at_activation(
     assert (profile / "output").is_dir() and app.OUTPUT_DIR.is_dir()
     for path, data in saved.items():
         assert path.read_bytes() == data
+
+
+def test_move_lost_invoices(client, fast_generation, tmp_path, monkeypatch):
+    assert export_invoice(client, data=FORM).status_code == 200
+    original = app.DATA_DIR
+    saved = {original / p: (original / p).read_bytes() for p in app._move_files(original)}
+    activate = app._activate_data_dir
+
+    def sync(dst):
+        assert activate(dst)
+        for file in (dst / "output").iterdir():
+            if file.suffix in {".pdf", ".json", ".xml"}:
+                file.rename(tmp_path / file.name)
+        return True
+
+    monkeypatch.setattr(app, "_activate_data_dir", sync)
+    assert app.set_data_dir(str(tmp_path / "dest")) == (False, "data_dir_err_write")
+    assert app.DATA_DIR == original
+    assert all(path.read_bytes() == data for path, data in saved.items())
+    assert app._open_configured_archive() and app.DATA_DIR == original
+    receipt = export_invoice(app.app.test_client(), data=dict(FORM, unit_price="777"))
+    assert receipt.status_code == 409
+
+
+@pytest.mark.parametrize("event", ["changed_copy", "changed_existing", "new_file"])
+def test_move_rechecks_complete_target_after_activation(client, tmp_path, monkeypatch, event):
+    original = app.DATA_DIR
+    saved = app.SELLER_FILE.read_bytes()
+    target = tmp_path / "custom"
+    (target / "output").mkdir(parents=True)
+    existing = target / "output" / "existing.csv"
+    existing.write_bytes(b"before")
+    changed = {"changed_copy": target / "seller.json", "changed_existing": existing,
+               "new_file": target / "output" / "new.csv"}[event]
+    activate = app._activate_data_dir
+
+    def change_file(directory):
+        assert activate(directory)
+        changed.write_bytes(b"after")
+        return True
+
+    monkeypatch.setattr(app, "_activate_data_dir", change_file)
+    assert app.set_data_dir(str(target)) == (False, "data_dir_err_write")
+    assert changed.read_bytes() == b"after"
+    assert app._open_configured_archive() and app.DATA_DIR == original
+    assert app.SELLER_FILE.read_bytes() == saved
+
+
+@pytest.mark.parametrize("event", ["changed_source", "changed_both", "failed_save", "other_config"])
+def test_failed_move_rollback_blocks_writes(client, tmp_path, monkeypatch, event):
+    original = app.DATA_DIR
+    target = tmp_path / "custom"
+    other = tmp_path / "other"
+    activate = app._activate_data_dir
+
+    def interrupt(directory):
+        assert activate(directory)
+        if event != "changed_source":
+            (directory / "seller.json").rename(tmp_path / "separate-copy")
+        if event in {"changed_source", "changed_both"}:
+            (original / "seller.json").write_bytes(b"changed")
+        elif event == "failed_save":
+            monkeypatch.setattr(app, "_save_app_config", lambda config: False)
+        else:
+            app._write_json(app.CONFIG_FILE, {"data_dir": str(other)})
+        return True
+
+    monkeypatch.setattr(app, "_activate_data_dir", interrupt)
+    assert app.set_data_dir(str(target)) == (False, "data_dir_err_save")
+    assert app.DATA_DIR == original
+    assert app._resolve_data_dir() == (other if event == "other_config" else target)
+    assert client.post("/generate", data=FORM).status_code == 503
+    assert (original / "seller.json").exists() and (original / "output").is_dir()
+    if event in {"changed_source", "changed_both"}:
+        assert (original / "seller.json").read_bytes() == b"changed"
