@@ -66,7 +66,7 @@ class InvoiceDates:
         return self.due_date, f"Zahlbar innerhalb von {days} {unit} ohne Abzug."
 
 
-def read_invoice_dates(form) -> tuple[InvoiceDates, list[dict]]:
+def read_invoice_dates(form, *, revision_type: str | None = None) -> tuple[InvoiceDates, list[dict]]:
     """Read each field once. Preview may use the values even while errors remain."""
     kind = form.get("doc_type", "380")
     issue = form.get("issue_date")
@@ -79,7 +79,10 @@ def read_invoice_dates(form) -> tuple[InvoiceDates, list[dict]]:
     errors = period_errors("service", start, end)
     if not _canonical(issue, issued):
         errors.append(_error("issue_date"))
-    if due and kind != "381" and not _canonical(due, payable):
+    # A submitted cancellation can hide a stale due date only if the archived
+    # document type won't restore that date when assembling a revision.
+    ignore_due = kind == "381" and revision_type in (None, "381")
+    if due and not ignore_due and not _canonical(due, payable):
         errors.append(_error("due_date"))
     if reference and kind in ("381", "384") and not _canonical(reference, _parse(reference)):
         errors.append(_error("ref_date"))

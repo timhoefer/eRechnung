@@ -3,8 +3,10 @@ import pytest
 from flask import g
 from helpers import export_invoice
 from test_invoice_inputs import preserved
+from test_invoice_revisions import begin, files, save
 from test_issuer_profiles import FORM
 from test_issuer_profiles import client as client
+from test_issuer_profiles import fast_generation as fast_generation
 from werkzeug.datastructures import MultiDict
 
 import app
@@ -58,7 +60,9 @@ def test_revision_uses_archived_type_for_payment_and_reference(client, original_
         original.update(ref_number="ORIG", ref_date="2025-05-01")
     with app.app.test_request_context("/"):
         g.revision_original = {"seller": app.load_seller(), "invoice": original}
-        for inputs in (None, validate_invoice_inputs(form)):
+        checked = validate_invoice_inputs(form, revision_type=original_type)
+        assert not checked.errors
+        for inputs in (None, checked):
             invoice = app._assemble(form, inputs=inputs)[0]["invoice"]
             assert invoice["ref_date"] == original.get("ref_date")
             if original_type == "381":
@@ -102,3 +106,15 @@ def test_customer_items_and_failed_invoices_have_no_checked_dates():
     invalid = validate_invoice_inputs(form)
     assert not customer.errors and customer.items and customer.dates is None
     assert invalid.errors and invalid.dates is None
+
+
+def test_revision_cannot_skip_due_date_validation_by_submitting_cancellation(client, fast_generation):
+    assert export_invoice(client, data=FORM).status_code == 200
+    editor = begin(client)
+    before = files(app.OUTPUT_DIR)
+    # Non-padded dates are accepted by the XML formatter but not by the editor.
+    fields = dict(doc_type="381", due_date="2026-1-2")
+    errors = preserved(save(client, editor, **fields), fields)
+    assert [(e["field"], e["key"]) for e in errors] == [("due_date", "input_date_invalid")]
+    assert files(app.OUTPUT_DIR) == before
+    assert save(client, editor, due_date="2026-11-02").status_code == 200

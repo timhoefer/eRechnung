@@ -199,7 +199,7 @@ class ValidatedInputs:
     dates: InvoiceDates | None = None
 
 
-def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInputs:
+def validate_invoice_inputs(form, *, items_only: bool = False, revision_type: str | None = None) -> ValidatedInputs:
     """Return usable items only after all checks on the original input have passed."""
     errors = []
 
@@ -217,7 +217,7 @@ def validate_invoice_inputs(form, *, items_only: bool = False) -> ValidatedInput
     if not items_only:
         # Legacy forms may omit these options. Never silently change an
         # explicitly selected tax rate, file format or document type.
-        dates, date_errors = read_invoice_dates(form)
+        dates, date_errors = read_invoice_dates(form, revision_type=revision_type)
         for field, allowed in (("tax_treatment", TAX_TREATMENTS), ("profile", PROFILES)):
             if field in form and form[field] not in allowed:
                 error(field, "input_option_invalid")

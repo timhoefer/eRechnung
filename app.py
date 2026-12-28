@@ -1733,13 +1733,20 @@ def invoice_seller(seller: dict | None = None) -> dict:
     return seller
 
 
+def _revision_type() -> str | None:
+    """Revisions retain their original document type, including legacy invoices."""
+    if g.get("revision_original"):
+        return g.revision_original["invoice"].get("doc_type") or "380"
+    return None
+
+
 def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=None, seller_override=None):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
     # Only previews tolerate unfinished input. Export uses the validated snapshot.
     if inputs is None:
         items = parse_items(form)
         adjustments, _ = read_adjustments(form)
-        dates, _ = read_invoice_dates(form)
+        dates, _ = read_invoice_dates(form, revision_type=_revision_type())
     else:
         if inputs.errors or inputs.adjustments is None or inputs.dates is None:
             raise ValueError("Expected validated invoice inputs")
@@ -1787,8 +1794,9 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
         inv["ref_date"] = original.get("issue_date")
     if g.get("revision_original"):
         original = g.revision_original["invoice"]
-        for key in ("number", "doc_type", "ref_number", "ref_date"):
-            inv[key] = original.get(key) or ("380" if key == "doc_type" else None)
+        inv["doc_type"] = _revision_type()
+        for key in ("number", "ref_number", "ref_date"):
+            inv[key] = original.get(key) or None
     inv["due_date"], inv["payment_terms"] = dates.payment_terms(inv["doc_type"], inv_lang)
     bank = select_account(seller, inv["bank_account"], strict=True)
     if bank:
@@ -2429,7 +2437,7 @@ def generate():
         flash(message, "err")
         return index(submitted_form=request.form, form_errors=errors), 422
 
-    inputs = validate_invoice_inputs(request.form)
+    inputs = validate_invoice_inputs(request.form, revision_type=_revision_type())
     if inputs.errors:
         return invalid_form(ui["input_check_fields"], [dict(error, message=ui[error["key"]]) for error in inputs.errors])
     try:
