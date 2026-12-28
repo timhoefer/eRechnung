@@ -67,3 +67,38 @@ def test_revision_uses_archived_type_for_payment_and_reference(client, original_
             else:
                 assert invoice["due_date"] == FORM["due_date"]
                 assert invoice["payment_terms"] == "Payable within 14 days net."
+
+
+@pytest.mark.parametrize("preview", [True, False])
+def test_invoice_dates_are_read_once_and_export_uses_checked_values(client, preview):
+    fields = dict(doc_type="384", issue_date="2026-07-14", due_date="2026-07-25",
+                  service_start="2026-06-01", service_end="2026-06-30", ref_date="2026-07-01")
+    seen = set()
+
+    class SingleReadForm(MultiDict):
+        def __getitem__(self, key):
+            if key in fields:
+                assert key not in seen, key
+                seen.add(key)
+            return super().__getitem__(key)
+
+    form = SingleReadForm(FORM | fields | {"ref_number": "ORIG"})
+    inputs = None
+    if not preview:
+        inputs = validate_invoice_inputs(form)
+        assert not inputs.errors
+        for field in fields:
+            form[field] = "changed"
+    with app.app.test_request_context("/"):
+        invoice = app._assemble(form, inputs=inputs)[0]["invoice"]
+    assert seen == fields.keys()
+    assert {key: invoice[key] for key in fields} == fields
+    assert invoice["payment_terms"] == "Payable within 11 days net."
+
+
+def test_customer_items_and_failed_invoices_have_no_checked_dates():
+    form = MultiDict(FORM | {"issue_date": "2026-02-29", "service_start": "2026-02-14"})
+    customer = validate_invoice_inputs(form, items_only=True)
+    invalid = validate_invoice_inputs(form)
+    assert not customer.errors and customer.items and customer.dates is None
+    assert invalid.errors and invalid.dates is None

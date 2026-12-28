@@ -72,8 +72,6 @@ from invoice_core import (
     account_key,
     datefmt_filter,
     money_filter,
-    payment_days,
-    payment_terms_text,
     price_filter,
     qtyfmt_filter,
     render_invoice_preview,
@@ -83,6 +81,7 @@ from invoice_core import (
 )
 from invoice_core import safe_name as safe_name
 from invoice_core import seller_accounts as seller_accounts
+from invoice_dates import read_invoice_dates
 from invoice_journal import (
     JournalConflict,
     csv_source,
@@ -1740,19 +1739,20 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
     if inputs is None:
         items = parse_items(form)
         adjustments, _ = read_adjustments(form)
+        dates, _ = read_invoice_dates(form)
     else:
-        if inputs.errors or inputs.adjustments is None:
+        if inputs.errors or inputs.adjustments is None or inputs.dates is None:
             raise ValueError("Expected validated invoice inputs")
         items = inputs.items
         adjustments = inputs.adjustments
+        dates = inputs.dates
     seller = invoice_seller() if seller_override is None else seller_override
     inv_lang = form.get("language", "") or get_ui_lang(request)
-    _pay_days = payment_days(form)
     # Older clients may omit these fields. Never render a plausible preview
     # with a substituted tax rate or invoice type for a rejected selection.
     tax_treatment = form.get("tax_treatment", "de_19")
     profile = form.get("profile", "en16931")
-    doc_type = g.get("correction_kind") or form.get("doc_type", "380")
+    doc_type = g.get("correction_kind") or dates.submitted_type
     if tax_treatment not in TAX_TREATMENTS or profile not in PROFILES or doc_type not in DOCUMENT_TYPES:
         abort(422)
     show_reference = doc_type in ("381", "384") or (
@@ -1760,24 +1760,18 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
     )
     inv = {
         "number": form.get("number", "").strip(),
-        "issue_date": form.get("issue_date"),
-        "due_date": form.get("due_date") or None,
-        "service_start": form.get("service_start") or None,
-        "service_end": form.get("service_end") or None,
+        "issue_date": dates.issue_date,
+        "service_start": dates.service_start,
+        "service_end": dates.service_end,
         "currency": form.get("currency", "EUR").strip().upper(),
         "tax_treatment": tax_treatment,
         "language": inv_lang,
         "profile": profile,
         "note": form.get("note", "").strip() or None,
         "closing_note": form.get("closing_note", "").replace("\r\n", "\n").replace("\r", "\n").strip() or None,
-        # Zahlungsbedingung aus dem Fälligkeitsdatum ableiten und in der
-        # Rechnungssprache formulieren (erscheint im PDF-Schluss + BT-20).
-        "payment_terms": (
-            payment_terms_text(_pay_days, inv_lang) if _pay_days is not None else None
-        ),
         "doc_type": doc_type,
         "ref_number": (form.get("ref_number", "").strip() or None) if show_reference else None,
-        "ref_date": (form.get("ref_date") or None) if show_reference else None,
+        "ref_date": dates.ref_date if show_reference else None,
         "order_reference": form.get("order_reference", "").strip() or None,
         **adjustments,
         "bank_account": form.get("bank_account", ""),
@@ -1795,11 +1789,7 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
         original = g.revision_original["invoice"]
         for key in ("number", "doc_type", "ref_number", "ref_date"):
             inv[key] = original.get(key) or ("380" if key == "doc_type" else None)
-    if inv["doc_type"] == "381":
-        # BT-20 explains the positive cancellation amount without demanding
-        # payment or inheriting a due date from the cancelled invoice.
-        inv["due_date"] = None
-        inv["payment_terms"] = translate(inv_lang)["cancellation_terms"]
+    inv["due_date"], inv["payment_terms"] = dates.payment_terms(inv["doc_type"], inv_lang)
     bank = select_account(seller, inv["bank_account"], strict=True)
     if bank:
         inv["bank_account"] = account_key(bank)

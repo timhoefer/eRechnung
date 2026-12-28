@@ -138,27 +138,6 @@ def select_account(seller: dict, key, *, strict=False) -> dict | None:
     return accounts[0] if accounts else None
 
 
-def payment_terms_text(days: int, lang: str) -> str:
-    """Lokalisierter Zahlungsbedingungs-Satz aus dem Zahlungsziel (Tage)."""
-    if lang == "en":
-        unit = "day" if days == 1 else "days"
-        return f"Payable within {days} {unit} net."
-    unit = "Tag" if days == 1 else "Tagen"
-    return f"Zahlbar innerhalb von {days} {unit} ohne Abzug."
-
-
-def payment_days(form):
-    """Zahlungsziel in Tagen aus Fällig − Rechnungsdatum (None, wenn kein Fällig-Datum)."""
-    issue, due = form.get("issue_date"), form.get("due_date")
-    if not issue or not due:
-        return None
-    try:
-        d = (date.fromisoformat(due) - date.fromisoformat(issue)).days
-    except ValueError:
-        return None
-    return d if d >= 0 else None
-
-
 def xrechnung_missing(seller: dict, buyer: dict) -> list:
     """Pflichtfelder, die XRechnung über EN16931 hinaus verlangt (BR-DE-*)."""
     missing = []
