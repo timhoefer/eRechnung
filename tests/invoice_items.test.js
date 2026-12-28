@@ -6,6 +6,7 @@ test("quantity restoration preserves digits and empty inputs in HTML number fiel
   for (const [value, expected] of [
     ["+2", "2"], ["2.", "2"], ["2,e+2", "2e+2"], ["1.234,56", "1234.56"],
     ["+1.000000000000000001", "1.000000000000000001"], ["0", "0"], ["", ""],
+    ["\u0085", ""], ["\u001c+2\u0085", "2"], ["\ufeff2", "\ufeff2"],
   ]) assert.equal(items.quantityInputValue(value), expected);
 });
 
@@ -58,6 +59,16 @@ test("older optional columns may stop after the last used line", () => {
   assert.equal(items.fromDraft({...data, _review_items: ["1"]}).needsReview, true);
 });
 
+test("pasted prices use the same whitespace rules for blank checks and calculations", () => {
+  const row = {description: "Editing", quantity: "2", unit: "HUR", item_discount: "0"};
+  const preview = unit_price => items.forPreview({...row, unit_price}, true);
+  for (const price of ["\u0085", "\ufeff0", "0\ufeff", "1\u00852"]) {
+    assert.equal(preview(price).provisional, true, JSON.stringify(price));
+  }
+  assert.equal(preview("\u00850").provisional, false);
+  assert.equal(preview("12\u0085").item.qty, "2");
+});
+
 test("preview distinguishes zero values, unused rows and unresolved amounts", () => {
   const row = {description: "Design", quantity: "1", unit: "HUR", unit_price: "0", item_discount: "0", item_discount_type: "pct"};
   const preview = (overrides, modeReady = true) => {
@@ -67,7 +78,16 @@ test("preview distinguishes zero values, unused rows and unresolved amounts", ()
   assert.deepEqual(preview({}), ["1", false]);
   assert.deepEqual(preview({quantity: "0"}), ["0", false]);
   assert.deepEqual(preview({description: " "}), ["", false]);
+  assert.deepEqual(preview({description: "", unit_price: " "}), ["", false]);
   assert.deepEqual(preview({description: "", unit_price: "10"}), ["", true]);
+  assert.deepEqual(preview({description: "", unit_price: "12 EUR"}), ["", true]);
+  for (const unit_price of ["", " ", "12 EUR", "1.2.3", "-5", "NaN", "1e309", "1e-13", "1000000000000.00001"]) {
+    assert.deepEqual(preview({unit_price}), ["", true], unit_price);
+  }
+  for (const unit_price of ["0,00", "1.234,56", "0.0049999999999999999", "1e-12", "1e12"]) {
+    assert.deepEqual(preview({unit_price}), ["1", false], unit_price);
+    assert.equal(items.forPreview({...row, unit_price}, true).item.price, unit_price);
+  }
   assert.deepEqual(preview({unit: ""}), ["", true]);
   assert.deepEqual(preview({item_discount: "?"}), ["", true]);
   assert.deepEqual(preview({item_discount: "20", item_discount_type: "invalid"}, false), ["", true]);

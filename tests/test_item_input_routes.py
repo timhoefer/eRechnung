@@ -1,9 +1,11 @@
 """The same invoice rows across preview, export and reusable customer items."""
 import json
+from io import BytesIO
 
 import pytest
 from helpers import confirmed_post, export_invoice
-from lxml import html
+from lxml import etree, html
+from pypdf import PdfReader
 from test_invoice_inputs import preserved
 from test_issuer_profiles import FORM
 from test_issuer_profiles import client as client
@@ -40,16 +42,41 @@ def test_empty_middle_row_keeps_lump_sum_and_discount_together(client, fast_gene
         "5.50", "abs", "Loyalty")
 
 
-@pytest.mark.parametrize("prices", [["20"], ["20", "12 EUR"]])
+@pytest.mark.parametrize("prices", [["20"], ["20", ""], ["20", "12 EUR"], ["20", "-1"]])
 def test_preview_keeps_unfinished_row_but_neither_save_accepts_it(client, prices):
     fields = dict(FORM, description=["Design", "Editing"], quantity=["2", "3"],
                   unit=["HUR", "HUR"], unit_price=prices)
-    assert preview_lines(client, fields) == [("Design", "EUR 40.00"), ("Editing", "EUR 0.00")]
+    assert preview_lines(client, fields) == [("Design", "EUR 40.00"), ("Editing", "—")]
+    assert client.post("/preview", data=fields).status_code == 422
     saved = client.post("/customers/items/save", data=fields)
     assert saved.status_code == 422
     for errors in (saved.json["errors"], preserved(export_invoice(client, data=fields), fields)):
         assert any(e["field"] == "unit_price" and e["index"] == 1 for e in errors)
     assert not app.CUSTOMERS_FILE.exists()
+    assert not list(app.OUTPUT_DIR.iterdir())
+
+
+def test_pdf_preview_distinguishes_invalid_price_from_free_line(client):
+    fields = dict(FORM, description=["Design", "Editing", "Included"], quantity=["2", "3", "1"],
+                  unit=["HUR"] * 3, unit_price=["20", "12 EUR", "0"])
+    response = client.post("/preview-pdf", data=fields)
+    assert response.status_code == 200
+    text = " ".join(PdfReader(BytesIO(response.data)).pages[0].extract_text().split())
+    assert "Editing 3 Hours — —" in text
+    assert "Included 1 Hour EUR 0.00 EUR 0.00" in text
+    assert "EUR 47.60" in text
+    assert not list(app.OUTPUT_DIR.iterdir())
+
+
+def test_xml_preview_accepts_an_explicit_zero_price(client):
+    fields = dict(FORM, description=["Design", "Included"], quantity=["2", "1"],
+                  unit=["HUR", "HUR"], unit_price=["20", "0,00"])
+    response = client.post("/preview", data=fields)
+    assert response.status_code == 200
+    pdf = PdfReader(BytesIO(response.data))
+    xml = etree.fromstring(pdf.attachments["factur-x.xml"][0])
+    assert xml.xpath('//*[local-name()="NetPriceProductTradePrice"]/*[local-name()="ChargeAmount"]/text()') == [
+        "20", "0"]
     assert not list(app.OUTPUT_DIR.iterdir())
 
 

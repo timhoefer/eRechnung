@@ -5,12 +5,22 @@
 (function (root) {
   "use strict";
 
+  // Match Python str.strip() in invoice_validation.py. JS trim() would
+  // discard a BOM (U+FEFF) but keep NEXT LINE (U+0085) and U+001C–U+001F.
+  const numericSpace = /[\p{White_Space}\u001c-\u001f]/u;
+  function trimNumericInput(value) {
+    const text = String(value ?? "");
+    let start = 0, end = text.length;
+    while (start < end && numericSpace.test(text[start])) start++;
+    while (end > start && numericSpace.test(text[end - 1])) end--;
+    return text.slice(start, end);
+  }
+
   // Zahleneingabe -> normalisierter Dezimaltext. Deutsche Schreibweise: Komma = Dezimaltrenner, Punkte
   // = Tausender. Ohne Komma gilt der Punkt (falls vorhanden) als Dezimaltrenner.
   // MUSS mit _num_str() in app.py übereinstimmen, sonst weichen Vorschau und PDF ab.
   function numericText(v) {
-    if (v == null) return "0";
-    var s = String(v).trim();
+    let s = trimNumericInput(v);
     if (!s) return "0";
     if (s.length > 128) return null;
     if (s.indexOf(",") !== -1) {
@@ -21,12 +31,22 @@
       s = s.replace(/\./g, ""); // "1.234.567" = Tausender
     }
     if (!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(s)) return null;
-    const value = Number(s);
-    const magnitude = Math.abs(value);
-    // Same supported range as invoice_validation.input_number, including values
-    // that underflow to zero in JavaScript but are nonzero Decimal values.
-    const nonzero = /[1-9]/.test(s.split(/[eE]/)[0]);
-    return Number.isFinite(value) && (!nonzero || (magnitude >= 1e-12 && magnitude <= 1e12)) ? s : null;
+    return inSupportedRange(s) ? s : null;
+  }
+
+  // Compare the original digits like invoice_validation.input_number. Number()
+  // would round values just outside [1e-12, 1e12] back onto the boundary.
+  function inSupportedRange(text) {
+    const [mantissa, exponent = "0"] = text.split(/[eE]/);
+    const [whole, fraction = ""] = mantissa.split(".");
+    const digits = (whole + fraction).replace(/^[+-]?0*/, "");
+    const power = BigInt(exponent) - BigInt(fraction.length);
+    if (!digits) {
+      // Even zero must have a representable Decimal exponent (MIN_ETINY to MAX_EMAX).
+      return power >= -1999999999999999997n && power <= 999999999999999999n;
+    }
+    const order = power + BigInt(digits.length - 1);
+    return order >= -12n && (order < 12n || (order === 12n && /^10*$/.test(digits)));
   }
 
   function parseNumber(v) {
@@ -107,7 +127,7 @@
     };
   }
 
-  var api = { numericText: numericText, parseNumber: parseNumber, num: num, q: q, lineNet: lineNet, totals: totals, totalsCents: totalsCents };
+  const api = { trimNumericInput, numericText, parseNumber, num, q, lineNet, totals, totalsCents };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.InvoiceCalc = api;
 })(typeof self !== "undefined" ? self : this);

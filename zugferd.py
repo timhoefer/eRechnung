@@ -267,7 +267,9 @@ def compute_totals(items, rate: Decimal, discount=Decimal("0"), discount_type="a
         net = q(gross - line_disc)
         line_total += net
         computed.append({
-            **it, "qty": qty, "unit_price": unit_price, "gross": gross,
+            **it, "qty": qty, "gross": gross,
+            # Keep an unresolved preview price distinct from a free item.
+            "unit_price": unit_price if it["unit_price"] is not None else None,
             "line_disc": line_disc, "disc_type": d_type, "disc_val": d_val,
             "net": net,
         })

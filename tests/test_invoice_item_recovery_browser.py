@@ -98,6 +98,55 @@ def test_missing_middle_price_does_not_borrow_the_next_price(live_page):
     assert_exported_totals([100, 500, 300], "1071.00")
 
 
+def test_price_whitespace_matches_server_before_and_after_retry(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page, language="de")
+    # Python str.strip() keeps the byte order mark but strips NEXT LINE.
+    row = add_position(page, "Editing", "\ufeff0")
+    row.locator("[name=quantity]").fill("2")
+    price = row.locator("[name=unit_price]")
+    provisional = page.locator("#totals-provisional")
+    preview = page.frame_locator("#preview-frame")
+    amounts = preview.locator("table.items tbody tr").nth(1).locator("td:nth-last-child(-n+2)")
+
+    expect(provisional).to_be_visible()
+    expect(row.locator(".line-sum")).to_have_text("—")
+    expect(amounts).to_have_text(["—", "—"])
+    assert submit_invoice(page) == 422
+    assert not list(app.OUTPUT_DIR.iterdir())
+    assert price.input_value() == "\ufeff0"
+    expect(provisional).to_be_visible()
+    expect(row.locator(".line-sum")).to_have_text("—")
+    expect(amounts).to_have_text(["—", "—"])
+
+    price.fill("12\u0085")
+    expect(provisional).to_be_hidden()
+    expect(row.locator(".line-sum")).to_have_text("24,00")
+    expect(page.locator("#t-grand")).to_have_text("147,56")
+    expect(amounts).to_have_text(["EUR 12,00", "EUR 24,00"])
+    expect(preview.locator(".grand .amt")).to_have_text("EUR 147,56")
+    assert submit_invoice(page) == 200
+    assert_exported_totals([100, 24], "147.56")
+
+
+def test_invalid_invisible_amounts_stay_editable_after_rejection(live_page):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    for button in ("#items .add-extras", "#add-discount", "#add-prepaid"):
+        page.locator(button).click()
+    amounts = [page.locator(f'[name="{name}"]') for name in ("item_discount", "discount", "prepaid")]
+    for amount in amounts:
+        amount.fill("\ufeff")
+    assert submit_invoice(page) == 422
+    for amount in amounts:
+        assert amount.is_visible()
+        assert amount.input_value() == "\ufeff"
+        assert amount.get_attribute("aria-invalid") == "true"
+    assert not list(app.OUTPUT_DIR.iterdir())
+
+
 @pytest.mark.parametrize("omitted", [
     {"description": "Complimentary editing"},
     {"item_start": "2026-01-01", "item_end": "2026-01-30"},
