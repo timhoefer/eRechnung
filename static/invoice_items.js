@@ -14,6 +14,9 @@
   };
   const customerFields = Object.freeze(Object.keys(base));
   const fields = Object.freeze(Object.keys(defaults));
+  // These fields can legally be empty on submission, so a lost value may
+  // pass validation even when it removes a free line or a service period.
+  const reviewIfLost = new Set(["description", "item_start", "item_end", "item_discount_reason"]);
 
   // HTML number inputs reject a leading plus and a trailing decimal point.
   // Preserve all digits and keep deliberately cleared quantities empty.
@@ -42,9 +45,7 @@
     let needsReview = false;
     const values = cells.map(cell => {
       if (cell && !cell.omitted) return cell.value;
-      // Empty text and dates are valid. Losing a populated field could drop
-      // a free line, service period or discount reason without a field error.
-      if (defaults[name] === "" && (!cell || cell.value.trim())) needsReview = true;
+      if (reviewIfLost.has(name) && (!cell || cell.value.trim())) needsReview = true;
       return missingValue(name);
     });
     return {values, needsReview};
@@ -85,6 +86,8 @@
   }
 
   function forPreview(row, modeReady) {
+    // Keep an unreadable row's place so later line sums remain aligned.
+    if (!row) return {item: {qty: "", price: ""}, provisional: true};
     const description = row.description.trim();
     const qty = row.quantity;
     const price = row.unit_price.trim();

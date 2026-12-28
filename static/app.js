@@ -71,11 +71,15 @@ function checkDiscountMode(select, amount, index = 0) {
   return true;
 }
 
-// The same four fields feed the live preview and reusable customer items.
+// Read the visible row independently of the field names used for submission.
+// A missing name is handled by alignItemFields without stopping live totals.
+const itemControls = {description: ".combo-input", quantity: ".qty", unit: ".unit", unit_price: ".price"};
 function readCustomerItem(row) {
   const values = {};
   for (const name of InvoiceItems.customerFields) {
-    values[name] = row.querySelector(`[name="${name}"]`).value;
+    const control = row.querySelector(itemControls[name]);
+    if (!control) return null;
+    values[name] = control.value;
   }
   return values;
 }
@@ -94,8 +98,10 @@ function recalc() {
     const dType = extra && extra.querySelector(".disc-type");
     const modeReady = checkDiscountMode(dType, dInp, index);
     const values = readCustomerItem(row);
-    values.item_discount = dInp ? dInp.value : 0;
-    values.item_discount_type = dType ? dType.value : "pct";
+    if (values) {
+      values.item_discount = dInp ? dInp.value : 0;
+      values.item_discount_type = dType ? dType.value : "pct";
+    }
     const line = InvoiceItems.forPreview(values, modeReady);
     if (line.provisional) provisional = true;
     items.push(line.item);
@@ -1100,9 +1106,11 @@ async function saveCustomerItems() {
   }
   const fd = new URLSearchParams();
   // Positionen zeilenweise (ausgerichtet, leere Beschreibungen filtert der Server).
-  form.querySelectorAll("#items .item").forEach((row) => {
-    for (const [field, value] of Object.entries(readCustomerItem(row))) fd.append(field, value);
-  });
+  for (const row of form.querySelectorAll("#items .item")) {
+    const item = readCustomerItem(row);
+    if (!item) return flashError(window.MSG_ACTION_FAILED);
+    for (const [field, value] of Object.entries(item)) fd.append(field, value);
+  }
   // Käuferdaten mitsenden, falls der Kunde neu angelegt werden muss.
   form.querySelectorAll('[name^="buyer_"]').forEach((el) => fd.append(el.name, el.value));
   clearTimeout(customerSaveTimer);
