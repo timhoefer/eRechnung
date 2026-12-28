@@ -74,8 +74,41 @@ def test_verified_move_updates_open_draft_even_with_another_archive_selected(liv
     target = tmp_path / "new"
     reply = _save_directory(page, target)
     assert reply.ok and reply.json()["ok"]
-    assert scope.input_value() == reply.json()["output_scope"] != original
+    moved = reply.json()["output_scope"]
+    assert scope.input_value() == moved != original
+    with page.expect_navigation() as language:
+        page.locator(".langswitch a").filter(has_text="EN").click()
+    assert language.value.status == 200 and scope.input_value() == moved
     assert submit_invoice(page) == 200
     sidecar, = (target / "issuers" / issuer / "output").glob("*.json")
     assert json.loads(sidecar.read_bytes())["items"][0]["unit_price"] == "789"
     assert not list((target / "output").iterdir())
+
+
+@pytest.mark.parametrize("replaced", [True, False])
+def test_language_redirect_preserves_draft_until_original_archive_returns(live_page, client, tmp_path, replaced):
+    page = open_editor(live_page)
+    fill_invoice(page, buyer_name="Draft Studio", unit_price="779")
+    offline = tmp_path / "offline"
+
+    def swap_archive(route):
+        app.OUTPUT_DIR.rename(offline)
+        if replaced:
+            app.OUTPUT_DIR.mkdir()
+        route.continue_()
+
+    page.route("**/setlang/**", swap_archive, times=1)
+    with page.expect_navigation() as switch:
+        page.locator(".langswitch a").filter(has_text="EN").click()
+    assert switch.value.status == (409 if replaced else 503)
+    assert page.locator("#retry-draft").is_visible()
+    assert not page.locator("#invoice-form").count()
+    if replaced:
+        app.OUTPUT_DIR.rmdir()  # No draft was written to the replacement.
+    offline.rename(app.OUTPUT_DIR)
+    with page.expect_navigation() as restored:
+        page.locator("#retry-draft").click()
+    assert restored.value.status == 200 and "draft_scope" not in page.url
+    assert page.locator('[name="buyer_name"]').input_value() == "Draft Studio"
+    assert page.locator('[name="unit_price"]').input_value() == "779"
+    assert not page.evaluate("sessionStorage.getItem(languageDraftKey())")

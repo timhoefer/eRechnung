@@ -8,6 +8,14 @@
 </head>
 <body><main class="card change-page">
   <h1>{{ title }}</h1><p role="alert">{{ message }}</p>
+  {% if retry_draft %}
+  <button type="button" class="primary" id="retry-draft">{{ t.data_retry }}</button>
+  <a class="link" href="{{ url_for('index', issuer=None) }}">{{ t.draft_open_without }}</a>
+  <script>
+    document.getElementById("retry-draft").addEventListener("click", () => location.reload());
+  </script>
+  {% else %}
   <a href="{{ url_for('validate') }}">{{ t.revision_back }}</a>
+  {% endif %}
 </main></body>
 </html>

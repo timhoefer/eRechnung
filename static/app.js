@@ -1651,7 +1651,13 @@ document.addEventListener("click", (e) => {
   const langLink = e.target.closest(".langswitch a");
   if (langLink) {
     e.preventDefault();
-    return switchLanguage(langLink.href);
+    if (!window.ISSUER_SCOPE) return switchLanguage(langLink.href);
+    // Bind the redirect to the live editor, including a verified folder move.
+    const language = new URL(langLink.href);
+    const next = new URL(window.FORM_URL, language);
+    next.searchParams.set("draft_scope", window.ISSUER_SCOPE);
+    language.searchParams.set("next", next.pathname + next.search);
+    return switchLanguage(language.href);
   }
   if (e.target.closest("#format-trigger")) {
     const m = document.getElementById("format-menu");

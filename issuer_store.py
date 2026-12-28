@@ -81,12 +81,19 @@ def default_issuer(root: Path, profiles: list[dict]) -> str:
     return next((p["id"] for p in profiles if p["id"] == preferred), profiles[0]["id"] if profiles else "default")
 
 
+class ScopeUnavailable(OSError):
+    """The selected folder disappeared or became unreadable during a request."""
+
+
 def issuer_scope(root: Path) -> str:
     """Keep edits bound to the same directories even if a mount path is reused."""
-    digest = hashlib.sha256(str(root.resolve()).encode())
-    for directory in (root, root / "output"):
-        info = directory.stat()
-        digest.update(f"\0{info.st_dev}:{info.st_ino}".encode())
+    try:
+        digest = hashlib.sha256(str(root.resolve()).encode())
+        for directory in (root, root / "output"):
+            info = directory.stat()
+            digest.update(f"\0{info.st_dev}:{info.st_ino}".encode())
+    except OSError as exc:
+        raise ScopeUnavailable("Cannot identify the selected archive") from exc
     return digest.hexdigest()[:16]
 
 

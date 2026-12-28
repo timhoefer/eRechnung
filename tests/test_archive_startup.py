@@ -150,8 +150,8 @@ def test_move_rechecks_links_before_cleanup(client, fast_generation, tmp_path, m
     saved = {p: p.read_bytes() for p in (app.SELLER_FILE, app.CUSTOMERS_FILE, *app.OUTPUT_DIR.iterdir())}
     activate = app._activate_data_dir
 
-    def replace_with_link(target):
-        assert activate(target)
+    def replace_with_link(target, **kwargs):
+        assert activate(target, **kwargs)
         destination = target / linked
         destination.rename(tmp_path / "separate-copy")
         destination.symlink_to(original / linked, target_is_directory=linked == "output")
@@ -176,8 +176,8 @@ def test_move_preserves_source_if_empty_archive_swapped_at_activation(
     saved = {path: path.read_bytes() for path in (app.SELLER_FILE, profile / "seller.json")}
     activate = app._activate_data_dir
 
-    def swap_empty_directory(directory):
-        assert activate(directory)
+    def swap_empty_directory(directory, **kwargs):
+        assert activate(directory, **kwargs)
         destination = directory / profile.relative_to(original) / "output"
         destination.rename(tmp_path / "empty-copy")
         if replacement == "link":
@@ -202,8 +202,8 @@ def test_move_lost_invoices(client, fast_generation, tmp_path, monkeypatch):
     saved = {original / p: (original / p).read_bytes() for p in app._move_files(original)}
     activate = app._activate_data_dir
 
-    def sync(dst):
-        assert activate(dst)
+    def sync(dst, **kwargs):
+        assert activate(dst, **kwargs)
         for file in (dst / "output").iterdir():
             if file.suffix in {".pdf", ".json", ".xml"}:
                 file.rename(tmp_path / file.name)
@@ -230,8 +230,8 @@ def test_move_rechecks_complete_target_after_activation(client, tmp_path, monkey
                "new_file": target / "output" / "new.csv"}[event]
     activate = app._activate_data_dir
 
-    def change_file(directory):
-        assert activate(directory)
+    def change_file(directory, **kwargs):
+        assert activate(directory, **kwargs)
         changed.write_bytes(b"after")
         return True
 
@@ -249,8 +249,8 @@ def test_failed_move_rollback_blocks_writes(client, tmp_path, monkeypatch, event
     other = tmp_path / "other"
     activate = app._activate_data_dir
 
-    def interrupt(directory):
-        assert activate(directory)
+    def interrupt(directory, **kwargs):
+        assert activate(directory, **kwargs)
         if event != "changed_source":
             (directory / "seller.json").rename(tmp_path / "separate-copy")
         if event in {"changed_source", "changed_both"}:

@@ -209,6 +209,75 @@ def test_customer_save_refuses_replaced_root_after_publication(client, fast_gene
 
 @pytest.mark.parametrize("endpoint", [
     "/customers/autosave", "/customers/save", "/customers/items/save", "/customers/delete",
+])
+def test_customer_write_rechecks_original_folder_before_replacing_file(client, tmp_path, monkeypatch, endpoint):
+    # Keep the live request lock outside the simulated mount (including on Windows).
+    request_lock = app.data_lock
+    monkeypatch.setattr(app, "data_lock", lambda directory: request_lock(tmp_path))
+    if endpoint == "/customers/delete":
+        app._write_json(app.CUSTOMERS_FILE, [{"name": FORM["buyer_name"]}])
+    original = app._write_json
+    unrelated = b'[{"name":"Unrelated Buyer"}]'
+
+    def replace_before_write(path, data):
+        if path == app.CUSTOMERS_FILE:
+            app.DATA_DIR.rename(tmp_path / "offline")
+            app.OUTPUT_DIR.mkdir(parents=True)
+            app.SELLER_FILE.write_text(json.dumps(dict(SELLER, name="Another seller")))
+            app.CUSTOMERS_FILE.write_bytes(unrelated)
+        return original(path, data)
+
+    monkeypatch.setattr(app, "_write_json", replace_before_write)
+    reply = confirmed_post(client, endpoint, data=FORM, headers={"X-Requested-With": "fetch"})
+    assert reply.status_code == 409 and reply.json == {"ok": False, "message": app.translate("de")["data_dir_changed"]}
+    assert app.CUSTOMERS_FILE.read_bytes() == unrelated
+
+
+@pytest.mark.parametrize("endpoint", ["/settings/panel", "/designs", "/preview-html"])
+@pytest.mark.parametrize("fetch", [True, False])
+def test_folder_disappears_after_initial_check(client, tmp_path, monkeypatch, endpoint, fetch):
+    ready = app._data_dir_ready
+    scope = app.issuer_scope()
+
+    def disconnect(path):
+        result = ready(path)
+        if app.OUTPUT_DIR.is_dir():
+            app.OUTPUT_DIR.rename(tmp_path / "offline")
+        return result
+
+    monkeypatch.setattr(app, "_data_dir_ready", disconnect)
+    headers = {"X-Requested-With": "fetch"} if fetch else {}
+    if endpoint == "/preview-html":
+        reply = client.post(endpoint, data={**FORM, "data_scope": scope}, headers=headers)
+    else:
+        reply = client.get(endpoint, headers=headers)
+    assert reply.status_code == 503
+    message = app.translate("de")["data_dir_unavailable"]
+    if fetch:
+        assert reply.json == {"ok": False, "message": message}
+    else:
+        assert message in reply.text
+    assert not app.OUTPUT_DIR.exists()
+
+
+def test_customer_publication_rechecks_folder_after_flushing_temp_file(client, tmp_path, monkeypatch):
+    original = b'[{"name":"Keep this customer"}]'
+    app.CUSTOMERS_FILE.write_bytes(original)
+    sync = app.os.fsync
+
+    def replace_output(fd):
+        sync(fd)
+        app.OUTPUT_DIR.rename(tmp_path / "offline")
+        app.OUTPUT_DIR.mkdir()
+
+    monkeypatch.setattr(app.os, "fsync", replace_output)
+    reply = client.post("/customers/save", data=FORM, headers={"X-Requested-With": "fetch"})
+    assert reply.status_code == 409 and not reply.json["ok"]
+    assert app.CUSTOMERS_FILE.read_bytes() == original
+
+
+@pytest.mark.parametrize("endpoint", [
+    "/customers/autosave", "/customers/save", "/customers/items/save", "/customers/delete",
     "/settings", "/settings/autosave", "/issuers/create", "/issuers/default",
     "/issuers/delete", "/issuers/restore", "/data-dir",
 ])

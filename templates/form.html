@@ -623,6 +623,10 @@
 <script>
   window.ISSUER_ID = {{ issuer_id|tojson }};
   window.FORM_URL = {{ url_for('index')|tojson }};
+  {% if request.args.get('draft_scope') %}
+  // Only this navigation restores a draft. Keep its fragment until restoration.
+  history.replaceState(history.state, "", window.FORM_URL + location.hash);
+  {% endif %}
   window.ISSUER_SCOPE = {{ issuer_scope|tojson }};
   window.MSG_MASTER_SAVED = {{ t.master_saved|tojson }};
   window.CUSTOMERS = {{ customers|tojson }};
