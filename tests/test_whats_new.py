@@ -139,7 +139,8 @@ def test_failed_save_keeps_announcement_unread(client, monkeypatch):
 def test_changing_data_folder_keeps_seen_announcements(client, tmp_path):
     assert acknowledge(client).status_code == 200
     target = tmp_path / "invoices"
-    assert client.post("/data-dir", data={"data_dir": str(target)}).status_code == 302
+    fields = {"data_dir": str(target), "data_scope": appmod.issuer_scope()}
+    assert client.post("/data-dir", data=fields).status_code == 302
     config = json.loads(appmod.CONFIG_FILE.read_text())
     assert config["data_dir"] == str(target)
     assert config["seen_announcements"] == [appmod.ANNOUNCEMENT["id"]]

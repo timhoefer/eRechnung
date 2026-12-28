@@ -611,10 +611,14 @@ function restoreItemFields(form, {rows, needsReview}) {
 function restoreForm(form, data) {
   if (!form || !data) return;
   if (data.issuer && data.issuer[0] !== window.ISSUER_ID) return;
+  // A secondary archive can change while the shared folder and draft key stay
+  // the same. Keep the draft's original scope so the server can reject it.
+  const output = form.querySelector('[name="output_scope"]');
+  if (output) output.value = data.output_scope?.[0] ?? "";
   if (data._customer_identity) setCustomerIdentity(data._customer_identity[0]);
   restoreItemFields(form, InvoiceItems.fromDraft(data));
   Object.keys(data).forEach((name) => {
-    if (["issuer", "seller_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity", "_review_items"].includes(name) || InvoiceItems.fields.includes(name)) return;
+    if (["issuer", "data_scope", "output_scope", "seller_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity", "_review_items"].includes(name) || InvoiceItems.fields.includes(name)) return;
     if (window.REVISION_TICKET && ["number", "doc_type", "ref_number", "ref_date"].includes(name)) return;
     if (window.CORRECTION_SOURCE && (["ref_number", "ref_date"].includes(name)
       || (name === "doc_type" && !["381", "384"].includes(data[name][0])))) return;
@@ -1146,6 +1150,7 @@ async function saveCustomerItems() {
     return;
   }
   const fd = new URLSearchParams();
+  fd.append("data_scope", window.ISSUER_SCOPE);
   // Positionen zeilenweise (ausgerichtet, leere Beschreibungen filtert der Server).
   for (const row of form.querySelectorAll("#items .item")) {
     const item = readCustomerItem(row);
@@ -1489,6 +1494,7 @@ function showCustomerInputErrors(data, body, focus = true) {
 function customerFields(form) {
   // There is no reason to include the (potentially very long) invoice here.
   const fields = new FormData();
+  fields.append("data_scope", window.ISSUER_SCOPE);
   form.querySelectorAll('[name^="buyer_"]').forEach(el => fields.append(el.name, el.value));
   return fields;
 }
@@ -1507,7 +1513,12 @@ function autosaveCustomer() {
   pendingCustomerSave = pendingCustomerSave.then(() => {
     if (customerDeletionPending || customerSwitchPending || customerSavePending) return null;
     return changeFetch(window.CUSTOMER_AUTOSAVE_URL, { method: "POST", body: fd }, false)
-    .then((r) => { showPendingChange("customer", r.status === 428); return r.json(); })
+    .then(async (r) => {
+      showPendingChange("customer", r.status === 428);
+      const data = await r.json();
+      if (r.status === 409 && !data.form_errors?.length) flashError(data.message);
+      return data;
+    })
     .then((d) => {
       if (showCustomerInputErrors(d, fd, false)) return;
       if (d && d.name) {
@@ -1658,7 +1669,13 @@ document.addEventListener("click", (e) => {
   const langLink = e.target.closest(".langswitch a");
   if (langLink) {
     e.preventDefault();
-    return switchLanguage(langLink.href);
+    if (!window.ISSUER_SCOPE) return switchLanguage(langLink.href);
+    // Bind the redirect to the live editor, including a verified folder move.
+    const language = new URL(langLink.href);
+    const next = new URL(window.FORM_URL, language);
+    next.searchParams.set("draft_scope", window.ISSUER_SCOPE);
+    language.searchParams.set("next", next.pathname + next.search);
+    return switchLanguage(language.href);
   }
   if (e.target.closest("#format-trigger")) {
     const m = document.getElementById("format-menu");
@@ -1745,6 +1762,7 @@ document.addEventListener("click", (e) => {
     clearTimeout(customerSaveTimer);
     const form = document.getElementById("invoice-form");
     const fd = new FormData();
+    fd.append("data_scope", window.ISSUER_SCOPE);
     fd.append("buyer_name", customerToDelete);
     e.target.disabled = true;
     return pendingCustomerSave.then(() => changeFetch(e.target.dataset.url, {
@@ -1988,7 +2006,9 @@ async function setDefaultIssuer(button) {
   const body = new FormData();
   body.append("issuer", window.ISSUER_ID);
   try {
-    const response = await fetch(button.dataset.url, {method: "POST", body});
+    const response = await fetch(button.dataset.url, {
+      method: "POST", body, headers: {"X-Data-Scope": window.ISSUER_SCOPE, "X-Requested-With": "fetch"},
+    });
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error("default issuer save failed");
     button.querySelector(".issuer-default-label").textContent = button.dataset.savedLabel;
@@ -2602,12 +2622,29 @@ async function switchArchive(form) {
 
 async function saveDataDirectory(form) {
   try {
-    const response = await fetch(form.action, {
-      method: "POST", body: new FormData(form), headers: {"X-Requested-With": "fetch"},
+    // The settings pane may have been refreshed after another tab reconnected.
+    // Both the original editor and this form must belong to the folder being moved.
+    // The archive filter may show a different issuer from the open invoice.
+    const url = new URL(form.action);
+    url.searchParams.set("issuer", window.ISSUER_ID);
+    const body = new FormData(form);
+    const output = document.querySelector('#invoice-form [name="output_scope"]');
+    if (output) body.set("output_scope", output.value);
+    const response = await fetch(url, {
+      method: "POST", body,
+      headers: {"X-Requested-With": "fetch", "X-Data-Scope": window.ISSUER_SCOPE},
     });
     const data = await response.json();
     if (!response.ok || !data.ok) { flashError(data.message); return; }
-    window.ISSUER_SCOPE = data.issuer_scope;
+    // Saving the current path must not rebind a draft to a replaced archive.
+    if (data.issuer_scope !== window.ISSUER_SCOPE) {
+      if (!data.issuer_scope || (output && !data.output_scope)) { flashError(); return; }
+      window.ISSUER_SCOPE = data.issuer_scope;
+      if (output) output.value = data.output_scope;
+      document.querySelectorAll('input[name="data_scope"]').forEach(field => {
+        field.value = data.issuer_scope;
+      });
+    }
     flashOk(data.message);
     await loadSettingsPanel();
   } catch (error) {

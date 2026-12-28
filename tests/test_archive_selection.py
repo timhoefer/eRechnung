@@ -194,7 +194,8 @@ def test_row_delete_does_not_touch_equal_filename_of_other_issuers(archive):
 @pytest.mark.parametrize("endpoint", ["/generate", "/archive/delete", "/settings/autosave"])
 def test_all_filter_cannot_be_used_as_write_identity(archive, endpoint):
     client, _ = archive
-    assert client.post(endpoint + "?issuer=all", data={"filename": FILE}).status_code == 400
+    fields = {"filename": FILE, "data_scope": m.issuer_scope()}
+    assert client.post(endpoint + "?issuer=all", data=fields).status_code == 400
 
 
 def test_checking_a_row_keeps_all_filter_but_validates_exact_issuer(archive, monkeypatch):

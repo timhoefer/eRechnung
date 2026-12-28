@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 from collections import Counter, OrderedDict
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -201,6 +202,7 @@ elif FROZEN and sys.platform == "win32":
     configure_windows_runtime(RESOURCE_BASE, BASE)
 
 CONFIG_FILE = BASE / "config.json"  # Datenordner und lokal gelesene Feature-Hinweise
+_SHARED_FILES = (Path("issuer_preferences.json"), Path("customers.json"), Path(invoice_design.FILE_NAME))
 _known_config: Path | None = None
 _failed_config: Path | None = None
 
@@ -264,8 +266,10 @@ def _resolve_data_dir() -> Path | None:
     if TEST_MODE:
         return BASE
     config = _load_app_config()
-    if config is None:
-        return None
+    return _configured_folder(config) if config is not None else None
+
+
+def _configured_folder(config: dict) -> Path:
     raw = config.get("data_dir", "").strip()
     return Path(raw) if raw else BASE
 
@@ -282,56 +286,98 @@ def _data_dir_ready(directory: Path) -> bool:
         return False
 
 
-def _drop_identical(src_dir: Path, ref_dir: Path) -> None:
-    """Aus src_dir alle Datendateien entfernen, die in ref_dir byte-identisch
-    vorliegen (sicheres 'Verschieben'/Aufräumen). Es wird nichts gelöscht, wenn
-    die Kopie fehlt oder abweicht – Datenverlust ist damit ausgeschlossen."""
-    if src_dir.resolve() == ref_dir.resolve():
-        return
-    import filecmp
+def _linked_move_path(directory: Path, relative: Path) -> bool:
+    for part in (*reversed(relative.parents), relative):
+        path = directory / part
+        if path.is_symlink() or path.is_junction():
+            return True
+    return False
 
-    def rm(s: Path, r: Path) -> None:
-        try:
-            if s.is_file() and r.is_file() and filecmp.cmp(s, r, shallow=False):
-                s.unlink()
-        except OSError:
-            pass
 
-    rm(src_dir / "customers.json", ref_dir / "customers.json")
-    rm(src_dir / "issuer_preferences.json", ref_dir / "issuer_preferences.json")
-    rm(src_dir / invoice_design.FILE_NAME, ref_dir / invoice_design.FILE_NAME)
-    if not (ref_dir / "exports").is_symlink():
-        for relative in _shared_export_files(src_dir):
-            if not (ref_dir / relative).is_symlink():
-                rm(src_dir / relative, ref_dir / relative)
-    profiles: dict[str, list[Path]] = {}
+def _move_directory_ids(paths: Iterable[Path]) -> dict[Path, tuple[int, int]]:
+    """Include empty archives and every parent under the data root in a move."""
+    identities = {}
+    for path in paths:
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or path.is_junction():
+            raise OSError("Invalid archive directory")
+        identities[path] = info.st_dev, info.st_ino
+    return identities
+
+
+def _same_move_directories(expected: dict[Path, tuple[int, int]]) -> bool:
     try:
-        source_files = _issuer_data_files(src_dir)
+        return _move_directory_ids(expected) == expected
     except OSError:
-        return  # Keep the entire source if its history cannot be checked safely.
-    for relative in source_files:
-        issuer = relative.parts[1] if relative.parts[0] == "issuers" else "default"
-        profiles.setdefault(issuer, []).append(relative)
-    # Keep each identity and its entire archive together, including the legacy one.
-    for files in profiles.values():
-        profile = files[0].parent if files[0].name == "seller.json" else files[0].parent.parent
-        if (src_dir / profile / "output" / ".archive-pending").exists():
-            continue
-        try:
-            identical = all((ref_dir / p).is_file() and filecmp.cmp(src_dir / p, ref_dir / p, shallow=False)
-                            for p in files)
-        except OSError:
-            identical = False
-        if identical:
-            for relative in files:
-                rm(src_dir / relative, ref_dir / relative)
-    src_out = src_dir / "output"
-    if src_out.is_dir():
-        try:
-            if not any(src_out.iterdir()):
-                src_out.rmdir()
-        except OSError:
-            pass
+        return False
+
+
+def _move_snapshot(directory: Path, relative: Path) -> tuple[int, int, int, int]:
+    if _linked_move_path(directory, relative):
+        raise OSError("Linked archive data")
+    info = (directory / relative).lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError("Not a regular archive file")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _verified_move_files(directory: Path, hashes: dict[Path, str]) -> dict[Path, tuple[int, int, int, int]]:
+    if not _data_dir_ready(directory) or set(_move_files(directory)) != hashes.keys():
+        raise OSError("Changed archive inventory")
+    snapshots = {}
+    for relative, expected in hashes.items():
+        snapshots[relative] = _move_snapshot(directory, relative)
+        if _file_hash(directory / relative) != expected:
+            raise OSError("Changed archive file")
+    return snapshots
+
+
+def _same_move_files(directory: Path, snapshots: dict[Path, tuple[int, int, int, int]], *,
+                     ignore_receipts: bool = False) -> bool:
+    """Recheck the verified inventory without reading all invoice contents again."""
+    try:
+        paths = set(_move_files(directory))
+        if ignore_receipts:
+            paths = {p for p in paths if not validation_status.is_receipt(p)}
+            snapshots = {p: stamp for p, stamp in snapshots.items() if not validation_status.is_receipt(p)}
+        return paths == snapshots.keys() and all(
+            _move_snapshot(directory, p) == stamp for p, stamp in snapshots.items()
+        )
+    except OSError:
+        return False
+
+
+def _drop_identical(src_dir: Path, ref_dir: Path, hashes: dict[Path, str], *,
+                    target_hashes: dict[Path, str] | None = None,
+                    directories: dict[Path, tuple[int, int]] | None = None) -> bool:
+    """False means activation failed verification and no originals were removed."""
+    try:
+        # A sync client can replace a file or a whole directory during activation.
+        # Check both complete inventories before removing even the first original.
+        if src_dir.samefile(ref_dir) or (directories is not None and not _same_move_directories(directories)):
+            return False
+        sources = _verified_move_files(src_dir, hashes)
+        targets = _verified_move_files(ref_dir, hashes if target_hashes is None else target_hashes)
+        if any(sources[p][:2] == targets[p][:2] for p in sources):
+            return False
+        if not _same_move_files(src_dir, sources) or not _same_move_files(ref_dir, targets):
+            return False
+        if directories is not None and not _same_move_directories(directories):
+            return False
+    except OSError:
+        return False
+
+    # Once cleanup begins the source may be partial. Never switch back to it.
+    try:
+        for relative, source in sources.items():
+            if (_move_snapshot(src_dir, relative) != source
+                    or _move_snapshot(ref_dir, relative) != targets[relative]):
+                return True
+            (src_dir / relative).unlink()
+        (src_dir / "output").rmdir()  # Only removes a now-empty directory.
+    except OSError:
+        pass  # Leave remaining originals in place. The caller must recheck the target.
+    return True
 
 
 def _issuer_data_files(directory: Path) -> list[Path]:
@@ -381,6 +427,7 @@ DATA_DIR: Path
 SELLER_FILE: Path
 CUSTOMERS_FILE: Path
 OUTPUT_DIR: Path
+_pending_move: Path | None = None  # Config whose interrupted move requires explicit reconnection.
 
 
 def _bind_data_dir(directory: Path) -> None:
@@ -392,14 +439,39 @@ def _bind_data_dir(directory: Path) -> None:
     _failed_config = None
 
 
+def _initialize_default_archive() -> None:
+    """Create output only on first use, including a source checkout with code in BASE."""
+    # The process lock file persists across restarts. Older installations may
+    # have only a profile or shared files and no lock or explicit folder setting.
+    markers = (BASE / ".erechnung.lock", CONFIG_FILE, BASE / "seller.json",
+               BASE / "issuers", BASE / "exports", *(BASE / name for name in _SHARED_FILES))
+    try:
+        for marker in markers:
+            try:
+                marker.lstat()  # A dangling link is not evidence of a fresh install.
+            except FileNotFoundError:
+                continue
+            return
+        # mkdir is atomic across simultaneous first starts. Only leave the
+        # persistent lock once it succeeds, so a failed mkdir can be retried.
+        # This also marks an older output-only archive as already initialized.
+        (BASE / "output").mkdir(exist_ok=True)
+        with data_lock(BASE):
+            pass
+    except (ArchiveError, OSError):
+        # Leave the configured path bound so the normal recovery page is available.
+        logger.warning("Cannot initialize the default archive", exc_info=True)
+
+
 def _open_configured_archive() -> bool:
-    directory = _resolve_data_dir()
-    if directory is None:
+    global _pending_move
+    config = {} if TEST_MODE else _load_app_config()
+    if config is None:
         return False
-    if directory == BASE:
-        (directory / "output").mkdir(exist_ok=True)
-    elif _data_dir_ready(directory):
-        _drop_identical(BASE, directory)
+    directory = _configured_folder(config)
+    _pending_move = CONFIG_FILE if "pending_move" in config else None
+    if directory == BASE and _pending_move is None:
+        _initialize_default_archive()
     _bind_data_dir(directory)
     return True
 
@@ -420,6 +492,8 @@ def set_data_dir(raw: str):
         # Keep profiles in place while another process finalizes an invoice.
         # Nonblocking target acquisition also avoids opposing moves deadlocking.
         with DATA_LOCK, data_lock(DATA_DIR), data_lock(target, blocking=False):
+            if _pending_move == CONFIG_FILE:
+                return False, "data_dir_move_incomplete"
             for profile in issuer_store.issuer_profiles(DATA_DIR):
                 directory = issuer_store.issuer_directory(DATA_DIR, profile["id"])
                 recover_archive(directory / "output", directory / "seller.json")
@@ -439,9 +513,6 @@ def set_data_dir(raw: str):
         return False, "data_dir_err_write"
 
 
-_SHARED_FILES = (Path("issuer_preferences.json"), Path("customers.json"), Path(invoice_design.FILE_NAME))
-
-
 def _check_shared_paths(directory: Path) -> None:
     # Even files absent from the source become active when opening the target.
     if any((directory / name).is_symlink() for name in (Path("exports"), *_SHARED_FILES)):
@@ -459,6 +530,25 @@ def _file_hash(path: Path) -> str:
         raise OSError("Linked archive data")
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _move_fingerprint(hashes: dict[Path, str]) -> str:
+    # Pending validation results may evict disposable receipts during a move.
+    files = sorted((p.as_posix(), value) for p, value in hashes.items() if not validation_status.is_receipt(p))
+    return hashlib.sha256(json.dumps(files).encode()).hexdigest()
+
+
+def _may_reconnect_after_move(target: Path) -> bool:
+    config = _load_app_config()
+    pending = config.get("pending_move") if config else None
+    if not isinstance(pending, dict) or not isinstance(pending.get("source"), str):
+        return False
+    # The user may explicitly choose another backup. Neither participant in
+    # the interrupted move can be reopened while its inventory is incomplete.
+    if target not in {DATA_DIR.resolve(), Path(pending["source"]).resolve()}:
+        return True
+    hashes = {p: _file_hash(target / p) for p in _move_files(target)}
+    return _move_fingerprint(hashes) == pending.get("fingerprint")
 
 
 def _invoice_number_stems(directory: Path) -> dict[str, set[str]]:
@@ -532,6 +622,7 @@ def _set_data_dir(raw: str):
     """Datenordner umstellen: prüfen, vorhandene Daten in den neuen Ordner
     verschieben (ohne zu überschreiben; Original erst nach verifizierter
     Kopie entfernt), Pfad speichern, globale Pfade aktualisieren. -> (ok, key)."""
+    global _failed_config
     raw = (raw or "").strip()
     target = BASE if not raw else Path(raw).expanduser().resolve()
     if TEST_MODE and target.resolve() != BASE.resolve():
@@ -545,21 +636,24 @@ def _set_data_dir(raw: str):
         return False, "data_dir_err_write"
 
     old = DATA_DIR
+    moving = target.resolve() != old.resolve()
     # A profile/output folder cannot become the shared data root (or vice versa).
     # Otherwise moving data would reclassify one issuer's invoices as another's.
-    if target.resolve() != old.resolve() and any(
+    if moving and any(
         target.resolve().is_relative_to((old / name).resolve())
         or old.resolve().is_relative_to((target / name).resolve())
         for name in ("issuers", "output", "exports")
     ):
         return False, "data_dir_err_nested"
-    if target.resolve() != old.resolve():
+    if moving:
         # Reject partial merges of the same profile before moving anything.
         # A conflicting copy needs a deliberate choice, not an automatic overwrite.
         try:
             existing_target = set(_move_files(target))
             files = _move_files(old)
             hashes = {p: _file_hash(old / p) for p in files}
+            # Pre-existing target-only files also become part of the active archive.
+            target_hashes = hashes | {p: _file_hash(target / p) for p in existing_target - hashes.keys()}
             exports = {p for p in files if p.parent == Path("exports")}
             archive_dirs = {Path("output"), *(p.parent / "output" for p in files
                                              if p.name == "seller.json" and p.parent.name != "output")}
@@ -568,10 +662,12 @@ def _set_data_dir(raw: str):
             destination_dirs = archive_dirs | ({Path("exports")} if exports else set())
             # Check parents too: a target folder must not redirect a copy elsewhere.
             for relative in [*files, *destination_dirs]:
-                if any((target / p).is_symlink() for p in (relative, *relative.parents)):
+                if _linked_move_path(old, relative) or _linked_move_path(target, relative):
                     return False, "data_dir_err_write"
             for relative in files:
                 dst = target / relative
+                if dst.exists() and dst.samefile(old / relative):
+                    return False, "data_dir_err_write"
                 if relative.parent.name == "output" and has_alternate_invoice(dst):
                     return False, "issuer_move_conflict"
                 if dst.exists() and (
@@ -591,6 +687,19 @@ def _set_data_dir(raw: str):
             # Only start copying after every shared and per-issuer file passed.
             for relative in destination_dirs:
                 (target / relative).mkdir(parents=True, exist_ok=True)
+            # File hashes cannot identify an empty output directory. Capture
+            # the directory trees before copying, including profile parents.
+            folders = {part for d in destination_dirs for part in (*d.parents, d)}
+            source_ids = _move_directory_ids(old / part for part in folders)
+            target_ids = _move_directory_ids(target / part for part in folders)
+            # The editor's archive may have been replaced between validating
+            # the request and taking the source snapshot, even at the same path.
+            if has_request_context() and "write_scope" in g:
+                if (issuer_store.issuer_scope(old) != g.write_scope
+                        or ("output_scope" in request.form and request.form["output_scope"] != _profile_output_scope())):
+                    return False, "data_dir_changed"
+            if not set(source_ids.values()).isdisjoint(target_ids.values()):
+                return False, "data_dir_err_write"
             for relative in files:
                 src, dst = old / relative, target / relative
                 if not dst.exists() or validation_status.is_receipt(relative):
@@ -601,42 +710,82 @@ def _set_data_dir(raw: str):
                         copy_new_file(src, dst, hashes[relative])
             # A sync client can add a revision or change either tree during
             # the copy. Only switch after a complete, verified second scan.
-            if set(_move_files(old)) != set(hashes) or set(_move_files(target)) != existing_target.union(files):
-                return False, "data_dir_err_write"
-            if any(_file_hash(old / p) != checksum or _file_hash(target / p) != checksum
-                   for p, checksum in hashes.items()):
-                return False, "data_dir_err_write"
             if any(_move_number_conflict(source_numbers.get(d, {}), _invoice_number_stems(target / d),
                                          before=numbers) for d, numbers in target_numbers.items()):
                 return False, "issuer_move_conflict"
             if _move_bundle_conflict(old, target, set(files), existing_target):
                 return False, "issuer_move_conflict"
+            _verified_move_files(old, hashes)
+            target_snapshot = _verified_move_files(target, target_hashes)
+            if has_request_context():
+                # Only this verified destination can receive the open draft.
+                profile = issuer_store.issuer_directory(target, current_issuer())
+                g.moved_scopes = issuer_store.issuer_scope(target), issuer_store.issuer_scope(profile)
+            if not _same_move_directories(source_ids) or not _same_move_directories(target_ids):
+                return False, "data_dir_err_write"
         except OSError:
             return False, "data_dir_err_write"
 
     if not _data_dir_ready(target):
         return False, "data_dir_err_write"
-    if not _activate_data_dir(target):
+    # Persist the selected path and its recovery marker atomically before
+    # deleting any original. Never expose a partial target after restart.
+    pending = {"source": str(old), "fingerprint": _move_fingerprint(target_hashes)} if moving else None
+    if not _activate_data_dir(target, pending_move=pending):
         return False, "data_dir_err_save"
     # Verschieben abschließen: identische Originale im alten Ordner entfernen.
-    if target.resolve() != old.resolve():
+    if moving:
+        if (_resolve_data_dir() != target
+                or not _drop_identical(old, target, hashes, target_hashes=target_hashes,
+                                       directories=source_ids | target_ids)):
+            # Roll back only to a complete source, and never overwrite a third
+            # party's choice of a different archive.
+            try:
+                _verified_move_files(old, hashes)
+                if (_same_move_directories(source_ids) and _resolve_data_dir() == target
+                        and _remember_data_dir(old) and _resolve_data_dir() == old):
+                    return False, "data_dir_err_write"
+            except OSError:
+                pass
+            # Block requests against the rejected target if saving failed.
+            _bind_data_dir(old)
+            _failed_config = CONFIG_FILE
+            return False, "data_dir_err_save"
         validation_status.relocate_unsaved(old, target)
-        _drop_identical(old, target)
+        # A partial source is no longer a safe fallback. Keep the durable
+        # recovery marker until all non-cache files and directories still
+        # match the verified target, including already cleaned-up members.
+        if (not _same_move_files(target, target_snapshot, ignore_receipts=True)
+                or not _same_move_directories(target_ids)
+                or _resolve_data_dir() != target or not _remember_data_dir(target)):
+            return False, "data_dir_move_incomplete"
     if has_request_context():
-        _select_issuer()
+        # Rebind paths only. The request belongs to the source directory and
+        # must not be interpreted again as a write against the destination.
+        _bind_issuer_paths(current_issuer())
     return True, "data_dir_ok"
 
 
-def _activate_data_dir(target: Path) -> bool:
+def _activate_data_dir(target: Path, *, pending_move: dict | None = None) -> bool:
     # Recheck after the copy and cover explicit reconnection without a move.
     _check_shared_paths(target)
+    return _remember_data_dir(target, pending_move=pending_move)
+
+
+def _remember_data_dir(target: Path, *, pending_move: dict | None = None) -> bool:
+    global _pending_move
     cfg = _load_app_config()
     if cfg is None:
         return False
     cfg["data_dir"] = "" if target.resolve() == BASE.resolve() else str(target)
+    if pending_move is None:
+        cfg.pop("pending_move", None)
+    else:
+        cfg["pending_move"] = pending_move
     if not _save_app_config(cfg):
         return False
 
+    _pending_move = CONFIG_FILE if pending_move is not None else None
     _bind_data_dir(target)
     with _summary_lock:
         _summary_cache.clear()
@@ -929,20 +1078,80 @@ def _guard_configuration():
     return _config_recovery()
 
 
+def _interrupted_draft(status: int):
+    # Do not read an unrelated issuer via the normal template context.
+    lang = get_ui_lang(request)
+    ui = translate(lang)
+    page = app.jinja_env.get_template("revision_error.html")
+    return page.render(lang=lang, t=ui, title=ui["draft_folder_title"],
+                       message=ui["draft_folder_help"], retry_draft=True), status
+
+
 def _unavailable_folder(error_key: str = ""):
-    ui = translate(get_ui_lang(request))
+    if request.endpoint == "index" and "draft_scope" in request.args:
+        return _interrupted_draft(503)
+    lang = get_ui_lang(request)
+    ui = translate(lang)
     if request.is_json or request.headers.get("X-Requested-With") == "fetch":
         return {"ok": False, "message": ui[error_key or "data_dir_unavailable"]}, 503
-    return render_template("data_unavailable.html", folder=str(DATA_DIR),
-                           error=ui.get(error_key, ""), can_browse=can_browse_folder(app.config)), 503
+    # Rendering recovery must not depend on reading the missing issuer again.
+    page = app.jinja_env.get_template("data_unavailable.html")
+    return page.render(lang=lang, t=ui, folder=str(DATA_DIR), error=ui.get(error_key, ""),
+                       can_browse=can_browse_folder(app.config)), 503
+
+
+@app.errorhandler(issuer_store.ScopeUnavailable)
+def _scope_unavailable(error):
+    return _unavailable_folder()
 
 
 @app.before_request
 def _guard_data_dir():
     # This runs after the local-only check and before any data lock, issuer
     # lookup, recovery or write. Reconnecting the original volume suffices.
-    if request.endpoint not in {"static", "data_dir_browse", "data_dir_reconnect"} and not _data_dir_ready(DATA_DIR):
-        return _unavailable_folder()
+    # setlang only sets a cookie and redirects. The destination checks the
+    # folder before resolving the issuer so even an offline draft is retryable.
+    if request.endpoint not in {"static", "setlang", "data_dir_browse", "data_dir_reconnect"}:
+        if _pending_move == CONFIG_FILE:
+            return _unavailable_folder("data_dir_move_incomplete")
+        if not _data_dir_ready(DATA_DIR):
+            return _unavailable_folder()
+
+
+# Every editor write carries the folder identity captured when the form opened.
+# Archive actions and designs have their own scope and revision checks.
+EDITOR_WRITES = {
+    "settings", "settings_autosave", "customers_autosave", "customers_items_save",
+    "customers_save", "customers_delete", "generate", "data_dir_set",
+    "issuer_create", "issuer_delete", "issuer_set_default", "issuer_restore",
+}
+
+
+class EditorFolderChanged(OSError):
+    """A pending editor write no longer owns the selected folder."""
+
+
+@app.errorhandler(EditorFolderChanged)
+def _stale_editor(error=None):
+    if request.endpoint == "index" and "draft_scope" in request.args:
+        return _interrupted_draft(409)
+    lang = get_ui_lang(request)
+    ui = translate(lang)
+    message = ui["data_dir_changed"]
+    if request.is_json or request.headers.get("X-Requested-With") == "fetch":
+        return {"ok": False, "message": message}, 409
+    page = app.jinja_env.get_template("revision_error.html")
+    return page.render(lang=lang, t=ui, title=ui["data_dir_unavailable"], message=message), 409
+
+
+def _profile_output_scope() -> str:
+    """The selected profile may go offline independently of the shared root."""
+    if current_issuer() == "default":
+        return issuer_scope()
+    try:
+        return issuer_store.issuer_scope(seller_file().parent)
+    except OSError:
+        return ""  # An offline profile has no usable export token.
 
 
 @app.before_request
@@ -951,23 +1160,52 @@ def _lock_data_changes():
     # operations. Archive reads hold the same lock until all response bytes have
     # been read, so a ZIP cannot mix files from before and after a replacement.
     # Live previews do not need to wait for invoice generation.
-    if (request.method == "POST" and request.endpoint in {
-        "settings", "settings_autosave", "customers_autosave",
-        "customers_items_save", "customers_save", "customers_delete",
-        "generate", "archive_delete", "archive_revise", "data_dir_set", "whats_new_seen", "issuer_create", "issuer_delete",
-        "issuer_set_default", "issuer_restore", "design_save", "design_logo_save",
+    editor_write = request.method == "POST" and request.endpoint in EDITOR_WRITES
+    if editor_write or (request.method == "POST" and request.endpoint in {
+        "archive_delete", "archive_revise", "whats_new_seen", "design_save", "design_logo_save",
         "validate", "settings_panel",
     }) or (request.method in {"GET", "HEAD", "POST"} and request.endpoint in ARCHIVE_READ_ENDPOINTS) or (
         # Read each displayed row and its revision from the same snapshot.
-        request.method in {"GET", "HEAD"} and (request.endpoint in {"settings_panel", "validate"}
-                                               or (request.endpoint == "index" and "archive_revision" in request.args))
+        request.method in {"GET", "HEAD"} and request.endpoint in {"settings_panel", "validate", "index"}
     ):
         DATA_LOCK.acquire()
         g.data_locked = True
+        if _pending_move == CONFIG_FILE:
+            return _unavailable_folder("data_dir_move_incomplete")
+        if request.endpoint == "index":
+            # Bind every read (including the defaults and archive links) to
+            # the same folder. A sync client is not covered by DATA_LOCK.
+            try:
+                g.editor_scope = issuer_store.issuer_scope(SELLER_FILE.parent)
+            except OSError:
+                return _unavailable_folder()
+            if "draft_scope" in request.args and request.args.getlist("draft_scope") != [g.editor_scope]:
+                return _stale_editor()
+            if "archive_revision" not in request.args:
+                return
         # Hold the shared process lock across the complete read/modify/write operation.
         lock = data_lock(SELLER_FILE.parent)
-        lock.__enter__()
+        try:
+            lock.__enter__()
+        except OSError:
+            return _unavailable_folder()
         g.archive_lock = lock
+        if editor_write:
+            scopes = request.form.getlist("data_scope") + request.headers.getlist("X-Data-Scope")
+            try:
+                scope = issuer_scope()
+                if set(scopes) != {scope}:
+                    return _stale_editor()
+                # The approved source stays fixed even during a verified move.
+                # Only the export also needs a pinned scope for its response.
+                g.write_scope = scope
+                if request.endpoint == "generate":
+                    # The receipt and any rejected draft belong to this request.
+                    # A second stat while rendering either response can fail or
+                    # silently rebind links to a different archive.
+                    g.editor_scope = scope
+            except OSError:
+                return _unavailable_folder()
 
 
 @app.teardown_request
@@ -981,6 +1219,8 @@ def _unlock_data_changes(error=None):
 
 def _write_json(path: Path, data) -> None:
     # Readers always see the complete old or new file, even during autosave.
+    if path == CUSTOMERS_FILE:
+        _check_customer_folder()
     name = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
@@ -989,6 +1229,8 @@ def _write_json(path: Path, data) -> None:
             json.dump(data, f, indent=2, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
+        if path == CUSTOMERS_FILE:
+            _check_customer_folder()
         os.replace(name, path)
     finally:
         if name and os.path.exists(name):
@@ -1019,14 +1261,25 @@ CORRECTION_ENDPOINTS = {
 }
 
 
+def _bind_issuer_paths(issuer: str) -> None:
+    directory = issuer_directory(issuer)
+    g.issuer_id = issuer
+    g.issuer_seller_file = SELLER_FILE if issuer == "default" else directory / "seller.json"
+    g.issuer_output_dir = OUTPUT_DIR if issuer == "default" else directory / "output"
+
+
 @app.before_request
 def _select_issuer():
-    if request.endpoint in {"static", "change_confirmation_cancel", "data_dir_reconnect", "data_dir_browse"}:
+    if request.endpoint in {"static", "setlang", "change_confirmation_cancel", "data_dir_reconnect", "data_dir_browse"}:
         return
     # Older clients submit nine multipart fields per line item. Keep the
     # ordinary upload limit and allow larger field counts only for previews.
     if request.endpoint in {"preview_html", "preview_pdf", "preview", "design_preview"}:
         request.max_form_parts = 5000
+        # A stale tab must not preview its draft with another folder's issuer.
+        # Standalone previews (including the packaged self-test) have no editor.
+        if "data_scope" in request.form and request.form["data_scope"] != issuer_scope():
+            return _stale_editor()
     values = request.args.getlist("issuer") + request.form.getlist("issuer")
     if len(set(values)) > 1:
         abort(400)
@@ -1050,14 +1303,33 @@ def _select_issuer():
     # but no regular invoices or late writes from an old master-data form.
     archive_endpoints = {
         "validate", "settings_panel", "settings_depinfo", "view", "archive_preview",
-        "download", "download_zip", "reveal", "export_csv", "setlang",
+        "download", "download_zip", "reveal", "export_csv",
         "data_dir_set", "data_dir_browse", "check_updates", "whats_new_seen", "issuer_restore",
         "archive_versions", "archive_version_file", "archive_version_reveal",
     }
-    directory = issuer_directory(issuer)
-    g.issuer_id = issuer
-    g.issuer_seller_file = SELLER_FILE if issuer == "default" else directory / "seller.json"
-    g.issuer_output_dir = OUTPUT_DIR if issuer == "default" else directory / "output"
+    _bind_issuer_paths(issuer)
+    if request.endpoint == "index":
+        g.output_scope = _profile_output_scope()
+    if (request.endpoint == "data_dir_set" and issuer != "default"
+            and request.headers.get("X-Requested-With") == "fetch"):
+        expected = _profile_output_scope()
+        if not expected or request.form.getlist("output_scope") != [expected]:
+            return _stale_editor()
+    if request.endpoint == "generate" and request.method == "POST":
+        # A profile can be replaced independently of the shared data folder.
+        # Reject a stale form before even recovering a pending transaction.
+        g.output_scope = _profile_output_scope()
+        if issuer != "default" and (not g.output_scope or request.form.getlist("output_scope") != [g.output_scope]):
+            if _issuer_deleted(seller_file()):
+                abort(410)
+            # Keep an ordinary draft editable while its archive is offline.
+            # Never grant a new identity or turn a revision into a new invoice.
+            submitted = request.form.getlist("output_scope")
+            if (not g.output_scope and len(submitted) == 1 and submitted[0]
+                    and not request.form.get("revision_ticket") and not request.form.get("correction_source")):
+                g.output_scope = submitted[0]
+                return index(submitted_form=request.form), 409
+            return _stale_editor()
     # Read a stable snapshot without completing unfinished invoices as a side effect.
     if g.get("data_locked") and request.method == "POST" and request.endpoint not in ARCHIVE_READ_ENDPOINTS:
         try:
@@ -1125,6 +1397,8 @@ def issuer_output_dir(issuer: str) -> Path:
 
 def issuer_scope() -> str:
     """Stable namespace for browser drafts belonging to this data directory."""
+    if has_request_context() and "editor_scope" in g:
+        return g.editor_scope
     return issuer_store.issuer_scope(SELLER_FILE.parent)
 
 
@@ -1604,8 +1878,16 @@ def prepare_customer_update(buyer: dict, previous_name: str = "", *, existing: l
     return customers
 
 
+def _check_customer_folder() -> None:
+    """Check the editor's original folder again before publishing a customer file."""
+    if (has_request_context() and "write_scope" in g
+            and issuer_store.issuer_scope(CUSTOMERS_FILE.parent) != g.write_scope):
+        raise EditorFolderChanged("Customer data folder changed during save")
+
+
 def _save_reviewed_customer(buyer: dict, previous: str, before: list[dict]) -> bool:
     """Reapply only the approved edit to the latest file, preserving unrelated sync changes."""
+    _check_customer_folder()
     latest = load_customers()
     names = {previous.lower(), buyer["name"].lower()} - {""}
 
@@ -1955,8 +2237,9 @@ def _correction_revision() -> str:
 @app.route("/")
 def index(submitted_form=None, master_conflict=False, form_errors=None, correction_conflict=False,
           validation_errors=None, validation_intro=None):
+    profile_scope = g.output_scope if "output_scope" in g else _profile_output_scope()
     seller = invoice_seller()
-    archive_ready = _data_dir_ready(seller_file().parent)
+    archive_ready = profile_scope != "" and _data_dir_ready(seller_file().parent)
     numbers = used_invoice_numbers() if archive_ready else []
     profiles = issuer_profiles(include_deleted=True)
     today = date.today()
@@ -2002,7 +2285,7 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         return _config_recovery()
     first_run = not TEST_MODE and "data_dir" not in config and not SELLER_FILE.exists()
     active_profiles = [p for p in profiles if not p["deleted"]]
-    return render_template(
+    page = render_template(
         "form.html",
         seller=seller,
         seller_revision=seller_revision(seller),
@@ -2013,6 +2296,7 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         retired_issuers=[p for p in profiles if p["deleted"]],
         default_issuer_id=default_issuer(active_profiles),
         issuer_scope=issuer_scope(),
+        output_scope=profile_scope,
         treatments=TAX_TREATMENTS,
         buyer_states=BUYER_STATES,
         defaults=defaults,
@@ -2032,6 +2316,14 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
                                ("eRechnung Beta" if sys.platform == "win32" and app.config.get("DESKTOP") else "eRechnung")),
         can_browse=can_browse_folder(app.config),
     )
+    if request.endpoint == "index":
+        try:
+            if (issuer_store.issuer_scope(SELLER_FILE.parent) != g.editor_scope
+                    or _profile_output_scope() != profile_scope):
+                return _stale_editor()
+        except OSError:
+            return _unavailable_folder()
+    return page
 
 
 @app.route("/settings", methods=["POST"])
@@ -2480,6 +2772,7 @@ def generate():
     try:
         archived = archive_invoice(dict(data, issuer_id=current_issuer()), pdf, xml, output_dir(), seller_file(),
                                    lock_directory=SELLER_FILE.parent, expected_seller=expected_seller,
+                                   expected_output_scope=g.output_scope,
                                    allow_inactive=bool(g.get("correction_original")),
                                    correction_files=g.get("correction_files"),
                                    revision=g.get("revision_grant"))
@@ -3382,7 +3675,7 @@ def journal_conflict(error):
 def data_dir_reconnect():
     """Reopen an existing archive explicitly, without copying or deleting anything."""
     with DATA_LOCK:
-        if TEST_MODE or _data_dir_ready(DATA_DIR):
+        if TEST_MODE or (_pending_move != CONFIG_FILE and _data_dir_ready(DATA_DIR)):
             return redirect(url_for("index", issuer=None), code=303)
         try:
             target = Path(request.form.get("data_dir", "").strip()).expanduser()
@@ -3394,6 +3687,8 @@ def data_dir_reconnect():
             ):
                 return _unavailable_folder("data_dir_reconnect_invalid")
             with data_lock(target, blocking=False):
+                if _pending_move == CONFIG_FILE and not _may_reconnect_after_move(target):
+                    return _unavailable_folder("data_dir_move_incomplete")
                 if not _activate_data_dir(target):
                     return _unavailable_folder("data_dir_err_save")
         except (OSError, ValueError, RuntimeError, ArchiveError):
@@ -3403,13 +3698,28 @@ def data_dir_reconnect():
 
 @app.route("/data-dir", methods=["POST"])
 def data_dir_set():
+    original = DATA_DIR
     ok, key = set_data_dir(request.form.get("data_dir", ""))
+    if _pending_move == CONFIG_FILE:
+        return _unavailable_folder("data_dir_move_incomplete")
+    if key == "data_dir_changed":
+        return _stale_editor()
     ui = translate(get_ui_lang(request))
     message = ui.get(key, key)
     if key == "data_dir_err_archive":
         message = message.format(filename=g.invalid_archive_file)
     if request.headers.get("X-Requested-With") == "fetch":
-        return {"ok": ok, "message": message, "issuer_scope": issuer_scope()}
+        try:
+            scope = issuer_scope()
+            output_scope = scope if current_issuer() == "default" else _profile_output_scope()
+        except OSError:
+            return _unavailable_folder()
+        expected = (g.write_scope, request.form.get("output_scope", g.write_scope))
+        if ok and DATA_DIR != original:
+            expected = g.moved_scopes
+        if expected != (scope, output_scope):
+            return _stale_editor()
+        return {"ok": ok, "message": message, "issuer_scope": expected[0], "output_scope": expected[1]}
     flash(message, "ok" if ok else "err")
     # Beim Erststart kommt die Auswahl aus dem Willkommens-Dialog -> zurück aufs
     # Formular (nicht in die Einstellungen).

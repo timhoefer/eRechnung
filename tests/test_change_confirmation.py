@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from confirmation_helpers import BUYER, add_other, invoice_fields, snapshot
 from confirmation_helpers import client as client
+from helpers import editor_client
 from lxml import html
 from werkzeug.datastructures import MultiDict
 
@@ -82,7 +83,7 @@ def test_old_or_unrelated_confirmation_cannot_overwrite(client, monkeypatch, tam
     elif tamper == 'state':
         m.CUSTOMERS_FILE.write_text(json.dumps([{**BUYER, 'city': 'Frankfurt'}]))
     elif tamper == 'other_browser':
-        client = m.app.test_client()
+        client = editor_client()
     elif tamper == 'expiry':
         now = confirmations.time.monotonic()
         monkeypatch.setattr(confirmations.time, 'monotonic', lambda: now + 301)

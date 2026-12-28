@@ -4,7 +4,13 @@ from datetime import date
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from helpers import configure_test_store, confirmed_post, export_invoice, pdf_with_xml
+from helpers import (
+    configure_test_store,
+    confirmed_post,
+    editor_client,
+    export_invoice,
+    pdf_with_xml,
+)
 from lxml import html
 
 import app as appmod
@@ -34,7 +40,7 @@ def client(tmp_path, monkeypatch):
     root = configure_test_store(monkeypatch, tmp_path / "data", base=tmp_path / "app",
                                 config=tmp_path / "config.json")
     (root / "seller.json").write_text(json.dumps(SELLER))
-    return appmod.app.test_client()
+    return editor_client()
 
 
 def add_issuer(client, label="Example Company"):
@@ -334,7 +340,7 @@ def test_failed_default_save_preserves_previous_preference(client, monkeypatch):
 
 def test_tabs_save_to_explicit_profiles_and_share_customers(client):
     issuer, directory = add_issuer(client)
-    other = appmod.app.test_client()
+    other = editor_client()
     other.get(f"/?issuer={issuer}")
     assert confirmed_post(client, "/settings/autosave", data={"issuer": "default", "name": "Freelance New", "seller_revision": revision(client)}).status_code == 204
     assert other.post(f"/settings/autosave?issuer={issuer}", data={
@@ -512,7 +518,7 @@ def test_move_conflict_preserves_complete_source_profile(client, tmp_path, legac
     before = appmod.DATA_DIR
     assert appmod.set_data_dir(str(target)) == (False, "issuer_move_conflict")
     assert appmod.DATA_DIR == before
-    appmod._drop_identical(before, target)
+    appmod._drop_identical(before, target, {p: appmod._file_hash(before / p) for p in appmod._move_files(before)})
     assert (directory / "seller.json").exists()
     assert (directory / "output" / "example.pdf").read_bytes() == b"%PDF-source"
 
@@ -536,6 +542,7 @@ def test_move_rejects_same_invoice_number_under_different_language_prefixes(
     (profile / "output").rename(destination / "output")
     (destination / "seller.json").write_bytes((profile / "seller.json").read_bytes())
     (profile / "output").mkdir()
+    client = editor_client()  # Simulate opening the second independent archive.
     assert export_invoice(client, data=dict(fields, language=source_lang, unit_price="400")).status_code == 200
     assert (profile / "seller.json").read_bytes() == (destination / "seller.json").read_bytes()
     assert {p.name for p in tmp_path.rglob("*.pdf")} == {
@@ -575,7 +582,8 @@ def test_cleanup_keeps_profile_together_until_every_file_is_copied(client, tmp_p
     destination = target / directory.relative_to(appmod.DATA_DIR)
     destination.mkdir(parents=True)
     (destination / "seller.json").write_bytes((directory / "seller.json").read_bytes())
-    appmod._drop_identical(appmod.DATA_DIR, target)
+    source = appmod.DATA_DIR
+    appmod._drop_identical(source, target, {p: appmod._file_hash(source / p) for p in appmod._move_files(source)})
     assert (directory / "seller.json").exists()
     assert (directory / "output" / "example.pdf").read_bytes() == b"%PDF-source"
 
@@ -689,7 +697,7 @@ def test_simultaneous_master_writes_cannot_both_accept_the_same_revision(client)
     token = revision(client)
     ready = Barrier(2)
     def save(name):
-        with appmod.app.test_client() as tab:
+        with editor_client() as tab:
             ready.wait(timeout=5)
             return confirmed_post(tab, "/settings/autosave?issuer=default", data={
                 "seller_revision": token, "name": name,
@@ -734,6 +742,9 @@ def test_export_rechecks_master_revision_without_writing_and_preserves_draft(cli
         "issuer": issuer, "seller_revision": token, "address_line": "Changed in another window 42",
     }).status_code == 204
     fields = MultiDict(dict(FORM, issuer=issuer, profile=profile, note="Keep my draft", discount="10"))
+    if extra_profile:
+        page = html.fromstring(client.get("/", query_string={"issuer": issuer}).data)
+        fields["output_scope"] = page.xpath('//*[@id="invoice-form"]/input[@name="output_scope"]/@value')[0]
     fields.setlist("description", ["First line", "Second line"])
     fields.setlist("quantity", ["2", "3"])
     fields.setlist("unit", ["C62", "C62"])
@@ -1186,6 +1197,7 @@ def test_retired_identity_can_be_restored_after_data_folder_move(client, fast_ge
     assert confirmed_post(client, "/issuers/default", data={"issuer": issuer}).json["ok"]
     assert confirmed_post(client, "/issuers/delete", data={"issuer": issuer, "confirm": "delete"}).json["ok"]
     assert appmod.set_data_dir(str(tmp_path / "moved"))[0]
+    client = editor_client()  # Restore from a form opened in the new folder.
     assert confirmed_post(client, "/issuers/restore", data={"issuer": issuer, "confirm": "restore"}).status_code == 302
     assert number_on_page(client, issuer) == f"{YEAR}-012"
     for name, data in originals.items():
@@ -1205,7 +1217,7 @@ def test_concurrent_restore_keeps_single_identity_and_revision(client):
     ready = Barrier(2)
 
     def restore(_):
-        with appmod.app.test_client() as tab:
+        with editor_client() as tab:
             ready.wait(timeout=5)
             return confirmed_post(tab, "/issuers/restore", data={"issuer": issuer, "confirm": "restore"}).status_code
 
@@ -1228,7 +1240,7 @@ def test_concurrent_retirement_and_export_never_revives_issuer_or_loses_original
     ready = Barrier(2)
 
     def act(action):
-        with appmod.app.test_client() as tab:
+        with editor_client() as tab:
             ready.wait(timeout=5)
             if action == "delete":
                 return confirmed_post(tab, "/issuers/delete", data={"issuer": "default", "confirm": "delete"}).status_code

@@ -40,6 +40,9 @@ def save(client, editor_url, **updates):
     fields = dict(FORM, **updates)
     for name in ("issuer", "seller_revision", "revision_ticket"):
         fields[name] = page.xpath(f'//*[@id="invoice-form"]/input[@name="{name}"]/@value')[0]
+    output_scope = page.xpath('//*[@id="invoice-form"]/input[@name="output_scope"]/@value')
+    if output_scope:
+        fields["output_scope"] = output_scope[0]
     return confirmed_post(client, "/generate", data=fields)
 
 

@@ -13,6 +13,7 @@ from typing import NoReturn
 
 from invoice_archive import (
     ArchiveError,
+    _check_output_scope,
     _finish_journal,
     _matches,
     _move_to_journal,
@@ -318,7 +319,7 @@ def recover_revision(output: Path, manifest: dict) -> None:
 
 
 def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file: Path,
-                   grant: dict, lock_directory: Path | None = None) -> dict:
+                   grant: dict, lock_directory: Path | None = None, *, expected_output_scope: str | None = None) -> dict:
     with data_lock(lock_directory or seller_file.parent):
         recover_archive(output, seller_file)
         if _read(seller_file).get("_deleted"):
@@ -375,6 +376,7 @@ def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file
             _write(stage / "manifest.json", manifest)
             written["manifest.json"] = digest(manifest)
             _sync_dir(stage)
+            _check_output_scope(output, expected_output_scope)
             stage.rename(output / ".archive-pending")
             _sync_dir(output)
         recover_archive(output, seller_file)

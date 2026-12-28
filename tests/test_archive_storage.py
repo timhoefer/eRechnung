@@ -8,9 +8,8 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from helpers import configure_test_store, confirmed_post
+from helpers import configure_test_store, confirmed_post, editor_client
 
-import app as appmod
 import invoice_archive as archive
 from invoice_core import suggest_invoice_number
 from issuer_store import seller_revision
@@ -382,7 +381,7 @@ def test_app_seller_autosave_waits_for_shared_archive_lock(setup):
     started, finished = threading.Event(), threading.Event()
     def autosave():
         started.set()
-        with appmod.app.test_client() as client:
+        with editor_client() as client:
             assert confirmed_post(client, "/settings/autosave", data={"name": "Changed name",
                                "seller_revision": data["seller_revision"]}).status_code == 204
         finished.set()
