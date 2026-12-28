@@ -245,6 +245,91 @@ def test_export_and_language_switch_do_not_start_competing_saves(live_page, fast
     assert not list(m.OUTPUT_DIR.glob('*.json'))
 
 
+@pytest.mark.parametrize("stop", ["request", "browser", "no-navigation-api", "after-save"])
+def test_interrupted_export_leaves_navigation_available_without_a_retry(live_page, fast_generation, client, stop):
+    from playwright.sync_api import expect
+
+    issuer, _ = add_issuer(client)
+    if stop == "no-navigation-api":
+        live_page[0].add_init_script("Object.defineProperty(window, 'navigation', {value: undefined})")
+    page = open_editor(live_page)
+    fill_invoice(page, unit_price="123")
+    attempts = []
+    page.on("request", lambda req: attempts.append(req) if "/generate" in req.url else None)
+    if stop == "browser" and page.context.browser.browser_type.name != "chromium":
+        pytest.skip("Page.stopLoading is a Chromium DevTools command")
+    devtools = page.context.new_cdp_session(page) if stop == "browser" else None
+
+    def interrupt(route):
+        if devtools:
+            # Stop the native navigation after handoff but before the POST reaches Flask.
+            devtools.send("Page.stopLoading")
+        else:
+            if stop == "after-save":
+                # The server committed the invoice, but the result page never arrived.
+                assert route.fetch().status == 200
+            route.abort("aborted")
+
+    page.route("**/generate*", interrupt)
+    with page.expect_event("requestfailed", predicate=lambda req: "/generate" in req.url):
+        page.locator("#generate-btn").click(no_wait_after=True)
+    expect(page.locator("#invoice-form")).to_be_visible()
+    if stop == "browser":
+        expect(page.locator("#generate-btn")).to_be_enabled()
+    page.locator("#issuer-select").select_option(issuer)
+    dialog = page.locator("#issuer-switch-dialog")
+    expect(dialog).to_be_visible()
+    dialog.press("Escape")
+    expect(page.locator("#issuer-select")).to_have_value("default")
+    with page.expect_navigation():
+        page.locator(".langswitch a").filter(has_text="EN").click()
+    expect(page.locator("html")).to_have_attribute("lang", "en")
+    expect(page.locator("[name=unit_price]")).to_have_value("123")
+    expect(page.locator("#generate-btn")).to_be_enabled()
+    assert len(attempts) == 1
+    if stop == "after-save":
+        expect(page.locator("#number-warning")).to_be_visible()
+        assert len(list(m.OUTPUT_DIR.glob("*.json"))) == 1
+    else:
+        assert not list(m.OUTPUT_DIR.glob("*.json"))
+
+
+@pytest.mark.parametrize("destination", ["export", "fresh"])
+def test_superseded_language_switch_cannot_repopulate_a_new_invoice(live_page, fast_generation, destination):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    price = page.locator("[name=unit_price]")
+    default_price = price.input_value()
+    fill_invoice(page, unit_price="123")
+    page.locator("#doc_type").select_option("381")
+    page.locator("[name=ref_number]").fill("TEMP-OTHER-INVOICE")
+    page.locator("#doc_type").select_option("380")
+    english = page.locator(".langswitch a").filter(has_text="EN")
+    english.scroll_into_view_if_needed()
+    button = page.locator("#generate-btn").bounding_box()
+    held = []
+    page.route("**/setlang/**", lambda route: held.append(route), times=1)
+    with page.expect_request("**/setlang/**"):
+        english.click(no_wait_after=True)
+    if destination == "export":
+        # A locator would wait for the pending redirect, unlike a real click.
+        with page.expect_request("**/generate*"):
+            page.mouse.click(button["x"] + 6, button["y"] + 6)
+        page.wait_for_url("**/generate*")
+        assert len(list(m.OUTPUT_DIR.glob("*.json"))) == 1
+        with page.expect_navigation():
+            page.locator(".actions a.link").click()
+        expect(page.locator("#invoice-number")).not_to_have_value(FORM["number"])
+    else:
+        page.goto(live_page[1] + "/?issuer=default")
+    expect(page.locator("[name=buyer_name]")).to_have_value("")
+    expect(price).to_have_value(default_price)
+    expect(page.locator("[name=ref_number]")).to_have_value("")
+    assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(languageDraftKey()))")
+    assert not page.evaluate("location.hash")
+
+
 def test_issuer_switch_protects_partial_drafts_without_prompting_on_defaults(live_page, client):
     from playwright.sync_api import expect
 

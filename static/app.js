@@ -1027,7 +1027,11 @@ let referenceLoadPending = false;
 // These actions all drain the same save queue. Two concurrent drains would
 // keep seeing each other's writes and enqueue new saves indefinitely.
 function editorActionPending() {
-  return referenceLoadPending || issuerDeletionPending || issuerSwitchPending || languageSwitchPending || invoiceSubmitPending;
+  // Once handed to the browser a POST no longer drains the save queue.
+  // A stopped navigation need not report an error to the old page, so keep
+  // navigation available while still preventing any second export.
+  return referenceLoadPending || issuerDeletionPending || issuerSwitchPending || languageSwitchPending ||
+    invoiceSubmitState === "saving";
 }
 function loadReference(r) {
   const kind = document.getElementById("doc_type")?.value;
@@ -1878,20 +1882,28 @@ document.addEventListener("click", (e) => {
 });
 
 // Export only after the current master data was saved and checked for conflicts.
-let invoiceSubmitPending = false;
-window.addEventListener("pageshow", (event) => {
-  // Back navigation may restore the disabled button and JS state from bfcache.
-  if (!event.persisted || !invoiceSubmitPending) return;
-  invoiceSubmitPending = false;
+let invoiceSubmitState = "idle";
+function resetInvoiceSubmission() {
+  if (invoiceSubmitState !== "submitted") return;
+  invoiceSubmitState = "idle";
   const button = document.getElementById("generate-btn");
   if (button) button.disabled = false;
+}
+window.addEventListener("pageshow", (event) => {
+  // Back navigation may restore the disabled button and JS state from bfcache.
+  if (event.persisted) resetInvoiceSubmission();
+});
+window.navigation?.addEventListener("navigate", (event) => {
+  if (event.sourceElement?.id !== "invoice-form" || !event.formData) return;
+  // Stop loading can leave this same editor on screen. Never replay a POST.
+  event.signal.addEventListener("abort", resetInvoiceSubmission, {once: true});
 });
 document.addEventListener("submit", async (e) => {
   const form = e.target;
   if (form.id !== "invoice-form") return;
   if (e.submitter && e.submitter.hasAttribute("formaction")) return; // nur der Erzeugen-Button
   e.preventDefault();
-  if (editorActionPending()) return;
+  if (invoiceSubmitState !== "idle" || editorActionPending()) return;
   if (sellerConflict) { showSellerConflict(); return; }
   const treatment = document.querySelector("#tax_treatment");
   const vat = form.querySelector('[name="buyer_vat_id"]');
@@ -1901,11 +1913,10 @@ document.addEventListener("submit", async (e) => {
     vat.focus();
     return;
   }
-  invoiceSubmitPending = true;
+  invoiceSubmitState = "saving";
   const button = e.submitter;
   if (button) button.disabled = true;
   clearTimeout(sellerSaveTimer);
-  let submitted = false;
   try {
     // The editor stays usable while saving. A changed invoice needs a new click.
     const invoice = JSON.stringify(invoiceFieldValues({forExport: true}));
@@ -1918,12 +1929,15 @@ document.addEventListener("submit", async (e) => {
     const revision = document.getElementById("settings-form")?.querySelector('[name="seller_revision"]');
     const expected = form.querySelector('[name="seller_revision"]');
     if (revision && expected) expected.value = revision.value;
+    // A previous language navigation can still be waiting for its redirect.
+    // This POST carries its own draft and supersedes both saved views.
+    clearLanguageDraft();
     form.addEventListener("formdata", appendInactiveDraft, {once: true});
     form.submit();
-    submitted = true;
+    invoiceSubmitState = "submitted";
   } finally {
-    if (!submitted) {
-      invoiceSubmitPending = false;
+    if (invoiceSubmitState === "saving") {
+      invoiceSubmitState = "idle";
       if (button) button.disabled = false;
     }
   }
@@ -1943,6 +1957,7 @@ document.addEventListener("input", (e) => {
 const settingsFormEl = document.getElementById("settings-form");
 const masterReload = document.getElementById("master-reload");
 function reloadMasterData() {
+  clearLanguageDraft();
   sessionStorage.setItem(languageDraftKey(), JSON.stringify(snapshotCustomerDraft(document.getElementById("invoice-form"))));
   window.location.assign(window.FORM_URL);
 }
@@ -2046,6 +2061,13 @@ function invoiceFieldValues({forExport = false} = {}) {
       // Editing the default account alone doesn't create an invoice draft.
       // Export, however, must compare the exact payment details at click time.
       if (!forExport && el.name === "bank_account" && el.selectedIndex <= 0) return [el.name, ""];
+      if (forExport && el.name === "bank_account") {
+        // The PDF falls back to the issuer name, which isn't part of the bank key.
+        const account = collectAccounts().find(a => a.key === el.value);
+        if (account && !account.holder) {
+          return [el.name, el.value, settingsFormEl.querySelector('[name="name"]')?.value.trim() || ""];
+        }
+      }
       return [el.name, el.type === "checkbox" ? el.checked : el.value];
     });
 }
@@ -2115,6 +2137,13 @@ function languageDraftKey() {
   return window.CORRECTION_SOURCE ? key + ":correction:" + window.CORRECTION_SOURCE : key;
 }
 
+function clearLanguageDraft() {
+  const key = languageDraftKey();
+  sessionStorage.removeItem(key);
+  sessionStorage.removeItem(key + ":settings");
+  sessionStorage.removeItem(key + ":target");
+}
+
 let languageSwitchPending = false;
 document.addEventListener("submit", async (event) => {
   if (!event.target.matches?.(".archive-revise-form")) return;
@@ -2141,6 +2170,11 @@ async function switchLanguage(url) {
     // Existing master-data edits are only saved after explicit confirmation.
     // Cancelling or a failed save leaves the current form open with all edits.
     if (!(await flushSellerSaves())) return;
+    clearLanguageDraft();
+    // Only the intended redirect may restore this tab's form and archive.
+    // A fragment survives the redirect without sending anything to the server.
+    const target = "#draft-" + window.crypto.randomUUID();
+    sessionStorage.setItem(languageDraftKey() + ":target", target);
     const form = document.getElementById("invoice-form");
     if (form) sessionStorage.setItem(languageDraftKey(), JSON.stringify(snapshotCustomerDraft(form)));
     if (settingsOpen) {
@@ -2159,7 +2193,7 @@ async function switchLanguage(url) {
         url: panelUrl.href, selection: window.ArchiveSelection?.capture(pane),
       }));
     }
-    window.location.assign(url);
+    window.location.assign(url + target);
   } catch (error) {
     changeError(error);
   } finally {
@@ -2183,6 +2217,15 @@ syncBankSelector();
 const initialInvoiceFields = invoiceFieldValues();
 let restoredFromLang = false;
 (function restoreAfterLangSwitch() {
+  const target = sessionStorage.getItem(languageDraftKey() + ":target");
+  if (target) {
+    if (window.location.hash === target) {
+      sessionStorage.removeItem(languageDraftKey() + ":target");
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    } else {
+      clearLanguageDraft();
+    }
+  }
   const raw = sessionStorage.getItem(languageDraftKey());
   if (!window.SUBMITTED_FORM && !raw) return;
   sessionStorage.removeItem(languageDraftKey());

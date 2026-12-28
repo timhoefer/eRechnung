@@ -16,10 +16,11 @@ function loadApp() {
   const context = vm.createContext({
     document,
     window: {
+      crypto: {randomUUID: () => "one-time"},
       listeners: {},
       addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
     },
-    sessionStorage: { getItem: () => null },
+    sessionStorage: { getItem: () => null, removeItem() {} },
     InvoiceCalc: require("../static/calc.js"),
     InvoiceItems: require("../static/invoice_items.js"),
   });
@@ -801,7 +802,7 @@ for (const language of ['en', 'de']) {
     app.fetch = async url => { requests.push(url); return {ok: true, text: async () => 'Translated archive'}; };
     await app.openSettings();
     await app.switchLanguage('/setlang/' + language);
-    assert.equal(destination, '/setlang/' + language);
+    assert.equal(destination, '/setlang/' + language + '#draft-one-time');
     app.closeSettings(); // Simulate the initial invoice screen after navigation.
     await app.restoreSettingsAfterLanguage();
     assert.equal(requests.at(-1), 'http://localhost/settings/panel?issuer=all&year=2025&sort=customer');
@@ -853,7 +854,7 @@ for (const language of ['en', 'de']) {
       const loading = app.switchArchive(form);
       assert.ok(controls.every(c => c.disabled));
       await app.switchLanguage('/setlang/' + language);
-      assert.equal(destination, '/setlang/' + language);
+      assert.equal(destination, '/setlang/' + language + '#draft-one-time');
       // Navigation interrupts the pending load; it must not be needed for restoration.
       finish({ok: false});
       await loading;
@@ -900,7 +901,7 @@ function languageView() {
   };
   app.clearTimeout = () => {};
   const stored = [], destinations = [];
-  app.sessionStorage.setItem = (key, value) => stored.push({key, fields: JSON.parse(value)});
+  app.sessionStorage.setItem = (key, value) => stored.push({key, fields: key.endsWith(':target') ? value : JSON.parse(value)});
   app.window.location = {assign: url => destinations.push(url)};
   let prevented = false;
   return {...h, stored, destinations, prevented: () => prevented,
@@ -933,8 +934,9 @@ test('language click waits for master confirmation and edits made during approva
   assert.equal(requests[1].body.get('name'), 'Latest edit');
   requests[1].resolve({ok: true, headers: {get: () => 'latest-approved'}});
   await switching;
-  assert.deepEqual(destinations, ['/lang/en']);
-  assert.deepEqual(stored, [{key: app.languageDraftKey(), fields: {
+  assert.deepEqual(destinations, ['/lang/en#draft-one-time']);
+  assert.deepEqual(stored, [{key: app.languageDraftKey() + ':target', fields: '#draft-one-time'},
+    {key: app.languageDraftKey(), fields: {
     buyer_name: ['Draft customer'], description: ['First line', 'Second line'],
     _customer_identity: [''],
   }}]);
@@ -955,7 +957,7 @@ for (const failure of ['cancel', 'server', 'stale']) {
     if (failure !== 'stale') {
       app.window.ChangeConfirmation.fetch = async () => ({ok: true, headers: {get: () => 'approved'}});
       await click();
-      assert.deepEqual(destinations, ['/lang/en']);
+      assert.deepEqual(destinations, ['/lang/en#draft-one-time']);
     }
   });
 }
