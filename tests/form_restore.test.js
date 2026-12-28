@@ -24,6 +24,7 @@ function loadApp() {
     InvoiceCalc: require("../static/calc.js"),
     InvoiceItems: require("../static/invoice_items.js"),
   });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8"), context);
   return context;
 }
@@ -1057,12 +1058,16 @@ test("loading current master data preserves the invoice draft before reloading",
   const form = {querySelectorAll: () => [{name: "due_date", value: "2026-03-08"}]};
   app.document.getElementById = id => id === "invoice-form" ? form : null;
   app.FormData = class extends Map { constructor() { super([["buyer_name", "Client"], ["description", "Work"]]); } };
-  let saved;
-  app.sessionStorage.setItem = (key, value) => { saved = JSON.parse(value); };
+  const saved = new Map();
+  app.sessionStorage.setItem = (key, value) => saved.set(key, value);
   app.window.FORM_URL = "/?issuer=company";
   app.window.location = {assign(url) {
-    assert.equal(url, app.window.FORM_URL);
-    assert.deepEqual(saved, {buyer_name: ["Client"], description: ["Work"], due_date: ["2026-03-08"], _customer_identity: [""]});
+    const key = app.languageDraftKey();
+    assert.equal(saved.get(key + ":target"), "#draft-one-time");
+    assert.equal(url, app.window.FORM_URL + saved.get(key + ":target"));
+    assert.deepEqual(JSON.parse(saved.get(key)), {
+      buyer_name: ["Client"], description: ["Work"], due_date: ["2026-03-08"], _customer_identity: [""],
+    });
   }};
   app.reloadMasterData();
 });

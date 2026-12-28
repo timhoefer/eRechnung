@@ -8,12 +8,13 @@ from urllib.parse import parse_qs
 
 import pytest
 from helpers import export_invoice
+from test_archive_action_revisions import archive_row
 from test_browser_workflows import browser as browser
 from test_browser_workflows import fill_invoice, open_editor, submit_invoice
 from test_browser_workflows import live_page as live_page
 from test_export_consistency import exported_files
 from test_invoice_revisions import SOURCE
-from test_issuer_profiles import FORM, add_issuer
+from test_issuer_profiles import FORM, SELLER, add_issuer
 from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 from test_review_regressions import seed_archive
@@ -328,6 +329,66 @@ def test_superseded_language_switch_cannot_repopulate_a_new_invoice(live_page, f
     expect(page.locator("[name=ref_number]")).to_have_value("")
     assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(languageDraftKey()))")
     assert not page.evaluate("location.hash")
+
+
+@pytest.mark.parametrize("path,stop", [("/", False), ("/?issuer=default", False), ("/", True)])
+def test_master_reload_restores_the_draft_only_at_its_destination(live_page, fast_generation, client, path, stop):
+    from playwright.sync_api import expect
+
+    template = dict(FORM, number=FORM["number"] + "-OLD", buyer_name="Archive Customer", unit_price="494")
+    assert export_invoice(client, data=template).status_code == 200
+    link = archive_row(client).xpath('.//a[@data-load-invoice and contains(@href, "from=")]/@href')[0]
+    page = open_editor(live_page, path)
+    fill_invoice(page)
+    page.locator("#doc_type").select_option("381")
+    reference = page.locator("[name=ref_number]")
+    reference.fill("TEMP-OTHER-INVOICE")
+    page.locator("#doc_type").select_option("380")
+    m.save_seller(dict(SELLER, name="Updated issuer"))
+    with page.expect_response("**/settings/autosave*") as response:
+        page.locator("#generate-btn").click()
+    assert response.value.status == 409
+    reload = page.locator("#master-reload")
+    if stop:
+        page.route("**/?issuer=default*", lambda route: route.abort("aborted"), times=1)
+        with page.expect_event("requestfailed", predicate=lambda req: req.is_navigation_request()):
+            reload.click(no_wait_after=True)
+        page.goto(live_page[1] + link)
+        expected = template
+    else:
+        with page.expect_navigation():
+            reload.click()
+        expected = FORM
+    expect(page.locator("#settings-form [name=name]")).to_have_value("Updated issuer")
+    expect(page.locator("[name=buyer_name]")).to_have_value(expected["buyer_name"])
+    expect(page.locator("[name=unit_price]")).to_have_value(expected["unit_price"])
+    expect(reference).to_have_value("" if stop else "TEMP-OTHER-INVOICE")
+    assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(languageDraftKey()))")
+    assert not page.evaluate("location.hash")
+
+
+@pytest.mark.parametrize("stop", [False, True])
+def test_cancelled_customer_confirmation_restores_only_the_intended_invoice(live_page, fast_generation, stop):
+    m._write_json(m.CUSTOMERS_FILE, [{"name": FORM["buyer_name"], "city": "Nürnberg", "country": "DE"}])
+    page = open_editor(live_page)
+    fill_invoice(page)
+    page.locator("#doc_type").select_option("381")
+    page.locator("[name=ref_number]").fill("TEMP-OTHER-INVOICE")
+    page.locator("#doc_type").select_option("380")
+    assert submit_invoice(page) == 428
+    cancel = page.locator("[form=change-cancel-form]")
+    if stop:
+        page.route("**/?issuer=default*", lambda route: route.abort("aborted"), times=1)
+        with page.expect_event("requestfailed", predicate=lambda req: req.is_navigation_request()):
+            cancel.click(no_wait_after=True)
+        page.goto(live_page[1] + "/")
+    else:
+        with page.expect_navigation():
+            cancel.click()
+    assert page.locator("[name=buyer_name]").input_value() == ("" if stop else FORM["buyer_name"])
+    assert page.locator("[name=ref_number]").input_value() == ("" if stop else "TEMP-OTHER-INVOICE")
+    assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(languageDraftKey()))")
+    assert not list(m.OUTPUT_DIR.glob("*.json"))
 
 
 def test_issuer_switch_protects_partial_drafts_without_prompting_on_defaults(live_page, client):

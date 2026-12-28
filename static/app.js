@@ -1931,7 +1931,7 @@ document.addEventListener("submit", async (e) => {
     if (revision && expected) expected.value = revision.value;
     // A previous language navigation can still be waiting for its redirect.
     // This POST carries its own draft and supersedes both saved views.
-    clearLanguageDraft();
+    window.InvoiceDraft.clear(languageDraftKey());
     form.addEventListener("formdata", appendInactiveDraft, {once: true});
     form.submit();
     invoiceSubmitState = "submitted";
@@ -1957,9 +1957,14 @@ document.addEventListener("input", (e) => {
 const settingsFormEl = document.getElementById("settings-form");
 const masterReload = document.getElementById("master-reload");
 function reloadMasterData() {
-  clearLanguageDraft();
-  sessionStorage.setItem(languageDraftKey(), JSON.stringify(snapshotCustomerDraft(document.getElementById("invoice-form"))));
-  window.location.assign(window.FORM_URL);
+  const target = saveNavigationDraft();
+  // Changing only the fragment would keep the stale master data on screen.
+  if (window.location.pathname + window.location.search === window.FORM_URL) {
+    window.history.replaceState(window.history.state, "", target);
+    window.location.reload();
+  } else {
+    window.location.assign(window.FORM_URL + target);
+  }
 }
 if (masterReload) masterReload.addEventListener("click", reloadMasterData);
 if (settingsFormEl) {
@@ -2062,10 +2067,12 @@ function invoiceFieldValues({forExport = false} = {}) {
       // Export, however, must compare the exact payment details at click time.
       if (!forExport && el.name === "bank_account" && el.selectedIndex <= 0) return [el.name, ""];
       if (forExport && el.name === "bank_account") {
-        // The PDF falls back to the issuer name, which isn't part of the bank key.
+        // The selection key normalizes payment fields. PDF and XML keep their
+        // spelling, and the PDF falls back to the issuer name for the payee.
         const account = collectAccounts().find(a => a.key === el.value);
-        if (account && !account.holder) {
-          return [el.name, el.value, settingsFormEl.querySelector('[name="name"]')?.value.trim() || ""];
+        if (account) {
+          const payee = account.holder || settingsFormEl.querySelector('[name="name"]')?.value.trim() || "";
+          return [el.name, el.value, account.paymentFields, payee];
         }
       }
       return [el.name, el.type === "checkbox" ? el.checked : el.value];
@@ -2137,11 +2144,9 @@ function languageDraftKey() {
   return window.CORRECTION_SOURCE ? key + ":correction:" + window.CORRECTION_SOURCE : key;
 }
 
-function clearLanguageDraft() {
-  const key = languageDraftKey();
-  sessionStorage.removeItem(key);
-  sessionStorage.removeItem(key + ":settings");
-  sessionStorage.removeItem(key + ":target");
+function saveNavigationDraft() {
+  const form = document.getElementById("invoice-form");
+  return window.InvoiceDraft.save(languageDraftKey(), form && snapshotCustomerDraft(form));
 }
 
 let languageSwitchPending = false;
@@ -2170,13 +2175,7 @@ async function switchLanguage(url) {
     // Existing master-data edits are only saved after explicit confirmation.
     // Cancelling or a failed save leaves the current form open with all edits.
     if (!(await flushSellerSaves())) return;
-    clearLanguageDraft();
-    // Only the intended redirect may restore this tab's form and archive.
-    // A fragment survives the redirect without sending anything to the server.
-    const target = "#draft-" + window.crypto.randomUUID();
-    sessionStorage.setItem(languageDraftKey() + ":target", target);
-    const form = document.getElementById("invoice-form");
-    if (form) sessionStorage.setItem(languageDraftKey(), JSON.stringify(snapshotCustomerDraft(form)));
+    const target = saveNavigationDraft();
     if (settingsOpen) {
       const pane = document.getElementById("settings-pane");
       const archiveForm = pane.querySelector("#archive-issuer-form");
@@ -2217,18 +2216,8 @@ syncBankSelector();
 const initialInvoiceFields = invoiceFieldValues();
 let restoredFromLang = false;
 (function restoreAfterLangSwitch() {
-  const target = sessionStorage.getItem(languageDraftKey() + ":target");
-  if (target) {
-    if (window.location.hash === target) {
-      sessionStorage.removeItem(languageDraftKey() + ":target");
-      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-    } else {
-      clearLanguageDraft();
-    }
-  }
-  const raw = sessionStorage.getItem(languageDraftKey());
+  const raw = window.InvoiceDraft.take(languageDraftKey());
   if (!window.SUBMITTED_FORM && !raw) return;
-  sessionStorage.removeItem(languageDraftKey());
   try {
     const parsed = {...(window.SUBMITTED_FORM || JSON.parse(raw))};
     // Both a rejected export and a cancelled confirmation can return a POST.
@@ -2357,13 +2346,13 @@ function collectAccounts() {
     const field = name => box.querySelector('[name="' + prefix + name + '"]')?.value.trim() || "";
     const kind = field(prefix ? "kind" : "bank_kind") || "iban";
     const intl = kind === "intl";
-    const number = normalizeBankNumber(field(intl ? "account_number" : "iban"));
+    const paymentFields = [field(intl ? "account_number" : "iban"),
+      intl ? field("routing") : "", field(intl ? "swift" : "bic")];
+    const [number, routing, code] = paymentFields.map(normalizeBankNumber);
     if (!number) return;
-    const routing = intl ? normalizeBankNumber(field("routing")) : "";
-    const code = normalizeBankNumber(field(intl ? "swift" : "bic"));
     const bank = field("bank_name"), holder = field("account_name");
     const key = "bank:v1:" + JSON.stringify([kind, number, routing, code, bank, holder]);
-    accounts.push({key, number, bank, routing, code, holder, box});
+    accounts.push({key, paymentFields, number, bank, routing, code, holder, box});
   }
   add(form, "");
   form.querySelectorAll(".extra-account").forEach(box => add(box, "acct_"));
