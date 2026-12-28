@@ -27,6 +27,9 @@ function recalcEls() {
   const q = (s) => document.querySelector(s);
   _recalcEls = {
     provisional: q("#totals-provisional"),
+    incompleteItems: q("#totals-incomplete-items"),
+    invalidDiscount: q("#totals-invalid-discount"),
+    invalidPrepaid: q("#totals-invalid-prepaid"),
     taxSel: q("#tax_treatment"), docType: q("#doc_type"), discount: q("#discount"),
     discountType: q('[name="discount_type"]'), prepaid: q("#prepaid"),
     subRow: q("#t-sub-row"), discRow: q("#t-disc-row"),
@@ -84,14 +87,32 @@ function readCustomerItem(row) {
   return values;
 }
 
+// Like read_adjustments on the server, empty optional amounts mean zero.
+// Check the input before the calculation replaces unusable amounts with zero.
+function invalidAdjustment(value) {
+  const parsed = InvoiceCalc.parseNumber(value);
+  return parsed === null || parsed < 0;
+}
+
+function updateTotalsHint(el, {incompleteItems, discountModeReady}) {
+  if (!el.provisional) return;
+  const invalidDiscount = invalidAdjustment(el.discount?.value);
+  const invalidPrepaid = invalidAdjustment(el.prepaid?.value);
+  const invalidOption = !discountModeReady || el.taxSel?.value === "" || el.docType?.value === "";
+  el.incompleteItems.hidden = !incompleteItems;
+  el.invalidDiscount.hidden = !invalidDiscount;
+  el.invalidPrepaid.hidden = !invalidPrepaid;
+  el.provisional.hidden = !(incompleteItems || invalidDiscount || invalidPrepaid || invalidOption);
+}
+
 function recalc() {
   const el = recalcEls();
   const opt = el.taxSel && el.taxSel.options[el.taxSel.selectedIndex];
   const rate = num(opt ? opt.dataset.rate : 0);
   const rows = document.querySelectorAll("#items .item");
   const items = [];
-  let provisional = !checkDiscountMode(el.discountType, el.discount);
-  if (el.taxSel?.value === "" || el.docType?.value === "") provisional = true;
+  const discountModeReady = checkDiscountMode(el.discountType, el.discount);
+  let incompleteItems = false;
   rows.forEach((row, index) => {
     const extra = itemExtraOf(row);
     const dInp = extra && extra.querySelector(".disc-input");
@@ -103,10 +124,10 @@ function recalc() {
       values.item_discount_type = dType ? dType.value : "pct";
     }
     const line = InvoiceItems.forPreview(values, modeReady);
-    if (line.provisional) provisional = true;
+    if (line.provisional) incompleteItems = true;
     items.push(line.item);
   });
-  if (el.provisional) el.provisional.hidden = !provisional;
+  updateTotalsHint(el, {incompleteItems, discountModeReady});
   const t = InvoiceCalc.totalsCents({
     items: items,
     rate: rate,
