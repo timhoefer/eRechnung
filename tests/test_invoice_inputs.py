@@ -11,9 +11,10 @@ from test_invoice_revisions import SOURCE, begin, files, save
 from test_issuer_profiles import FORM, YEAR
 from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
+from werkzeug.datastructures import MultiDict
 
 import app as appmod
-from invoice_validation import input_number
+from invoice_validation import input_number, validate_invoice_inputs
 
 
 def injected(response, name):
@@ -28,6 +29,35 @@ def preserved(response, fields):
     for key, value in fields.items():
         assert restored[key] == (value if isinstance(value, list) else [value])
     return injected(response, 'FORM_ERRORS')
+
+
+@pytest.mark.parametrize("changes,expected,error_fields", [
+    ({}, ("0", "pct", "0"), []),
+    (dict(discount="", discount_type="unknown", prepaid=" "), ("0", "pct", "0"), []),
+    (dict(discount="0,00", discount_type="abs", prepaid="1,2300e+1"), ("0.00", "abs", "1.2300e+1"), []),
+    (dict(discount="10", discount_type=""), ("10", "pct", "0"), []),
+    (dict(discount="10", discount_type="unknown"), ("10", "pct", "0"), ["discount_type"]),
+    (dict(discount="10 %", discount_type="unknown", prepaid="1e309"),
+     ("0", "pct", "0"), ["discount", "prepaid"]),
+    (dict(discount="-1,50", discount_type="unknown", prepaid="-5"),
+     ("-1.50", "pct", "-5"), ["discount", "discount_type", "prepaid"]),
+])
+def test_preview_keeps_editable_amounts_and_export_checks_original_values(client, changes, expected, error_fields):
+    fields = dict(FORM, discount_reason="  ", prepaid_ref="  ADV-1  ", **changes)
+    form = MultiDict(fields)
+    with appmod.app.test_request_context("/preview-html"):
+        data, _, _ = appmod._assemble(form)
+    inv = data["invoice"]
+    assert (inv["discount"], inv["discount_type"], inv["prepaid"]) == expected
+    assert (inv["discount_reason"], inv["prepaid_ref"]) == (None, "ADV-1")
+
+    result = validate_invoice_inputs(form)
+    assert [error["field"] for error in result.errors] == error_fields
+    assert form == MultiDict(fields)
+    if error_fields:
+        errors = preserved(export_invoice(client, data=fields), fields)
+        assert [error["field"] for error in errors] == error_fields
+        assert not list(appmod.OUTPUT_DIR.iterdir())
 
 
 @pytest.mark.parametrize('field', ['quantity', 'unit_price', 'item_discount', 'discount', 'prepaid'])
