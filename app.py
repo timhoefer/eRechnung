@@ -54,12 +54,14 @@ from invoice_archive import (
     archive_invoice,
     archive_row_revision,
     archived_number_files,
+    belongs_to_issuer,
     copy_new_file,
     correction_snapshot,
     data_lock,
     delete_archive_bundle,
     has_alternate_invoice,
     is_sync_conflict,
+    legacy_document_number,
     lower_suffix_alias,
     number_from_stem,
     publish_csv,
@@ -1685,7 +1687,7 @@ def load_draft(src: str | None) -> dict | None:
         raise MasterDataError(path)
     # Early versions also stored standalone JSON templates. A receipt, on
     # the other hand, always requires the matching archived document.
-    if draft.get("issuer_id", issuer) != issuer or is_sync_conflict(document):
+    if not belongs_to_issuer(draft, issuer) or is_sync_conflict(document):
         raise ArchiveError("revision_conflict", "This template does not belong to this archive.")
     siblings = {document, document.with_suffix(".pdf"), document.with_suffix(".xml")}
     if "_archive" in draft or any(p.exists() or p.is_symlink() for p in siblings):
@@ -1714,7 +1716,7 @@ def correction_original(source: str, *, issuer: str | None = None) -> dict | Non
 
 def _correction_record(draft, identity: str) -> bool:
     """Shared eligibility check; actual correction requests always reread their source."""
-    return (isinstance(draft, dict) and draft.get("issuer_id", identity) == identity
+    return (isinstance(draft, dict) and belongs_to_issuer(draft, identity)
             and isinstance(draft.get("invoice"), dict) and bool(draft["invoice"].get("number"))
             and isinstance(draft.get("seller"), dict) and bool(draft["seller"].get("name"))
             and isinstance(draft.get("buyer"), dict) and isinstance(draft.get("items"), list))
@@ -1829,8 +1831,14 @@ def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
                   for item in items] if isinstance(items, list) else None,
         "seller": fields(raw.get("seller"), ("name",)),
         "buyer": fields(raw.get("buyer"), ("name", "country")),
-        "_archive": fields(raw.get("_archive"), ("created_at", "fingerprint", "revision_id")),
     }
+    if "_archive" in raw:
+        receipt = raw["_archive"]
+        data["_archive"] = fields(receipt, ("created_at", "fingerprint", "revision_id"))
+        # Older metadata may only contain a timestamp. Distinguish it from
+        # billing data that failed an actual receipt check.
+        data["_invalid_receipt"] = (data["_document_hashes"] == {} and isinstance(receipt, dict)
+                                    and ("fingerprint" in receipt or "sha256" in receipt))
     if "issuer_id" in raw:
         data["issuer_id"] = raw["issuer_id"]
     return data
@@ -1893,16 +1901,22 @@ def _record_number(data: dict | None) -> str:
 def used_invoice_numbers() -> list[str]:
     """Exact saved numbers, falling back to legacy filenames without usable metadata."""
     return sorted({number for document, data in archive_records()
-                   if (number := _record_number(data) or number_from_stem(document.stem))})
+                   if (number := _record_number(data) or legacy_document_number(document))})
 
 
 def archived_invoices() -> list[dict]:
     """References and complete adjustment-editor links for the selected issuer."""
     rows = []
+    counts: Counter[str] = Counter()
     scope = issuer_scope()
     for document, data in archive_records():
         number = _record_number(data)
-        if not number or data is None:
+        # A conflicting sidecar cannot release the number reserved by the
+        # filename. Count both claims once per document, in filename form
+        # (TR-1/02 and Invoice_TR-1_02.pdf), before filtering unusable rows.
+        counts.update({safe_name(value) for value in (number, legacy_document_number(document)) if value})
+        if (not number or data is None or not belongs_to_issuer(data, current_issuer())
+                or data.get("_document_hashes") == {}):
             continue
         issue = data["invoice"].get("issue_date")
         if issue and not isinstance(issue, str):
@@ -1916,8 +1930,7 @@ def archived_invoices() -> list[dict]:
         rows.append(row)
     # A synced duplicate must never silently select the wrong buyer or amount.
     # The archive still lets the user open a specific document by filename.
-    counts = Counter(row["number"] for row in rows)
-    return sorted((row for row in rows if counts[row["number"]] == 1),
+    return sorted((row for row in rows if counts[safe_name(row["number"])] == 1),
                   key=lambda row: (row["date"], row["number"]), reverse=True)
 
 
@@ -2917,20 +2930,22 @@ def _settings_context() -> dict:
         number, buyer_name, amount, currency = None, None, None, "EUR"
         sidecar = p.with_suffix(".json")
         issue_date = None
-        created_at = None
         exportable = False
         # A conflicting sidecar must not label a document as another buyer's
         # invoice or make it selectable for export or editing.
-        if d is not None and (d.get("issuer_id", identity) != identity or (
-                p.suffix.lower() == ".xml" and not _correction_record(d, identity))):
+        # An invalid receipt may be a copy from another issuer with its ID
+        # removed. Reject it before deriving dates, filters or pagination.
+        metadata_conflict = d is not None and (
+            not belongs_to_issuer(d, identity) or d.get("_invalid_receipt", False))
+        if metadata_conflict or (d is not None and p.suffix.lower() == ".xml" and not _correction_record(d, identity)):
             d = None
+        created_at = archive_created_at(d) if d is not None else None
         problem = d is None and (sidecar.exists() or sidecar.is_symlink())
         profile_kind = None
         has_receipt = False
         if d is not None:
             try:
                 has_receipt = isinstance(d.get("_archive"), dict) and bool(d["_archive"].get("fingerprint"))
-                created_at = archive_created_at(d)
                 inv = d["invoice"]
                 profile_kind = inv.get("profile")
                 number = _record_number(d)
@@ -2976,6 +2991,7 @@ def _settings_context() -> dict:
                 "created_sort": sort_date.timestamp() if sort_date else float("-inf"),
                 "has_draft": not problem and sidecar.is_file() and not sidecar.is_symlink(),
                 "data_error": problem,
+                "document_conflict": metadata_conflict,
                 "amount_source": d if not problem else None,
                 "can_export": exportable,
                 "validation": None,

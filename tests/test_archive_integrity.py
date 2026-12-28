@@ -186,12 +186,12 @@ def test_failed_delete_rolls_back_documents_csv_and_validation_receipts(client, 
     for path in (pdf, xml):
         receipt_path(path).write_bytes(b"Previously validated")
     before = files(m.OUTPUT_DIR)
-    unlink, copy = Path.unlink, archive._link_or_copy_checked
+    rename, copy = archive._rename_exclusive, archive._link_or_copy_checked
 
-    def deny_xml(path, *args, **kwargs):
-        if path == xml:
+    def deny_xml(source, target):
+        if source == xml:
             raise PermissionError("XML locked")
-        return unlink(path, *args, **kwargs)
+        return rename(source, target)
 
     def deny_restore(source, target, checksum):
         if target == pdf:
@@ -204,7 +204,7 @@ def test_failed_delete_rolls_back_documents_csv_and_validation_receipts(client, 
     if failure == "no-hard-links":
         monkeypatch.setattr(os, "link", no_links)
     with monkeypatch.context() as patch:
-        patch.setattr(Path, "unlink", deny_xml)
+        patch.setattr(archive, "_rename_exclusive", deny_xml)
         if failure == "rollback-interrupted":
             patch.setattr(archive, "_link_or_copy_checked", deny_restore)
         response = confirmed_post(client, "/archive/delete", data={"filename": SOURCE},
@@ -216,6 +216,183 @@ def test_failed_delete_rolls_back_documents_csv_and_validation_receipts(client, 
     assert files(m.OUTPUT_DIR) == before
     assert confirmed_post(client, "/archive/delete", data={"filename": SOURCE}).status_code == 302
     assert not list(m.OUTPUT_DIR.iterdir())
+
+
+@pytest.mark.parametrize("change", ["in-place", "replacement", "sibling", "backup", "missing"])
+def test_failed_delete_keeps_original_when_sync_during_restore(tmp_path, monkeypatch, change):
+    pdf, xml = tmp_path / "legacy.pdf", tmp_path / "legacy.xml"
+    pdf.write_bytes(b"Original PDF")
+    xml.write_bytes(b"Original XML")
+    hashes = {path.name: archive.digest(path.read_bytes()) for path in (pdf, xml)}
+    pending = tmp_path / ".archive-pending"
+    backup = pending / "previous"
+    changed = {"sibling": xml, "backup": backup / xml.name}.get(change, pdf)
+    rename, restore = archive._rename_exclusive, archive._link_or_copy_checked
+
+    def deny_xml(source, target):
+        if source == xml:
+            raise PermissionError("XML locked")
+        return rename(source, target)
+
+    def sync_after_restore(source, target, checksum):
+        restore(source, target, checksum)
+        assert target == pdf and pdf.read_bytes() == b"Original PDF"
+        if change == "replacement":
+            incoming = tmp_path / "incoming"
+            incoming.write_bytes(b"Synced")
+            incoming.replace(changed)
+        elif change == "missing":
+            changed.unlink()
+        else:
+            changed.write_bytes(b"Synced")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "_rename_exclusive", deny_xml)
+        patch.setattr(archive, "_link_or_copy_checked", sync_after_restore)
+        with pytest.raises(archive.ArchiveError) as error:
+            archive.delete_archive_bundle(pdf, hashes)
+    assert error.value.code == "changed_archive"
+    assert (backup / pdf.name).read_bytes() == b"Original PDF"
+    assert (pending / "manifest.json").is_file()
+    if change == "missing":
+        assert not pdf.exists()
+        archive.recover_interrupted_deletion(tmp_path)
+        assert pdf.read_bytes() == b"Original PDF" and not pending.exists()
+    else:
+        assert changed.read_bytes() == b"Synced"
+        assert not pdf.samefile(backup / pdf.name)
+        assert (xml if change == "backup" else backup / xml.name).read_bytes() == b"Original XML"
+        before = files(tmp_path)
+        with pytest.raises(archive.ArchiveError):
+            archive.recover_interrupted_deletion(tmp_path)
+        assert files(tmp_path) == before
+
+
+@pytest.mark.parametrize("when", ["pdf-read", "xml-read", "journal-rename", "cleanup", "cleanup-read"])
+@pytest.mark.parametrize("change", ["in-place", "replacement", "removed"])
+def test_failed_delete_preserves_backup_through_last_rollback_check(
+        client, fast_generation, tmp_path, monkeypatch, when, change):
+    assert export_invoice(client, data=dict(FORM, profile="xrechnung")).status_code == 200
+    pdf = m.OUTPUT_DIR / SOURCE
+    xml = pdf.with_suffix(".xml")
+    pending = m.OUTPUT_DIR / ".archive-pending"
+    completed = m.OUTPUT_DIR / ".archive-completed"
+    original = pdf.read_bytes()
+    rename, read, move = archive._rename_exclusive, Path.read_bytes, Path.rename
+    restored = changed = False
+
+    def deny_xml(source, target):
+        nonlocal restored
+        if source == xml:
+            raise PermissionError("XML locked")
+        rename(source, target)
+        if target == pdf:
+            restored = True
+
+    def sync():
+        nonlocal changed
+        if not restored or changed:
+            return
+        changed = True
+        if change == "replacement":
+            incoming = tmp_path / "incoming"
+            incoming.write_bytes(b"Incoming")
+            incoming.replace(pdf)
+        elif change == "removed":
+            pdf.unlink()
+        else:
+            pdf.write_bytes(b"x" * len(original))
+
+    trigger = {"pdf-read": pdf, "xml-read": pending / "previous" / xml.name,
+               "cleanup": completed / "previous" / pdf.name}.get(when)
+
+    def sync_during_check(path):
+        raw = read(path)
+        if path == trigger or (when == "cleanup-read" and path == pdf and completed.exists()):
+            sync()
+        return raw
+
+    def sync_during_commit(path, target):
+        if path == pending and when == "journal-rename":
+            sync()
+        return move(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "_rename_exclusive", deny_xml)
+        patch.setattr(Path, "read_bytes", sync_during_check)
+        patch.setattr(Path, "rename", sync_during_commit)
+        response = confirmed_post(client, "/archive/delete", data={"filename": SOURCE},
+                                  headers={"X-Requested-With": "fetch"})
+    assert response.status_code == 409 and changed
+    backup, = m.OUTPUT_DIR.glob(f".archive-*/previous/{SOURCE}")
+    assert backup.read_bytes() == original
+    assert (backup.parent.parent / "manifest.json").is_file()
+    if change == "removed":
+        assert not pdf.exists()
+    else:
+        assert pdf.read_bytes() == (b"Incoming" if change == "replacement" else b"x" * len(original))
+
+
+def test_long_legacy_filename_can_be_recovered_and_deleted(tmp_path, monkeypatch):
+    # Even the validation receipt fits within 255 bytes. Adding another
+    # suffix to a legacy filename in the pending journal would exceed it.
+    pdf = tmp_path / ("A" * 234 + ".pdf")
+    pdf.write_bytes(b"Legacy")
+    receipt = receipt_path(pdf)
+    receipt.write_bytes(b"Validation")
+    original = files(tmp_path)
+    hashes = {path.name: archive.digest(path.read_bytes()) for path in (pdf, receipt)}
+    rename = archive._rename_exclusive
+
+    def interrupt(source, target):
+        rename(source, target)
+        if source == pdf:
+            raise RuntimeError("Interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "_rename_exclusive", interrupt)
+        with pytest.raises(RuntimeError, match="Interrupted"):
+            archive.delete_archive_bundle(pdf, hashes)
+    archive.recover_interrupted_deletion(tmp_path)
+    assert files(tmp_path) == original
+    archive.delete_archive_bundle(pdf, hashes)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("replacement", [False, True])
+def test_interrupted_delete_rechecks_displaced_file_before_rollback(client, fast_generation, monkeypatch, replacement):
+    assert export_invoice(client, data=FORM).status_code == 200
+    output = m.OUTPUT_DIR
+    pdf = output / SOURCE
+    before = files(output)
+    original = pdf.read_bytes()
+    rename = archive._rename_exclusive
+
+    def interrupt(source, target):
+        if source == pdf and replacement:
+            incoming = output.parent / "incoming"
+            incoming.write_bytes(b"Incoming document")
+            incoming.replace(source)
+        rename(source, target)
+        if source == pdf:
+            raise RuntimeError("Interrupted after rename")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "_rename_exclusive", interrupt)
+        with pytest.raises(RuntimeError, match="Interrupted after rename"):
+            archive.delete_archive_bundle(pdf, {SOURCE: archive.digest(original)})
+    pending = output / ".archive-pending"
+    assert (pending / "previous" / SOURCE).read_bytes() == original
+    if replacement:
+        with pytest.raises(archive.ArchiveError):
+            archive.recover_interrupted_deletion(output)
+        assert not pdf.exists()
+        assert (pending / archive._deletion_entry(SOURCE)).read_bytes() == b"Incoming document"
+        assert (pending / "previous" / SOURCE).read_bytes() == original
+    else:
+        archive.recover_interrupted_deletion(output)
+        assert files(output) == before
+        assert not pending.exists()
 
 
 @pytest.mark.parametrize("identical", [True, False])

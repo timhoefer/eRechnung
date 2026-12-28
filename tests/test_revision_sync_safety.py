@@ -42,6 +42,7 @@ def test_revision_preserves_external_document(client, invoice, monkeypatch, arri
 
     with monkeypatch.context() as patch:
         patch.setattr(revisions, "_write", sync_on_write)
+        patch.setattr(archive, "_rename_exclusive", sync_on_rename)
         patch.setattr(revisions, "_rename_exclusive", sync_on_rename)
         profile = "xrechnung" if arrival == "new_xml" else "en16931"
         assert save(client, url, profile=profile, description="Revised").status_code == 409
