@@ -2,10 +2,12 @@
 import hashlib
 import json
 import re
+from itertools import pairwise
 from pathlib import Path
 
 from seller_legal import LEGAL_FIELDS
 
+_ISSUER_ID = re.compile(r"[a-f0-9]{32}")
 ACCOUNT_FIELDS = ("iban", "bic", "bank_name", "account_name", "account_number", "routing", "swift")
 SELLER_FIELDS = (
     "profile_label", "name", "subtitle", "address_line", "postcode", "city", "country", "vat_id",
@@ -34,8 +36,14 @@ class IssuerError(ValueError):
         super().__init__(message)
 
 
+def is_issuer_subfolder(resolved: Path) -> bool:
+    """Reserve the profile tree even on case-insensitive or partially synced volumes."""
+    return any(parent.casefold() == "issuers" and _ISSUER_ID.fullmatch(child.casefold())
+               for parent, child in pairwise(resolved.parts))
+
+
 def issuer_directory(root: Path, issuer: str) -> Path:
-    if issuer != "default" and not re.fullmatch(r"[a-f0-9]{32}", issuer):
+    if issuer != "default" and not _ISSUER_ID.fullmatch(issuer):
         raise IssuerError("invalid_issuer", "Select an existing issuer profile.")
     directory = root if issuer == "default" else root / "issuers" / issuer
     if ((issuer != "default" and ((root / "issuers").is_symlink() or directory.is_symlink()))
@@ -52,7 +60,7 @@ def issuer_profiles(root: Path) -> list[dict]:
     additional = root / "issuers"
     if additional.is_dir() and not additional.is_symlink():
         ids += sorted(p.name for p in additional.iterdir()
-                      if re.fullmatch(r"[a-f0-9]{32}", p.name) and p.is_dir() and not p.is_symlink()
+                      if _ISSUER_ID.fullmatch(p.name) and p.is_dir() and not p.is_symlink()
                       and (p / "seller.json").exists())
     profiles = []
     for issuer in ids:
