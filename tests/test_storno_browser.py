@@ -50,6 +50,20 @@ def test_cancellation_reference_is_only_offered_for_corrections(client, live_pag
     expect(date).to_have_value(cancellation['issue_date'])
 
 
+def test_reference_menu_distinguishes_internal_spaces(client, live_page, fast_generation):
+    from playwright.sync_api import expect
+
+    numbers = ["A 12", "A  12"]
+    for number in numbers:
+        assert export_invoice(client, data=dict(FORM, number=number)).status_code == 200
+    page = open_editor(live_page)
+    page.locator('#doc_type').select_option('384')
+    page.locator('[name=ref_number]').click()
+    options = page.locator('.combo-menu:visible .combo-opt-desc')
+    expect(options).to_have_count(2)
+    assert sorted(options.all_inner_texts()) == sorted(numbers)
+
+
 def test_switch_to_cancellation_clears_only_the_suggested_date(live_page, cancellation):
     from playwright.sync_api import expect
 

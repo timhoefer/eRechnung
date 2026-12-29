@@ -139,7 +139,7 @@ def test_saving_in_designer_then_switching_language_keeps_the_reviewed_template(
     assert submit_invoice(page) == 200
 
 
-@pytest.mark.parametrize('action', ['delete_unrelated', 'switch_language'])
+@pytest.mark.parametrize('action', ['delete_unrelated', 'switch_language', 'legacy_language'])
 def test_draft_exposes_external_design_change(client, live_page, fast_generation, action):
     from playwright.sync_api import expect
 
@@ -149,6 +149,8 @@ def test_draft_exposes_external_design_change(client, live_page, fast_generation
     original = revision.input_value()
     unused = save(client, name='Unused').json['assigned']
     changed = save(client, settings={'signoff': 'New external signoff'}).json
+    if action == 'legacy_language':
+        revision.evaluate("field => field.remove()")
     if action == 'delete_unrelated':
         page.locator('#design-open').click()
         page.locator('#design-manage').click()

@@ -1425,6 +1425,11 @@ def _review_pending_export(manifest: dict, record: dict, profile: dict) -> None:
 
 def _recover_before_write() -> None:
     if request.endpoint != "generate":
+        # A profile retired by sync must first be active again before the
+        # interrupted export can be reviewed. Reinstatement publishes nothing.
+        if (request.endpoint == "issuer_restore" and _issuer_deleted(seller_file())
+                and pending_invoice_number(output_dir(), changed_since=seller_revision(load_seller()))):
+            return
         recover_archive(output_dir(), seller_file())
         return
     # A replay after another window completed recovery must never submit the
@@ -1438,6 +1443,8 @@ def _recover_before_write() -> None:
     # Approval alone is not success. Linking a payload or updating the counter
     # can still fail, in which case the journal must stay available for retry.
     g.recovered_number = g.get("approved_number")
+    if g.recovered_number:
+        g.pop("archive_records", None)
 
 
 @app.before_request
@@ -2563,6 +2570,7 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         seller=seller,
         seller_revision=seller_revision(seller),
         design_revision=design_revision,
+        default_design_revision=invoice_design.revision(invoice_design.DEFAULT),
         design_error=design_error,
         correction_revision=_correction_revision(),
         can_cancel=not _is_cancellation(g.get("correction_original")),
@@ -2987,7 +2995,8 @@ def generate():
         completed = g.get("recovered_number") and "_review_pending" in request.form
         if request.headers.get("X-Requested-With") == "fetch":
             if completed:
-                return {"ok": True, "message": ui["recover_done"].format(number=g.recovered_number)}
+                return {"ok": True, "message": ui["recover_done"].format(number=g.recovered_number),
+                        "ref_invoices": archived_invoices(), "used_numbers": used_invoice_numbers()}
             return {"ok": False, "message": ui["recover_gone"]}, 409
         return index(submitted_form=request.form), 200 if completed else 409
     # Keep one snapshot from review through rendering. A retired issuer may
@@ -3147,6 +3156,10 @@ def archive_error(error):
     if error.code == "stale_seller" and request.endpoint == "generate":
         return index(submitted_form=request.form, master_conflict=True), 409
     ui = translate(get_ui_lang(request))
+    if error.code == "stale_seller" and request.endpoint == "settings_autosave":
+        number = pending_invoice_number(output_dir(), changed_since=seller_revision(load_seller()))
+        if number:
+            return {"ok": False, "pending_export": True, "message": ui["recover_notice"].format(number=number)}, 409
     if error.code == "revision_conflict" and request.endpoint == "index" and request.args.get("from"):
         return render_template("revision_error.html", title=ui["archive"], message=ui["archive_document_conflict"]), 409
     bundle_conflict = error.code == "revision_conflict" and request.endpoint == "download_zip" and error.filename

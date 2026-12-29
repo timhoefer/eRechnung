@@ -355,6 +355,7 @@ select {
   padding: 8px 10px; border-radius: 6px; cursor: pointer; }
 .combo-opt:hover, .combo-opt.active { background: var(--tint); }
 .combo-opt-desc { font-size: var(--text-base); color: var(--ink); }
+.reference-menu .combo-opt-desc { white-space: pre-wrap; overflow-wrap: anywhere; }
 .combo-opt-price { font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums;
   white-space: nowrap; }
 .totals, .line-sum, table.summary td:last-child { font-variant-numeric: tabular-nums; }

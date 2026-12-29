@@ -418,6 +418,12 @@ function referenceIndex() {
   return new Map(rows.map(r => [r.number, r]));
 }
 let referencesByNumber = referenceIndex();
+function refreshArchiveReferences(data) {
+  window.REF_INVOICES = data.ref_invoices;
+  referencesByNumber = referenceIndex();
+  window.USED_NUMBERS = data.used_numbers;
+  checkInvoiceNumber();
+}
 function canReference(reference, kind) {
   return kind !== "381" || !reference.is_cancellation;
 }
@@ -1039,6 +1045,7 @@ function openRefMenu(input) {
   );
   referenceDropdown.open(input, pool.map(r => ({label: r.number, detail: r.date})),
     i => chooseRef(pool[i]));
+  referenceDropdown.menu.classList.add("reference-menu");
 }
 let referenceLoadPending = false;
 let dataDirectoryPending = false;
@@ -1444,6 +1451,15 @@ function autosaveSeller(interactive = false) {
         if (r.status === 428) return false;
         if (r.status === 409) {
           const data = await r.json();
+          // A pending export only blocks saves until it has been reviewed.
+          // Preserve the actual profile revision for the next save attempt.
+          const recovery = document.getElementById("export-recovery");
+          if (data.pending_export && recovery) {
+            recovery.querySelector("p").textContent = data.message;
+            recovery.hidden = false;
+            if (interactive) recovery.scrollIntoView({block: "center"});
+            return false;
+          }
           showSellerConflict(data.message);
           return false;
         }
@@ -1934,18 +1950,32 @@ window.navigation?.addEventListener("navigate", (event) => {
 // full-page confirmation could discard unsubmitted seller and invoice edits.
 async function reviewInterruptedExport(form, button) {
   if (invoiceSubmitState !== "idle" || editorActionPending()) return;
-  const body = new FormData(form);
-  body.set("_review_pending", "1");
+  // The pending document lives on disk. Send only the editor context,
+  // independent of the number of items in the current draft.
+  const body = new URLSearchParams({_review_pending: "1"});
+  for (const name of ["issuer", "data_scope", "output_scope", "correction_source", "doc_type",
+                      "correction_revision", "revision_ticket"]) {
+    const field = form.elements.namedItem(name);
+    if (field) body.set(name, field.value);
+  }
   button.disabled = true;
   invoiceSubmitState = "saving";
   try {
+    clearTimeout(sellerSaveTimer);
+    await pendingSellerSave;
     const response = await changeFetch(form.action, {method: "POST", body});
     const result = await response.json();
     if (!response.ok || !result.ok) {
       flashError(result.message);
       return;
     }
-    const notice = document.getElementById("export-recovery");
+    refreshArchiveReferences(result);
+    const recovery = document.getElementById("export-recovery");
+    recovery.hidden = true;
+    document.getElementById("export-recovered")?.remove();
+    const notice = document.createElement("div");
+    notice.className = "callout";
+    recovery.after(notice);
     notice.id = "export-recovered";
     notice.setAttribute("role", "status");
     notice.textContent = result.message;
@@ -2299,8 +2329,8 @@ let restoredFromLang = false;
     const form = document.getElementById("invoice-form");
     // A language switch or an unrelated validation error can also reload
     // the editor with a newly assigned design. Make that visible on retry.
-    if (parsed._review_design ||
-        (parsed.design_revision && parsed.design_revision[0] !== form.elements.design_revision.value)) {
+    const design = form.querySelector('[name="design_revision"]');
+    if (parsed._review_design || (design && (parsed.design_revision?.[0] ?? design.dataset.default) !== design.value)) {
       document.getElementById("export-design-conflict").hidden = false;
     }
     // An unchecked acknowledgement is absent from FormData. Never silently
@@ -2743,10 +2773,7 @@ async function saveDataDirectory(form) {
         window.FORM_URL = data.form_url;
         window.history.replaceState(window.history.state, "", data.reload_url || window.FORM_URL);
       }
-      window.REF_INVOICES = data.ref_invoices;
-      referencesByNumber = referenceIndex();
-      window.USED_NUMBERS = data.used_numbers;
-      checkInvoiceNumber();
+      refreshArchiveReferences(data);
       window.ISSUER_SCOPE = data.issuer_scope;
       if (output) output.value = data.output_scope;
       document.querySelectorAll('input[name="data_scope"]').forEach(field => {

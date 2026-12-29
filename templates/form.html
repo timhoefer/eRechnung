@@ -316,9 +316,9 @@
   {% endif %}
   {% if not archive_ready %}
   <div class="callout" id="issuer-archive-missing" role="alert">{{ t.issuer_archive_missing }}</div>
-  {% elif pending_review %}
-  <div class="callout" id="export-recovery" role="alert">
-    <p>{{ t.recover_notice.format(number=pending_review) }}</p>
+  {% else %}
+  <div class="callout" id="export-recovery" role="alert" {% if not pending_review %}hidden{% endif %}>
+    <p>{{ t.recover_notice.format(number=pending_review) if pending_review else '' }}</p>
     <button type="submit" class="secondary" formnovalidate formaction="{{ url_for('generate') }}"
             name="_review_pending" value="1">{{ t.recover_review }}</button>
   </div>
@@ -333,7 +333,7 @@
   <input type="hidden" name="_customer_identity" value="">
   <input type="hidden" name="issuer" value="{{ issuer_id }}">
   <input type="hidden" name="seller_revision" value="{{ seller_revision }}">
-  <input type="hidden" name="design_revision" value="{{ design_revision }}">
+  <input type="hidden" name="design_revision" value="{{ design_revision }}" data-default="{{ default_design_revision }}">
   {% if correction_source %}
   <input type="hidden" name="correction_source" value="{{ correction_source }}">
   {% if not correction_conflict %}

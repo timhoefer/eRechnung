@@ -3,13 +3,13 @@ import json
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from helpers import export_invoice
+from helpers import confirmed_post, export_invoice
 from lxml import html
 from test_browser_workflows import browser as browser
 from test_browser_workflows import live_page as live_page
 from test_browser_workflows import open_editor
 from test_invoice_revisions import begin
-from test_issuer_profiles import FORM, SELLER, YEAR
+from test_issuer_profiles import FORM, SELLER, YEAR, add_issuer
 from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
@@ -87,7 +87,7 @@ def test_profile_approval_does_not_authorize_another_invoice(client, monkeypatch
     assert app.load_seller() == dict(SELLER, city="Bonn")
 
 
-def test_recover_from_blank_editor_without_exporting_draft(client, live_page, monkeypatch, fast_generation):
+def test_recover_from_editor_without_exporting_unsaved_changes(client, live_page, monkeypatch, fast_generation):
     from playwright.sync_api import expect
 
     pending = interrupt(client, monkeypatch)
@@ -99,7 +99,14 @@ def test_recover_from_blank_editor_without_exporting_draft(client, live_page, mo
     page.locator("#doc_type").select_option("381")
     page.locator("#master-data").evaluate("(el) => {el.open = true;}")
     city = page.locator('#settings-form [name="city"]')
-    city.fill("Köln")
+    with page.expect_response("**/settings/autosave*") as autosave:
+        city.fill("Köln")
+    assert autosave.value.status == 409
+    expect(page.locator("#master-conflict")).to_be_hidden()
+    # This many lines would exceed the multipart limit on /generate.
+    page.locator("#items").evaluate("""items => {
+        for (let i = 1; i < 120; i++) items.append(items.firstElementChild.cloneNode(true));
+    }""")
     review_button.click()
     page.locator('#change-confirmation [value="cancel"]').click()
     expect(review_button).to_be_enabled()
@@ -110,6 +117,7 @@ def test_recover_from_blank_editor_without_exporting_draft(client, live_page, mo
     assert pending.exists()
     page.locator("#change-confirm-button").click()
     expect(page.locator("#export-recovered")).to_contain_text(FORM["number"])
+    assert page.evaluate("number => referencesByNumber.has(number)", FORM["number"])
     expect(page.locator("#invoice-number")).to_have_value("DRAFT-ONLY")
     page.locator("#doc_type").select_option("380")
     expect(page.locator('[name="due_date"]')).to_have_value("2031-04-04")
@@ -119,6 +127,24 @@ def test_recover_from_blank_editor_without_exporting_draft(client, live_page, mo
     assert app.load_seller()["last_invoice_number"] == FORM["number"]
     metadata, = app.OUTPUT_DIR.glob("*.json")
     assert json.loads(metadata.read_bytes())["seller"]["city"] == SELLER["city"]
+    page.locator('#settings-form [type="submit"]').click()
+    with page.expect_response(lambda r: "/settings/autosave" in r.url and r.ok):
+        page.locator("#change-confirm-button").click()
+    assert app.load_seller()["city"] == "Köln"
+    assert app.load_seller()["last_invoice_number"] == FORM["number"]
+
+
+def test_restore_profile_before_reviewing_interrupted_export(client, monkeypatch, fast_generation):
+    add_issuer(client)
+    pending = interrupt(client, monkeypatch)
+    app.save_seller(dict(app.load_seller(), _deleted=True))
+    response = confirmed_post(client, "/issuers/restore", data={"issuer": "default", "confirm": "restore"})
+    assert response.status_code == 302 and pending.exists()
+    assert not app.load_seller().get("_deleted") and not list(app.OUTPUT_DIR.glob("*.pdf"))
+    fields = dict(FORM, issuer="default", _review_pending="1")
+    token = review(client, fields)
+    assert client.post("/generate", data=dict(fields, _change_confirmation=token)).status_code == 200
+    assert not pending.exists() and app.load_seller()["city"] == "Bonn"
 
 
 def test_review_does_not_report_success_if_link_fails(client, monkeypatch, fast_generation):
