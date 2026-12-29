@@ -6,9 +6,8 @@ from confirmation_helpers import BUYER
 from helpers import confirmed_post
 from lxml import html
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice
+from test_browser_workflows import fill_invoice, open_editor, submit_invoice
 from test_browser_workflows import live_page as live_page
-from test_browser_workflows import open_editor, submit_invoice
 from test_invoice_design import save
 from test_invoice_inputs import injected
 from test_issuer_profiles import FORM, add_issuer
@@ -55,8 +54,7 @@ def test_concurrent_design_edit_requires_review_before_export(client, fast_gener
         changed = save(client, settings={'signoff': 'Updated signoff'})
     assert changed.status_code == 200
     seller = m.SELLER_FILE.read_bytes()
-    if change != 'legacy':
-        assert client.post('/preview-html', data=fields).status_code == 409
+    assert client.post('/preview-html', data=fields).status_code == 409
     response = confirmed_post(client, '/generate', data=fields)
     assert_draft(response, fields, 'export_design_conflict')
     assert m.SELLER_FILE.read_bytes() == seller
@@ -81,6 +79,15 @@ def test_another_issuer_editing_their_own_template_does_not_invalidate_draft(cli
     assert confirmed_post(client, '/generate', data=fields).status_code == 200
 
 
+def test_legacy_form_cannot_preview_an_untracked_custom_design(client):
+    fields = FORM | {'seller_revision': editor_fields(client.get('/'))['seller_revision']}
+    assert save(client, settings={'signoff': 'Untracked signoff'}).status_code == 200
+    assert client.post('/preview-html', data=fields).status_code == 409
+    assert save(client, action='assign', id='standard').status_code == 200
+    response = client.post('/preview-html', data=fields)
+    assert response.status_code == 200 and 'Untracked signoff' not in response.text
+
+
 def test_export_rechecks_design_after_customer_confirmation(client):
     original = json.dumps([BUYER])
     m.CUSTOMERS_FILE.write_text(original, encoding='utf-8')
@@ -95,7 +102,7 @@ def test_export_rechecks_design_after_customer_confirmation(client):
     assert m.CUSTOMERS_FILE.read_text(encoding='utf-8') == original
 
 
-@pytest.mark.parametrize('contents', ['{', '{"version": 999}'])
+@pytest.mark.parametrize('contents', ['{', '{"version": 999}', pytest.param('[' * 5000, id='deeply-nested')])
 def test_bad_design_submission_keeps_form(client, contents):
     fields = FORM | editor_fields(client.get('/')) | {'note': 'Invoice draft', 'closing_note': 'Keep this'}
     path = m.SELLER_FILE.parent / design.FILE_NAME
@@ -155,6 +162,9 @@ def test_draft_exposes_external_design_change(client, live_page, fast_generation
     else:
         with page.expect_navigation():
             page.locator('.langswitch a').filter(has_text='EN').click()
+        expect(page.locator('#export-design-conflict')).to_be_visible()
+        with page.expect_navigation():
+            page.locator('.langswitch a').filter(has_text='DE').click()
     expect(page.locator('#export-design-conflict')).to_be_visible()
     expect(revision).to_have_value(changed['assigned_revision'])
     expect(page.locator('#invoice-form [name="description"]')).to_have_value(FORM['description'])

@@ -575,6 +575,7 @@ function snapshotForm(form) {
 const inactiveDraftFields = '.ref-field input:disabled, [name="due_date"]:disabled';
 function snapshotCustomerDraft(form) {
   const draft = {...snapshotForm(form), _customer_identity: [lastSavedCustomerName]};
+  if (document.getElementById("export-design-conflict")?.hidden === false) draft._review_design = ["1"];
   for (const input of form.querySelectorAll(inactiveDraftFields)) draft[input.name] = [input.value];
   return draft;
 }
@@ -2267,7 +2268,8 @@ let restoredFromLang = false;
     const form = document.getElementById("invoice-form");
     // A language switch or an unrelated validation error can also reload
     // the editor with a newly assigned design. Make that visible on retry.
-    if (parsed.design_revision && parsed.design_revision[0] !== form.elements.design_revision.value) {
+    if (parsed._review_design ||
+        (parsed.design_revision && parsed.design_revision[0] !== form.elements.design_revision.value)) {
       document.getElementById("export-design-conflict").hidden = false;
     }
     // An unchecked acknowledgement is absent from FormData. Never silently

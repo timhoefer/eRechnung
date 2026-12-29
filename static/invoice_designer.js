@@ -241,11 +241,11 @@
     return result;
   }
   function refreshInvoiceDesign(result) {
-    // Opening the designer alone must never acknowledge a concurrent edit.
-    if (result.issuer.id === config.issuer) {
-      document.querySelector('#invoice-form [name="design_revision"]').value = result.assigned_revision;
-      document.getElementById('export-design-conflict').hidden = true;
-    }
+    // Never acknowledge an intervening edit when the designer opens later.
+    const revision = document.querySelector('#invoice-form [name="design_revision"]');
+    if (!result.editor_change || revision.value !== result.editor_change.before) return;
+    revision.value = result.editor_change.after;
+    document.getElementById('export-design-conflict').hidden = true;
     if (typeof window.updatePreview === 'function') window.updatePreview(true);
   }
   function cancelDelete() {
@@ -279,14 +279,13 @@
     try {
       const result = await readResponse(await fetch(issuerUrl(config.saveUrl), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...pendingDelete, action: 'delete', confirm_delete: true })
+        body: JSON.stringify({ ...pendingDelete, action: 'delete', confirm_delete: true, editor_issuer: config.issuer })
       }), 'delete_failed');
-      const deletedAssignment = pendingDelete.id === state.assigned;
       state = result; pendingDelete = null; $('delete-dialog').close();
       previewCache.clear(); renderTemplates(); choose(state.assigned);
       baseline = snapshot(); selectSection('global'); selectTab('templates'); sync();
       $('status').textContent = text('deleted');
-      if (deletedAssignment) refreshInvoiceDesign(result);
+      refreshInvoiceDesign(result);
     } catch (e) {
       pendingDelete = null; $('delete-dialog').close();
       error(e instanceof TypeError ? text('delete_failed') : e.message, e.conflict);
@@ -834,7 +833,8 @@
     setBusy(true); error('');
     try {
       const result = await readResponse(await fetch(issuerUrl(config.saveUrl), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        action: operation, id: targetTemplate().id, settings: draft, name: $('name').value, revision: state.revision, scope: state.scope, confirm_shared: $('shared').checked
+        action: operation, id: targetTemplate().id, settings: draft, name: $('name').value, revision: state.revision,
+        scope: state.scope, confirm_shared: $('shared').checked, editor_issuer: config.issuer
       }) }));
       state = result; baseline = snapshot();
       refreshInvoiceDesign(result);

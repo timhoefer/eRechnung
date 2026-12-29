@@ -2238,11 +2238,11 @@ def _reviewed_design(form, *, exporting: bool) -> dict:
     """Render the checked snapshot. Other issuers' template edits do not affect it."""
     settings = _assigned_design()
     revisions = form.getlist("design_revision")
-    if not revisions:
-        # Older forms can only imply the original standard layout on export.
-        if not exporting or settings == invoice_design.DEFAULT:
-            return settings
-    elif revisions == [invoice_design.revision(settings)]:
+    # Older forms can only imply the original standard layout, both when
+    # previewing and exporting. A reset must not change a legacy preview.
+    if not revisions and settings == invoice_design.DEFAULT:
+        return settings
+    if revisions == [invoice_design.revision(settings)]:
         return settings
     raise invoice_design.DesignError("export_design_conflict" if exporting else "design_conflict", 409)
 
@@ -2747,7 +2747,16 @@ def design_save():
     except OSError as exc:
         code = "design_delete_failed" if payload.get("action") == "delete" else "design_save_failed"
         raise invoice_design.DesignError(code, 500) from exc
-    return _design_response(updated)
+    result = _design_response(updated)
+    # The designer can edit a shared template from a different issuer. Only
+    # advance the invoice editor if this operation affected its own design.
+    editor = payload.get("editor_issuer")
+    if isinstance(editor, str):
+        before = invoice_design.assigned_settings(state, editor)
+        after = invoice_design.assigned_settings(updated, editor)
+        if before != after:
+            result["editor_change"] = {"before": invoice_design.revision(before), "after": invoice_design.revision(after)}
+    return result
 
 
 @app.route("/designs/logo", methods=["POST"])
