@@ -77,7 +77,7 @@ def test_only_versions_in_receipt_chain_are_accessible(client, fast_generation, 
     assert save(client, begin(client), description="Second").status_code == 200
     (first,) = revisions.versions(app.OUTPUT_DIR, SOURCE)
     assert save(client, begin(client), description="Third", profile="xrechnung").status_code == 200
-    history = revisions.linked_versions(app.OUTPUT_DIR, SOURCE, "default")
+    history = revisions.linked_versions(app.OUTPUT_DIR, SOURCE, "default").records
     assert len(history) == 2 and history[-1] == first
     folder = app.OUTPUT_DIR / ".versions" / Path(SOURCE).stem
     (folder / history[0]["id"]).rename(tmp_path / "offline")
@@ -155,6 +155,37 @@ def test_xml_arrives_during_pdf_revision(client, fast_generation, monkeypatch):
     xml.unlink()
     assert save(client, url, description="Second").status_code == 200
     assert len(revisions.versions(app.OUTPUT_DIR, SOURCE)) == 1
+
+
+@pytest.mark.parametrize("conflict", ["xml", "history"])
+def test_sync_while_recording_number_keeps_journal(setup, monkeypatch, conflict):
+    root, data = setup
+    output = root / "output"
+    stem, other = archive.invoice_stems(data["invoice"]["number"])
+    folder = output / ".versions" / other
+    xml = output / (stem + ".xml")
+    remember = archive._remember_number
+
+    def sync_after_number(*args):
+        remember(*args)
+        if conflict == "history":
+            folder.mkdir(parents=True)
+        else:
+            xml.write_bytes(b"Unrelated")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "_remember_number", sync_after_number)
+        with pytest.raises(archive.ArchiveError):
+            publish(root, data)
+    assert (output / ".archive-pending").is_dir()
+    with pytest.raises(archive.ArchiveError):
+        publish(root, data)
+    if conflict == "history":
+        folder.rmdir()
+    else:
+        xml.unlink()
+    assert publish(root, data)["reused"]
+    assert not (output / ".archive-pending").exists()
 
 
 @pytest.mark.parametrize("conflict", ["xml", "history"])

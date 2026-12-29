@@ -26,6 +26,7 @@
     </div>
   </section>
   {% endfor %}
+  {% if incomplete %}<p role="status">{{ t.revision_history_incomplete }}</p>{% endif %}
   {% if is_desktop %}<p id="reveal-error" role="alert" hidden>{{ t.action_failed }}</p>{% endif %}
   <a href="{{ url_for('validate') }}">{{ t.revision_back }}</a>
 </main>

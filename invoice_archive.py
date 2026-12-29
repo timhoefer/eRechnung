@@ -885,6 +885,7 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
             raise ArchiveError("changed_archive", f"Archive publication conflict: {name}.")
     recheck_owners(allow_own=True)
     _remember_number(seller_file, number, manifest.get("seller_revision") or seller_revision(seller))
+    recheck_owners(allow_own=True)
     _finish_journal(output, manifest)
 
 
@@ -941,6 +942,8 @@ def published_revision(output: Path, stem: str, issuer: str, payloads: dict[str,
 
 def _verified_retry(output: Path, stem: str, identity: dict) -> dict | None:
     """Reuse only a complete, unchanged record of this exact invoice."""
+    from invoice_revisions import check_history_owner
+
     sidecar_path = output / (stem + ".json")
     if not sidecar_path.exists():
         return None
@@ -968,8 +971,7 @@ def _verified_retry(output: Path, stem: str, identity: dict) -> dict | None:
             or not all(_matches(output / name, checksum) for name, checksum in hashes.items())
             or not revision or revision != archive_row_revision(document, identity["issuer_id"])):
         raise ArchiveError("changed_archive", "An archived invoice file changed; no files were overwritten.")
-    check_history_reservation(output, identity["invoice"]["number"],
-                              revised_stem=stem if receipt.get("revision_id") else None)
+    check_history_owner(output, document.name, stored, identity["issuer_id"], retry=True)
     check_xml_sibling(output, stem, os.listdir(output), expected=stem + ".xml" in expected)
     return {"reused": True, "filename": stem + ".pdf", "archive_revision": revision,
             "files": [str(output / name) for name in [stem + ".json", *sorted(hashes)]]}
