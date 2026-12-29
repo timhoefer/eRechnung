@@ -30,6 +30,8 @@ from invoice_archive import (
     archived_number_files,
     belongs_to_issuer,
     canonical,
+    check_history_reservation,
+    check_xml_sibling,
     comparison_fingerprint,
     data_lock,
     digest,
@@ -57,7 +59,7 @@ def _history(output: Path, source: str, version: str) -> Path:
     if not isinstance(version, str) or not re.fullmatch(r"[a-f0-9]{32}", version):
         _fail()
     path = output / ".versions" / _stem(source) / version
-    if any(p.is_symlink() for p in (output, path.parent.parent, path.parent, path)):
+    if any(p.is_symlink() or p.is_junction() for p in (output, path.parent.parent, path.parent, path)):
         _fail()
     return path
 
@@ -157,6 +159,8 @@ def snapshot(output: Path, source: str, issuer: str) -> tuple[dict, dict]:
     data, captured = capture_bundle(output, source, issuer, for_deletion=False)
     if archive_created_at(data) is None:
         _fail()
+    check_history_reservation(output, data["invoice"]["number"],
+                              revised_stem=_stem(source) if data["_archive"].get("revision_id") else None)
     _check_owner(output, _stem(source), data["invoice"]["number"])
     return data, captured
 
@@ -257,10 +261,13 @@ def recover_revision(output: Path, manifest: dict) -> None:
 
     before: dict[str, tuple[int, ...]] | None = None
 
-    def recheck_owner(*, missing: bool = False) -> None:
+    def recheck_owner(*, missing: bool = False, complete: bool = False) -> None:
         # Avoid rereading every archived JSON unless another invoice changed.
         nonlocal before
         current = other_files()
+        # During a format switch the old XML is displaced only after the PDF.
+        xml = stem + ".xml"
+        check_xml_sibling(output, stem, current, expected=xml in new or (not complete and xml in old))
         if before != current:
             _check_owner(output, stem, number, missing_sidecar=missing)
             if current != other_files():
@@ -313,7 +320,7 @@ def recover_revision(output: Path, manifest: dict) -> None:
             if target.exists() or target.is_symlink():
                 _fail()
     _verify_files(output, new)
-    recheck_owner()
+    recheck_owner(complete=True)
     # The number is unchanged; never rewind or consume the next number.
     _finish_journal(output, manifest)
 
@@ -400,10 +407,57 @@ def versions(output: Path, source: str) -> list[dict]:
     return sorted(result, key=lambda r: r["saved_at"], reverse=True)
 
 
-def read_version_file(output: Path, source: str, version: str, extension: str) -> tuple[Path, bytes]:
+def linked_versions(output: Path, source: str, issuer: str) -> list[dict]:
+    """Follow the current receipt's predecessor IDs, never just a matching folder name."""
+    stem = _stem(source)
+    sidecar = stem + ".json"
+    current, current_checksum = _read_sidecar(output / sidecar)
+    active_hash = receipt_hashes(current, source, issuer)[source]
+    number = current["invoice"]["number"]
+    created = archive_created_at(current)
+    version = current["_archive"].get("revision_id")
+    if not _matches(output / source, active_hash):
+        # A stale sidecar can identify an exact backup, independently of the
+        # mismatched document. A newly published sidecar can also precede its
+        # PDF during recovery, while the verified predecessor is still active.
+        history = versions(output, source)
+        backups = [r for r in history if r["sha256"].get(sidecar) == current_checksum]
+        if len(backups) == 1:
+            version = backups[0]["id"]
+        elif not any(r["id"] == version and _matches(output / source, r["sha256"].get(source, ""))
+                     for r in history):
+            _fail()
+    chain: dict[str, dict] = {}
+    while version is not None:
+        directory = _history(output, source, version)
+        if version in chain:
+            _fail()
+        record = _read(directory / "version.json")
+        previous, checksum = _read_sidecar(directory / sidecar)
+        hashes = record.get("sha256")
+        if (record.get("id") != version or record.get("number") != number
+                or _stem(record.get("source", "")) != stem
+                or not isinstance(record.get("saved_at"), str)
+                or not isinstance(hashes, dict) or hashes.get(sidecar) != checksum):
+            _fail()
+        expected = receipt_hashes(previous, record["source"], issuer)
+        if (previous["invoice"]["number"] != number or created is None or archive_created_at(previous) != created
+                or any(hashes.get(name) != value for name, value in expected.items())):
+            _fail()
+        chain[version] = record
+        version = previous["_archive"].get("revision_id")
+    return list(chain.values())
+
+
+def read_version_file(output: Path, source: str, version: str, extension: str, *,
+                      issuer: str | None = None) -> tuple[Path, bytes]:
     """Return the exact bytes verified against the history record."""
     directory = _history(output, source, version)
-    record = _read(directory / "version.json")
+    if issuer is None:
+        # Low-level recovery can inspect the backup even between two renames.
+        record = _read(directory / "version.json")
+    else:
+        record = next((r for r in linked_versions(output, source, issuer) if r["id"] == version), {})
     name = _stem(source) + "." + extension
     hashes = record.get("sha256")
     if (extension not in {"pdf", "xml"} or record.get("id") != version

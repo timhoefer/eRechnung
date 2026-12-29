@@ -68,6 +68,7 @@ from invoice_archive import (
     publish_csv,
     recover_archive,
     recover_interrupted_deletion,
+    with_history_numbers,
 )
 from invoice_core import (
     UNITS,
@@ -2182,8 +2183,9 @@ def _record_number(data: dict | None) -> str:
 
 def used_invoice_numbers() -> list[str]:
     """Exact saved numbers, falling back to legacy filenames without usable metadata."""
-    return sorted({number for document, data in archive_records()
-                   if (number := _record_number(data) or legacy_document_number(document))})
+    numbers = {number for document, data in archive_records()
+               if (number := _record_number(data) or legacy_document_number(document))}
+    return sorted(with_history_numbers(output_dir(), numbers))
 
 
 def archived_invoices() -> list[dict]:
@@ -2833,9 +2835,12 @@ def archive_error(error):
     if error.code == "revision_conflict" and request.endpoint == "index" and request.args.get("from"):
         return render_template("revision_error.html", title=ui["archive"], message=ui["archive_document_conflict"]), 409
     bundle_conflict = error.code == "revision_conflict" and request.endpoint == "download_zip" and error.filename
-    key = ("archive_number_conflict" if error.code == "number_conflict" else
-           "revision_conflict" if error.code == "revision_conflict" else "archive_save_failed")
-    message = ui["archive_zip_conflict"].format(filename=error.filename) if bundle_conflict else ui[key]
+    key = {
+        "number_conflict": "archive_number_conflict",
+        "revision_conflict": "revision_conflict",
+        "xml_conflict": "archive_unexpected_xml",
+    }.get(error.code, "archive_save_failed")
+    message = ui["archive_zip_conflict" if bundle_conflict else key].format(filename=error.filename)
     if request.headers.get("X-Requested-With") == "fetch":
         return {"ok": False, "message": message}, 409
     if error.code == "revision_conflict" and not g.get("revision_original"):
@@ -3009,7 +3014,7 @@ def archive_revise():
         revision = archive_row_revision(document, current_issuer())
     try:
         original, hashes = invoice_revisions.snapshot(output_dir(), source, current_issuer())
-    except (OSError, ValueError, KeyError) as exc:
+    except (ArchiveError, OSError, ValueError, KeyError) as exc:
         raise ArchiveError("revision_conflict", "Cannot revise this archive entry.") from exc
     if not revision or revision != archive_row_revision(document, current_issuer()):
         raise ArchiveError("revision_conflict", "The selected archive entry changed.")
@@ -3035,7 +3040,9 @@ def archive_revise():
 @app.route("/archive/versions/<filename>")
 def archive_versions(filename):
     try:
-        versions = invoice_revisions.versions(output_dir(), filename)
+        versions = invoice_revisions.linked_versions(output_dir(), filename, current_issuer())
+        if not versions:
+            abort(404)
     except (OSError, ValueError, ArchiveError):
         abort(404)
     return render_template("archive_versions.html", filename=filename, versions=versions,
@@ -3045,7 +3052,7 @@ def archive_versions(filename):
 @app.route("/archive/versions/<filename>/<version>/<extension>")
 def archive_version_file(filename, version, extension):
     try:
-        path, raw = invoice_revisions.read_version_file(output_dir(), filename, version, extension)
+        path, raw = invoice_revisions.read_version_file(output_dir(), filename, version, extension, issuer=current_issuer())
     except (OSError, ValueError, ArchiveError):
         abort(404)
     _guard_archive_action()
@@ -3056,7 +3063,7 @@ def archive_version_file(filename, version, extension):
 @app.route("/archive/versions/<filename>/<version>/<extension>/reveal", methods=["POST"])
 def archive_version_reveal(filename, version, extension):
     try:
-        path = invoice_revisions.version_file(output_dir(), filename, version, extension)
+        path, _ = invoice_revisions.read_version_file(output_dir(), filename, version, extension, issuer=current_issuer())
     except (OSError, ValueError, ArchiveError):
         abort(404)
     if not reveal_in_finder(path):
@@ -3355,6 +3362,14 @@ def _settings_context() -> dict:
             except (ValueError, ArithmeticError, KeyError, TypeError, AttributeError):
                 csv_problem = csv_problem or row["filename"]
                 row.update(data_error=True, can_export=False, can_correct=False, can_revise=False, has_draft=False)
+        row["show_history"] = row["has_versions"] and row["revised"]
+        if row["has_versions"] and not row["revised"]:
+            row["can_revise"] = False
+        if row["has_versions"] and row["document_conflict"]:
+            try:
+                row["show_history"] = bool(invoice_revisions.linked_versions(document.parent, document.name, row["issuer_id"]))
+            except (OSError, ValueError, ArchiveError):
+                row["show_history"] = False
         checked_file = document.with_name(row["validation_file"])
         status = validation_status.read(checked_file, ruleset, row["profile_kind"])
         if row.get("document_conflict") and status and status["state"] == "valid":

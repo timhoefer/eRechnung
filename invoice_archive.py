@@ -18,7 +18,7 @@ import sys
 import tempfile
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -363,8 +363,49 @@ def archive_created_at(data: dict) -> datetime | None:
         return None
 
 
+def with_history_numbers(output: Path, numbers: Iterable[str]) -> set[str]:
+    """Include orphaned history in number suggestions, never as active invoices."""
+    used = set(numbers)
+    history = output / ".versions"
+    if not history.is_symlink() and not history.is_junction() and history.is_dir():
+        # A filename can be lossy (A/B -> A_B). Prefer the exact active number.
+        known = {safe_name(number) for number in used}
+        for path in history.glob("*"):
+            number = number_from_stem(path.name)
+            if number and number not in known and safe_name(number) == number:
+                used.add(number)
+    return used
+
+
 def archived_numbers(output: Path, *, strict: bool = False) -> set[str]:
-    return set(archived_number_files(output, strict=strict))
+    return with_history_numbers(output, archived_number_files(output, strict=strict))
+
+
+def check_history_reservation(output: Path, number: str, *, revised_stem: str | None = None) -> None:
+    """Only a revision may share its own history. Even a partial sync reserves the stem."""
+    history = output / ".versions"
+    if history.is_symlink() or history.is_junction():
+        raise ArchiveError("linked_archive", "Linked invoice history is not supported.")
+    for stem in invoice_stems(number):
+        if stem == revised_stem:
+            continue
+        try:
+            (history / stem).lstat()
+        except FileNotFoundError:
+            continue
+        raise ArchiveError("number_conflict", "This number already has an invoice history.")
+
+
+def check_xml_sibling(output: Path, stem: str, names: Iterable[str], *, expected: bool) -> None:
+    """A same-stem XML is only allowed if it belongs to the verified XRechnung."""
+    xml = output / (stem + ".xml")
+    # Check the canonical path on case-insensitive volumes as well as distinct
+    # mixed-case extensions on case-sensitive volumes.
+    siblings = (name for name in names if name[-4:].lower() == ".xml" and name[:-4] == stem)
+    if (not expected and (xml.exists() or xml.is_symlink())) or any(
+        not expected or (name != xml.name and not lower_suffix_alias(output / name)) for name in siblings
+    ):
+        raise ArchiveError("xml_conflict", "Unexpected XML alongside the invoice.", filename=xml.name)
 
 
 def _matches(path: Path, checksum: str) -> bool:
@@ -729,6 +770,7 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
         raise ArchiveError("invalid_archive", "Invalid pending archive transaction.")
     if has_alternate_invoice(output / (stem + ".pdf")):
         raise ArchiveError("number_conflict", "Another invoice with this number arrived during recovery.")
+    check_history_reservation(output, number)
     # Check everything before publishing anything. A changed file is a conflict,
     # even during recovery; never repair it by overwriting the user's version.
     for name, checksum in checksums.items():
@@ -764,6 +806,10 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
             if current != other_files():
                 raise ArchiveError("changed_archive", "Archive changed during publication.")
             inventory = current
+        # A pending stem is hidden from the normal document list and a
+        # .versions directory never appears in the active-file inventory.
+        check_history_reservation(output, number)
+        check_xml_sibling(output, stem, current, expected=stem + ".xml" in checksums)
         if has_alternate_invoice(output / (stem + ".pdf")) or (not allow_own and _stem_in_use(output, stem)):
             raise ArchiveError("number_conflict", "Another invoice already uses this number.")
         # On case-sensitive volumes a distinct upper-case sibling must not
@@ -922,6 +968,9 @@ def _verified_retry(output: Path, stem: str, identity: dict) -> dict | None:
             or not all(_matches(output / name, checksum) for name, checksum in hashes.items())
             or not revision or revision != archive_row_revision(document, identity["issuer_id"])):
         raise ArchiveError("changed_archive", "An archived invoice file changed; no files were overwritten.")
+    check_history_reservation(output, identity["invoice"]["number"],
+                              revised_stem=stem if receipt.get("revision_id") else None)
+    check_xml_sibling(output, stem, os.listdir(output), expected=stem + ".xml" in expected)
     return {"reused": True, "filename": stem + ".pdf", "archive_revision": revision,
             "files": [str(output / name) for name in [stem + ".json", *sorted(hashes)]]}
 
