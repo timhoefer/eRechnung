@@ -3,10 +3,10 @@ import errno
 import json
 import os
 import shutil
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
-from helpers import editor_client, export_invoice
+from helpers import configure_test_store, editor_client, export_invoice
 from test_invoice_revisions import SOURCE, begin, save
 from test_issuer_profiles import FORM, SELLER, add_issuer
 from test_issuer_profiles import client as client
@@ -15,6 +15,128 @@ from test_issuer_profiles import fast_generation as fast_generation
 import app as m
 import invoice_archive
 import invoice_revisions
+import issuer_store
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_onboarding_cannot_adopt_an_external_issuer(client, fast_generation, tmp_path, monkeypatch, linked):
+    who, profile = add_issuer(client)
+    m._write_json(profile / "seller.json", SELLER)
+    assert export_invoice(client, data=dict(FORM, issuer=who)).status_code == 200
+    target = profile
+    if linked:
+        target = tmp_path / "alias"
+        target.symlink_to(profile, target_is_directory=True)
+    before = {p: p.read_bytes() for p in profile.rglob("*") if p.is_file()}
+
+    root = configure_test_store(monkeypatch, tmp_path / "clean")
+    tab = editor_client()
+    tab.set_cookie("lang", "de")
+    assert tab.get("/").status_code == 200
+    reply = tab.post("/data-dir?issuer=default", data={"data_dir": str(target), "origin": "onboarding"},
+                     headers={"X-Requested-With": "fetch"})
+    assert not reply.json["ok"] and reply.json["message"] == m.translate("de")["data_dir_err_nested"]
+    assert m.DATA_DIR == root and not m.CONFIG_FILE.exists()
+    assert {p: p.read_bytes() for p in profile.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("child", ["", "output"])
+def test_move_rejects_unsynced_external_issuer_before_creating_directories(client, tmp_path, child):
+    target = tmp_path / "elsewhere" / "Issuers" / ("AC" * 16) / child
+    assert m.set_data_dir(str(target)) == (False, "data_dir_err_nested")
+    assert not (tmp_path / "elsewhere").exists()
+    assert m.SELLER_FILE.exists() and not m.CONFIG_FILE.exists()
+
+
+@pytest.mark.parametrize("parent", [
+    "C:/Archive/issuers", "//nas/Archive/issuers", "//nas/issuers", "//?/UNC/nas/issuers",
+])
+def test_windows_profile_paths_include_directly_shared_issuers(parent):
+    profile = PureWindowsPath(parent) / ("dcba0123" * 4)
+    assert issuer_store.is_issuer_subfolder(profile)
+    assert issuer_store.is_issuer_subfolder(profile / "output")
+
+
+def test_windows_share_check_requires_an_exact_share_and_immediate_profile_id():
+    issuer = "AC" * 16
+    share = PureWindowsPath("//nas/Issuers")
+    assert issuer_store.is_issuer_subfolder(share / issuer)
+    assert not issuer_store.is_issuer_subfolder(share)
+    assert not issuer_store.is_issuer_subfolder(share / "Archive" / issuer)
+    assert not issuer_store.is_issuer_subfolder(PureWindowsPath("//nas/OtherIssuers") / issuer)
+    assert not issuer_store.is_issuer_subfolder(PureWindowsPath(f"//issuers/{issuer}/Archive"))
+    assert not issuer_store.is_issuer_subfolder(PureWindowsPath("//./issuers") / issuer)
+
+
+@pytest.mark.parametrize("linked", ["profile", "parent", "child"])
+def test_external_profile_alias_blocks_move_startup_and_reconnect(client, tmp_path, linked):
+    root = m.DATA_DIR
+    profile = tmp_path / "OneDrive" / "Issuers" / ("dcba0123" * 4)
+    directory = profile / "output" if linked == "child" else profile
+    (directory / "output").mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(profile.parent if linked == "parent" else directory, target_is_directory=True)
+    target = alias / profile.name if linked == "parent" else alias
+
+    assert m.set_data_dir(str(target)) == (False, "data_dir_err_nested")
+    m._write_json(m.CONFIG_FILE, {"data_dir": str(target)})
+    assert m._open_configured_archive()
+    assert client.get("/").status_code == 503
+    assert client.post("/data-dir/reconnect", data={"data_dir": str(target)}).status_code == 503
+    assert not (directory / ".erechnung.lock").exists()
+    assert client.post("/data-dir/reconnect", data={"data_dir": str(root)}).status_code == 303
+    assert client.get("/").status_code == 200
+
+
+def test_configured_profile_requires_reconnecting_the_shared_root(client, tmp_path):
+    client.set_cookie("lang", "de")
+    root = m.DATA_DIR
+    who, profile = add_issuer(client)
+    alias = tmp_path / "old-folder"
+    alias.symlink_to(profile, target_is_directory=True)
+    m._write_json(m.CONFIG_FILE, {"data_dir": str(alias)})
+    before = m.CONFIG_FILE.read_bytes()
+    assert m._open_configured_archive()
+    reply = client.get("/")
+    assert reply.status_code == 503 and m.translate("de")["data_dir_err_nested"] in reply.text
+    assert client.post("/generate", data=FORM).status_code == 503
+    for target in (profile, alias):
+        assert client.post("/data-dir/reconnect", data={"data_dir": str(target)}).status_code == 503
+    assert not (profile / ".erechnung.lock").exists()
+    assert m.CONFIG_FILE.read_bytes() == before
+
+    assert client.post("/data-dir/reconnect", data={"data_dir": str(root)}).status_code == 303
+    assert m.DATA_DIR == root
+    assert client.get("/", query_string={"issuer": who}).status_code == 200
+
+
+def test_default_archive_does_not_initialize_an_empty_issuer(client, tmp_path, monkeypatch):
+    profile = tmp_path / "external" / "issuers" / ("a" * 32)
+    profile.mkdir(parents=True)
+    monkeypatch.setattr(m, "BASE", profile)
+    assert m._open_configured_archive()
+    assert client.get("/").status_code == 503
+    assert not list(profile.iterdir())
+
+
+def test_activation_rechecks_a_retargeted_alias_before_saving(client, tmp_path):
+    original = m.DATA_DIR
+    _, profile = add_issuer(client)
+    target = tmp_path / "restored"
+    target.symlink_to(original, target_is_directory=True)
+    assert not m._data_root_error(target)
+    target.unlink()
+    target.symlink_to(profile, target_is_directory=True)
+    assert not m._activate_data_dir(target)
+    assert m.DATA_DIR == original and not m.CONFIG_FILE.exists()
+    assert not (profile / ".erechnung.lock").exists()
+
+
+@pytest.mark.parametrize("path", [("issuers", "work"), ("work", "a" * 32)])
+def test_unrelated_data_folder_names_are_accepted(client, tmp_path, path):
+    target = tmp_path.joinpath(*path)
+    assert m.set_data_dir(str(target)) == (True, "data_dir_ok")
+    assert m.DATA_DIR == target and client.get("/").status_code == 200
 
 
 @pytest.mark.parametrize("additional", [False, True])

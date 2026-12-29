@@ -286,6 +286,18 @@ def _data_dir_ready(directory: Path) -> bool:
         return False
 
 
+def _data_root_error(directory: Path) -> str:
+    """A usable issuer directory is not necessarily a shared data root."""
+    if not _data_dir_ready(directory):
+        return "data_dir_unavailable"
+    try:
+        if issuer_store.is_issuer_subfolder(directory.resolve(strict=True)):
+            return "data_dir_err_nested"
+    except (OSError, RuntimeError):
+        return "data_dir_unavailable"
+    return ""
+
+
 def _linked_move_path(directory: Path, relative: Path) -> bool:
     for part in (*reversed(relative.parents), relative):
         path = directory / part
@@ -322,7 +334,7 @@ def _move_snapshot(directory: Path, relative: Path) -> tuple[int, int, int, int]
 
 
 def _verified_move_files(directory: Path, hashes: dict[Path, str]) -> dict[Path, tuple[int, int, int, int]]:
-    if not _data_dir_ready(directory) or set(_move_files(directory)) != hashes.keys():
+    if _data_root_error(directory) or set(_move_files(directory)) != hashes.keys():
         raise OSError("Changed archive inventory")
     snapshots = {}
     for relative, expected in hashes.items():
@@ -446,6 +458,8 @@ def _initialize_default_archive() -> None:
     markers = (BASE / ".erechnung.lock", CONFIG_FILE, BASE / "seller.json",
                BASE / "issuers", BASE / "exports", *(BASE / name for name in _SHARED_FILES))
     try:
+        if issuer_store.is_issuer_subfolder(BASE.resolve(strict=True)):
+            return
         for marker in markers:
             try:
                 marker.lstat()  # A dangling link is not evidence of a fresh install.
@@ -458,7 +472,7 @@ def _initialize_default_archive() -> None:
         (BASE / "output").mkdir(exist_ok=True)
         with data_lock(BASE):
             pass
-    except (ArchiveError, OSError):
+    except (ArchiveError, OSError, RuntimeError):
         # Leave the configured path bound so the normal recovery page is available.
         logger.warning("Cannot initialize the default archive", exc_info=True)
 
@@ -479,6 +493,16 @@ def _open_configured_archive() -> bool:
 _archive_initialized = _open_configured_archive()
 
 
+def _nested_data_root(source: Path, destination: Path) -> bool:
+    old, target = source.resolve(), destination.resolve()
+    # Also reject profiles from other installations before creating even a lock file.
+    return issuer_store.is_issuer_subfolder(target) or (old != target and any(
+        target.is_relative_to((old / name).resolve())
+        or old.is_relative_to((target / name).resolve())
+        for name in ("issuers", "output", "exports")
+    ))
+
+
 def set_data_dir(raw: str):
     try:
         target = BASE if not (raw or "").strip() else Path(raw.strip()).expanduser().resolve()
@@ -486,8 +510,10 @@ def set_data_dir(raw: str):
             return False, "test_data_dir_locked"
         if not _archive_initialized or _load_app_config() is None:
             return False, "config_unreadable"
-        if not _data_dir_ready(DATA_DIR):
-            return False, "data_dir_unavailable"
+        if error := _data_root_error(DATA_DIR):
+            return False, error
+        if _nested_data_root(DATA_DIR, target):
+            return False, "data_dir_err_nested"
         target.mkdir(parents=True, exist_ok=True)
         # Keep profiles in place while another process finalizes an invoice.
         # Nonblocking target acquisition also avoids opposing moves deadlocking.
@@ -627,24 +653,18 @@ def _set_data_dir(raw: str):
     target = BASE if not raw else Path(raw).expanduser().resolve()
     if TEST_MODE and target.resolve() != BASE.resolve():
         return False, "test_data_dir_locked"
+    old = DATA_DIR
+    # Recheck under the lock before the write probe or any copy.
+    if _nested_data_root(old, target):
+        return False, "data_dir_err_nested"
     try:
-        target.mkdir(parents=True, exist_ok=True)
         # Never overwrite a pre-existing file just to check directory access.
         with tempfile.TemporaryFile(dir=target) as probe:
             probe.write(b"ok")
     except OSError:
         return False, "data_dir_err_write"
 
-    old = DATA_DIR
     moving = target.resolve() != old.resolve()
-    # A profile/output folder cannot become the shared data root (or vice versa).
-    # Otherwise moving data would reclassify one issuer's invoices as another's.
-    if moving and any(
-        target.resolve().is_relative_to((old / name).resolve())
-        or old.resolve().is_relative_to((target / name).resolve())
-        for name in ("issuers", "output", "exports")
-    ):
-        return False, "data_dir_err_nested"
     if moving:
         # Reject partial merges of the same profile before moving anything.
         # A conflicting copy needs a deliberate choice, not an automatic overwrite.
@@ -775,7 +795,7 @@ def _activate_data_dir(target: Path, *, pending_move: dict | None = None) -> boo
 def _remember_data_dir(target: Path, *, pending_move: dict | None = None) -> bool:
     global _pending_move
     cfg = _load_app_config()
-    if cfg is None:
+    if cfg is None or _data_root_error(target):
         return False
     cfg["data_dir"] = "" if target.resolve() == BASE.resolve() else str(target)
     if pending_move is None:
@@ -1114,8 +1134,8 @@ def _guard_data_dir():
     if request.endpoint not in {"static", "setlang", "data_dir_browse", "data_dir_reconnect"}:
         if _pending_move == CONFIG_FILE:
             return _unavailable_folder("data_dir_move_incomplete")
-        if not _data_dir_ready(DATA_DIR):
-            return _unavailable_folder()
+        if error := _data_root_error(DATA_DIR):
+            return _unavailable_folder("" if error == "data_dir_unavailable" else error)
 
 
 # Every editor write carries the folder identity captured when the form opened.
@@ -3675,17 +3695,15 @@ def journal_conflict(error):
 def data_dir_reconnect():
     """Reopen an existing archive explicitly, without copying or deleting anything."""
     with DATA_LOCK:
-        if TEST_MODE or (_pending_move != CONFIG_FILE and _data_dir_ready(DATA_DIR)):
+        if TEST_MODE or (_pending_move != CONFIG_FILE and not _data_root_error(DATA_DIR)):
             return redirect(url_for("index", issuer=None), code=303)
         try:
             target = Path(request.form.get("data_dir", "").strip()).expanduser()
             if not target.is_absolute():
                 return _unavailable_folder("data_dir_reconnect_invalid")
             target = target.resolve(strict=True)
-            if not _data_dir_ready(target) or (
-                target.parent.name == "issuers" and re.fullmatch(r"[a-f0-9]{32}", target.name)
-            ):
-                return _unavailable_folder("data_dir_reconnect_invalid")
+            if error := _data_root_error(target):
+                return _unavailable_folder("data_dir_reconnect_invalid" if error == "data_dir_unavailable" else error)
             with data_lock(target, blocking=False):
                 if _pending_move == CONFIG_FILE and not _may_reconnect_after_move(target):
                     return _unavailable_folder("data_dir_move_incomplete")
