@@ -344,7 +344,7 @@
           <option value="{{ defaults.doc_type }}">{{ {"380": t.doc_type_invoice, "381": t.doc_type_cancel, "384": t.doc_type_correction, "386": t.doc_type_prepayment}[defaults.doc_type] }}</option>
           {% else %}
           {% if not correction_source %}<option value="380">{{ t.doc_type_invoice }}</option>{% endif %}
-          <option value="381" {{ 'selected' if defaults.doc_type == '381' else '' }}>{{ t.doc_type_cancel }}</option>
+          {% if can_cancel %}<option value="381" {{ 'selected' if defaults.doc_type == '381' else '' }}>{{ t.doc_type_cancel }}</option>{% endif %}
           <option value="384" {{ 'selected' if defaults.doc_type == '384' else '' }}>{{ t.doc_type_correction }}</option>
           {% if not correction_source %}<option value="386">{{ t.doc_type_prepayment }}</option>{% endif %}
           {% endif %}

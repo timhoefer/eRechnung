@@ -1494,6 +1494,8 @@ def _select_issuer():
             raise ArchiveError("revision_conflict", "The correction source is no longer available.")
         if not invoice_context or kind not in REFERENCE_TYPES or original is None:
             abort(410)
+        if kind == "381" and _is_cancellation(original):
+            return Response(translate(get_ui_lang(request))["cancel_cancellation"], status=422, mimetype="text/plain")
         g.correction_source = source
         g.correction_kind = kind
         g.correction_original = original
@@ -2343,6 +2345,20 @@ def _record_number(data: dict | None) -> str:
     return number.strip() if isinstance(number, str) else ""
 
 
+def _is_cancellation(record: dict | None) -> bool:
+    invoice = (record or {}).get("invoice")
+    return isinstance(invoice, dict) and invoice.get("doc_type") == "381"
+
+
+def _known_cancellation(number: str) -> bool:
+    """Manual references can bypass the picker. Only match the current issuer's exact number."""
+    return any(
+        data is not None and _record_number(data) == number and _is_cancellation(data)
+        and belongs_to_issuer(data, current_issuer()) and data.get("_document_hashes") != {}
+        for _, data in archive_records()
+    )
+
+
 def used_invoice_numbers() -> list[str]:
     """Reserve pending exports too, even though they are hidden from archive_records."""
     pending = pending_invoice_number(output_dir())
@@ -2370,12 +2386,14 @@ def archived_invoices() -> list[dict]:
         issue = data["invoice"].get("issue_date")
         if issue and not isinstance(issue, str):
             continue
-        row = {"number": number, "date": issue or ""}
+        row: dict = {"number": number, "date": issue or ""}
+        if _is_cancellation(data):
+            row["is_cancellation"] = True
         if _correction_record(data, current_issuer()):
             action = _archive_action(document, current_issuer(), scope)
             row.update({kind: url_for("index", correction_source=document.name, doc_type=kind, revision_ticket=None,
                                       **action)
-                        for kind in REFERENCE_TYPES})
+                        for kind in REFERENCE_TYPES if kind != "381" or not row.get("is_cancellation")})
         rows.append(row)
     # A synced duplicate must never silently select the wrong buyer or amount.
     # The archive still lets the user open a specific document by filename.
@@ -2459,6 +2477,7 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         seller=seller,
         seller_revision=seller_revision(seller),
         correction_revision=_correction_revision(),
+        can_cancel=not _is_cancellation(g.get("correction_original")),
         correction_conflict=correction_conflict,
         archive_ready=archive_ready,
         issuers=active_profiles,
@@ -2898,6 +2917,10 @@ def generate():
     if reference_error := identity.reference_error():
         field, key = reference_error
         return invalid_form(ui[key], [{"field": field, "index": 0, "message": ui[key]}])
+    if (identity.doc_type == "381" and not identity.is_revision and not g.get("correction_original")
+            and identity.ref_number and _known_cancellation(identity.ref_number)):
+        message = ui["cancel_cancellation"]
+        return invalid_form(message, [{"field": "ref_number", "index": 0, "message": message}])
     inv = data["invoice"]
     requested_profile = inv["profile"]
     is_xr = requested_profile == "xrechnung"
@@ -3471,6 +3494,7 @@ def _settings_context() -> dict:
                 "year": period_date.year if period_date else None,
                 "quarter": (period_date.month - 1) // 3 + 1 if period_date else None,
                 "can_correct": not problem and _correction_record(d, identity),
+                "is_cancellation": _is_cancellation(d),
                 "can_revise": not problem and has_receipt and not profile["deleted"],
                 "has_versions": (p.parent / ".versions" / p.stem).is_dir(),
                 "revised": bool(d and "revision_id" in (d.get("_archive") or {})),

@@ -405,11 +405,14 @@ function toggleRefFields() {
 // Bezugs-Datum automatisch füllen, wenn die gewählte/getippte Nummer zu einer
 // im Tool erzeugten Rechnung gehört. Externe Nummern (nicht in der Liste) lassen
 // das Datum unangetastet -> manuell ausfüllbar.
-function referenceDates() {
+function referenceIndex() {
   const rows = Array.isArray(window.REF_INVOICES) ? window.REF_INVOICES : [];
-  return new Map(rows.map(r => [r.number, r.date]));
+  return new Map(rows.map(r => [r.number, r]));
 }
-let refDates = referenceDates();
+let referencesByNumber = referenceIndex();
+function canReference(reference, kind) {
+  return kind !== "381" || !reference.is_cancellation;
+}
 function fillRefDate(input, selected = false) {
   const dateEl = document.querySelector("[name='ref_date']");
   // Keep the source of a suggested date in drafts across language changes
@@ -417,12 +420,13 @@ function fillRefDate(input, selected = false) {
   const source = document.querySelector("[name='_auto_ref_number']");
   if (!dateEl || !source || dateEl.readOnly) return;
   const number = input.value.trim();
-  if (source.value && source.value !== number) {
+  const reference = referencesByNumber.get(number);
+  const blocked = reference && !canReference(reference, document.getElementById("doc_type")?.value);
+  if (source.value && (source.value !== number || blocked)) {
     dateEl.value = source.value = "";
   }
-  const date = refDates.get(number);
-  if (date && (selected || !dateEl.value)) {
-    dateEl.value = date;
+  if (!blocked && reference?.date && (selected || !dateEl.value)) {
+    dateEl.value = reference.date;
     source.value = number;
   }
 }
@@ -1018,8 +1022,9 @@ function closeRefMenu() { referenceDropdown.close(); }
 function openRefMenu(input) {
   if (input.readOnly) return;
   const q = input.value.trim().toLowerCase();
-  const pool = (window.REF_INVOICES || []).filter(
-    r => !q || (r.number || "").toLowerCase().includes(q)
+  const kind = document.getElementById("doc_type")?.value;
+  const pool = Array.from(referencesByNumber.values()).filter(
+    r => canReference(r, kind) && (!q || (r.number || "").toLowerCase().includes(q))
   );
   referenceDropdown.open(input, pool.map(r => ({label: r.number, detail: r.date})),
     i => chooseRef(pool[i]));
@@ -1577,8 +1582,14 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("change", (e) => {
   if (e.target.name === "ref_number" || e.target.id === "doc_type") {
-    const number = document.querySelector('[name="ref_number"]')?.value.trim();
-    const reference = (window.REF_INVOICES || []).find(r => r.number === number);
+    const input = document.querySelector('[name="ref_number"]');
+    const reference = referencesByNumber.get(input?.value.trim());
+    if (e.target.id === "doc_type") {
+      const show = ["381", "384"].includes(e.target.value);
+      if (show && reference?.is_cancellation) fillRefDate(input);
+      if (show && input === document.activeElement) openRefMenu(input);
+      else closeRefMenu();
+    }
     if (reference) { closeRefMenu(); loadReference(reference); }
   }
   // Bankkonto über das Custom-Menü gewählt (chooseUnit feuert "change") -> Vorschau.
@@ -2672,7 +2683,7 @@ async function saveDataDirectory(form) {
         window.history.replaceState(window.history.state, "", data.reload_url || window.FORM_URL);
       }
       window.REF_INVOICES = data.ref_invoices;
-      refDates = referenceDates();
+      referencesByNumber = referenceIndex();
       window.USED_NUMBERS = data.used_numbers;
       checkInvoiceNumber();
       window.ISSUER_SCOPE = data.issuer_scope;
