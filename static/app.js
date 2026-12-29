@@ -2548,6 +2548,16 @@ function previewRow(row) {
   else showNoPreview(label);
 }
 
+function clearArchivePreview() {
+  const drawer = document.getElementById("drawer-frame");
+  if (lastPreviewUrl && drawer?.getAttribute("src") === lastPreviewUrl) {
+    closePreviewDrawer();
+    drawer.removeAttribute("src");
+  }
+  lastPreviewUrl = null;
+  showNoPreview(window.MSG_LIVE_PREVIEW);
+}
+
 // Platzhalter, falls ein Archiv-Eintrag keine Vorschau-URL enthält.
 function showNoPreview(label) {
   const frame = document.getElementById("preview-frame");
@@ -2636,8 +2646,7 @@ async function switchArchive(form) {
   });
   try {
     if (await loadSettingsPanel(url.toString(), undefined, keepSelection)) {
-      lastPreviewUrl = null;
-      showNoPreview(window.MSG_LIVE_PREVIEW);
+      clearArchivePreview();
     }
   } finally {
     selects.forEach(select => { select.disabled = false; });
@@ -2821,8 +2830,7 @@ async function revealArchiveFile(button) {
       e.preventDefault();
       loadSettingsPanel(pageLink.href, undefined, true).then(loaded => {
         if (loaded) {
-          lastPreviewUrl = null;
-          showNoPreview(window.MSG_LIVE_PREVIEW);
+          clearArchivePreview();
           pane.querySelector(".archive-card")?.scrollIntoView({block: "start"});
         }
       });
@@ -2885,7 +2893,14 @@ async function revealArchiveFile(button) {
       del.disabled = true;
       changeFetch(del.dataset.url, { method: "POST", body: fd })
         .then(async response => {
-          if (response.ok) return loadSettingsPanel();
+          if (response.ok) {
+            // A different invoice may have gained focus during the request.
+            const row = del.closest(".arch-row");
+            if (row?.dataset.previewUrl === lastPreviewUrl) clearArchivePreview();
+            row?.remove();
+            if (settingsOpen) await loadSettingsPanel();
+            return;
+          }
           const data = await response.json().catch(() => ({}));
           flashError(data.message);
         })

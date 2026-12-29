@@ -2314,7 +2314,8 @@ def _summary_key(path: Path) -> tuple[int, ...] | None:
 
 _SUMMARY_LIMIT = 2048
 _summary_lock = threading.Lock()
-_summary_cache: OrderedDict[Path, tuple[tuple[int, ...], dict | None]] = OrderedDict()
+_SummaryEntry = tuple[tuple[int, ...], dict | None]
+_summary_cache: OrderedDict[Path, _SummaryEntry] = OrderedDict()
 
 
 def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
@@ -2354,7 +2355,7 @@ def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
     return data
 
 
-def _summary_for_scan(path: Path, additions: dict) -> dict | None:
+def _summary_for_scan(path: Path, additions: dict[Path, _SummaryEntry]) -> dict | None:
     key = _summary_key(path)
     if key is None:
         return None
@@ -2364,12 +2365,13 @@ def _summary_for_scan(path: Path, additions: dict) -> dict | None:
             _summary_cache.move_to_end(path)
             return cached[1]
     data = _archive_summary(path, key)
-    additions[path] = (key, data)
+    if len(additions) < _SUMMARY_LIMIT:
+        additions[path] = (key, data)
     return data
 
 
 # --- Routen ----------------------------------------------------------------
-def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]:
+def _scan_archive(issuer: str | None, additions: dict[Path, _SummaryEntry]) -> list[tuple[Path, dict | None]]:
     """Rescan the directory on each request, reusing unchanged summaries."""
     directory = issuer_output_dir(issuer) if issuer is not None else output_dir()
     cache = g.setdefault("archive_records", {})
@@ -2378,9 +2380,6 @@ def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]
         # Snapshot before reading the displayed data. External sync can
         # replace a file while we validate the inventory or paginate rows.
         revisions = g.setdefault("archive_revisions", {})
-        # Defer eviction until every hit has been consumed. Inserting a miss
-        # immediately would evict the next row on every scan of a large archive.
-        additions: dict[Path, tuple[tuple[int, ...], dict | None]] = {}
         for document in archive_documents(directory):
             revisions[document] = archive_row_revision(document, issuer or current_issuer())
             sidecar = document.with_suffix(".json")
@@ -2392,14 +2391,26 @@ def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]
             except (ValueError, OSError):
                 logger.warning("Cannot read archive metadata: %s", sidecar.name)
             rows.append((document, data))
-        with _summary_lock:
-            for path, entry in additions.items():
-                _summary_cache[path] = entry
-                _summary_cache.move_to_end(path)
-                if len(_summary_cache) > _SUMMARY_LIMIT:
-                    _summary_cache.popitem(last=False)
         cache[directory] = rows
     return cache[directory]
+
+
+def _archives_by_issuer(issuers: Iterable[str | None]) -> dict[str | None, list[tuple[Path, dict | None]]]:
+    # Defer eviction until all selected issuers have used their hits. Publishing
+    # each directory separately can evict the next directory on every request.
+    additions: dict[Path, _SummaryEntry] = {}
+    records = {issuer: _scan_archive(issuer, additions) for issuer in issuers}
+    with _summary_lock:
+        for path, entry in additions.items():
+            _summary_cache[path] = entry
+            _summary_cache.move_to_end(path)
+            if len(_summary_cache) > _SUMMARY_LIMIT:
+                _summary_cache.popitem(last=False)
+    return records
+
+
+def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]:
+    return _archives_by_issuer([issuer])[issuer]
 
 
 def _record_number(data: dict | None) -> str:
@@ -3486,8 +3497,9 @@ def _settings_context() -> dict:
     profiles = issuer_profiles(include_deleted=True)
     all_issuers = g.get("archive_all", False)
     selected = [p for p in profiles if p["available"] and (all_issuers or p["id"] == current_issuer())]
+    records = _archives_by_issuer(profile["id"] for profile in selected)
     files = [(profile["id"], p, profile, data)
-             for profile in selected for p, data in archive_records(profile["id"])]
+             for profile in selected for p, data in records[profile["id"]]]
     scope = issuer_store.issuer_scope(DATA_DIR)
     csv_problem = ""
     try:
