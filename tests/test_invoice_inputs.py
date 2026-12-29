@@ -37,6 +37,9 @@ def preserved(response, fields):
     (dict(discount="", discount_type="unknown", prepaid=" "), ("0", "pct", "0"), []),
     (dict(discount="0,00", discount_type="abs", prepaid="1,2300e+1"), ("0.00", "abs", "1.2300e+1"), []),
     (dict(discount="10", discount_type=""), ("10", "pct", "0"), []),
+    (dict(discount="10", discount_type=["abs", "abs"]), ("10", "abs", "0"), []),
+    (dict(discount="10", discount_type=["", "pct"]), ("10", "pct", "0"), []),
+    (dict(discount="0", discount_type=["abs", "pct"]), ("0", "abs", "0"), []),
     (dict(discount="10", discount_type="unknown"), ("10", "pct", "0"), ["discount_type"]),
     (dict(discount="10 %", discount_type="unknown", prepaid="1e309"),
      ("0", "pct", "0"), ["discount", "prepaid"]),
@@ -62,6 +65,16 @@ def test_preview_keeps_editable_amounts_and_export_checks_original_values(client
         assert not list(appmod.OUTPUT_DIR.iterdir())
 
 
+@pytest.mark.parametrize("modes", [["abs", "pct"], ["pct", "abs"], ["", "abs"], ["pct", "unknown"]])
+def test_conflicting_document_discount_modes_keep_draft_without_export(client, modes):
+    fields = dict(FORM, discount="10", discount_type=modes, discount_reason="Loyalty")
+    errors = preserved(export_invoice(client, data=fields), fields)
+    assert [(e["field"], e["index"], e["key"]) for e in errors] == [
+        ("discount_type", 0, "input_option_invalid"),
+    ]
+    assert not list(appmod.OUTPUT_DIR.iterdir())
+
+
 @pytest.mark.parametrize("preview", [True, False])
 def test_assembly_reads_each_adjustment_once_and_uses_the_checked_values(client, preview):
     fields = dict(discount=" 1,005 ", discount_type="abs", discount_reason=" Loyalty ",
@@ -73,6 +86,11 @@ def test_assembly_reads_each_adjustment_once_and_uses_the_checked_values(client,
             if key in fields:
                 reads[key] += 1
             return super().get(key, *args, **kwargs)
+
+        def getlist(self, key, *args, **kwargs):
+            if key in fields:
+                reads[key] += 1
+            return super().getlist(key, *args, **kwargs)
 
     form = TrackedForm(FORM | fields)
     inputs = None

@@ -171,12 +171,14 @@ class InvoiceAdjustments(TypedDict):
 def read_adjustments(form) -> tuple[InvoiceAdjustments, list[dict]]:
     """Return preview values and any errors that prevent using them for export."""
     discount = _parse_number(form.get("discount", "0"))
-    mode = form.get("discount_type")
+    # Compare effective modes so an empty legacy selection agrees with percent.
+    modes = [value or "pct" for value in form.getlist("discount_type")]
+    mode = modes[0] if modes else "pct"
     prepaid = _parse_number(form.get("prepaid", "0"))
     errors = []
     if not discount.nonnegative:
         errors.append({"field": "discount", "index": 0, "key": "input_number_invalid"})
-    if _invalid_discount_mode(discount.value, mode):
+    if _invalid_discount_mode(discount.value, mode) or (discount.value and len(set(modes)) > 1):
         errors.append({"field": "discount_type", "index": 0, "key": "input_option_invalid"})
     if not prepaid.nonnegative:
         errors.append({"field": "prepaid", "index": 0, "key": "input_number_invalid"})
