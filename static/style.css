@@ -342,7 +342,7 @@ select {
   width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
 .combo-menu { position: fixed; z-index: 80; background: var(--card); border: 1px solid var(--line);
   border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.16); max-height: min(260px, var(--menu-space, 100vh));
-  overflow-y: auto; padding: 4px; }
+  overflow-y: auto; padding: 4px; scroll-padding-block: 4px; }
 #format-menu { max-width: 420px; }
 .disclaimer { margin: 10px 0 24px; }
 .disclaimer > summary { display: inline; list-style: none; cursor: pointer;

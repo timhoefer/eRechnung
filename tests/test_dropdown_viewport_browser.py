@@ -113,6 +113,12 @@ def test_customer_dropdown_scrolls_internally_and_grows_on_resize(live_page):
         trigger.press("ArrowDown")
     expect(menu.locator(".active")).to_have_text("Customer 7")
     expect(menu.locator(".active")).to_be_in_viewport(ratio=1)
+    # Fractional line heights can round the scroll offset to the nearest pixel.
+    # The highlight should still clear the inner edge of the menu.
+    assert menu.evaluate("""el => {
+        const row = el.querySelector(".active").getBoundingClientRect();
+        return el.getBoundingClientRect().bottom - el.clientTop - row.bottom >= 2;
+    }""")
     assert menu.evaluate("el => el.scrollTop") > 0
     assert page.evaluate("window.scrollY") == scroll_y
 
