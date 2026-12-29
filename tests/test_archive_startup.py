@@ -10,6 +10,7 @@ from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app
+import data_move
 
 
 def test_missing_default_archive_blocks_restart_until_restored(client, tmp_path, monkeypatch):
@@ -199,7 +200,7 @@ def test_move_preserves_source_if_empty_archive_swapped_at_activation(
 def test_move_lost_invoices(client, fast_generation, tmp_path, monkeypatch):
     assert export_invoice(client, data=FORM).status_code == 200
     original = app.DATA_DIR
-    saved = {original / p: (original / p).read_bytes() for p in app._move_files(original)}
+    saved = {original / p: (original / p).read_bytes() for p in data_move.Inventory.scan(original).hashes}
     activate = app._activate_data_dir
 
     def sync(dst, **kwargs):

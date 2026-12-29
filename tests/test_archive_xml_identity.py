@@ -10,6 +10,7 @@ from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app
+import move_conflicts
 from zugferd import extract_xml_from_pdf
 
 
@@ -135,8 +136,8 @@ def test_move_stem_check_respects_actual_volume_and_issuer(tmp_path, monkeypatch
             return original(path, other)
 
         monkeypatch.setattr(Path, "samefile", case_sensitive)
-    assert not app._move_stem_alias_conflict(tmp_path, {source}, {saved})
-    assert not app._move_stem_alias_conflict(tmp_path, {Path("issuers/other") / source}, {saved})
+    assert not move_conflicts.stem_alias_conflict(tmp_path, {source}, {saved})
+    assert not move_conflicts.stem_alias_conflict(tmp_path, {Path("issuers/other") / source}, {saved})
 
 
 def test_move_stem_check_includes_history(tmp_path):
@@ -147,7 +148,7 @@ def test_move_stem_check_includes_history(tmp_path):
     alias = tmp_path / document.with_name("Invoice_A.pdf")
     if not alias.exists():
         alias.hardlink_to(tmp_path / document)
-    assert app._move_stem_alias_conflict(tmp_path, {history}, {document})
+    assert move_conflicts.stem_alias_conflict(tmp_path, {history}, {document})
 
 
 def test_distinct_uppercase_xml_is_not_an_alias(client, fast_generation, monkeypatch):

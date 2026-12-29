@@ -12,6 +12,7 @@ from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app as m
+import data_move
 import invoice_archive as archive
 
 
@@ -297,7 +298,7 @@ def test_move_rechecks_target_after_copy(client, fast_generation, monkeypatch, e
     assert export_invoice(client, data=FORM).status_code == 200
     source = m.OUTPUT_DIR / SOURCE
     target = m.BASE / "output"
-    copy = m.copy_new_file
+    copy = data_move.copy_new_file
 
     def copy_and_sync(src, dest, checksum):
         copy(src, dest, checksum)
@@ -310,7 +311,7 @@ def test_move_rechecks_target_after_copy(client, fast_generation, monkeypatch, e
             shutil.copyfile(src, target / name)
             shutil.copyfile(src.with_suffix(".json"), (target / name).with_suffix(".json"))
 
-    monkeypatch.setattr(m, "copy_new_file", copy_and_sync)
+    monkeypatch.setattr(data_move, "copy_new_file", copy_and_sync)
     assert not m.set_data_dir("")[0]
     assert m.OUTPUT_DIR == source.parent and source.exists()
 

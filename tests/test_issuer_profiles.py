@@ -14,6 +14,7 @@ from helpers import (
 from lxml import html
 
 import app as appmod
+import data_move
 import zugferd
 
 YEAR = date.today().year
@@ -505,6 +506,14 @@ def test_profile_folder_cannot_become_data_root(client):
     assert appmod.DATA_DIR == before
 
 
+def _assert_cleanup_rejected(source, target):
+    # Simulate a destination that should hold an exact copy but no longer does.
+    original = data_move.Inventory.scan(source)
+    expected = data_move.Inventory(target, original.hashes, original.histories)
+    move = data_move.VerifiedMove(original, expected, {}, {}, {})
+    assert not move.cleanup()
+
+
 @pytest.mark.parametrize("legacy", [False, True])
 def test_move_conflict_preserves_complete_source_profile(client, tmp_path, legacy):
     _, directory = add_issuer(client)
@@ -519,7 +528,7 @@ def test_move_conflict_preserves_complete_source_profile(client, tmp_path, legac
     before = appmod.DATA_DIR
     assert appmod.set_data_dir(str(target)) == (False, "issuer_move_conflict")
     assert appmod.DATA_DIR == before
-    appmod._drop_identical(before, target, {p: appmod._file_hash(before / p) for p in appmod._move_files(before)})
+    _assert_cleanup_rejected(before, target)
     assert (directory / "seller.json").exists()
     assert (directory / "output" / "example.pdf").read_bytes() == b"%PDF-source"
 
@@ -584,7 +593,7 @@ def test_cleanup_keeps_profile_together_until_every_file_is_copied(client, tmp_p
     destination.mkdir(parents=True)
     (destination / "seller.json").write_bytes((directory / "seller.json").read_bytes())
     source = appmod.DATA_DIR
-    appmod._drop_identical(source, target, {p: appmod._file_hash(source / p) for p in appmod._move_files(source)})
+    _assert_cleanup_rejected(source, target)
     assert (directory / "seller.json").exists()
     assert (directory / "output" / "example.pdf").read_bytes() == b"%PDF-source"
 

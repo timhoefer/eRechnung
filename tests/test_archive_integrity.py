@@ -14,6 +14,7 @@ from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app as m
+import data_directory
 import invoice_archive as archive
 from validation_status import receipt_path
 
@@ -110,7 +111,7 @@ def test_sync_conflicts_are_reported_but_excluded_from_all_archive_selections(cl
     assert export_invoice(client, data=FORM).status_code == 200
     source = m.OUTPUT_DIR / SOURCE
     copy = duplicate(source, suffix)
-    assert any(c["name"] == copy.name for c in m.data_conflicts())
+    assert any(c["name"] == copy.name for c in data_directory.conflicts(m.BASE, m.DATA_DIR))
     assert archive.archive_documents(m.OUTPUT_DIR) == [source]
     assert archive.archived_number_files(m.OUTPUT_DIR, strict=True) == {
         FORM["number"]: [source.with_suffix(".json").name],
@@ -128,7 +129,7 @@ def test_real_invoice_number_containing_marker_is_never_hidden(client, fast_gene
     pdf = m.OUTPUT_DIR / f"{prefix}_{number}.pdf"
     assert archive.archive_documents(m.OUTPUT_DIR) == [pdf]
     assert archive.archived_numbers(m.OUTPUT_DIR, strict=True) == {number}
-    assert not m.data_conflicts()
+    assert not data_directory.conflicts(m.BASE, m.DATA_DIR)
     assert number.encode() in client.get("/export/csv").data
     pdf.with_suffix(".json").unlink()
     assert archive.archive_documents(m.OUTPUT_DIR) == [pdf]
