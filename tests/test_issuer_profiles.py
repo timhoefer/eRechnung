@@ -65,6 +65,7 @@ def revision(client, issuer="default"):
 def fast_generation(monkeypatch):
     monkeypatch.setattr(appmod, "build_pdf", lambda markup, xml: pdf_with_xml(xml))
     monkeypatch.setattr(appmod, "render_html_pdf", lambda markup: pdf_with_xml(None))
+    monkeypatch.setattr(appmod, "render_html_pdf_with_pages", lambda markup: (pdf_with_xml(None), 1))
     monkeypatch.setattr(appmod.document_validation, "validate_xml_bytes", lambda xml: (True, []))
     # Detect the real profile from the generated XML. Skip only the costly XSLT runs.
     monkeypatch.setattr(zugferd, "_run_schematron", lambda path, xml: ([], []))

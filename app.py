@@ -17,7 +17,6 @@ import unicodedata
 from collections import Counter, OrderedDict
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
@@ -114,14 +113,13 @@ from version import __version__ as APP_VERSION
 from whats_new import ANNOUNCEMENT
 from zugferd import (
     TAX_TREATMENTS,
-    _dec,
     build_pdf,
     build_xml,
-    compute_totals,
     extract_xml_from_pdf,
     loc,
     payment_amounts,
     render_html_pdf,
+    render_html_pdf_with_pages,
     validation_ruleset,
 )
 
@@ -2340,11 +2338,12 @@ def _summary_key(path: Path) -> tuple[int, ...] | None:
 
 _SUMMARY_LIMIT = 2048
 _summary_lock = threading.Lock()
-_SummaryEntry = tuple[tuple[int, ...], dict | None]
+_Summary = invoice_documents.DisplaySummary | None
+_SummaryEntry = tuple[tuple[int, ...], _Summary]
 _summary_cache: OrderedDict[Path, _SummaryEntry] = OrderedDict()
 
 
-def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
+def _archive_summary(path: Path, key: tuple[int, ...]) -> _Summary:
     """Read-only display fields. Never use these for publishing or checking a document."""
     raw = json.loads(path.read_text(encoding="utf-8"))
     if _summary_key(path) != key:
@@ -2378,10 +2377,10 @@ def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
                                     and ("fingerprint" in receipt or "sha256" in receipt))
     if "issuer_id" in raw:
         data["issuer_id"] = raw["issuer_id"]
-    return data
+    return invoice_documents.DisplaySummary(data)
 
 
-def _summary_for_scan(path: Path, additions: dict[Path, _SummaryEntry]) -> dict | None:
+def _summary_for_scan(path: Path, additions: dict[Path, _SummaryEntry]) -> _Summary:
     key = _summary_key(path)
     if key is None:
         return None
@@ -2397,7 +2396,7 @@ def _summary_for_scan(path: Path, additions: dict[Path, _SummaryEntry]) -> dict 
 
 
 # --- Routen ----------------------------------------------------------------
-def _scan_archive(issuer: str | None, additions: dict[Path, _SummaryEntry]) -> list[tuple[Path, dict | None]]:
+def _scan_archive(issuer: str | None, additions: dict[Path, _SummaryEntry]) -> list[tuple[Path, _Summary]]:
     """Rescan the directory on each request, reusing unchanged summaries."""
     directory = issuer_output_dir(issuer) if issuer is not None else output_dir()
     cache = g.setdefault("archive_records", {})
@@ -2421,7 +2420,7 @@ def _scan_archive(issuer: str | None, additions: dict[Path, _SummaryEntry]) -> l
     return cache[directory]
 
 
-def _archives_by_issuer(issuers: Iterable[str | None]) -> dict[str | None, list[tuple[Path, dict | None]]]:
+def _archives_by_issuer(issuers: Iterable[str | None]) -> dict[str | None, list[tuple[Path, _Summary]]]:
     # Defer eviction until all selected issuers have used their hits. Publishing
     # each directory separately can evict the next directory on every request.
     additions: dict[Path, _SummaryEntry] = {}
@@ -2435,7 +2434,7 @@ def _archives_by_issuer(issuers: Iterable[str | None]) -> dict[str | None, list[
     return records
 
 
-def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]:
+def archive_records(issuer: str | None = None) -> list[tuple[Path, _Summary]]:
     return _archives_by_issuer([issuer])[issuer]
 
 
@@ -2703,11 +2702,18 @@ def customers_delete():
     return redirect(url_for("index"))
 
 
+def _preview_revision(data: dict) -> str:
+    # Both views use the same invoice inputs, including the actual issuer and
+    # design. The rendered HTML differs because only the thumbnail uses "mini".
+    payload = json.dumps(data, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
 @app.route("/preview-html", methods=["POST"])
 def preview_html():
     """Live-HTML-Vorschau (gleiches Layout wie das PDF), für das Panel rechts."""
-    _, html, _ = _assemble(request.form)
-    return html
+    data, html, _ = _assemble(request.form)
+    return Response(html, mimetype="text/html", headers={"X-Preview-Revision": _preview_revision(data)})
 
 
 def _design_issuer():
@@ -2896,8 +2902,8 @@ def preview_pdf():
     Erzeugung (die Seitenumbrüche sind identisch; nur das XML fehlt). Rendert auch
     ohne Positionen das Template (wie die Mini-Vorschau)."""
     try:
-        _, html, _ = _assemble(request.form)
-        pdf = render_html_pdf(html)  # gemeinsamer Renderpfad mit build_pdf
+        data, html, _ = _assemble(request.form)
+        pdf, pages = render_html_pdf_with_pages(html)
     except Exception:
         logger.debug("preview_pdf render failed (meist unvollständige Eingabe)", exc_info=True)
         # Unvollständige/fehlerhafte Eingaben (z. B. beim Tippen) -> kein 500,
@@ -2912,7 +2918,11 @@ def preview_pdf():
     return Response(
         pdf,
         mimetype="application/pdf",
-        headers={"Content-Disposition": 'inline; filename="vorschau.pdf"'},
+        headers={
+            "Content-Disposition": 'inline; filename="vorschau.pdf"',
+            "X-Preview-Revision": _preview_revision(data),
+            "X-Preview-Pages": str(pages),
+        },
     )
 
 
@@ -2987,7 +2997,8 @@ def _failed_export(checked: document_validation.DocumentValidation, *, archived_
 def generate():
     from lxml.etree import XMLSyntaxError
 
-    ui = translate(get_ui_lang(request))
+    lang = get_ui_lang(request)
+    ui = translate(lang)
     if "_restore_draft" in request.form:
         return index(submitted_form=request.form)
     if g.get("recovery_only") or g.get("recovered_number"):
@@ -3112,12 +3123,12 @@ def generate():
     document = output_dir() / (xml_filename or filename)
     if reused:
         try:
-            original = _check_reused_document(document, archived["archive_revision"], xml, checked)
+            checked = _check_reused_document(document, archived["archive_revision"], xml, checked)
         except OSError:
             flash(ui["archive_changed"], "err")
             return index(submitted_form=request.form), 409
-        if not original.ok:
-            return _failed_export(original, archived_file=document.name)
+        if not checked.ok:
+            return _failed_export(checked, archived_file=document.name)
     else:
         validation_save_failed = not _remember_validation(document, xml if is_xr else pdf, ruleset, checked)
     # A later profile sync must not change the issuer or hide a committed receipt.
@@ -3143,6 +3154,7 @@ def generate():
         buyer=data["buyer"],
         totals=totals,
         reused=reused,
+        validation_warnings=[localize_rule(msg, lang) for msg in (checked.sch or {}).get("warnings", [])],
         validation_save_failed=validation_save_failed,
         customer_save_failed=customer_save_failed,
         customer_conflict=customer_conflict,
@@ -3687,28 +3699,17 @@ def _settings_context() -> dict:
             row.update(document_conflict=True, number=number_from_stem(document.stem), buyer=None,
                        can_export=False, can_correct=False,
                        can_revise=False, has_draft=False)
-        elif source is not None and source["_document_hashes"] is not None:
+        elif source is not None:
+            # For legacy rows this reuses the values just compared with the XML.
             # A matching receipt can contain obsolete inputs. Keep its verified
             # draft available for repair, but never invent a rate or CSV amount.
             try:
-                row["amount"] = _journal_record(source)["gross"]
+                row["amount"] = source.journal["gross"]
             except (ValueError, ArithmeticError, KeyError, TypeError, AttributeError):
                 csv_problem = csv_problem or row["filename"]
                 row.update(data_error=True, can_export=False, can_correct=False, can_revise=False)
         if not start <= index < start + 100:
             continue
-        if source is not None and not row["document_conflict"] and source["_document_hashes"] is None:
-            # Legacy documents already passed the journal comparison above.
-            try:
-                inv = source["invoice"]
-                treatment = TAX_TREATMENTS.get(inv.get("tax_treatment") or "de_19", TAX_TREATMENTS["de_19"])
-                *_, row["amount"] = compute_totals(
-                    source["items"], cast(Decimal, treatment["rate"]),
-                    _dec(inv.get("discount") or "0"), inv.get("discount_type") or "abs",
-                )
-            except (ValueError, ArithmeticError, KeyError, TypeError, AttributeError):
-                csv_problem = csv_problem or row["filename"]
-                row.update(data_error=True, can_export=False, can_correct=False, can_revise=False, has_draft=False)
         row["show_history"] = False
         if row["has_versions"] and row["document_conflict"]:
             try:
@@ -3898,7 +3899,8 @@ def export_csv():
             inventory = verify_csv_inventory(SELLER_FILE.parent, set(profiles), sources, journal_issuer)
 
     def fnum(value):
-        s = f"{value:.2f}"
+        # Normalize negative zero after rounding, keeping real reversals negative.
+        s = f"{value:z.2f}"
         return s.replace(".", ",") if de else s
 
     if only and not sources:
@@ -3942,8 +3944,7 @@ def export_csv():
                 number, issue, record["buyer"], record["country"],
                 loc(treatment["label"], lang), record["category"], str(record["rate"]),
                 fnum(sign * record["net"]), fnum(sign * record["vat"]), fnum(sign * record["gross"]),
-                fnum(sign * record["prepaid"] if record["prepaid"] else Decimal("0")),
-                fnum(sign * record["due"] if record["due"] else Decimal("0")),
+                fnum(sign * record["prepaid"]), fnum(sign * record["due"]),
                 record["currency"], record["type"], record["reference"],
                 *([issuer_labels[identity]] if all_issuers else []),
             ])

@@ -19,6 +19,7 @@ from helpers import (
 
 import app as appmod
 from invoice_validation import normalize_number
+from zugferd import _dec
 
 try:  # WeasyPrint lädt native Libs beim Import -> ohne Pango nicht verfügbar
     import weasyprint  # noqa: F401
@@ -378,7 +379,7 @@ def test_normalize_number_matches_calc_js_num():
         ("1234", 1234.0), ("", 0.0), ("abc", 0.0), ("12,", 12.0), ("1e9", 1e9),
     ]
     for raw, expected in cases:
-        assert float(appmod._dec(normalize_number(raw))) == expected, raw
+        assert float(_dec(normalize_number(raw))) == expected, raw
 
 
 def test_logo_stored_only_if_valid_image_data_uri(client):

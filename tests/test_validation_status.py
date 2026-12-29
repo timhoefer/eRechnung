@@ -139,6 +139,17 @@ def test_corrupt_receipt_is_ignored(tmp_path, raw):
     assert status.read(path, "rules") is None
 
 
+def test_cached_digest_refuses_document_replaced_by_link(tmp_path):
+    document = tmp_path / "invoice.pdf"
+    original = tmp_path / "original.pdf"
+    document.write_bytes(b"pdf")
+    status.document_digest(document)
+    document.rename(original)
+    document.symlink_to(original)
+    with pytest.raises(OSError):
+        status.document_digest(document)
+
+
 def test_linked_receipt_is_not_read_or_overwritten(tmp_path):
     path = tmp_path / "invoice.pdf"
     path.write_bytes(b"pdf")

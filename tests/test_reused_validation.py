@@ -56,6 +56,23 @@ def test_retry_rejects_wrong_archived_profile_and_preserves_draft(client, profil
 
 
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_retry_only_shows_warnings_for_the_archived_xml(client, monkeypatch, profile):
+    document = historical_document(client, profile, other_profile=False)
+    archived = document.read_bytes() if profile == "xrechnung" else app.extract_xml_from_pdf(document.read_bytes())
+    validate = app.document_validation.validate_schematron
+
+    def with_warning(xml):
+        warning = "[TEST] Original <XML> (×2)" if xml == archived else "[TEST] Generated copy"
+        return {**validate(xml), "warnings": [warning]}
+
+    monkeypatch.setattr(app.document_validation, "validate_schematron", with_warning)
+    response = export_invoice(client, data=dict(FORM, profile=profile))
+    assert response.status_code == 200
+    assert app.translate("de")["archive_reused"] in response.text
+    assert html.fromstring(response.data).xpath("//ul/li/text()") == ["[TEST] Original <XML> (×2)"]
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
 def test_retry_accepts_valid_historical_xml_without_replacing_files(client, profile):
     historical_document(client, profile, other_profile=False)
     before = files(app.DATA_DIR)

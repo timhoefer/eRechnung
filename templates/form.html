@@ -658,6 +658,7 @@
   window.VAT_LABEL = {{ t.vat|tojson }};
   window.PREVIEW_URL = {{ url_for('preview_html')|tojson }};
   window.PREVIEW_PDF_URL = {{ url_for('preview_pdf')|tojson }};
+  window.MSG_PREVIEW_OVERFLOW = {{ t['preview_overflow']|tojson }};
   window.MSG_PREVIEW_MULTIPAGE = {{ t['preview_multipage']|tojson }};
   window.MSG_PREVIEW_LOADING = {{ t['preview_loading']|tojson }};
   window.SETTINGS_PANEL_URL = {{ url_for('settings_panel')|tojson }};
@@ -667,6 +668,7 @@
   window.FLASHES = {{ get_flashed_messages(with_categories=true)|tojson }};
   window.MSG_CONFIRM_DELETE = {{ t['confirm_delete_text']|tojson }};
   window.MSG_LIVE_PREVIEW = {{ t['live_preview']|tojson }};
+  window.MSG_PREVIEW_PAUSED = {{ t['preview_paused']|tojson }};
   window.MSG_NO_PREVIEW = {{ t['no_preview']|tojson }};
   window.MSG_PREVIEW_STALE = {{ t['preview_stale']|tojson }};
   window.MSG_PERIOD_HINT = {{ period_hint|tojson }};

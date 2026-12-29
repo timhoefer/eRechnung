@@ -64,6 +64,24 @@ def test_reference_menu_distinguishes_internal_spaces(client, live_page, fast_ge
     assert sorted(options.all_inner_texts()) == sorted(numbers)
 
 
+def test_reference_menu_measures_preserved_spaces_before_opening_upwards(client, live_page, fast_generation):
+    from playwright.sync_api import expect
+
+    for i in (1, 2):
+        number = f"2026-0{i}234        000-2026-0{i}"
+        assert export_invoice(client, data=dict(FORM, number=number)).status_code == 200
+    page = open_editor(live_page)
+    page.set_viewport_size({"width": 1040, "height": 420})
+    page.locator("#doc_type").select_option("384")
+    field = page.locator("[name=ref_number]")
+    page.evaluate("async () => { await document.fonts.ready; }")
+    field.focus()
+    menu = page.locator(".combo-menu:visible")
+    expect(menu).to_be_in_viewport(ratio=1)
+    box = menu.bounding_box()
+    assert box["y"] + box["height"] <= field.bounding_box()["y"]
+
+
 def test_switch_to_cancellation_clears_only_the_suggested_date(live_page, cancellation):
     from playwright.sync_api import expect
 

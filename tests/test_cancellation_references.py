@@ -15,6 +15,26 @@ import app
 
 
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+@pytest.mark.parametrize("tax,discount", [("kleinunternehmer", "0"), ("de_19", "100")])
+def test_cancellation_csv_never_negates_zero(client, profile, tax, discount):
+    fields = dict(FORM, number="ORIG", profile=profile, tax_treatment=tax,
+                  discount=discount, discount_type="pct")
+    assert export_invoice(client, data=fields).status_code == 200
+    cancellation = dict(fields, number="STORNO", doc_type="381", correction_source="Invoice_ORIG.pdf")
+    assert export_invoice(client, data=cancellation).status_code == 200
+    for language, delimiter, zero, amount in [("de", ";", "0,00", "100,00"), ("en", ",", "0.00", "100.00")]:
+        client.set_cookie("lang", language)
+        response = client.get("/export/csv")
+        assert response.status_code == 200
+        _, original, reversal = csv.reader(io.StringIO(response.data.decode("utf-8-sig")), delimiter=delimiter)
+        assert reversal[0] == "STORNO" and reversal[14] == original[0] == "ORIG"
+        total = amount if discount == "0" else zero
+        negative = "-" + total if discount == "0" else zero
+        assert original[7:12] == [total, zero, total, zero, total]
+        assert reversal[7:12] == [negative, zero, negative, zero, negative]
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
 def test_cancellation_rejects_another_cancellation_but_allows_correction(client, profile):
     base = dict(FORM, profile=profile)
     assert export_invoice(client, data=base).status_code == 200

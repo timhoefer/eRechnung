@@ -218,8 +218,18 @@ def test_successful_revalidation_does_not_approve_stale_accounting_data(invoice)
     assert export(client, document).status_code == 409
 
 
-def test_current_calculation_changes_cannot_bypass_xml_comparison(invoice, monkeypatch):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_current_calculation_changes_cannot_bypass_xml_comparison(invoice, monkeypatch, legacy):
     client, document, _ = invoice
+    if legacy:
+        sidecar = document.with_suffix(".json")
+        data = json.loads(sidecar.read_bytes())
+        del data["_archive"]
+        sidecar.write_text(json.dumps(data))
+    # Even a successful display-cache hit must not authorize an export.
+    for _ in range(2):
+        page = html.fromstring(client.get("/settings/panel?year=all").data)
+        assert page.xpath('//span[@class="arch-amt"]')
     original = invoice_journal.compute_totals
     def changed_calculation(*args):
         values = list(original(*args))
