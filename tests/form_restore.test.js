@@ -1532,6 +1532,18 @@ for (const action of ['save', 'autosave']) {
   }
 }
 
+test('customer autosave reports a write failure and keeps the selected record and draft', async () => {
+  const {app, fields} = customerSwitchForm();
+  fields.buyer_city.value = 'Hamburg';
+  const errors = [];
+  app.flashError = message => errors.push(message);
+  app.changeFetch = async () => ({status: 503, json: async () => ({ok: false, message: 'Disk full'})});
+  await app.autosaveCustomer();
+  assert.deepEqual(errors, ['Disk full']);
+  assert.equal(app.selectedSavedCustomer().city, 'Berlin');
+  assert.equal(fields.buyer_city.value, 'Hamburg');
+});
+
 for (const flag of ['customerSavePending', 'customerDeletionPending', 'customerSwitchPending']) {
   test(`language switch cannot interrupt ${flag}`, async () => {
     const {app} = customerSwitchForm();

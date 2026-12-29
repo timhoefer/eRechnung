@@ -364,6 +364,30 @@ def archive_created_at(data: dict) -> datetime | None:
         return None
 
 
+def pending_invoice_number(output: Path) -> str | None:
+    """Reserve a staged export's number without completing or exposing the invoice."""
+    pending = output / ".archive-pending"
+    manifest = pending / "manifest.json"
+    try:
+        if (output.is_symlink() or output.is_junction()
+                or pending.is_symlink() or pending.is_junction() or not pending.is_dir()
+                or manifest.is_symlink() or not manifest.is_file()):
+            return None
+        number = _read(manifest).get("number")
+        # A filename can be lossy (A/B -> A_B). Use the journal's exact
+        # number only if the corresponding payload is present.
+        if isinstance(number, str) and number:
+            for stem in invoice_stems(number):
+                pdf = pending / (stem + ".pdf")
+                if not pdf.is_symlink() and pdf.is_file():
+                    return number
+    except (OSError, ArchiveError, RecursionError):
+        # Concurrent completion or an unreadable journal. Only a write may
+        # attempt recovery, with the full publication checks.
+        pass
+    return None
+
+
 def with_history_numbers(output: Path, numbers: Iterable[str]) -> set[str]:
     """Include orphaned history in number suggestions, never as active invoices."""
     used = set(numbers)

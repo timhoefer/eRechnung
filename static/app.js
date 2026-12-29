@@ -1514,7 +1514,7 @@ function autosaveCustomer() {
     .then(async (r) => {
       showPendingChange("customer", r.status === 428);
       const data = await r.json();
-      if (r.status === 409 && !data.form_errors?.length) flashError(data.message);
+      if (r.status >= 400 && r.status !== 428 && !data.form_errors?.length) flashError(data.message);
       return data;
     })
     .then((d) => {

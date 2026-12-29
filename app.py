@@ -67,6 +67,7 @@ from invoice_archive import (
     legacy_document_number,
     lower_suffix_alias,
     number_from_stem,
+    pending_invoice_number,
     publish_csv,
     recover_archive,
     recover_interrupted_deletion,
@@ -1970,9 +1971,28 @@ def confirm_customer_changes(customers: list[dict], before: list[dict] | None = 
             confirm_change(title, message, before, customers, details)
 
 
+class CustomerWriteError(Exception):
+    """The editor could not publish the updated customer list."""
+
+
+@app.errorhandler(CustomerWriteError)
+def customer_write_error(error):
+    message = translate(get_ui_lang(request))["customer_write_failed"]
+    if (request.endpoint in {"customers_autosave", "customers_items_save"}
+            or request.headers.get("X-Requested-With") == "fetch"):
+        return {"ok": False, "message": message}, 503
+    flash(message, "err")
+    return index(submitted_form=request.form), 503
+
+
 def save_customers(customers: list[dict]) -> None:
     confirm_customer_changes(customers)
-    _write_json(CUSTOMERS_FILE, customers)
+    try:
+        _write_json(CUSTOMERS_FILE, customers)
+    except (EditorFolderChanged, issuer_store.ScopeUnavailable):
+        raise
+    except OSError as exc:
+        raise CustomerWriteError from exc
 
 
 class CustomerNameConflict(Exception):
@@ -2324,9 +2344,12 @@ def _record_number(data: dict | None) -> str:
 
 
 def used_invoice_numbers() -> list[str]:
-    """Exact saved numbers, falling back to legacy filenames without usable metadata."""
+    """Reserve pending exports too, even though they are hidden from archive_records."""
+    pending = pending_invoice_number(output_dir())
     numbers = {number for document, data in archive_records()
                if (number := _record_number(data) or legacy_document_number(document))}
+    if pending:
+        numbers.add(pending)
     return sorted(with_history_numbers(output_dir(), numbers))
 
 
