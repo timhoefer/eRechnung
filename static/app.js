@@ -808,8 +808,9 @@ function savedItemsPool() {
 // ---- Eigene Positions-Combobox (gestyltes Dropdown statt <datalist>) -------
 // Shared mechanics only: each dropdown keeps its contents and selection behavior.
 class ComboDropdown {
-  constructor(minWidth) {
+  constructor(minWidth, menuClass = "") {
     this.minWidth = minWidth;
+    this.menuClass = menuClass;
     this.menu = null;
     this.input = null;
     this.trigger = null;
@@ -820,6 +821,7 @@ class ComboDropdown {
     if (!this.menu) {
       this.menu = document.createElement("div");
       this.menu.className = "combo-menu";
+      if (this.menuClass) this.menu.classList.add(this.menuClass);
       this.menu.hidden = true;
       document.body.appendChild(this.menu);
     }
@@ -852,10 +854,7 @@ class ComboDropdown {
     });
     this.menu.hidden = !options.length;
     if (trigger) trigger.setAttribute("aria-expanded", String(!!options.length));
-    if (options.length) {
-      this.position();
-      this.menu.querySelector(".active")?.scrollIntoView({block: "nearest"});
-    }
+    if (options.length) this.position(true);
   }
   close() {
     if (this.menu) this.menu.hidden = true;
@@ -863,7 +862,7 @@ class ComboDropdown {
     this.input = this.trigger = null;
     this.index = -1;
   }
-  position() {
+  position(revealActive = false) {
     if (!this.isOpen || !this.trigger) return;
     const r = this.trigger.getBoundingClientRect();
     const {clientWidth, clientHeight} = document.documentElement;
@@ -880,6 +879,8 @@ class ComboDropdown {
     const height = this.menu.getBoundingClientRect().height;
     const upwards = height > below && above > below;
     style.top = (upwards ? r.top - gap - height : r.bottom + gap) + "px";
+    // Resizing can reflow labels or shrink the list. Never fight manual scrolling.
+    if (revealActive) this.menu.querySelector(".active")?.scrollIntoView({block: "nearest"});
   }
   highlight(delta) {
     if (!this.isOpen) return;
@@ -904,12 +905,12 @@ class ComboDropdown {
         this.choose(this.index);
         event.preventDefault();
       } else if (select) event.preventDefault();
-    } else if (event.key === "Escape") this.close();
+    } else if (event.key === "Escape" || event.key === "Tab") this.close();
   }
 }
 const itemDropdown = new ComboDropdown(220);
 const customerDropdown = new ComboDropdown(240);
-const referenceDropdown = new ComboDropdown(240);
+const referenceDropdown = new ComboDropdown(240, "reference-menu");
 const unitDropdown = new ComboDropdown(140);
 
 function closeComboMenu() { itemDropdown.close(); }
@@ -1059,7 +1060,6 @@ function openRefMenu(input) {
   );
   referenceDropdown.open(input, pool.map(r => ({label: r.number, detail: r.date})),
     i => chooseRef(pool[i]));
-  referenceDropdown.menu.classList.add("reference-menu");
 }
 let referenceLoadPending = false;
 let dataDirectoryPending = false;
@@ -1234,6 +1234,7 @@ let _previewAbort = null;
 let _lastMini = null;
 let _miniCurrent = false;
 let _resumeOnInteraction = false;
+let languageHandoff = false;
 let _drawerAbort = null;
 let _drawerPages = null;
 const A4_W = 794; // 210 mm bei 96 dpi – logische Breite der Mini-Vorschau
@@ -1298,19 +1299,25 @@ function reuseMiniPreview(key) {
   return true;
 }
 function previewHandedOff() {
-  if (_miniCurrent || settingsOpen) return;
+  if (settingsOpen) return;
   // Blurring a field on submit may have queued the already displayed draft.
+  // Conversely, saving a design during autosave can change the key without input.
   const form = document.getElementById("invoice-form");
   if (form && _lastMini && reuseMiniPreview(miniPreviewData(form).toString())) return;
   // Even a browser with the Navigation API can silently cancel the request.
   // Resume only its preview on the next interaction, never the submitted POST.
+  _miniCurrent = false;
+  setMiniHint("");
   _resumeOnInteraction = true;
   if (document.getElementById("preview-label")?.textContent === window.MSG_LIVE_PREVIEW) {
     setPreviewHead(window.MSG_PREVIEW_PAUSED);
   }
 }
 for (const type of ["pointerdown", "keydown", "focus"]) {
-  window.addEventListener(type, () => {
+  window.addEventListener(type, event => {
+    // Let an intentional submit supersede the pending redirect before any new fetch.
+    if (languageHandoff && (event.target?.closest?.("#generate-btn") ||
+        (event.key === "Enter" && event.target?.form?.id === "invoice-form"))) return;
     if (_resumeOnInteraction) updatePreview(true);
   });
 }
@@ -1338,6 +1345,7 @@ function updatePreview(force) {
       // Stale-Guard wie im Drawer: war die Antwort schon gepuffert, ist abort() ein
       // No-op – ohne den Check könnte eine überholte Antwort die neuere überschreiben.
       if (ctrl.signal.aborted || settingsOpen) return;
+      languageHandoff = false;
       _lastMini = {key, revision: r.headers?.get("X-Preview-Revision")};
       _miniCurrent = true;
       setPreviewHead(window.MSG_LIVE_PREVIEW);
@@ -1750,8 +1758,9 @@ document.addEventListener("keydown", (e) => {
     closeFormatMenu();
   }
 });
-function repositionMenus() {
-  [itemDropdown, customerDropdown, referenceDropdown, unitDropdown].forEach(menu => menu.position());
+function repositionMenus(event) {
+  const revealActive = event.type === "resize";
+  [itemDropdown, customerDropdown, referenceDropdown, unitDropdown].forEach(menu => menu.position(revealActive));
   const fm = document.getElementById("format-menu");
   if (fm && !fm.hidden) positionFormatMenu();
 }
@@ -2016,21 +2025,26 @@ function resetInvoiceSubmission() {
 window.addEventListener("pageshow", (event) => {
   // Back navigation may restore the disabled button and JS state from bfcache.
   if (!event.persisted) return;
+  languageHandoff = false;
   resetInvoiceSubmission();
   updatePreview(true);
 });
 let lastNavigationSignal = null;
 window.navigation?.addEventListener("navigate", (event) => {
   lastNavigationSignal = event.signal;
+  if (!languageSwitchPending) languageHandoff = false;
   const exporting = event.sourceElement?.id === "invoice-form" && event.formData;
   if (!languageSwitchPending && !exporting) return;
-  // Stop also cancels fetches started inside the abort handler. Wait for the
-  // next frame and skip the refresh if another navigation has taken over.
-  event.signal.addEventListener("abort", () => requestAnimationFrame(() => {
-    if (lastNavigationSignal !== event.signal) return;
+  event.signal.addEventListener("abort", () => {
+    // The POST was interrupted even if another navigation has already taken over.
+    // Unlock the form without replaying it. Only the preview follows the latest navigation.
+    if (lastNavigationSignal === event.signal) languageHandoff = false;
     if (exporting) resetInvoiceSubmission();
-    if (invoiceSubmitState === "idle") updatePreview(true);
-  }), {once: true});
+    // Stop also cancels fetches started in this handler. Wait until the next frame.
+    requestAnimationFrame(() => {
+      if (lastNavigationSignal === event.signal && invoiceSubmitState === "idle") updatePreview(true);
+    });
+  }, {once: true});
 });
 // Keep both forms in place. A pending export can prevent autosave, so a
 // full-page confirmation could discard unsubmitted seller and invoice edits.
@@ -2097,6 +2111,11 @@ document.addEventListener("submit", async (e) => {
   // WebKit can reject a preview fetch as a network error during navigation.
   // Stop it before flushing saves, including the refresh triggered by autosave.
   cancelLivePreview();
+  // WebKit can also reject autosave while the previous language redirect is pending.
+  if (languageHandoff) {
+    languageHandoff = false;
+    window.stop();
+  }
   const button = e.submitter;
   if (button) button.disabled = true;
   clearTimeout(sellerSaveTimer);
@@ -2385,6 +2404,7 @@ async function switchLanguage(url) {
       }));
     }
     window.location.assign(url + target);
+    languageHandoff = true;
     navigating = true;
     previewHandedOff();
   } catch (error) {

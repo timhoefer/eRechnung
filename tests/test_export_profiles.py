@@ -131,6 +131,17 @@ def test_xrechnung_export_shows_same_notices_as_recheck(client, language, doc_ty
     assert result.xpath("./ul/li/text()") == notices
 
 
+def test_english_export_warnings_use_ui_language_for_german_invoice(client):
+    client.set_cookie("lang", "en")
+    app.save_seller(dict(app.load_seller(), phone="12"))
+    response = export_invoice(client, data=dict(FORM, profile="xrechnung", doc_type="386", language="de"))
+    assert response.status_code == 200
+    notices = html.fromstring(response.data).xpath('//div[contains(@class, "status ok")]/ul/li/text()')
+    assert any("[BR-DE-17]" in msg and "recommended invoice type codes" in msg for msg in notices)
+    assert any("[BR-DE-27]" in msg and "at least three digits" in msg for msg in notices)
+    assert any("[BR-DE-TMP-32]" in msg and "date of delivery or service" in msg for msg in notices)
+
+
 @pytest.mark.parametrize("language", ["de", "en"])
 def test_xrechnung_prepayment_notice_does_not_mask_missing_seller_phone(client, monkeypatch, language):
     # Omit the required phone number after form validation to exercise the real BR-DE rules.

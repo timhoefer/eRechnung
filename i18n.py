@@ -1207,10 +1207,20 @@ RULE_EN = {
         "380 (commercial invoice), 384 (corrected invoice), 389 (self-billed invoice), 381 (credit note), "
         "875 (partial construction invoice), 876 (partial final construction invoice) and 877 (final construction invoice)."
     ),
+    "BR-DE-19": "For a SEPA credit transfer (BT-81 code 58), the payment account (BT-84) should contain a valid IBAN.",
+    "BR-DE-20": "For a SEPA direct debit (BT-81 code 59), the debited account (BT-91) should contain a valid IBAN.",
+    "BR-DE-21": "The specification identifier (BT-24) should follow the XRechnung format.",
+    "BR-DE-26": "A corrected invoice (BT-3 code 384) should reference at least one preceding invoice (BG-3).",
+    "BR-DE-27": "The seller's contact phone number (BT-42) should contain at least three digits.",
+    "BR-DE-28": (
+        "The seller's contact email address (BT-43) should contain exactly one @ sign with at least two "
+        "characters on each side. Avoid spaces or dots next to the @ sign and dots at the start or end."
+    ),
     "BR-DE-TMP-32": (
         "An invoice should specify the date of delivery or service using the actual delivery date (BT-72), "
         "the invoicing period (BG-14) or a period for each invoice line (BG-26)."
     ),
+    "BR-TMP-2": "The external document location (BT-124) must be an absolute URL with a valid scheme.",
 }
 
 _RULE_TRANSLATIONS = {"de": RULE_DE, "en": RULE_EN}

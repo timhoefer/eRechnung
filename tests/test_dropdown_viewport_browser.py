@@ -47,6 +47,52 @@ def test_item_discount_at_bottom_edge(live_page, height, interaction):
     assert page.evaluate("window.scrollY") == scroll_y
 
 
+def test_reverse_tab_closes_upward_customer_list_before_editing_order_reference(live_page):
+    from playwright.sync_api import expect
+
+    app._write_json(app.CUSTOMERS_FILE, [{"name": f"Customer {i}"} for i in range(10)])
+    page = open_editor(live_page)
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.locator("#add-order-reference").click()
+    trigger = page.locator("[name=buyer_name]")
+    trigger.evaluate("el => window.scrollBy(0, el.getBoundingClientRect().bottom + 22 - innerHeight)")
+    trigger.focus()
+    menu = page.locator(".combo-menu:visible")
+    expect(menu).to_be_in_viewport(ratio=1)
+    page.keyboard.press("Shift+Tab")
+    expect(menu).to_have_count(0)
+    expect(trigger).to_have_attribute("aria-expanded", "false")
+    expect(trigger).not_to_be_focused()
+    expect(trigger).to_have_value("")
+
+
+def test_customer_highlight_survives_reflow_at_two_column_breakpoint(live_page):
+    from playwright.sync_api import expect
+
+    app._write_json(app.CUSTOMERS_FILE, [
+        {"name": f"Firma {i}", "city": "Neustadt an der Weinstraße", "vat_id": "DE123456789"}
+        for i in range(10)
+    ])
+    page = open_editor(live_page)
+    page.set_viewport_size({"width": 1040, "height": 800})
+    trigger = page.locator("[name=buyer_name]")
+    trigger.evaluate("el => window.scrollBy(0, el.getBoundingClientRect().top - 135)")
+    trigger.focus()
+    for _ in range(6):
+        trigger.press("ArrowDown")
+    menu = page.locator(".combo-menu:visible")
+    width = menu.bounding_box()["width"]
+    page.set_viewport_size({"width": 1120, "height": 800})
+    page.wait_for_function(
+        "w => document.querySelector('.combo-menu:not([hidden])').getBoundingClientRect().width < w",
+        arg=width,
+    )
+    expect(menu.locator(".active")).to_be_in_viewport(ratio=1)
+    expect(menu.locator(".active .combo-opt-desc")).to_have_text("Firma 5")
+    trigger.press("Enter")
+    expect(trigger).to_have_value("Firma 5")
+
+
 def test_customer_dropdown_scrolls_internally_and_grows_on_resize(live_page):
     from playwright.sync_api import expect
 
@@ -76,3 +122,5 @@ def test_customer_dropdown_scrolls_internally_and_grows_on_resize(live_page):
         arg=height,
     )
     expect(menu).to_be_in_viewport(ratio=1)
+    page.set_viewport_size({"width": 260, "height": 275})
+    expect(menu.locator(".active")).to_be_in_viewport(ratio=1)

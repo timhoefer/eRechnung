@@ -398,6 +398,8 @@ def test_superseded_language_switch_cannot_repopulate_a_new_invoice(live_page, f
         english.click(no_wait_after=True)
     if destination == "export":
         # A locator would wait for the pending redirect, unlike a real click.
+        exports = []
+        page.on("request", lambda req: exports.append(req) if req.method == "POST" and "/generate" in req.url else None)
         with page.expect_request("**/generate*"):
             page.mouse.click(button["x"] + 6, button["y"] + 6)
         page.wait_for_url("**/generate*")
@@ -405,6 +407,7 @@ def test_superseded_language_switch_cannot_repopulate_a_new_invoice(live_page, f
         with page.expect_navigation():
             page.locator(".actions a.link").click()
         expect(page.locator("#invoice-number")).not_to_have_value(FORM["number"])
+        assert len(exports) == 1
     else:
         page.goto(live_page[1] + "/?issuer=default")
     expect(page.locator("[name=buyer_name]")).to_have_value("")

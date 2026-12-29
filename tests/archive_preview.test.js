@@ -90,6 +90,28 @@ test("committing an already previewed value on blur keeps the live title during 
   assert.equal(elements["preview-label"].textContent, "Live preview");
 });
 
+test("a design saved during language switch reaches the preview after a silent cancellation", async () => {
+  const {app, elements} = loadApp();
+  const form = elements["invoice-form"] = {design_revision: "before"};
+  app.window.PREVIEW_URL = "/preview-html";
+  app.window.MSG_PREVIEW_PAUSED = "Preview paused";
+  app.window.location = {assign() {}};
+  app.saveNavigationDraft = () => "#draft";
+  app.fetch = async (_, {body}) => ({ok: true, text: async () => body.get("design_revision")});
+  app.updatePreview();
+  await new Promise(resolve => setImmediate(resolve));
+  app.flushSellerSaves = async () => {
+    form.design_revision = "after";
+    app.updatePreview(true);
+    return true;
+  };
+  await app.switchLanguage("/setlang/en");
+  assert.equal(elements["preview-frame"].srcdoc, "before");
+  app.window.dispatchEvent(new Event("pointerdown"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(elements["preview-frame"].srcdoc, "after");
+});
+
 for (const outcome of ["abort", "back", "superseded", "no navigation API"]) {
   test(`language navigation during the preview debounce: ${outcome}`, async () => {
     const navigation = outcome === "no navigation API" ? undefined : new EventTarget();

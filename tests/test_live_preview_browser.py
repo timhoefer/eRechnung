@@ -152,6 +152,34 @@ def test_stopped_navigation_during_preview_debounce(live_page, stop):
         expect(page.locator("#generate-btn")).to_be_disabled()
 
 
+def test_stopping_language_switch_that_replaced_export_unlocks_form(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    if page.context.browser.browser_type.name != "chromium":
+        pytest.skip("Page.stopLoading is a Chromium DevTools command")
+    devtools = page.context.new_cdp_session(page)
+    fill_invoice(page)
+    language = page.locator(".langswitch a:not(.active)")
+    language.scroll_into_view_if_needed()
+    link = language.bounding_box()
+    generate = page.locator("#generate-btn")
+    held = []
+    page.route("**/generate*", lambda route: held.append(route))
+    page.route("**/setlang/**", lambda route: held.append(route))
+    with page.expect_request("**/generate*"):
+        generate.click(no_wait_after=True)
+    # A locator would wait for the pending navigation before clicking.
+    with page.expect_request("**/setlang/**"):
+        page.mouse.click(link["x"] + 5, link["y"] + 5)
+    devtools.send("Page.stopLoading")
+    expect(generate).to_be_enabled()
+    page.locator("[name=unit_price]").fill("200")
+    expect(page.frame_locator("#preview-frame").locator(".grand .amt")).to_have_text("EUR 238.00")
+    assert [route.request.method for route in held] == ["POST", "GET"]
+    assert not list(app.OUTPUT_DIR.glob("*.json"))
+
+
 def test_preview_resumes_after_edit_interrupts_export_and_reports_failure(live_page):
     from playwright.sync_api import expect
 
