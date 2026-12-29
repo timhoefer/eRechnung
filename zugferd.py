@@ -907,8 +907,8 @@ def schematron_available() -> bool:
     return True
 
 
-# Bump when validation or extraction changes. Revision 7 rejects ambiguous invoice attachments.
-_VALIDATION_REVISION = 7
+# Bump when validation or extraction changes. Revision 8 checks page and annotation attachments.
+_VALIDATION_REVISION = 8
 
 
 def validation_ruleset() -> str | None:
@@ -1038,11 +1038,30 @@ def validate_schematron(xml: bytes) -> dict:
     return out
 
 
-def _pdf_file_specs(catalog):
-    """Include associated files and every level of the embedded-files name tree."""
-    if "/AF" in catalog:
-        for ref in catalog["/AF"]:
-            yield "", ref.get_object()
+def _pdf_associated_files(owner):
+    if "/AF" in owner:
+        files = owner["/AF"]
+        if isinstance(files, list):
+            for ref in files:
+                yield "", ref.get_object()
+
+
+def _pdf_file_specs(reader):
+    """Include document, page and annotation files, even without a name tree."""
+    catalog = reader.root_object
+    yield from _pdf_associated_files(catalog)
+    for page in reader.pages:
+        yield from _pdf_associated_files(page)
+        annotations = page.annotations
+        if not isinstance(annotations, list):
+            continue
+        for ref in annotations:
+            annotation = ref.get_object()
+            if not isinstance(annotation, dict):
+                continue
+            yield from _pdf_associated_files(annotation)
+            if "/FS" in annotation:
+                yield "", annotation["/FS"]
     if "/Names" not in catalog or "/EmbeddedFiles" not in catalog["/Names"]:
         return
     # pypdf 6.12's attachment_list stops after the first level of /Kids.
@@ -1061,21 +1080,28 @@ def _pdf_file_specs(catalog):
                 yield entries[i].get_object(), entries[i + 1].get_object()
 
 
-def _pdf_xml_streams(catalog):
+def _pdf_xml_streams(reader):
+    from pypdf.generic import NullObject
+
     # /AF, the name tree and /UF and /F often refer to the same stream.
     # Group by resolved object, never by filename or attachment contents.
     streams: dict[int, tuple[Any, set[str]]] = {}
-    for name, spec in _pdf_file_specs(catalog):
-        if "/EF" not in spec:
+    for name, spec in _pdf_file_specs(reader):
+        if not isinstance(spec, dict) or "/EF" not in spec:
             continue
         names = {str(name).casefold()}
         names.update(str(spec[k]).casefold() for k in ("/UF", "/F") if k in spec)
         named_xml = any(n.endswith(".xml") for n in names)
         embedded = spec["/EF"]
+        # A PDF dictionary can encode an absent optional entry as null.
+        if isinstance(embedded, NullObject):
+            continue
         for key in ("/UF", "/F"):
             if key not in embedded:
                 continue
             stream = embedded[key]
+            if isinstance(stream, NullObject):
+                continue
             if named_xml or stream.get("/Subtype") in ("/text/xml", "/application/xml"):
                 _, aliases = streams.setdefault(id(stream), (stream, set()))
                 aliases.update(names)
@@ -1102,7 +1128,7 @@ def extract_xml_from_pdf(pdf_bytes: bytes) -> bytes | None:
     import pypdf
 
     reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
-    streams = _pdf_xml_streams(reader.root_object)
+    streams = _pdf_xml_streams(reader)
     standard = {"factur-x.xml", "zugferd-invoice.xml", "xrechnung.xml"}
     invoice = None
     for stream, names in streams:
