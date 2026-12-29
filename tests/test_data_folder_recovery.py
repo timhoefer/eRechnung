@@ -3,7 +3,7 @@ import errno
 import json
 import os
 import shutil
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 from helpers import configure_test_store, editor_client, export_invoice
@@ -15,6 +15,7 @@ from test_issuer_profiles import fast_generation as fast_generation
 import app as m
 import invoice_archive
 import invoice_revisions
+import issuer_store
 
 
 @pytest.mark.parametrize("linked", [False, True])
@@ -45,6 +46,46 @@ def test_move_rejects_unsynced_external_issuer_before_creating_directories(clien
     assert m.set_data_dir(str(target)) == (False, "data_dir_err_nested")
     assert not (tmp_path / "elsewhere").exists()
     assert m.SELLER_FILE.exists() and not m.CONFIG_FILE.exists()
+
+
+@pytest.mark.parametrize("parent", [
+    "C:/Archive/issuers", "//nas/Archive/issuers", "//nas/issuers", "//?/UNC/nas/issuers",
+])
+def test_windows_profile_paths_include_directly_shared_issuers(parent):
+    profile = PureWindowsPath(parent) / ("dcba0123" * 4)
+    assert issuer_store.is_issuer_subfolder(profile)
+    assert issuer_store.is_issuer_subfolder(profile / "output")
+
+
+def test_windows_share_check_requires_an_exact_share_and_immediate_profile_id():
+    issuer = "AC" * 16
+    share = PureWindowsPath("//nas/Issuers")
+    assert issuer_store.is_issuer_subfolder(share / issuer)
+    assert not issuer_store.is_issuer_subfolder(share)
+    assert not issuer_store.is_issuer_subfolder(share / "Archive" / issuer)
+    assert not issuer_store.is_issuer_subfolder(PureWindowsPath("//nas/OtherIssuers") / issuer)
+    assert not issuer_store.is_issuer_subfolder(PureWindowsPath(f"//issuers/{issuer}/Archive"))
+    assert not issuer_store.is_issuer_subfolder(PureWindowsPath("//./issuers") / issuer)
+
+
+@pytest.mark.parametrize("linked", ["profile", "parent", "child"])
+def test_external_profile_alias_blocks_move_startup_and_reconnect(client, tmp_path, linked):
+    root = m.DATA_DIR
+    profile = tmp_path / "OneDrive" / "Issuers" / ("dcba0123" * 4)
+    directory = profile / "output" if linked == "child" else profile
+    (directory / "output").mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(profile.parent if linked == "parent" else directory, target_is_directory=True)
+    target = alias / profile.name if linked == "parent" else alias
+
+    assert m.set_data_dir(str(target)) == (False, "data_dir_err_nested")
+    m._write_json(m.CONFIG_FILE, {"data_dir": str(target)})
+    assert m._open_configured_archive()
+    assert client.get("/").status_code == 503
+    assert client.post("/data-dir/reconnect", data={"data_dir": str(target)}).status_code == 503
+    assert not (directory / ".erechnung.lock").exists()
+    assert client.post("/data-dir/reconnect", data={"data_dir": str(root)}).status_code == 303
+    assert client.get("/").status_code == 200
 
 
 def test_configured_profile_requires_reconnecting_the_shared_root(client, tmp_path):

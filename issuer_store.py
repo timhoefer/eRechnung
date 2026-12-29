@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 from itertools import pairwise
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from seller_legal import LEGAL_FIELDS
 
@@ -36,10 +36,16 @@ class IssuerError(ValueError):
         super().__init__(message)
 
 
-def is_issuer_subfolder(resolved: Path) -> bool:
+def is_issuer_subfolder(resolved: PurePath) -> bool:
     """Reserve the profile tree even on case-insensitive or partially synced volumes."""
+    parts = resolved.parts
+    # pathlib folds the server and share into one anchor for both UNC forms.
+    # Only the share can be a profile's parent, never a server or device prefix.
+    server, _, share = resolved.drive.rpartition("\\")
+    if server.startswith("\\\\") and server not in (r"\\?", r"\\."):
+        parts = (share, *parts[1:])
     return any(parent.casefold() == "issuers" and _ISSUER_ID.fullmatch(child.casefold())
-               for parent, child in pairwise(resolved.parts))
+               for parent, child in pairwise(parts))
 
 
 def issuer_directory(root: Path, issuer: str) -> Path:
