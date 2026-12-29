@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 from collections import Counter, OrderedDict
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
@@ -631,9 +632,43 @@ def _move_history_paths(*inventories: dict[Path, dict[str, set[str]]]) -> dict[P
     return reservations
 
 
+def _move_stem_alias_conflict(target: Path, source: set[Path], existing: set[Path]) -> bool:
+    """Reject distinct document stems that resolve to one bundle on the destination volume."""
+    incoming: dict[tuple[Path, str], set[str]] = {}
+
+    def stems(paths: set[Path]) -> Iterable[tuple[tuple[Path, str], str, Path]]:
+        for path in paths:
+            if path.parent.name == "output" and path.suffix.lower() in {".pdf", ".json", ".xml"}:
+                directory, name = path.parent, path.stem
+            elif path.parent.name == ".versions":
+                directory, name = path.parent.parent, path.name
+            else:
+                continue
+            yield (directory, unicodedata.normalize("NFC", name).casefold()), name, path
+
+    for key, name, _ in stems(source):
+        incoming.setdefault(key, set()).add(name)
+    # Inspect the actual target rather than guessing case sensitivity from
+    # the OS. A second check after copying also covers two incoming aliases.
+    for inventory in (existing, source):
+        for key, name, path in stems(inventory):
+            for other in incoming.get(key, ()):
+                if name == other:
+                    continue
+                sibling = path.with_name(other + path.name[len(name):])
+                try:
+                    if (target / path).samefile(target / sibling):
+                        return True
+                except FileNotFoundError:
+                    continue
+    return False
+
+
 def _move_bundle_conflict(old: Path, target: Path, source: set[Path], existing: set[Path],
                           reservations: dict[Path, set[Path]]) -> bool:
     """Do not combine unrelated documents just because their stems match."""
+    if _move_stem_alias_conflict(target, source, existing):
+        return True
     groups: dict[Path, set[Path]] = {}
     histories: dict[Path, set[Path]] = {}
     for path in source | existing:
