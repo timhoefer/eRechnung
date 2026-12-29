@@ -98,6 +98,7 @@ def export_invoice(client, *, data, query_string=None, follow_redirects=False):
         if output_scope:
             fields.setdefault("output_scope", output_scope[0])
         fields["seller_revision"] = page.xpath('//*[@id="invoice-form"]/input[@name="seller_revision"]/@value')[0]
+        fields.setdefault("design_revision", page.xpath('//*[@id="invoice-form"]/input[@name="design_revision"]/@value')[0])
         correction = page.xpath('//*[@id="invoice-form"]/input[@name="correction_revision"]/@value')
         if correction:
             fields.setdefault("correction_revision", correction[0])

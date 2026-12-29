@@ -2230,6 +2230,23 @@ def _invoice_identity(form) -> InvoiceIdentity:
     )
 
 
+def _assigned_design() -> dict:
+    return invoice_design.assigned_settings(invoice_design.read(SELLER_FILE.parent), current_issuer())
+
+
+def _reviewed_design(form, *, exporting: bool) -> dict:
+    """Render the checked snapshot. Other issuers' template edits do not affect it."""
+    settings = _assigned_design()
+    revisions = form.getlist("design_revision")
+    if not revisions:
+        # Older forms can only imply the original standard layout on export.
+        if not exporting or settings == invoice_design.DEFAULT:
+            return settings
+    elif revisions == [invoice_design.revision(settings)]:
+        return settings
+    raise invoice_design.DesignError("export_design_conflict" if exporting else "design_conflict", 409)
+
+
 def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=None, seller_override=None):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
     # Only previews tolerate unfinished input. Export uses the validated snapshot.
@@ -2252,8 +2269,9 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
         "order_reference": form.get("order_reference", "").strip() or None,
         "bank_account": form.get("bank_account", ""),
     }
-    design = (invoice_design.validate_settings(design_override) if design_override is not None else
-              invoice_design.assigned_settings(invoice_design.read(SELLER_FILE.parent), current_issuer()))
+    # The designer supplies its validated draft, export its checked snapshot.
+    # Ordinary previews read the current settings and compare the editor token.
+    design = design_override if design_override is not None else _reviewed_design(form, exporting=inputs is not None)
     if design != invoice_design.DEFAULT:
         inv["design"] = design
     buyer = buyer_from_form(form)
@@ -2459,7 +2477,7 @@ def _correction_revision() -> str:
 
 @app.route("/")
 def index(submitted_form=None, master_conflict=False, form_errors=None, correction_conflict=False,
-          validation_errors=None, validation_intro=None):
+          validation_errors=None, validation_intro=None, design_error=None):
     profile_scope = g.output_scope if "output_scope" in g else _profile_output_scope()
     seller = invoice_seller()
     archive_ready = profile_scope != "" and _data_dir_ready(seller_file().parent)
@@ -2489,17 +2507,19 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
                                    else (draft or {}).get("invoice", {}).get("order_reference")) or ""
     # Keep old template notes visible and editable when starting a fresh invoice.
     # Explicitly cleared/submitted and archived values always take precedence.
+    try:
+        design = _assigned_design()
+        design_revision = invoice_design.revision(design)
+        defaults["closing_note"] = design["closing_note"]
+    except invoice_design.DesignError as error:
+        # Keep the draft editable even with an unreadable template store.
+        design_revision = ""
+        design_error = error.code
+        defaults["closing_note"] = ""
     if submitted_form is not None:
         defaults["closing_note"] = submitted_form.get("closing_note", "")
     elif draft is not None:
         defaults["closing_note"] = draft.get("invoice", {}).get("closing_note") or ""
-    else:
-        try:
-            defaults["closing_note"] = invoice_design.assigned_settings(
-                invoice_design.read(SELLER_FILE.parent), current_issuer())["closing_note"]
-        except invoice_design.DesignError:
-            # A damaged design file must not prevent opening the invoice form.
-            defaults["closing_note"] = ""
     # Erststart: noch kein Datenordner gewählt UND keine Stammdaten -> beim ersten
     # Öffnen aktiv nach dem Speicherort fragen (Vorschlag: sichtbarer Dokumente-Ordner
     # statt des versteckten Application-Support-Standards).
@@ -2512,6 +2532,8 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         "form.html",
         seller=seller,
         seller_revision=seller_revision(seller),
+        design_revision=design_revision,
+        design_error=design_error,
         correction_revision=_correction_revision(),
         can_cancel=not _is_cancellation(g.get("correction_original")),
         correction_conflict=correction_conflict,
@@ -2682,11 +2704,14 @@ def _design_response(state):
         ]})
     return {"templates": templates, "assigned": assigned,
             "issuer": _design_issuer(),
+            "assigned_revision": invoice_design.revision(invoice_design.assigned_settings(state, current_issuer())),
             "revision": invoice_design.revision(state), "scope": issuer_scope()}
 
 
 @app.errorhandler(invoice_design.DesignError)
 def _design_error(error):
+    if request.endpoint == "generate":
+        return index(submitted_form=request.form, design_error=error.code), error.status
     return {"error": translate(get_ui_lang(request))[error.code]}, error.status
 
 
@@ -2937,6 +2962,7 @@ def generate():
     # silently refresh the issuer revision and conceal an external master edit.
     if master_changed:
         return index(submitted_form=request.form, master_conflict=True), 409
+    verified_design = _reviewed_design(request.form, exporting=True)
 
     def invalid_form(message, errors=None):
         flash(message, "err")
@@ -2947,7 +2973,8 @@ def generate():
     if inputs.errors:
         return invalid_form(ui["input_check_fields"], [dict(error, message=ui[error["key"]]) for error in inputs.errors])
     try:
-        data, html, totals = _assemble(request.form, inputs=inputs, seller_override=verified_seller)
+        data, html, totals = _assemble(request.form, inputs=inputs, seller_override=verified_seller,
+                                       design_override=verified_design)
     except ArithmeticError:
         return invalid_form(ui["input_number_range"],
                             [{"field": "unit_price", "index": 0, "message": ui["input_number_range"]}])

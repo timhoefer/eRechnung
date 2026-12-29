@@ -186,6 +186,7 @@ STRINGS = {
     "design_invalid": ("Bitte prüfe deine Designauswahl und die Akzentfarbe (#RRGGBB).", "Check your design choices and accent color (#RRGGBB)."),
     "design_name_required": ("Bitte gib der Vorlage einen Namen (maximal 80 Zeichen).", "Give your template a name (up to 80 characters)."),
     "design_conflict": ("Die Vorlagen oder der Datenordner wurden inzwischen geändert. Lade den aktuellen Stand, bevor du es erneut versuchst.", "The templates or data folder have changed. Load the current state before trying again."),
+    "export_design_conflict": ("Das Rechnungsdesign hat sich geändert. Dein Entwurf bleibt erhalten. Bitte prüfe die aktuelle Vorschau vor dem Export.", "The invoice design has changed. Your draft has been kept. Please review the updated preview before exporting."),
     "design_shared_confirm": ("Bitte bestätige die Änderung für die weiteren Aussteller oder speichere eine neue Vorlage.", "Confirm the change for the other issuers, or save a new template."),
     "design_unreadable": ("Die gespeicherten Layoutvorlagen sind nicht lesbar. Bitte prüfe invoice_designs.json in deinem Datenordner. Es wurde nichts überschrieben.", "The saved templates cannot be read. Check invoice_designs.json in your data folder. Nothing was overwritten."),
     "design_save_failed": ("Das Design konnte nicht gespeichert werden. Deine Änderungen bleiben im Designer erhalten.", "The design could not be saved. Your edits remain in the designer."),

@@ -160,6 +160,7 @@
 {% elif g.recovery_gone %}
 <div class="callout" role="alert">{{ t.recover_gone }}</div>
 {% elif master_conflict and not pending_review %}<div class="callout" id="export-conflict" role="alert">{{ t.export_master_conflict }}</div>{% endif %}
+<div class="callout" id="export-design-conflict" role="alert" {% if not design_error %}hidden{% endif %}>{{ t[design_error or 'export_design_conflict'] }}</div>
 {% set details_chevron -%}
   <span class="details-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></span>
 {%- endset %}
@@ -330,6 +331,7 @@
   <input type="hidden" name="_customer_identity" value="">
   <input type="hidden" name="issuer" value="{{ issuer_id }}">
   <input type="hidden" name="seller_revision" value="{{ seller_revision }}">
+  <input type="hidden" name="design_revision" value="{{ design_revision }}">
   {% if correction_source %}
   <input type="hidden" name="correction_source" value="{{ correction_source }}">
   {% if not correction_conflict %}

@@ -627,7 +627,7 @@ function restoreForm(form, data) {
   if (data._customer_identity) setCustomerIdentity(data._customer_identity[0]);
   restoreItemFields(form, InvoiceItems.fromDraft(data));
   Object.keys(data).forEach((name) => {
-    if (["issuer", "data_scope", "output_scope", "seller_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity", "_review_items"].includes(name) || InvoiceItems.fields.includes(name)) return;
+    if (["issuer", "data_scope", "output_scope", "seller_revision", "design_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity", "_review_items"].includes(name) || InvoiceItems.fields.includes(name)) return;
     if (window.REVISION_TICKET && ["number", "doc_type", "ref_number", "ref_date"].includes(name)) return;
     if (window.CORRECTION_SOURCE && (["ref_number", "ref_date"].includes(name)
       || (name === "doc_type" && !["381", "384"].includes(data[name][0])))) return;
@@ -2258,6 +2258,11 @@ let restoredFromLang = false;
       if (draft && !parsed[name]) parsed[name] = draft;
     }
     const form = document.getElementById("invoice-form");
+    // A language switch or an unrelated validation error can also reload
+    // the editor with a newly assigned design. Make that visible on retry.
+    if (parsed.design_revision && parsed.design_revision[0] !== form.elements.design_revision.value) {
+      document.getElementById("export-design-conflict").hidden = false;
+    }
     // An unchecked acknowledgement is absent from FormData. Never silently
     // adopt the new revision from a language-switch GET for an older draft.
     const revision = form.querySelector('input[type="hidden"][name="correction_revision"]');
