@@ -3380,8 +3380,8 @@ def _settings_context() -> dict:
                 currency = inv.get("currency") or "EUR"
                 if inv.get("issue_date"):
                     issue_date = date.fromisoformat(inv["issue_date"])
-                # Only check the row shape here. Visible rows get the full
-                # calculation below, exports independently verify their sources.
+                # Check the row shape before filtering. Every filtered candidate
+                # is verified below, and exports independently reread their sources.
                 exportable = isinstance(d.get("items"), list) and all(
                     isinstance(item, dict) and "quantity" in item and "unit_price" in item
                     for item in d["items"])
@@ -3469,16 +3469,23 @@ def _settings_context() -> dict:
     total = len(archive)
     pages = max(1, (total + 99) // 100)
     page = max(1, min(request.args.get("page", 1, type=int) or 1, pages))
-    archive = archive[(page - 1) * 100:page * 100]
-    for row in archive:
+    start = (page - 1) * 100
+    archive = filtered_rows[start:start + 100]
+    # Select all and quarter selections span every page of the filter. Apply
+    # the same document check to each candidate, even when it is off screen.
+    for index, row in enumerate(filtered_rows):
         source = row.pop("amount_source")
         document = issuer_output_dir(row["issuer_id"]) / row["filename"]
-        if source is not None and not invoice_documents.matches_summary(document, source, row["issuer_id"]):
+        if source is not None and not invoice_documents.matches_summary(
+            document, source, row["issuer_id"], scan_index=index
+        ):
             csv_problem = csv_problem or row["filename"]
             row.update(document_conflict=True, number=number_from_stem(document.stem), buyer=None,
                        can_export=False, can_correct=False,
                        can_revise=False, has_draft=False)
-        elif source is not None:
+        if not start <= index < start + 100:
+            continue
+        if source is not None and not row["document_conflict"]:
             try:
                 inv = source["invoice"]
                 treatment = TAX_TREATMENTS.get(inv.get("tax_treatment") or "de_19", TAX_TREATMENTS["de_19"])
@@ -3705,7 +3712,7 @@ def export_csv():
             if p in selected_revisions and selected_revisions[p] != archive_row_revision(p, identity):
                 raise JournalConflict(p.name, "changed")
             issue = record["date"]
-            treatment = TAX_TREATMENTS[d["invoice"].get("tax_treatment") or "de_19"]
+            treatment = TAX_TREATMENTS[record["tax_treatment"]]
             sign = -1 if record["type"] == "381" else 1
             # Check number and date before filtering: conflicting copies may
             # disagree on the date. Recheck even excluded files at the end.

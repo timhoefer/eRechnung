@@ -30,7 +30,12 @@ def document_stamp(document: Path) -> tuple[int, ...]:
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-@lru_cache(maxsize=4096)
+# A filtered archive scan admits a stable prefix. Allow two files per
+# XRechnung plus one visible page of validation results outside that prefix.
+ARCHIVE_CACHE_ROWS = 4096
+
+
+@lru_cache(maxsize=2 * ARCHIVE_CACHE_ROWS + 100)
 def _digest(document: Path, stamp: tuple[int, ...]) -> str:
     with document.open("rb") as stream:
         value = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -39,9 +44,10 @@ def _digest(document: Path, stamp: tuple[int, ...]) -> str:
     return value
 
 
-def document_digest(document: Path) -> str:
+def document_digest(document: Path, *, cache: bool = True) -> str:
     """Share the file-version cache between document and metadata checks."""
-    return _digest(document, document_stamp(document))
+    digest = _digest if cache else _digest.__wrapped__
+    return digest(document, document_stamp(document))
 
 
 def _write(target: Path, raw: bytes) -> None:

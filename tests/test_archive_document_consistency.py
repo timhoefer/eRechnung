@@ -1,20 +1,29 @@
 """Archive rows and templates must describe the document actually on disk."""
 
+import csv
+import io
 import json
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from helpers import write_receipted_sidecar
+from lxml import html
 from pypdf import PdfReader
 from test_archive_action_revisions import archive_row, issue
 from test_invoice_inputs import injected
 from test_invoice_revisions import SOURCE, begin, save
-from test_issuer_profiles import FORM, SELLER, add_issuer
+from test_issuer_profiles import FORM, SELLER, YEAR, add_issuer
 from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
+from test_review_regressions import seed_archive
 
 import app
+import invoice_documents
 import invoice_journal
+import validation_status
 from invoice_archive import invoice_stems
+from zugferd import TAX_TREATMENTS, build_xml
 
 
 def assert_conflict(row, buyer):
@@ -33,6 +42,139 @@ def assert_template_blocked(client, filename):
     response = client.get("/", query_string={"from": filename})
     assert response.status_code == 409
     assert "window.DRAFT" not in response.text
+
+
+def csv_rows(response):
+    assert response.status_code == 200 and response.mimetype == "text/csv"
+    return list(csv.DictReader(io.StringIO(response.data.decode("utf-8-sig")), delimiter=";"))
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+@pytest.mark.parametrize("language,old,new", [("en", "non_eu", "eu_reverse"), ("de", "eu_reverse", "non_eu")])
+def test_reverse_charge_revision_checks_treatment_even_with_equal_code_rate_and_totals(
+    client, fast_generation, profile, language, old, new,
+):
+    fields = dict(profile=profile, language=language, buyer_country="AT", buyer_vat_id="ATU12345678")
+    issue(client, tax_treatment=old, **fields)
+    pdf, = app.OUTPUT_DIR.glob("*.pdf")
+    sidecar = pdf.with_suffix(".json")
+    previous = sidecar.read_bytes()
+    before, = csv_rows(client.get("/export/csv"))
+    assert before["Behandlung"] == TAX_TREATMENTS[old]["label"]["de"]
+    assert save(client, begin(client, source=pdf.name), tax_treatment=new, **fields).status_code == 200
+    current = sidecar.read_bytes()
+    after, = csv_rows(client.get("/export/csv"))
+    assert after == dict(before, Behandlung=TAX_TREATMENTS[new]["label"]["de"])
+
+    sidecar.write_bytes(previous)
+    assert_template_blocked(client, pdf.name)
+    for response in (
+        client.get("/export/csv"),
+        client.get("/export/csv", query_string={"file": pdf.name}),
+        client.get("/export/csv?to=2000-01-01"),
+        client.post("/export/csv", json={"entries": [["default", pdf.name]]}),
+    ):
+        assert response.status_code == 409 and "Content-Disposition" not in response.headers
+    assert sidecar.read_bytes() == previous
+    sidecar.write_bytes(current)
+    assert csv_rows(client.get("/export/csv")) == [after]
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+@pytest.mark.parametrize("conflict", ["receipt", "legacy", "amount"])
+def test_select_all_excludes_conflicts_on_every_page_of_filtered_archive(client, fast_generation, profile, conflict):
+    issue(client, profile=profile)
+    pdf = app.OUTPUT_DIR / SOURCE
+    sidecar = pdf.with_suffix(".json")
+    if conflict == "legacy":
+        data = json.loads(sidecar.read_bytes())
+        del data["_archive"]
+        app._write_json(sidecar, data)
+    issue(client, number="OLD", issue_date=f"{YEAR-1}-12-01", due_date=f"{YEAR-1}-12-15")
+    issuer, directory = add_issuer(client)
+    app._write_json(directory / "seller.json", dict(SELLER, name="Second Company"))
+    issue(client, issuer=issuer)
+    seed_archive(100)
+
+    def candidates(page, **filters):
+        query = {"page": page, "sort": "number", "year": YEAR, "issuer": "default"} | filters
+        response = client.get("/settings/panel", query_string=query)
+        doc = html.fromstring(response.data)
+        entries = json.loads(doc.xpath("//script[@data-archive-candidates]/text()")[0])
+        selected = {(owner, name, revision) for owner, name, _, revision in entries}
+        for box in doc.xpath("//input[@data-archive-entry]"):
+            assert (tuple(json.loads(box.get("value"))) in selected) == ("disabled" not in box.attrib)
+        return entries
+
+    valid = candidates(1)
+    assert len(valid) == 101 and valid[-1][:3] == ["default", SOURCE, f"{YEAR}-Q4"]
+    target = pdf if conflict == "receipt" else sidecar
+    original = target.read_bytes()
+    if conflict == "amount":
+        # A receipt alone cannot guarantee that an old amount is still calculable.
+        data = json.loads(sidecar.read_bytes())
+        data["items"][0]["unit_price"] = "1e100"
+        write_receipted_sidecar(pdf, data)
+    elif conflict == "legacy":
+        data["items"][0]["unit_price"] = "900"
+        app._write_json(sidecar, data)
+    else:
+        # A cosmetic change leaves the XML exportable, but the row no longer matches its receipt.
+        pdf.write_bytes(original + b"\n% annotation\n")
+        assert len(csv_rows(client.get("/export/csv", query_string={"file": SOURCE}))) == 1
+    for page in (1, 2):
+        entries = candidates(page)
+        assert entries == valid[:-1]
+        rows = csv_rows(client.post("/export/csv", json={
+            "entries": [[owner, name, revision] for owner, name, _, revision in entries],
+        }))
+        assert {row["Nummer"] for row in rows} == {f"TEST-{index:04d}" for index in range(100)}
+    assert len(candidates(1, issuer="all")) == 101
+    assert len(candidates(1, year="all")) == 101
+    target.write_bytes(original)
+    assert len(candidates(1)) == len(candidates(2)) == 101
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_page_change_only_rereads_overflow_and_changed_documents(client, monkeypatch, legacy):
+    # Exercise a scan one row larger than the caches without writing thousands of invoices.
+    monkeypatch.setattr(validation_status, "ARCHIVE_CACHE_ROWS", 100)
+    monkeypatch.setattr(invoice_documents, "_legacy_record",
+                        lru_cache(100)(invoice_documents._legacy_record.__wrapped__))
+    monkeypatch.setattr(validation_status, "_digest",
+                        lru_cache(200)(validation_status._digest.__wrapped__))
+    seed_archive(101)
+    if not legacy:
+        for pdf in app.OUTPUT_DIR.glob("*.pdf"):
+            data = json.loads(pdf.with_suffix(".json").read_bytes())
+            data["invoice"]["profile"] = "xrechnung"
+            pdf.with_suffix(".xml").write_bytes(build_xml(data))
+            write_receipted_sidecar(pdf, data)
+
+    reads = []
+    original = Path.open
+
+    def counted(path, *args, **kwargs):
+        if path.parent == app.OUTPUT_DIR and path.suffix in {".pdf", ".xml"}:
+            reads.append(path)
+        return original(path, *args, **kwargs)
+
+    def candidates(page):
+        response = client.get("/settings/panel", query_string={"page": page, "sort": "number"})
+        entries = json.loads(html.fromstring(response.data).xpath("//script[@data-archive-candidates]/text()")[0])
+        return [app.OUTPUT_DIR / entry[1] for entry in entries]
+
+    monkeypatch.setattr(Path, "open", counted)
+    documents = candidates(1)
+    assert len(documents) == 101
+    overflow = documents[-1]
+    for page in (2, 1):
+        reads.clear()
+        assert candidates(page) == documents
+        assert sorted(reads) == ([overflow] if legacy else [overflow, overflow.with_suffix(".xml")])
+    for document in (documents[0], overflow):
+        document.write_bytes(b"partial sync")
+    assert candidates(2) == documents[1:-1]
 
 
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
