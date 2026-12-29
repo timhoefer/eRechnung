@@ -194,7 +194,7 @@ def test_standard_typography_matches_preview_pdf_and_export_without_rewriting_te
     seller = m.SELLER_FILE.read_bytes()
     state = client.get('/designs').json
     form = FORM | {'design': json.dumps(settings), 'design_scope': state['scope']}
-    normal = client.post('/preview-html', data=FORM)
+    normal = client.post('/preview-html', data=FORM | {'design_revision': state['assigned_revision']})
     preview = client.post('/designs/preview', data=form)
     for markup in (normal.text, preview.text):
         assert sizes(_render_pdf_document(markup)) == {7, 8, 10, 14}

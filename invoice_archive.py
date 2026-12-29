@@ -18,7 +18,7 @@ import sys
 import tempfile
 import threading
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +26,7 @@ from pathlib import Path
 import validation_status
 from invoice_core import safe_name
 from invoice_design import design_for_comparison
+from invoice_identity import REFERENCE_TYPES
 from issuer_store import issuer_scope, seller_revision, valid_seller
 
 
@@ -361,6 +362,34 @@ def archive_created_at(data: dict) -> datetime | None:
         return created.astimezone() if created.tzinfo is not None else None
     except (KeyError, ValueError, TypeError, AttributeError, OverflowError, OSError):
         return None
+
+
+def pending_invoice_number(output: Path, *, changed_since: str | None = None) -> str | None:
+    """Reserve a staged export's number without completing or exposing the invoice."""
+    pending = output / ".archive-pending"
+    manifest = pending / "manifest.json"
+    try:
+        if (output.is_symlink() or output.is_junction()
+                or pending.is_symlink() or pending.is_junction() or not pending.is_dir()
+                or manifest.is_symlink() or not manifest.is_file()):
+            return None
+        journal = _read(manifest)
+        if changed_since is not None and (journal.get("type") or
+                                          journal.get("seller_revision", changed_since) == changed_since):
+            return None
+        number = journal.get("number")
+        # A filename can be lossy (A/B -> A_B). Use the journal's exact
+        # number only if the corresponding payload is present.
+        if isinstance(number, str) and number:
+            for stem in invoice_stems(number):
+                pdf = pending / (stem + ".pdf")
+                if not pdf.is_symlink() and pdf.is_file():
+                    return number
+    except (OSError, ArchiveError, RecursionError):
+        # Concurrent completion or an unreadable journal. Only a write may
+        # attempt recovery, with the full publication checks.
+        pass
+    return None
 
 
 def with_history_numbers(output: Path, numbers: Iterable[str]) -> set[str]:
@@ -704,7 +733,11 @@ def recover_interrupted_deletion(output: Path) -> None:
         _rollback_deletion(output, manifest)
 
 
-def recover_archive(output: Path, seller_file: Path) -> None:
+RecoveryReview = Callable[[dict, dict, dict], None]
+
+
+def recover_archive(output: Path, seller_file: Path, *, review: RecoveryReview | None = None,
+                    expected_output_scope: str | None = None) -> None:
     """Finish a previously authorized transaction. Caller holds data_lock."""
     pending = output / ".archive-pending"
     if output.is_symlink() or pending.is_symlink():
@@ -731,7 +764,7 @@ def recover_archive(output: Path, seller_file: Path) -> None:
         from invoice_revisions import recover_revision
         recover_revision(output, manifest)
         return
-    _publish_invoice(output, seller_file, manifest)
+    _publish_invoice(output, seller_file, manifest, review=review, expected_output_scope=expected_output_scope)
 
 
 def _number_inventory(output: Path) -> dict[str, tuple[int, ...]]:
@@ -751,7 +784,28 @@ def _check_output_scope(output: Path, expected: str | None) -> None:
         raise ArchiveError("changed_archive", "The issuer's archive was replaced.")
 
 
+def _check_cancellation_target(output: Path, inventory: dict[str, list[str]], record: dict) -> None:
+    """Use the verified invoice itself, including when resuming an older journal."""
+    invoice = record.get("invoice")
+    if not isinstance(invoice, dict) or invoice.get("doc_type") != "381":
+        return
+    reference = invoice.get("ref_number")
+    if not isinstance(reference, str) or not reference.strip():
+        raise ArchiveError("invalid_archive", "Invalid pending cancellation reference.")
+    reference = reference.strip()
+    for name in inventory.get(reference, []):
+        if Path(name).suffix.lower() != ".json":
+            continue
+        target = _read(output / name)
+        original = target.get("invoice")
+        if not isinstance(original, dict) or str(original.get("number")).strip() != reference:
+            raise ArchiveError("changed_archive", "Reference changed during publication.")
+        if original.get("doc_type") == "381" and belongs_to_issuer(target, record.get("issuer_id", "default")):
+            raise ArchiveError("cancel_cancellation", "Cannot cancel an existing cancellation.")
+
+
 def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging: Path | None = None,
+                     review: RecoveryReview | None = None,
                      expected_output_scope: str | None = None) -> None:
     """Preflight both new and resumed exports before publishing any files."""
     pending = output / ".archive-pending"
@@ -780,12 +834,20 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
         if (target.exists() or target.is_symlink()) and not _matches(target, checksum):
             raise ArchiveError("changed_archive", f"Archive recovery conflict: {name}.")
 
+    # Read once after verifying the payloads. Keep references out of the
+    # manifest so that new and interrupted exports use the same source.
+    record = _read(source / (stem + ".json"))
+
     # A synced invoice may reserve the number under an unrelated filename.
     # Only a resumed export may already own the files verified above.
     def check_owners(*, allow_own: bool) -> None:
-        owners = archived_number_files(output, strict=True).get(number, [])
+        inventory = archived_number_files(output, strict=True)
+        owners = inventory.get(number, [])
         if owners and (not allow_own or set(owners).difference(checksums)):
             raise ArchiveError("number_conflict", "Another invoice already uses this number.")
+        # A manually entered reference may have become local during rendering.
+        # Check it under the publication lock, including after a sync or restart.
+        _check_cancellation_target(output, inventory, record)
 
     def other_files() -> dict[str, tuple[int, ...]]:
         # Our own targets will appear during publication. They are checked
@@ -846,7 +908,14 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
         check_journal()
         # Older journals lack this revision. Still bind the counter update to
         # the profile seen during recovery.
-        seller = _read_seller(seller_file, manifest.get("seller_revision"))
+        seller = _read_seller(seller_file)
+        revision = seller_revision(seller)
+        if manifest.get("seller_revision", revision) != revision:
+            if staging is not None or review is None or seller.get("_deleted"):
+                raise ArchiveError("stale_seller", "The pending export needs review.")
+            # Only an explicit review of this journal and this exact profile
+            # may resume an interrupted write. Keep the original payloads.
+            review(manifest, record, seller)
         if "correction_files" in manifest:
             _check_correction_source(output, manifest["correction_files"])
         # A sync can complete while the manifest or any payload is being read.
@@ -861,11 +930,14 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
             _rename_exclusive(pending, staging)
             _sync_dir(output)
         raise
-    for name in sorted(checksums, key=lambda name: name.endswith(".pdf")):
+    # Metadata first even for XRechnung, where the XML is itself the invoice.
+    # The PDF remains the final marker for a complete bundle.
+    for name in (stem + ".json", stem + ".xml", stem + ".pdf"):
+        if name not in checksums:
+            continue
         target = output / name
-        if name.endswith(".pdf"):
-            # Do not publish the PDF if a number was taken while linking
-            # the sidecar or the standalone XML.
+        if name.endswith((".xml", ".pdf")):
+            # A number can be taken between the individual links.
             recheck_owners(allow_own=True)
             if "correction_files" in manifest:
                 _check_correction_source(output, manifest["correction_files"])
@@ -874,6 +946,7 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
                 raise ArchiveError("changed_archive", f"Archive recovery conflict: {name}.")
         else:
             # Atomic and exclusive: the PDF cannot be observed half-written.
+            _read_seller(seller_file, revision)
             _check_output_scope(output, expected_output_scope)
             _link_or_copy_checked(pending / name, target, checksums[name], publishing=True)
             _sync_dir(output)
@@ -884,7 +957,7 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
         if not _matches(output / name, checksum):
             raise ArchiveError("changed_archive", f"Archive publication conflict: {name}.")
     recheck_owners(allow_own=True)
-    _remember_number(seller_file, number, manifest.get("seller_revision") or seller_revision(seller))
+    _remember_number(seller_file, number, revision)
     recheck_owners(allow_own=True)
     _finish_journal(output, manifest)
 
@@ -896,6 +969,13 @@ def comparison_fingerprint(identity: dict, previous_invoice: object) -> str:
         # 1.4.1 omitted an empty closing note.
         if "closing_note" not in previous_invoice and invoice.get("closing_note") is None:
             invoice.pop("closing_note", None)
+        # Older follow-ups had no prepayment marker. Only a complete period
+        # prevented their PDF and XML from defaulting to the issue date.
+        if ("prepayment_reference" not in previous_invoice and invoice.get("prepayment_reference") is True
+                and invoice.get("doc_type") in REFERENCE_TYPES):
+            header_period = invoice.get("service_start") and invoice.get("service_end")
+            if header_period or any(item.get("item_start") and item.get("item_end") for item in identity["items"]):
+                del invoice["prepayment_reference"]
         design, previous = invoice.get("design"), previous_invoice.get("design")
         if isinstance(design, dict) and isinstance(previous, dict):
             invoice["design"] = design_for_comparison(design, previous)
@@ -982,13 +1062,13 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
                     expected_output_scope: str | None = None,
                     lock_directory: Path | None = None, allow_inactive: bool = False,
                     correction_files: dict[str, str] | None = None,
-                    revision: dict | None = None) -> dict:
+                    revision: dict | None = None, reuse_only: bool = False) -> dict:
     """Publish already validated invoice files; identical retries reuse originals."""
     _check_output_scope(output, expected_output_scope)
     if revision is not None:
         from invoice_revisions import revise_invoice
         return revise_invoice(data, pdf, xml, output, seller_file, revision, lock_directory,
-                              expected_output_scope=expected_output_scope)
+                              expected_output_scope=expected_output_scope, reuse_only=reuse_only)
     number = data["invoice"]["number"].strip()
     if not number:
         raise ArchiveError("missing_number", "An invoice number is required.")
@@ -1019,6 +1099,8 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
                 if correction_files is not None:
                     _check_correction_source(output, correction_files)
                 return retry
+        if reuse_only:
+            raise ArchiveError("retry_missing", "No matching archived invoice.")
         if occupied:
             raise ArchiveError("number_conflict", "The archive already contains this number or filename. Nothing was overwritten.")
         stem = stems[0]

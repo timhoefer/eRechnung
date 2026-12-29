@@ -1257,6 +1257,30 @@ def test_designer_switches_issuers_without_changing_invoice_and_saves_to_selecte
     assert state['templates'][first_template]['settings']['font'] == 'serif'
     assert state['assignments'] == {'default': first_template, other: first_template}
     expect(page.locator('[name="description"]')).to_have_value('Keep this unfinished invoice')
+    revision = page.locator('#invoice-form [name="design_revision"]')
+    shared = design.revision(design.assigned_settings(state, 'default'))
+    expect(revision).to_have_value(shared)
+    mini = page.frame_locator('#preview-frame').locator('body')
+    expect(mini).to_have_attribute('data-design-font', 'serif')
+
+    # Switch only the second issuer away, then delete the first issuer's
+    # template from there. The current invoice must return to the default.
+    page.locator('#design-open').click()
+    switcher.select_option(other)
+    page.locator('#design-manage').click()
+    page.locator(f'[data-template-id="{second_template}"]').click()
+    page.locator('#design-save').click()
+    expect(page.locator('#invoice-designer')).to_be_hidden()
+    expect(revision).to_have_value(shared)
+    page.locator('#design-open').click()
+    switcher.select_option(other)
+    page.locator('#design-manage').click()
+    page.locator(f'[data-template-id="{first_template}"]').click()
+    page.locator('#design-delete').click()
+    page.locator('#design-delete-confirm').click()
+    expect(revision).to_have_value(design.revision(design.DEFAULT))
+    expect(mini).to_have_attribute('data-design-font', 'sans')
+    assert design.read(store.parent)['assignments'] == {other: second_template}
 
 
 @pytest.mark.parametrize('language', ('de', 'en'))

@@ -145,6 +145,8 @@ for (const [name, stored, accounts, expected] of [
   ["IBAN after reordering", "DE456", ["DE456", "DE123"], "DE456"],
   ["legacy string index", "1", ["DE123", "DE456"], "DE456"],
   ["legacy numeric index", 1, ["DE123", "DE456"], "DE456"],
+  ["empty choice without a bank account", "", [], ""],
+  ["legacy default without a bank account", "0", [], ""],
   ["removed account needs a choice", "DE999", ["DE123", "DE456"], "bank:v1:unresolved"],
   ["missing number with leading zeros is not an index", "0001", ["DE123", "DE456"], "bank:v1:unresolved"],
 ]) {
@@ -778,6 +780,7 @@ test("moving data updates language draft storage without resetting the invoice",
   app.FormData = class extends Map { constructor() { super(); } };
   app.flashOk = () => {};
   app.fetch = async (url, options) => {
+    assert.equal(app.editorActionPending(), true);
     assert.equal(options.headers["X-Data-Scope"], "old");
     assert.equal(url.searchParams.get("issuer"), "company");
     assert.equal(options.body.get("output_scope"), "old-company");
@@ -785,6 +788,7 @@ test("moving data updates language draft storage without resetting the invoice",
   };
   app.loadSettingsPanel = async () => true;
   await app.saveDataDirectory({action: "http://localhost/data-dir?issuer=default"});
+  assert.equal(app.editorActionPending(), false);
   assert.equal(output.value, "new-company");
   assert.equal(app.window.ISSUER_SCOPE, "new");
   assert.deepEqual(scopes.map(field => field.value), ["new", "new"]);
@@ -1166,7 +1170,7 @@ test("selecting corrected customer details keeps the original correction deadlin
 
 for (const mode of ["template", "active correction", "retired correction", "revision"]) {
   const correction = mode !== "template";
-  for (const dates of ["period", "line", "implicit", "legacy", "prepayment"]) {
+  for (const dates of ["period", "line", "implicit", "legacy", "prepayment", "prepayment correction"]) {
     test(`${mode} restores discounts and ${correction ? "original" : "fresh"} service dates: ${dates}`, () => {
       const app = loadApp();
       app.window.ISSUER_RETIRED = mode === "retired correction";
@@ -1199,6 +1203,7 @@ for (const mode of ["template", "active correction", "retired correction", "revi
       const invoice = {number: "2026-019", issue_date: "2026-09-03", due_date: "2026-09-17", doc_type: dates === "prepayment" ? "386" : "380"};
       if (dates === "period") Object.assign(invoice, {service_start: "2026-09-01", service_end: "2026-09-02"});
       if (dates === "legacy") invoice.service_date = "2026-08-31";
+      if (dates === "prepayment correction") Object.assign(invoice, {doc_type: "384", prepayment_reference: true});
       app.window.DRAFT = {items, invoice};
       app.applyDraft();
       for (const [name, value] of Object.entries(items[0])) {
@@ -1208,8 +1213,8 @@ for (const mode of ["template", "active correction", "retired correction", "revi
       assert.equal(fields.item_discount_reason[1].value, "");
       const expected = !correction ? ["", ""] : {
         period: ["2026-09-01", "2026-09-02"], line: ["", ""],
-        implicit: ["2026-09-03", "2026-09-03"], legacy: ["2026-08-31", "2026-08-31"],
-        prepayment: ["", ""],
+        implicit: mode === "revision" ? ["", ""] : ["2026-09-03", "2026-09-03"],
+        legacy: ["2026-08-31", "2026-08-31"], prepayment: ["", ""], "prepayment correction": ["", ""],
       }[dates];
       assert.equal(fields.service_start[0].value, expected[0]);
       assert.equal(fields.service_end[0].value, expected[1]);
@@ -1528,6 +1533,18 @@ for (const action of ['save', 'autosave']) {
     });
   }
 }
+
+test('customer autosave reports a write failure and keeps the selected record and draft', async () => {
+  const {app, fields} = customerSwitchForm();
+  fields.buyer_city.value = 'Hamburg';
+  const errors = [];
+  app.flashError = message => errors.push(message);
+  app.changeFetch = async () => ({status: 503, json: async () => ({ok: false, message: 'Disk full'})});
+  await app.autosaveCustomer();
+  assert.deepEqual(errors, ['Disk full']);
+  assert.equal(app.selectedSavedCustomer().city, 'Berlin');
+  assert.equal(fields.buyer_city.value, 'Hamburg');
+});
 
 for (const flag of ['customerSavePending', 'customerDeletionPending', 'customerSwitchPending']) {
   test(`language switch cannot interrupt ${flag}`, async () => {
@@ -1932,8 +1949,8 @@ for (const mode of ['customer', 'template', 'correction', 'revision']) {
       app.setDueDateFromTerm = value => { term = value; };
       app.window.CORRECTION_SOURCE = mode === 'correction' ? 'original.pdf' : null;
       app.window.REVISION_TICKET = mode === 'revision' ? 'ticket' : null;
+      app.window.CUSTOMERS = [buyer];
       if (mode === 'customer') {
-        app.window.CUSTOMERS = [buyer];
         app.fillCustomer(0);
       } else {
         app.window.DRAFT = {buyer, invoice: {order_reference: 'INVOICE-PO'}};

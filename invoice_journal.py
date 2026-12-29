@@ -110,7 +110,8 @@ def verify_csv_inventory(root: Path, available: set[str], documents: Iterable[tu
 def journal_record(data: dict) -> dict:
     """Accounting values shared by CSV verification and older correction sources."""
     inv = data["invoice"]
-    treatment = TAX_TREATMENTS[inv.get("tax_treatment") or "de_19"]
+    treatment_id = inv.get("tax_treatment") or "de_19"
+    treatment = TAX_TREATMENTS[treatment_id]
     *_, net, vat, gross = compute_totals(
         data.get("items") or [], cast(Decimal, treatment["rate"]),
         _dec(inv.get("discount") or "0"), inv.get("discount_type") or "abs",
@@ -123,6 +124,7 @@ def journal_record(data: dict) -> dict:
         "seller": (data.get("seller") or {}).get("name", ""),
         "currency": inv.get("currency", "EUR"), "type": inv.get("doc_type") or "380",
         "reference": inv.get("ref_number") or "", "category": treatment["category"],
+        "tax_treatment": treatment_id,
         "rate": treatment["rate"], "net": net, "vat": vat, "gross": gross,
         "prepaid": prepaid, "due": due, "tax_basis": net, "tax_amount": vat,
     }
@@ -167,6 +169,16 @@ def _record(xml: bytes) -> dict:
         raise ValueError("Ambiguous tax currency")
     if value(tax + "TypeCode") != "VAT":
         raise ValueError("Unsupported tax")
+    category, rate = value(tax + "CategoryCode"), number(tax + "RateApplicablePercent")
+    treatments = [key for key, entry in TAX_TREATMENTS.items()
+                  if entry["category"] == category and entry["rate"] == rate]
+    if len(treatments) > 1:
+        # Both forms of reverse charge use AE at 0%. BT-120 distinguishes
+        # them even in older documents without a stored language or receipt.
+        reason = value(tax + "ExemptionReason")
+        treatments = [key for key in treatments if reason in cast(dict, TAX_TREATMENTS[key]["reason"]).values()]
+    if len(treatments) != 1:
+        raise ValueError("Unknown or ambiguous tax treatment")
     return {
         "number": value(header + "ID"),
         "date": datetime.strptime(value(date_path), "%Y%m%d").date().isoformat(),
@@ -174,7 +186,7 @@ def _record(xml: bytes) -> dict:
         "seller": value(trade + "ApplicableHeaderTradeAgreement/ram:SellerTradeParty/ram:Name"),
         "currency": currency, "type": value(header + "TypeCode"),
         "reference": value(settlement + "InvoiceReferencedDocument/ram:IssuerAssignedID", optional=True),
-        "category": value(tax + "CategoryCode"), "rate": number(tax + "RateApplicablePercent"),
+        "category": category, "rate": rate, "tax_treatment": treatments[0],
         "net": number(totals + "TaxBasisTotalAmount"), "vat": number(totals + "TaxTotalAmount"),
         "gross": number(totals + "GrandTotalAmount"),
         "prepaid": number(totals + "TotalPrepaidAmount", optional=True),

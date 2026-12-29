@@ -836,7 +836,16 @@ def test_retired_issuer_can_issue_linked_adjustment_only(client, fast_generation
     for forbidden in ("380", "386", "other", ""):
         assert export_invoice(client, data=dict(fields, doc_type=forbidden)).status_code == 410
     assert confirmed_post(client, "/settings/autosave", query_string=query, data={"name": "Changed"}).status_code == 410
-    assert export_invoice(client, data=fields).status_code == 200
+    result = export_invoice(client, data=fields)
+    assert result.status_code == 200
+    new_invoice, = html.fromstring(result.data).xpath('//div[@class="actions"]/a[@class="link"]/@href')
+    fresh = client.get(new_invoice)
+    assert fresh.status_code == 200
+    form = html.fromstring(fresh.data).get_element_by_id("invoice-form")
+    assert form.xpath('./input[@name="issuer"]/@value') == ["default"]
+    assert form.fields["doc_type"] == "380"
+    assert form.fields["number"] == FORM["number"]
+    assert not form.fields["ref_number"] and "correction_source" not in form.fields
     adjustment = json.loads((directory / "output" / f"Invoice_{YEAR}-012.json").read_text())
     assert adjustment["issuer_id"] == issuer
     assert adjustment["seller"]["name"] == "Retired Company"

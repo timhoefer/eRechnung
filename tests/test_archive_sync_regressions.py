@@ -1,6 +1,7 @@
 """End-to-end archive consistency, form restoration and cache regressions."""
 import errno
 import os
+from collections import OrderedDict
 from pathlib import Path
 
 import pytest
@@ -222,3 +223,125 @@ def test_legacy_template_quantity(client, live_page, quantity):
     displayed = page.locator(".qty").input_value()
     total = page.locator("#t-grand").inner_text()
     assert displayed and float(displayed) == 2 and total == "238,00"
+
+
+def test_combined_archive_uses_hits_before_evicting_another_issuers_rows(client, monkeypatch):
+    _, directory = second_issuer(client)
+    limit = 4
+    monkeypatch.setattr(app, "_SUMMARY_LIMIT", limit)
+    monkeypatch.setattr(app, "_summary_cache", OrderedDict())
+    seed_archive(limit)
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "OUTPUT_DIR", directory / "output")
+        seed_archive(limit)
+    read = app._archive_summary
+    reads = []
+
+    def counted(path, key):
+        reads.append(path)
+        return read(path, key)
+
+    monkeypatch.setattr(app, "_archive_summary", counted)
+    for expected in [2 * limit, limit, limit]:
+        reads.clear()
+        assert client.get("/settings/panel?issuer=all&year=all").status_code == 200
+        assert len(reads) == expected
+        assert len(app._summary_cache) == limit
+
+
+def test_archive_preview_is_cleared_only_after_confirmed_deletion(client, live_page):
+    from playwright.sync_api import expect
+
+    document = issue(client)
+    page = open_editor(live_page)
+    frame = page.locator("#preview-frame")
+    page.locator("#settings-toggle").click()
+    row = page.locator(".arch-row")
+    row.focus()
+    url = row.get_attribute("data-preview-url")
+    page.locator("#preview-expand").click()
+    expect(page.locator("#drawer-frame")).to_have_attribute("src", url)
+    page.locator("#drawer-close").click()
+    row.locator("summary").click()
+    row.locator(".js-delete").click()
+    with page.expect_response("**/changes/cancel*"):
+        page.locator('#change-confirmation [value="cancel"]').click()
+    assert document.exists() and frame.get_attribute("src").startswith(url)
+    row.locator("summary").click()
+    row.locator(".js-delete").click()
+    with page.expect_response("**/settings/panel*"):
+        page.locator("#change-confirm-button").click()
+    expect(row).to_have_count(0)
+    assert not document.exists()
+    assert frame.get_attribute("src") is None
+    assert page.locator("#drawer-frame").get_attribute("src") is None
+    expect(page.locator("#preview-label")).to_have_text(page.evaluate("window.MSG_LIVE_PREVIEW"))
+
+
+def test_deleted_invoice_leaves_selection_even_when_archive_reload_fails(client, live_page, fast_generation):
+    from playwright.sync_api import expect
+
+    removed = issue(client, number="INV-A")
+    remaining = issue(client, number="INV-B")
+    page = open_editor(live_page)
+    page.locator("#settings-toggle").click()
+    page.locator("[data-archive-select]").click()
+    select_all = page.locator("[data-archive-all]")
+    select_all.check()
+    count = page.locator("[data-archive-count]")
+    expect(count).to_contain_text("2")
+
+    # The delete succeeds. Without a fresh panel the local selection is authoritative.
+    page.route("**/settings/panel*", lambda route: route.fulfill(status=503))
+
+    def delete(document):
+        row = page.locator(".arch-row").filter(has=page.locator(f'[data-filename="{document.name}"]'))
+        row.locator("summary").click()
+        row.locator(".js-delete").click()
+        with page.expect_response("**/settings/panel*") as reload:
+            page.locator("#change-confirm-button").click()
+        assert reload.value.status == 503 and not document.exists()
+        expect(row).to_have_count(0)
+
+    delete(removed)
+    expect(count).to_contain_text("1")
+    expect(select_all).to_be_checked()
+    expect(page.locator("[data-archive-entry]")).to_be_checked()
+    select_all.uncheck()
+    select_all.check()
+    with page.expect_response("**/export/csv*") as export:
+        page.locator('#archive-selection button[type="submit"]').click()
+    assert export.value.ok
+    assert [entry[1] for entry in export.value.request.post_data_json["entries"]] == [remaining.name]
+
+    delete(remaining)
+    expect(page.locator("[data-archive-select]")).to_be_hidden()
+    expect(page.locator("#archive-selection")).to_be_hidden()
+
+
+def test_standalone_archive_reveals_exact_document_and_allows_retry(client, live_page, monkeypatch):
+    from playwright.sync_api import expect
+
+    issuer, _ = second_issuer(client)
+    document = issue(client, issuer=issuer)
+    monkeypatch.setitem(app.app.config, "DESKTOP", True)
+    attempts = []
+
+    def record(route):
+        attempts.append((route.request.method, route.request.url))
+        route.fulfill(json={"ok": len(attempts) > 1, "message": "Test failure"})
+
+    page, base = live_page
+    page.route("**/reveal/*", record)
+    open_editor(live_page, "/validate?issuer=all")
+    button = page.locator(".reveal-btn")
+    url = button.get_attribute("data-url")
+    assert document.name in url and issuer in url and "archive_revision=" in url
+    error = page.locator("#reveal-error")
+    button.click()
+    expect(error).to_be_visible()
+    expect(error).to_have_text("Test failure")
+    button.click()
+    expect(error).to_be_hidden()
+    expect(button).to_be_enabled()
+    assert attempts == [("POST", base + url)] * 2

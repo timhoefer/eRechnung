@@ -89,6 +89,67 @@ def test_move_checks_the_receipt_of_a_split_xrechnung_with_xml_alias(client, fas
         assert client.get("/download/" + upper.name).data == upper.read_bytes()
 
 
+@pytest.mark.parametrize("language", ["de", "en"])
+@pytest.mark.parametrize("incoming", [".json", ".pdf"])
+def test_move_rejects_mixed_stem_aliases_before_copy(client, fast_generation, monkeypatch, language, incoming):
+    def create(buyer):
+        pdf = issue(client, buyer_name=buyer, language=language)
+        return pdf if language == "en" else pdf.with_name(pdf.name.replace("Invoice_", "Rechnung_"))
+
+    first = create("Beta")
+    target = app.BASE / "output"
+    target.mkdir(parents=True)
+    outgoing = ".pdf" if incoming == ".json" else ".json"
+    original = first.with_suffix(outgoing)
+    renamed = original.rename(target / original.name.lower())
+    first.with_suffix(incoming).unlink()
+    app.save_seller(SELLER)
+    second = create("Alpha")
+    second.with_suffix(outgoing).unlink()
+    kept = second.with_suffix(incoming)
+    # Simulate the case-insensitive lookup on Linux with a single directory entry.
+    alias = target / original.name
+    if not alias.exists():
+        alias.hardlink_to(renamed)
+        iterdir = Path.iterdir
+        monkeypatch.setattr(Path, "iterdir", lambda path: (p for p in iterdir(path) if p != alias))
+    before = kept.read_bytes(), renamed.read_bytes()
+    assert app.set_data_dir("") == (False, "issuer_move_conflict")
+    assert (kept.read_bytes(), renamed.read_bytes()) == before
+    assert not (target / kept.name).exists()
+
+
+def test_move_stem_check_respects_actual_volume_and_issuer(tmp_path, monkeypatch):
+    source = Path("output/Invoice_A.json")
+    saved = Path("output/Invoice_a.pdf")
+    (tmp_path / saved.parent).mkdir()
+    (tmp_path / saved).write_bytes(b"one")
+    alias = tmp_path / source.with_suffix(".pdf")
+    if alias.exists():
+        # Model a case-sensitive target even on the default macOS volume.
+        original = Path.samefile
+
+        def case_sensitive(path, other):
+            if str(other) == str(alias):
+                raise FileNotFoundError
+            return original(path, other)
+
+        monkeypatch.setattr(Path, "samefile", case_sensitive)
+    assert not app._move_stem_alias_conflict(tmp_path, {source}, {saved})
+    assert not app._move_stem_alias_conflict(tmp_path, {Path("issuers/other") / source}, {saved})
+
+
+def test_move_stem_check_includes_history(tmp_path):
+    history = Path("output/.versions/Invoice_A")
+    document = Path("output/Invoice_a.pdf")
+    (tmp_path / document.parent).mkdir()
+    (tmp_path / document).write_bytes(b"one")
+    alias = tmp_path / document.with_name("Invoice_A.pdf")
+    if not alias.exists():
+        alias.hardlink_to(tmp_path / document)
+    assert app._move_stem_alias_conflict(tmp_path, {history}, {document})
+
+
 def test_distinct_uppercase_xml_is_not_an_alias(client, fast_generation, monkeypatch):
     pdf = issue(client, profile="xrechnung")
     xml = pdf.with_suffix(".xml")

@@ -7,6 +7,7 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any, cast
 
+from invoice_identity import is_prepayment_related
 from seller_legal import legal_information
 
 TWO = Decimal("0.01")
@@ -426,12 +427,11 @@ def build_xml(data) -> bytes:
         doc.trade.settlement.period.end = _parse_date(svc_end)
 
     # BT-72 Liefer-/Leistungsdatum. Normalfall: Zeitraum-Ende, sonst spätestes
-    # Positions-Ende, sonst Rechnungsdatum. Vorausrechnung (386): Leistung noch
-    # nicht erbracht -> kein Default aufs Rechnungsdatum; nur ein ausdrücklich
-    # angegebenes (geplantes) Datum wird gesetzt, sonst entfällt BT-72.
+    # Positions-Ende, sonst Rechnungsdatum. Bei Vorausrechnungen und ihren
+    # Folgebelegen entfällt BT-72 ohne ausdrücklich angegebenes Datum.
     line_ends = [it["item_end"] for it in computed if it.get("item_end")]
     delivery_date = svc_end or inv.get("service_date") or (max(line_ends) if line_ends else None)
-    if not delivery_date and inv.get("doc_type") != "386":
+    if not delivery_date and not is_prepayment_related(inv):
         delivery_date = inv["issue_date"]
     if delivery_date:
         doc.trade.delivery.event.occurrence = _parse_date(delivery_date)

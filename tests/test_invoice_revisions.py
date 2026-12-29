@@ -38,7 +38,7 @@ def save(client, editor_url, **updates):
     assert editor.status_code == 200
     page = html.fromstring(editor.data)
     fields = dict(FORM, **updates)
-    for name in ("issuer", "seller_revision", "revision_ticket"):
+    for name in ("issuer", "seller_revision", "design_revision", "revision_ticket"):
         fields[name] = page.xpath(f'//*[@id="invoice-form"]/input[@name="{name}"]/@value')[0]
     output_scope = page.xpath('//*[@id="invoice-form"]/input[@name="output_scope"]/@value')
     if output_scope:

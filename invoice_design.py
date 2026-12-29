@@ -345,7 +345,7 @@ def read(directory: Path) -> dict:
         for issuer, template in state["assignments"].items():
             if (issuer != "default" and not re.fullmatch(r"[a-f0-9]{32}", issuer)) or (template not in state["templates"] and template not in ALL_PRESETS):
                 raise ValueError("assignment")
-    except (OSError, ValueError, TypeError) as exc:
+    except (OSError, ValueError, TypeError, RecursionError) as exc:
         raise DesignError("design_unreadable", 409) from exc
     return state
 

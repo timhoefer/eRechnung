@@ -17,7 +17,7 @@ class Confirmations:
         self._pending: dict[str, tuple[str, str, float]] = {}
         self._lock = threading.Lock()
 
-    def check(self, token: str, owner: str, fingerprint: str) -> str | None:
+    def check(self, token: str, owner: str, fingerprint: str, *, prefix: str = "") -> str | None:
         """Consume a matching confirmation or issue a fresh one without executing."""
         with self._lock:
             now = time.monotonic()
@@ -32,7 +32,7 @@ class Confirmations:
                 del self._pending[token]
             while len(self._pending) >= self.limit:
                 del self._pending[next(iter(self._pending))]
-            fresh = secrets.token_urlsafe(32)
+            fresh = prefix + secrets.token_urlsafe(32)
             self._pending[fresh] = (owner, fingerprint, now + self.lifetime)
             return fresh
 

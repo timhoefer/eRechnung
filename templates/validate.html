@@ -34,7 +34,11 @@
   {% endfor %}
 {% endwith %}
 
+{% if is_desktop %}<p id="reveal-error" role="alert" hidden>{{ t.action_failed }}</p>{% endif %}
 {% include "settings_panel.html" %}
+{% if is_desktop %}
+<script src="{{ url_for('static', filename='archive_versions.js') }}?v={{ asset_version('archive_versions.js') }}"></script>
+{% endif %}
 
 <p class="back-link"><a href="{{ url_for('index', issuer=default_issuer_id if issuer_deleted else issuer_id) }}" class="link">{{ t.back_to_form }}</a></p>
 

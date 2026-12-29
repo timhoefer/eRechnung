@@ -10,7 +10,7 @@
 <body>
 <header>
   <h1>{{ t.result_title }}</h1>
-  <p class="sub">{{ inv.number }} &middot; {{ buyer.name }}</p>
+  <p class="sub"><span class="invoice-number">{{ inv.number }}</span> &middot; {{ buyer.name }}</p>
   <p class="sub">{{ t.issuer }}: {{ issuer_name }}</p>
 </header>
 
@@ -33,6 +33,7 @@
 
 <div class="card">
   <h2>{{ t.summary }}</h2>
+  {% set cancelled = inv.doc_type == '381' %}
   <table class="summary">
     <tr><td>{{ t.treatment_label }}</td><td>{{ totals.treatment_label }}</td></tr>
     {% if totals.discount > 0 %}
@@ -44,9 +45,9 @@
     {% if totals.prepaid > 0 %}
     <tr><td>{{ t.pdf_gross_total }}</td><td>{{ totals.grand_total|money(lang) }} {{ inv.currency }}</td></tr>
     <tr><td>{{ t.pdf_prepaid }}{% if inv.prepaid_ref %} ({{ inv.prepaid_ref }}){% endif %}</td><td>− {{ totals.prepaid|money(lang) }} {{ inv.currency }}</td></tr>
-    <tr class="grand"><td>{{ t.pdf_due_amount }}</td><td>{{ totals.due_amount|money(lang) }} {{ inv.currency }}</td></tr>
+    <tr class="grand"><td>{{ t.pdf_cancellation_balance if cancelled else t.pdf_due_amount }}</td><td>{{ totals.due_amount|money(lang) }} {{ inv.currency }}</td></tr>
     {% else %}
-    <tr class="grand"><td>{{ t.total }}</td><td>{{ totals.grand_total|money(lang) }} {{ inv.currency }}</td></tr>
+    <tr class="grand"><td>{{ t.pdf_cancellation_amount if cancelled else t.total }}</td><td>{{ totals.grand_total|money(lang) }} {{ inv.currency }}</td></tr>
     {% endif %}
   </table>
 </div>
@@ -55,7 +56,7 @@
 <p class="hint result-note">{{ t.xrechnung_result_hint }}</p>
 {% endif %}
 <div class="actions">
-  <a href="{{ url_for('index') if issuer_deleted else url_for('index', correction_source=None, doc_type=None, revision_ticket=None) }}" class="link">{{ t.new_invoice }}</a>
+  <a href="{{ url_for('index', issuer=None if issuer_deleted else issuer_id, correction_source=None, doc_type=None, revision_ticket=None) }}" class="link">{{ t.new_invoice }}</a>
   <span class="spacer"></span>
   {% if filename %}
   <a href="{{ url_for('view', filename=filename, **action) }}" target="_blank"><button type="button" class="secondary">{{ t.pdf_view }}</button></a>

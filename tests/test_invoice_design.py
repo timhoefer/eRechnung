@@ -42,6 +42,14 @@ def save(client, *, issuer="default", action="create", **fields):
     return client.post("/designs/save", query_string={"issuer": issuer}, json=payload)
 
 
+def editor_preview(client, fields, *, issuer="default"):
+    query = {"issuer": issuer}
+    revision = client.get("/designs", query_string=query).json["assigned_revision"]
+    response = client.post("/preview-html", query_string=query, data=fields | {"design_revision": revision})
+    assert response.status_code == 200
+    return response
+
+
 @pytest.mark.parametrize("value", [None, [], {"font": "url(https://example.com)"}, {"accent": "red;display:none"}, {"accent": "#fff"}, {"css": "body{display:none}"}, {"table": None}, {"details_line": True}, {"details_line_width": "200"}, {"details_line_weight": "1px;display:none"}, {"return_address": "invalid"}, {"page_footer_align": "justify"}])
 def test_rejects_arbitrary_style_input(value):
     with pytest.raises(design.DesignError):
@@ -168,7 +176,7 @@ def test_retired_return_address_remains_readable_without_rewriting_templates(cli
     assert response.status_code == 200 and response.json["assigned"] == identity
     template = next(t for t in response.json["templates"] if t["id"] == identity)
     assert template["settings"] == design.DEFAULT | {"header": "line"}
-    preview = client.post("/preview-html", data=FORM)
+    preview = editor_preview(client, FORM)
     assert preview.status_code == 200
     assert b'class="return-address"' not in preview.data
     assert path.read_bytes() == before
@@ -217,7 +225,7 @@ def test_bundled_templates_assign_without_mutation_and_copy_independently(client
     assert result.status_code == 200 and result.json['assigned'] not in design.BUNDLED
     assert design.BUNDLED[identity] == settings
     assert design.assigned_settings(design.read(m.SELLER_FILE.parent), 'default') == changed
-    html = client.post('/preview-html', data=FORM).get_data(as_text=True)
+    html = editor_preview(client, FORM).get_data(as_text=True)
     assert 'Kind regards from our studio' in html
 
 
@@ -290,7 +298,7 @@ def test_delete_rechecks_revision_and_data_folder_and_preserves_store_on_write_f
 
 
 def test_original_cannot_be_overwritten_and_restores_initial_rendering(client):
-    original_html = client.post("/preview-html", data=FORM).data
+    original_html = editor_preview(client, FORM).data
     created = save(client, settings=design.DEFAULT | {"recipient_align": "bottom", "table": "band"}).json
     identity = created["assigned"]
     assert save(client, issuer=OTHER, action="assign", id=identity).status_code == 200
@@ -298,17 +306,17 @@ def test_original_cannot_be_overwritten_and_restores_initial_rendering(client):
     saved_bytes = path.read_bytes()
     assert save(client, action="update", id="standard").status_code == 400
     assert path.read_bytes() == saved_bytes
-    assert client.post("/preview-html", data=FORM).data != original_html
+    assert editor_preview(client, FORM).data != original_html
     restored = save(client, action="assign", id="standard").json
     assert restored["assigned"] == "standard"
     assert restored["templates"][0]["settings"] == design.DEFAULT
-    assert client.post("/preview-html", data=FORM).data == original_html
+    assert editor_preview(client, FORM).data == original_html
     # Switching back only removes this issuer's assignment, never a saved template.
     before, after = json.loads(saved_bytes), json.loads(path.read_bytes())
     assert before["templates"] == after["templates"]
     assert after["assignments"] == {OTHER: identity}
     assert save(client, action="assign", id=identity).status_code == 200
-    assert client.post("/preview-html", data=FORM).data != original_html
+    assert editor_preview(client, FORM).data != original_html
 
 
 def test_older_templates_keep_their_line_and_get_top_alignment_without_rewriting_storage(client):
@@ -622,7 +630,7 @@ def test_logo_substitutions_are_preview_only(client, choice):
     assert m.SELLER_FILE.read_bytes() == seller_before
     assert (m.SELLER_FILE.parent / design.FILE_NAME).read_bytes() == designs_before
     # Even submitting preview controls to a normal export cannot substitute a logo.
-    assert logo in client.post("/preview-html", data=form).get_data(as_text=True)
+    assert logo in editor_preview(client, form).get_data(as_text=True)
     exported = export_invoice(client, data=form)
     assert exported.status_code == 200
     archived = json.loads((m.OUTPUT_DIR / "Rechnung_DESIGN-1.json").read_text(encoding="utf-8"))
@@ -649,14 +657,14 @@ def test_designer_logo_belongs_to_issuer_not_template(client, issuer, kind):
     saved = confirmed_post(client, '/designs/logo', query_string={'issuer': issuer}, json=payload, headers={'X-Requested-With': 'fetch'})
     assert saved.status_code == 200 and saved.json['issuer']['logo'] == logo
     assert store.read_bytes() == designs_before
-    assert logo in client.post('/preview-html', query_string={'issuer': issuer}, data=FORM).get_data(as_text=True)
+    assert logo in editor_preview(client, FORM, issuer=issuer).get_data(as_text=True)
     # Assigning a different template never replaces the issuer's logo.
     assert save(client, issuer=issuer, action='assign', id='compact-v2').status_code == 200
     assert client.get('/designs', query_string={'issuer': issuer}).json['issuer']['logo'] == logo
     removed = confirmed_post(client, '/designs/logo', query_string={'issuer': issuer}, headers={'X-Requested-With': 'fetch'},
                              json=payload | {'logo': '', 'revision': saved.json['issuer']['revision']})
     assert removed.status_code == 200 and not removed.json['issuer']['has_logo']
-    assert 'class="brand-mark"' not in client.post('/preview-html', query_string={'issuer': issuer}, data=FORM).get_data(as_text=True)
+    assert 'class="brand-mark"' not in editor_preview(client, FORM, issuer=issuer).get_data(as_text=True)
     if issuer != 'default':
         assert m.SELLER_FILE.read_bytes() == original
         assert client.get('/designs').json['assigned'] == template['assigned']
@@ -1226,7 +1234,7 @@ def test_invoice_note_is_escaped_in_pdf_saved_in_xml_and_frozen_in_archive(clien
     note = 'Danke & bis bald! <script>alert("test")</script>\nIhr Team'
     assert save(client, settings={"signoff": "Kind regards", "footer_position": "page"}).status_code == 200
     form = FORM | {"closing_note": note}
-    preview = client.post("/preview-html", data=form).get_data(as_text=True)
+    preview = editor_preview(client, form).get_data(as_text=True)
     assert "&lt;script&gt;" in preview and '<script>alert("test")</script>' not in preview
     response = export_invoice(client, data=form | {"profile": profile})
     assert response.status_code == 200
@@ -1283,11 +1291,11 @@ def test_signoff_default_language_and_plain_text_override(client, language, gree
     from lxml import html as lhtml
     assert save(client, settings={"signoff": "  "}).status_code == 200
     form = FORM | {"language": language}
-    tree = lhtml.fromstring(client.post("/preview-html", data=form).data)
+    tree = lhtml.fromstring(editor_preview(client, form).data)
     assert tree.xpath('//div[@class="signoff"]/div[1]/text()') == [greeting]
     custom = '<b>Best wishes & thanks</b>'
     assert save(client, settings={"signoff": "  " + custom + "  "}).status_code == 200
-    tree = lhtml.fromstring(client.post("/preview-html", data=form).data)
+    tree = lhtml.fromstring(editor_preview(client, form).data)
     assert tree.xpath('//div[@class="signoff"]/div[1]/text()') == [custom]
     assert not tree.xpath('//div[@class="signoff"]//b')
     assert tree.xpath('//div[@class="signoff"]/div[@class="name"]/text()') == [SELLER["name"]]
@@ -1303,7 +1311,7 @@ def test_legacy_template_note_is_visible_in_form_but_never_overrides_invoice(cli
     assert tree.xpath('//*[@id="design-signoff"]')
     for value in ("", "Invoice-specific note"):
         form = FORM | {"closing_note": value}
-        tree = lhtml.fromstring(client.post('/preview-html', data=form).data)
+        tree = lhtml.fromstring(editor_preview(client, form).data)
         assert tree.xpath('//div[@class="closing-note"]/text()') == ([value] if value else [])
     # An archived invoice's empty note must not acquire the template's old note.
     (m.OUTPUT_DIR / 'old.json').write_text(json.dumps({"invoice": {"closing_note": None}}))

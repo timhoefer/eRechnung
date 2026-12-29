@@ -22,6 +22,89 @@ from test_review_regressions import seed_archive
 import app as m
 
 
+def test_price_enter_never_saves_a_customer_or_exports_implicitly(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page)
+    calls = []
+    page.on("request", lambda r: calls.append(r.url) if "/customers/save" in r.url or "/generate" in r.url else None)
+    price = page.locator("[name=unit_price]")
+    price.press("Enter")
+    page.wait_for_load_state("networkidle")
+    assert not calls and not m.load_customers() and not list(m.OUTPUT_DIR.glob("*.pdf"))
+    expect(price).to_have_value(FORM["unit_price"])
+
+    # Keyboard activation of an explicit button must still work.
+    with page.expect_response("**/customers/save*") as saved:
+        page.locator("#cust-save-btn").press("Enter")
+    assert saved.value.ok
+    assert [customer["name"] for customer in m.load_customers()] == [FORM["buyer_name"]]
+
+
+def block_session_storage(page):
+    page.add_init_script("""Object.defineProperty(window, 'sessionStorage', {
+        get() { throw new DOMException('Session storage denied', 'SecurityError'); }
+    });""")
+
+
+def test_blocked_session_storage_preserves_editor_draft_and_export(live_page, fast_generation):
+    from playwright.sync_api import expect
+
+    page, _ = live_page
+    block_session_storage(page)
+    open_editor(live_page)
+    expect(page.frame_locator("#preview-frame").locator(".grand .amt")).to_be_visible()
+    fill_invoice(page, unit_price="invalid")
+
+    # A language switch needs a saved draft. Stay in the editor when it fails.
+    page.locator(".langswitch a").filter(has_text="EN").click()
+    expect(page.locator("#toast")).to_have_text(page.evaluate("window.MSG_ACTION_FAILED"))
+    assert submit_invoice(page) == 422
+    price = page.locator("[name=unit_price]")
+    expect(price).to_have_value("invalid")
+    expect(page.locator("[name=buyer_name]")).to_have_value(FORM["buyer_name"])
+    price.fill("100")
+    assert submit_invoice(page) == 200
+    assert (m.OUTPUT_DIR / SOURCE).is_file()
+
+
+def test_designer_inputs_do_not_recalculate_the_invoice(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.evaluate("""() => {
+        const recalculate = window.recalc;
+        window.recalcCalls = 0;
+        window.recalc = () => { window.recalcCalls++; return recalculate(); };
+    }""")
+    page.locator("[name=unit_price]").fill("100")
+    assert page.evaluate("window.recalcCalls") > 0
+    page.locator("#design-open").click()
+    expect(page.locator("#design-save")).to_be_enabled()
+    before = page.evaluate("window.recalcCalls")
+    color = page.locator("#design-color-text")
+    color.fill("#123456")
+    color.blur()
+    expect(color).to_have_value("#123456")
+    assert page.evaluate("window.recalcCalls") == before
+
+
+@pytest.mark.parametrize("field,invalid", [("item_discount", "-5"), ("quantity", "1e13")])
+def test_item_amount_out_of_range_warns_and_recovers(live_page, field, invalid):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page, language="de")
+    page.locator("#items .add-extras").click()
+    control = page.locator(f"[name={field}]")
+    control.fill(invalid)
+    hint = page.locator("#totals-provisional")
+    expect(hint).to_be_visible()
+    control.fill("1")
+    expect(hint).to_be_hidden()
+
+
 def test_country_change_updates_totals_and_clears_previous_vat_error(live_page, fast_generation):
     from playwright.sync_api import expect
 
@@ -367,9 +450,13 @@ def test_master_reload_restores_the_draft_only_at_its_destination(live_page, fas
     assert not page.evaluate("location.hash")
 
 
-@pytest.mark.parametrize("stop", [False, True])
-def test_cancelled_customer_confirmation_restores_only_the_intended_invoice(live_page, fast_generation, stop):
+@pytest.mark.parametrize("handoff", ["session", "interrupted", "blocked"])
+def test_cancelled_customer_confirmation_restores_only_the_intended_invoice(live_page, fast_generation, handoff):
+    from playwright.sync_api import expect
+
     m._write_json(m.CUSTOMERS_FILE, [{"name": FORM["buyer_name"], "city": "Nürnberg", "country": "DE"}])
+    if handoff == "blocked":
+        block_session_storage(live_page[0])
     page = open_editor(live_page)
     fill_invoice(page)
     page.locator("#doc_type").select_option("381")
@@ -377,17 +464,30 @@ def test_cancelled_customer_confirmation_restores_only_the_intended_invoice(live
     page.locator("#doc_type").select_option("380")
     assert submit_invoice(page) == 428
     cancel = page.locator("[form=change-cancel-form]")
+    stop = handoff == "interrupted"
     if stop:
         page.route("**/?issuer=default*", lambda route: route.abort("aborted"), times=1)
         with page.expect_event("requestfailed", predicate=lambda req: req.is_navigation_request()):
             cancel.click(no_wait_after=True)
         page.goto(live_page[1] + "/")
     else:
-        with page.expect_navigation():
+        if handoff == "blocked":
+            # Never post the draft if revocation failed. A retry must still work.
+            page.route("**/changes/cancel*", lambda route: route.fulfill(status=503), times=1)
             cancel.click()
+            expect(page.locator("#change-cancel-error")).to_be_visible()
+        with page.expect_navigation() as restored:
+            cancel.click()
+        if handoff == "blocked":
+            request = restored.value.request
+            assert request.method == "POST" and "/generate" in request.url
+            fields = parse_qs(request.post_data, keep_blank_values=True)
+            assert fields["_restore_draft"] == ["1"] and "_change_confirmation" not in fields
     assert page.locator("[name=buyer_name]").input_value() == ("" if stop else FORM["buyer_name"])
     assert page.locator("[name=ref_number]").input_value() == ("" if stop else "TEMP-OTHER-INVOICE")
-    assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(languageDraftKey()))")
+    if handoff != "blocked":
+        assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(languageDraftKey()))")
+    assert m.load_customers()[0]["city"] == "Nürnberg"
     assert not list(m.OUTPUT_DIR.glob("*.json"))
 
 

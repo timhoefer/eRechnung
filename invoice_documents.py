@@ -47,7 +47,7 @@ def _documents(document: Path, data: dict, issuer: str, include_view_copy: bool)
     return primary, paths
 
 
-@lru_cache(maxsize=512)
+@lru_cache(maxsize=validation_status.ARCHIVE_CACHE_ROWS)
 def _legacy_record(document: Path, stamp: tuple[int, ...]) -> dict:
     """Parse an unchanged legacy PDF just once for display. Never cache its bytes."""
     record = document_record(document, document.read_bytes())
@@ -56,17 +56,21 @@ def _legacy_record(document: Path, stamp: tuple[int, ...]) -> dict:
     return record
 
 
-def matches_summary(document: Path, summary: dict, issuer: str) -> bool:
-    """Only for visible rows. Never use a cached result to authorize an action."""
+def matches_summary(document: Path, summary: dict, issuer: str, *, scan_index: int = 0) -> bool:
+    """Only for archive display and selection. Actions must recheck fresh bytes."""
     try:
         primary, paths = _documents(document, summary, issuer, True)
         hashes = summary["_document_hashes"]
+        # A sequential scan larger than an LRU evicts each upcoming hit.
+        # Still check the overflow, but never let it displace the cached rows.
+        cache = scan_index < validation_status.ARCHIVE_CACHE_ROWS
         if hashes is None:
             # There is no checksum for an optional legacy view copy.
             for path in paths - {primary}:
                 validation_status.document_stamp(path)
-            return _legacy_record(primary, validation_status.document_stamp(primary)) == journal_record(summary)
-        return all(validation_status.document_digest(path) == hashes.get(path.name) for path in paths)
+            read = _legacy_record if cache else _legacy_record.__wrapped__
+            return read(primary, validation_status.document_stamp(primary)) == journal_record(summary)
+        return all(validation_status.document_digest(path, cache=cache) == hashes.get(path.name) for path in paths)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError, JournalConflict):
         return False
 

@@ -37,6 +37,9 @@ def preserved(response, fields):
     (dict(discount="", discount_type="unknown", prepaid=" "), ("0", "pct", "0"), []),
     (dict(discount="0,00", discount_type="abs", prepaid="1,2300e+1"), ("0.00", "abs", "1.2300e+1"), []),
     (dict(discount="10", discount_type=""), ("10", "pct", "0"), []),
+    (dict(discount="10", discount_type=["abs", "abs"]), ("10", "abs", "0"), []),
+    (dict(discount="10", discount_type=["", "pct"]), ("10", "pct", "0"), []),
+    (dict(discount="0", discount_type=["abs", "pct"]), ("0", "abs", "0"), []),
     (dict(discount="10", discount_type="unknown"), ("10", "pct", "0"), ["discount_type"]),
     (dict(discount="10 %", discount_type="unknown", prepaid="1e309"),
      ("0", "pct", "0"), ["discount", "prepaid"]),
@@ -62,6 +65,16 @@ def test_preview_keeps_editable_amounts_and_export_checks_original_values(client
         assert not list(appmod.OUTPUT_DIR.iterdir())
 
 
+@pytest.mark.parametrize("modes", [["abs", "pct"], ["pct", "abs"], ["", "abs"], ["pct", "unknown"]])
+def test_conflicting_document_discount_modes_keep_draft_without_export(client, modes):
+    fields = dict(FORM, discount="10", discount_type=modes, discount_reason="Loyalty")
+    errors = preserved(export_invoice(client, data=fields), fields)
+    assert [(e["field"], e["index"], e["key"]) for e in errors] == [
+        ("discount_type", 0, "input_option_invalid"),
+    ]
+    assert not list(appmod.OUTPUT_DIR.iterdir())
+
+
 @pytest.mark.parametrize("preview", [True, False])
 def test_assembly_reads_each_adjustment_once_and_uses_the_checked_values(client, preview):
     fields = dict(discount=" 1,005 ", discount_type="abs", discount_reason=" Loyalty ",
@@ -73,6 +86,11 @@ def test_assembly_reads_each_adjustment_once_and_uses_the_checked_values(client,
             if key in fields:
                 reads[key] += 1
             return super().get(key, *args, **kwargs)
+
+        def getlist(self, key, *args, **kwargs):
+            if key in fields:
+                reads[key] += 1
+            return super().getlist(key, *args, **kwargs)
 
     form = TrackedForm(FORM | fields)
     inputs = None
@@ -213,6 +231,20 @@ def test_browser_and_server_accept_the_same_numeric_notation():
     for value, result in zip(values, actual, strict=True):
         parsed = input_number(value)
         assert result == (float(parsed) if parsed is not None else None), repr(value)
+
+
+@pytest.mark.parametrize("endpoint", ["/preview-html", "/preview", "/preview-pdf", "/designs/preview"])
+def test_preview_rejects_totals_outside_numeric_range_without_writing(client, endpoint):
+    fields = dict(FORM, description=["Design"] * 85, quantity=["1e12"] * 85,
+                  unit_price=["1e12"] * 85, unit=["C62"] * 85)
+    if endpoint == "/designs/preview":
+        fields.update(design_scope=appmod.issuer_scope(), design=json.dumps(appmod.invoice_design.BUNDLED["standard"]))
+    before = appmod.SELLER_FILE.read_bytes()
+    assert not validate_invoice_inputs(MultiDict(fields)).errors
+    response = client.post(endpoint, data=fields)
+    assert response.status_code in {400, 422}
+    assert not list(appmod.OUTPUT_DIR.iterdir())
+    assert appmod.SELLER_FILE.read_bytes() == before
 
 
 def test_invalid_price_does_not_hide_a_concurrent_issuer_change(client):

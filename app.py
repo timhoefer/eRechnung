@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 from collections import Counter, OrderedDict
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
@@ -65,7 +66,9 @@ from invoice_archive import (
     is_sync_conflict,
     legacy_document_number,
     lower_suffix_alias,
+    matches_issuer_identity,
     number_from_stem,
+    pending_invoice_number,
     publish_csv,
     recover_archive,
     recover_interrupted_deletion,
@@ -631,9 +634,43 @@ def _move_history_paths(*inventories: dict[Path, dict[str, set[str]]]) -> dict[P
     return reservations
 
 
+def _move_stem_alias_conflict(target: Path, source: set[Path], existing: set[Path]) -> bool:
+    """Reject distinct document stems that resolve to one bundle on the destination volume."""
+    incoming: dict[tuple[Path, str], set[str]] = {}
+
+    def stems(paths: set[Path]) -> Iterable[tuple[tuple[Path, str], str, Path]]:
+        for path in paths:
+            if path.parent.name == "output" and path.suffix.lower() in {".pdf", ".json", ".xml"}:
+                directory, name = path.parent, path.stem
+            elif path.parent.name == ".versions":
+                directory, name = path.parent.parent, path.name
+            else:
+                continue
+            yield (directory, unicodedata.normalize("NFC", name).casefold()), name, path
+
+    for key, name, _ in stems(source):
+        incoming.setdefault(key, set()).add(name)
+    # Inspect the actual target rather than guessing case sensitivity from
+    # the OS. A second check after copying also covers two incoming aliases.
+    for inventory in (existing, source):
+        for key, name, path in stems(inventory):
+            for other in incoming.get(key, ()):
+                if name == other:
+                    continue
+                sibling = path.with_name(other + path.name[len(name):])
+                try:
+                    if (target / path).samefile(target / sibling):
+                        return True
+                except FileNotFoundError:
+                    continue
+    return False
+
+
 def _move_bundle_conflict(old: Path, target: Path, source: set[Path], existing: set[Path],
                           reservations: dict[Path, set[Path]]) -> bool:
     """Do not combine unrelated documents just because their stems match."""
+    if _move_stem_alias_conflict(target, source, existing):
+        return True
     groups: dict[Path, set[Path]] = {}
     histories: dict[Path, set[Path]] = {}
     for path in source | existing:
@@ -986,7 +1023,7 @@ class ChangeConfirmationRequired(Exception):
         self.confirmation = confirmation
 
 
-def confirm_change(title: str, message: str, before, after, details: list[dict]) -> None:
+def confirm_change(title: str, message: str, before, after, details: list[dict], *, prefix: str = "") -> None:
     """Protect changes to saved data while DATA_LOCK is held.
 
     All handlers check before their first persistent side effect. The signature
@@ -1004,7 +1041,7 @@ def confirm_change(title: str, message: str, before, after, details: list[dict])
     token = request.headers.get("X-Change-Confirmation") or request.form.get("_change_confirmation", "")
     acknowledgement = (translate(get_ui_lang(request))["revision_ack"]
                        if request.endpoint == "archive_revise" else "")
-    fresh = CHANGE_CONFIRMATIONS.check(token, owner, fingerprint)
+    fresh = CHANGE_CONFIRMATIONS.check(token, owner, fingerprint, prefix=prefix)
     if fresh:
         raise ChangeConfirmationRequired({
             "token": fresh, "title": title, "message": message, "details": details,
@@ -1351,6 +1388,11 @@ CORRECTION_ENDPOINTS = {
     "index", "generate", "preview", "preview_html", "preview_pdf",
     "customers_autosave", "customers_items_save", "customers_save", "customers_delete",
 }
+REVISION_LIFETIME = 4 * 60 * 60
+
+
+def _revision_serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(cast(str, app.secret_key), salt="invoice-revision")
 
 
 def _bind_issuer_paths(issuer: str) -> None:
@@ -1358,6 +1400,51 @@ def _bind_issuer_paths(issuer: str) -> None:
     g.issuer_id = issuer
     g.issuer_seller_file = SELLER_FILE if issuer == "default" else directory / "seller.json"
     g.issuer_output_dir = OUTPUT_DIR if issuer == "default" else directory / "output"
+
+
+_RECOVERY_PREFIX = "recover."
+
+
+def _review_pending_export(manifest: dict, record: dict, profile: dict) -> None:
+    """Approve this existing receipt only, never the invoice in the open form."""
+    receipt = record.get("_archive")
+    if (not isinstance(receipt, dict) or not matches_issuer_identity(record, current_issuer())
+            or not isinstance(record.get("invoice"), dict) or not isinstance(record.get("buyer"), dict)
+            or record["invoice"].get("number") != manifest["number"]
+            or receipt.get("sha256") != {k: v for k, v in manifest["sha256"].items() if not k.endswith(".json")}):
+        raise ArchiveError("changed_archive", "The interrupted export does not match this issuer.")
+    ui = translate(get_ui_lang(request))
+    confirm_change(
+        ui["recover_title"].format(number=manifest["number"]),
+        ui["recover_question"].format(name=record["buyer"].get("name", "")),
+        [g.output_scope, manifest, profile], "resume_export", change_details(record["seller"], profile),
+        prefix=_RECOVERY_PREFIX,
+    )
+    g.approved_number = manifest["number"]
+
+
+def _recover_before_write() -> None:
+    if request.endpoint != "generate":
+        # A profile retired by sync must first be active again before the
+        # interrupted export can be reviewed. Reinstatement publishes nothing.
+        if (request.endpoint == "issuer_restore" and _issuer_deleted(seller_file())
+                and pending_invoice_number(output_dir(), changed_since=seller_revision(load_seller()))):
+            return
+        recover_archive(output_dir(), seller_file())
+        return
+    # A replay after another window completed recovery must never submit the
+    # unrelated draft, even if the original journal has disappeared.
+    token = request.headers.get("X-Change-Confirmation") or request.form.get("_change_confirmation", "")
+    g.recovery_only = "_review_pending" in request.form or token.startswith(_RECOVERY_PREFIX)
+    if g.recovery_only and not pending_invoice_number(output_dir(), changed_since=seller_revision(load_seller())):
+        g.recovery_gone = True
+        return
+    recover_archive(output_dir(), seller_file(), review=_review_pending_export, expected_output_scope=g.output_scope)
+    # Approval alone is not success. Linking a payload or updating the counter
+    # can still fail, in which case the journal must stay available for retry.
+    g.recovered_number = g.get("approved_number")
+    if g.recovered_number:
+        g.pop("archive_records", None)
 
 
 @app.before_request
@@ -1391,14 +1478,6 @@ def _select_issuer():
             abort(400)  # A single file always needs its actual issuer.
         g.archive_all = True
         issuer = default_issuer()
-    # Retired issuers allow archive access and adjustments to an archived original,
-    # but no regular invoices or late writes from an old master-data form.
-    archive_endpoints = {
-        "validate", "settings_panel", "settings_depinfo", "view", "archive_preview",
-        "download", "download_zip", "reveal", "export_csv",
-        "data_dir_set", "data_dir_browse", "check_updates", "whats_new_seen", "issuer_restore",
-        "archive_versions", "archive_version_file", "archive_version_reveal",
-    }
     _bind_issuer_paths(issuer)
     if request.endpoint == "index":
         g.output_scope = _profile_output_scope()
@@ -1422,10 +1501,21 @@ def _select_issuer():
                 g.output_scope = submitted[0]
                 return index(submitted_form=request.form), 409
             return _stale_editor()
-    # Read a stable snapshot without completing unfinished invoices as a side effect.
-    if g.get("data_locked") and request.method == "POST" and request.endpoint not in ARCHIVE_READ_ENDPOINTS:
+    # A cancelled confirmation may need a read-only POST if session storage
+    # is unavailable. It must not publish a pending invoice on its way back.
+    restoring = request.endpoint == "generate" and "_restore_draft" in request.form
+    # Bind the original before asking for review, so cancelling a correction
+    # or revision takes the user back to that exact editor. Interrupted
+    # replacements and deletions still need recovery before reading the source.
+    reviewing = (request.endpoint == "generate" and (output_dir() / ".archive-pending").is_dir()
+                 and pending_invoice_number(output_dir()) is not None)
+    if reviewing:
+        if response := _bind_invoice_context(issuer):
+            return response
+    if (g.get("data_locked") and request.method == "POST"
+            and request.endpoint not in ARCHIVE_READ_ENDPOINTS and not restoring):
         try:
-            recover_archive(output_dir(), seller_file())
+            _recover_before_write()
         except (OSError, ValueError) as exc:
             raise ArchiveError("archive_io", str(exc)) from exc
     elif request.endpoint in {"index", "validate", "settings_panel"} and (output_dir() / ".archive-pending").is_dir():
@@ -1435,12 +1525,26 @@ def _select_issuer():
         except (OSError, ArchiveError):
             flash(translate(get_ui_lang(request))["archive_delete_failed"], "err")
     _guard_archive_action()
+    if not reviewing:
+        return _bind_invoice_context(issuer)
+
+
+def _bind_invoice_context(issuer: str):
+    # Retired issuers allow archive access and adjustments to an archived original,
+    # but no regular invoices or late writes from an old master-data form.
+    archive_endpoints = {
+        "validate", "settings_panel", "settings_depinfo", "view", "archive_preview",
+        "download", "download_zip", "reveal", "export_csv",
+        "data_dir_set", "data_dir_browse", "check_updates", "whats_new_seen", "issuer_restore",
+        "archive_versions", "archive_version_file", "archive_version_reveal",
+    }
     retired = _issuer_deleted(g.issuer_seller_file)
     # Only current-invoice designer previews use the active form context.
     # Samples use today's issuer details and their own invoice data.
     # Keep designer URLs context-free so switching issuers cannot carry a grant
     # in the query string; the form supplies it when it is actually needed.
-    invoice_context = request.endpoint in CORRECTION_ENDPOINTS or (
+    moving_editor = request.endpoint == "data_dir_set" and request.headers.get("X-Requested-With") == "fetch"
+    invoice_context = moving_editor or request.endpoint in CORRECTION_ENDPOINTS or (
         request.endpoint == "design_preview" and request.form.get("design_sample") not in {"short", "long"}
     )
     source = request.form.get("correction_source", request.args.get("correction_source", ""))
@@ -1448,7 +1552,7 @@ def _select_issuer():
             or source and invoice_context):
         kind = request.form.get("doc_type", request.args.get("doc_type"))
         original = correction_original(source) if source else None
-        if original is None and request.endpoint == "generate" and request.form.get("correction_revision"):
+        if original is None and (moving_editor or request.endpoint == "generate") and request.form.get("correction_revision"):
             raise ArchiveError("revision_conflict", "The correction source is no longer available.")
         if not invoice_context or kind not in REFERENCE_TYPES or original is None:
             abort(410)
@@ -1456,14 +1560,20 @@ def _select_issuer():
         g.correction_kind = kind
         g.correction_original = original
         # Also validate previews and autosaves carrying a correction context.
-        _correction_revision()
+        revision = _correction_revision()
+        if kind == "381" and _is_cancellation(original):
+            return Response(translate(get_ui_lang(request))["cancel_cancellation"], status=422, mimetype="text/plain")
+        if moving_editor and request.form.getlist("correction_revision") != [revision]:
+            raise ArchiveError("revision_conflict", "Cannot move a stale correction.")
     ticket = request.form.get("revision_ticket", request.args.get("revision_ticket", ""))
     if ticket and invoice_context:
         try:
-            grant = URLSafeTimedSerializer(cast(str, app.secret_key), salt="invoice-revision").loads(ticket, max_age=4 * 60 * 60)
+            grant, issued = _revision_serializer().loads(ticket, max_age=REVISION_LIFETIME, return_timestamp=True)
+            # Signing for a verified destination must never restart the four-hour clock.
+            expires = grant.setdefault("expires", int(issued.timestamp()) + REVISION_LIFETIME)
             if (retired or source or grant["issuer"] != issuer or grant["scope"] != issuer_scope()
-                    or grant["owner"] != session.get("change_confirmation_owner")):
-                abort(409)
+                    or grant["owner"] != session.get("change_confirmation_owner") or int(time.time()) > expires):
+                raise ArchiveError("revision_conflict", "The revision session is no longer current.")
             original = invoice_revisions.source_for_grant(output_dir(), grant)
         except (BadSignature, KeyError, TypeError, AttributeError, OSError, ValueError) as exc:
             raise ArchiveError("revision_conflict", "The revision session is no longer current.") from exc
@@ -1925,9 +2035,28 @@ def confirm_customer_changes(customers: list[dict], before: list[dict] | None = 
             confirm_change(title, message, before, customers, details)
 
 
+class CustomerWriteError(Exception):
+    """The editor could not publish the updated customer list."""
+
+
+@app.errorhandler(CustomerWriteError)
+def customer_write_error(error):
+    message = translate(get_ui_lang(request))["customer_write_failed"]
+    if (request.endpoint in {"customers_autosave", "customers_items_save"}
+            or request.headers.get("X-Requested-With") == "fetch"):
+        return {"ok": False, "message": message}, 503
+    flash(message, "err")
+    return index(submitted_form=request.form), 503
+
+
 def save_customers(customers: list[dict]) -> None:
     confirm_customer_changes(customers)
-    _write_json(CUSTOMERS_FILE, customers)
+    try:
+        _write_json(CUSTOMERS_FILE, customers)
+    except (EditorFolderChanged, issuer_store.ScopeUnavailable):
+        raise
+    except OSError as exc:
+        raise CustomerWriteError from exc
 
 
 class CustomerNameConflict(Exception):
@@ -1942,6 +2071,12 @@ class CustomerRenameRequired(CustomerNameConflict):
     message_key = "customer_rename_required"
 
 
+class CustomerSelectionMissing(CustomerNameConflict):
+    """Another editor deleted or renamed the selected customer."""
+
+    message_key = "customer_selection_missing"
+
+
 @app.errorhandler(CustomerNameConflict)
 def customer_name_conflict(error):
     message = translate(get_ui_lang(request))[error.message_key]
@@ -1953,16 +2088,24 @@ def customer_name_conflict(error):
     return index(submitted_form=request.form, form_errors=errors), 409
 
 
+def _customer_target(customers: list[dict], name: str, previous_name: str) -> dict | None:
+    # A missing selection is never permission to create or switch customers.
+    key = (previous_name or name).lower()
+    target = next((c for c in customers if c["name"].lower() == key), None)
+    if previous_name:
+        if target is None:
+            raise CustomerSelectionMissing
+        if any(c is not target and c["name"].lower() == name.lower() for c in customers):
+            raise CustomerNameConflict
+    return target
+
+
 def prepare_customer_update(buyer: dict, previous_name: str = "", *, existing: list[dict] | None = None) -> list[dict]:
     """Kunden anhand des Namens anlegen oder aktualisieren."""
     customers = load_customers() if existing is None else [dict(c) for c in existing]
     if not buyer.get("name"):
         return customers
-    target = next((c for c in customers if previous_name and c["name"].lower() == previous_name.lower()), None)
-    if target is not None and any(c is not target and c["name"].lower() == buyer["name"].lower() for c in customers):
-        raise CustomerNameConflict
-    if target is None:
-        target = next((c for c in customers if c["name"].lower() == buyer["name"].lower()), None)
+    target = _customer_target(customers, buyer["name"], previous_name)
     if target is None:
         customers.append(buyer)
     else:
@@ -2001,18 +2144,13 @@ def upsert_customer(buyer: dict, previous_name: str = "") -> None:
 def save_customer_items(name: str, items: list, buyer: dict, previous_name: str = "") -> list:
     """Positionen beim Kunden (per Name) ablegen; Kunde anlegen, falls neu."""
     customers = load_customers()
-    renaming = previous_name and previous_name.lower() != name.lower()
-    for c in customers:
-        if c["name"].lower() == name.lower():
-            if renaming:
-                raise CustomerNameConflict
-            c["items"] = items
-            break
+    target = _customer_target(customers, name, previous_name)
+    if previous_name and previous_name.lower() != name.lower():
+        raise CustomerRenameRequired
+    if target is None:
+        customers.append({**buyer, "items": items})
     else:
-        if renaming:
-            raise CustomerRenameRequired
-        buyer = {**buyer, "items": items}
-        customers.append(buyer)
+        target["items"] = items
     save_customers(customers)
     return items
 
@@ -2118,6 +2256,23 @@ def _invoice_identity(form) -> InvoiceIdentity:
     )
 
 
+def _assigned_design() -> dict:
+    return invoice_design.assigned_settings(invoice_design.read(SELLER_FILE.parent), current_issuer())
+
+
+def _reviewed_design(form, *, exporting: bool) -> dict:
+    """Render the checked snapshot. Other issuers' template edits do not affect it."""
+    settings = _assigned_design()
+    revisions = form.getlist("design_revision")
+    # Older forms can only imply the original standard layout, both when
+    # previewing and exporting. A reset must not change a legacy preview.
+    if not revisions and settings == invoice_design.DEFAULT:
+        return settings
+    if revisions == [invoice_design.revision(settings)]:
+        return settings
+    raise invoice_design.DesignError("export_design_conflict" if exporting else "design_conflict", 409)
+
+
 def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=None, seller_override=None):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
     # Only previews tolerate unfinished input. Export uses the validated snapshot.
@@ -2140,8 +2295,9 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
         "order_reference": form.get("order_reference", "").strip() or None,
         "bank_account": form.get("bank_account", ""),
     }
-    design = (invoice_design.validate_settings(design_override) if design_override is not None else
-              invoice_design.assigned_settings(invoice_design.read(SELLER_FILE.parent), current_issuer()))
+    # The designer supplies its validated draft, export its checked snapshot.
+    # Ordinary previews read the current settings and compare the editor token.
+    design = design_override if design_override is not None else _reviewed_design(form, exporting=inputs is not None)
     if design != invoice_design.DEFAULT:
         inv["design"] = design
     buyer = buyer_from_form(form)
@@ -2150,9 +2306,15 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
         inv["bank_account"] = account_key(bank)
     data = {"seller": seller, "buyer": buyer, "invoice": inv, "items": items, "bank": bank}
 
-    html, (line_total, discount, tax_basis, tax_total, grand_total, treatment) = \
-        render_invoice_preview(seller, buyer, inv, items, mode=form.get("_full") or "")
-    prepaid, due_amount = payment_amounts(grand_total, inv["prepaid"])
+    try:
+        html, (line_total, discount, tax_basis, tax_total, grand_total, treatment) = \
+            render_invoice_preview(seller, buyer, inv, items, mode=form.get("_full") or "")
+        prepaid, due_amount = payment_amounts(grand_total, inv["prepaid"])
+    except ArithmeticError:
+        # Valid individual inputs may exceed the supported range in aggregate.
+        if inputs is not None:
+            raise  # Export restores the submitted form and highlights the field.
+        abort(Response(translate(get_ui_lang(request))["input_number_range"], status=422, mimetype="text/plain"))
     totals = {
         "line_total": line_total,
         "discount": discount,
@@ -2178,7 +2340,8 @@ def _summary_key(path: Path) -> tuple[int, ...] | None:
 
 _SUMMARY_LIMIT = 2048
 _summary_lock = threading.Lock()
-_summary_cache: OrderedDict[Path, tuple[tuple[int, ...], dict | None]] = OrderedDict()
+_SummaryEntry = tuple[tuple[int, ...], dict | None]
+_summary_cache: OrderedDict[Path, _SummaryEntry] = OrderedDict()
 
 
 def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
@@ -2218,7 +2381,7 @@ def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
     return data
 
 
-def _summary_for_scan(path: Path, additions: dict) -> dict | None:
+def _summary_for_scan(path: Path, additions: dict[Path, _SummaryEntry]) -> dict | None:
     key = _summary_key(path)
     if key is None:
         return None
@@ -2228,12 +2391,13 @@ def _summary_for_scan(path: Path, additions: dict) -> dict | None:
             _summary_cache.move_to_end(path)
             return cached[1]
     data = _archive_summary(path, key)
-    additions[path] = (key, data)
+    if len(additions) < _SUMMARY_LIMIT:
+        additions[path] = (key, data)
     return data
 
 
 # --- Routen ----------------------------------------------------------------
-def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]:
+def _scan_archive(issuer: str | None, additions: dict[Path, _SummaryEntry]) -> list[tuple[Path, dict | None]]:
     """Rescan the directory on each request, reusing unchanged summaries."""
     directory = issuer_output_dir(issuer) if issuer is not None else output_dir()
     cache = g.setdefault("archive_records", {})
@@ -2242,9 +2406,6 @@ def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]
         # Snapshot before reading the displayed data. External sync can
         # replace a file while we validate the inventory or paginate rows.
         revisions = g.setdefault("archive_revisions", {})
-        # Defer eviction until every hit has been consumed. Inserting a miss
-        # immediately would evict the next row on every scan of a large archive.
-        additions: dict[Path, tuple[tuple[int, ...], dict | None]] = {}
         for document in archive_documents(directory):
             revisions[document] = archive_row_revision(document, issuer or current_issuer())
             sidecar = document.with_suffix(".json")
@@ -2256,14 +2417,26 @@ def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]
             except (ValueError, OSError):
                 logger.warning("Cannot read archive metadata: %s", sidecar.name)
             rows.append((document, data))
-        with _summary_lock:
-            for path, entry in additions.items():
-                _summary_cache[path] = entry
-                _summary_cache.move_to_end(path)
-                if len(_summary_cache) > _SUMMARY_LIMIT:
-                    _summary_cache.popitem(last=False)
         cache[directory] = rows
     return cache[directory]
+
+
+def _archives_by_issuer(issuers: Iterable[str | None]) -> dict[str | None, list[tuple[Path, dict | None]]]:
+    # Defer eviction until all selected issuers have used their hits. Publishing
+    # each directory separately can evict the next directory on every request.
+    additions: dict[Path, _SummaryEntry] = {}
+    records = {issuer: _scan_archive(issuer, additions) for issuer in issuers}
+    with _summary_lock:
+        for path, entry in additions.items():
+            _summary_cache[path] = entry
+            _summary_cache.move_to_end(path)
+            if len(_summary_cache) > _SUMMARY_LIMIT:
+                _summary_cache.popitem(last=False)
+    return records
+
+
+def archive_records(issuer: str | None = None) -> list[tuple[Path, dict | None]]:
+    return _archives_by_issuer([issuer])[issuer]
 
 
 def _record_number(data: dict | None) -> str:
@@ -2272,10 +2445,18 @@ def _record_number(data: dict | None) -> str:
     return number.strip() if isinstance(number, str) else ""
 
 
+def _is_cancellation(record: dict | None) -> bool:
+    invoice = (record or {}).get("invoice")
+    return isinstance(invoice, dict) and invoice.get("doc_type") == "381"
+
+
 def used_invoice_numbers() -> list[str]:
-    """Exact saved numbers, falling back to legacy filenames without usable metadata."""
+    """Reserve pending exports too, even though they are hidden from archive_records."""
+    pending = pending_invoice_number(output_dir())
     numbers = {number for document, data in archive_records()
                if (number := _record_number(data) or legacy_document_number(document))}
+    if pending:
+        numbers.add(pending)
     return sorted(with_history_numbers(output_dir(), numbers))
 
 
@@ -2296,12 +2477,14 @@ def archived_invoices() -> list[dict]:
         issue = data["invoice"].get("issue_date")
         if issue and not isinstance(issue, str):
             continue
-        row = {"number": number, "date": issue or ""}
+        row: dict = {"number": number, "date": issue or ""}
+        if _is_cancellation(data):
+            row["is_cancellation"] = True
         if _correction_record(data, current_issuer()):
             action = _archive_action(document, current_issuer(), scope)
             row.update({kind: url_for("index", correction_source=document.name, doc_type=kind, revision_ticket=None,
                                       **action)
-                        for kind in REFERENCE_TYPES})
+                        for kind in REFERENCE_TYPES if kind != "381" or not row.get("is_cancellation")})
         rows.append(row)
     # A synced duplicate must never silently select the wrong buyer or amount.
     # The archive still lets the user open a specific document by filename.
@@ -2312,31 +2495,33 @@ def archived_invoices() -> list[dict]:
 DEFAULT_TERM_DAYS = 14  # Standard-Zahlungsziel für neue Kunden (pro Kunde änderbar)
 
 
+def _correction_snapshot(original: dict, scope: str) -> tuple[str, dict[str, str]]:
+    try:
+        path = output_dir() / g.correction_source
+        contents = invoice_documents.verified_documents(path, original, current_issuer())
+        return correction_snapshot(path, original, current_issuer(), scope, contents)
+    except (OSError, ValueError) as exc:
+        raise ArchiveError("revision_conflict", "Cannot read the correction source.") from exc
+
+
 def _correction_revision() -> str:
     if not g.get("correction_original"):
         return ""
     if "correction_revision" not in g:
-        try:
-            path = output_dir() / g.correction_source
-            contents = invoice_documents.verified_documents(path, g.correction_original, current_issuer())
-            g.correction_revision, g.correction_files = correction_snapshot(
-                path, g.correction_original, current_issuer(), issuer_scope(), contents,
-            )
-        except (OSError, ValueError) as exc:
-            raise ArchiveError("revision_conflict", "Cannot read the correction source.") from exc
+        g.correction_revision, g.correction_files = _correction_snapshot(g.correction_original, issuer_scope())
     return g.correction_revision
 
 
 @app.route("/")
 def index(submitted_form=None, master_conflict=False, form_errors=None, correction_conflict=False,
-          validation_errors=None, validation_intro=None):
+          validation_errors=None, validation_intro=None, design_error=None):
     profile_scope = g.output_scope if "output_scope" in g else _profile_output_scope()
     seller = invoice_seller()
     archive_ready = profile_scope != "" and _data_dir_ready(seller_file().parent)
     numbers = used_invoice_numbers() if archive_ready else []
     profiles = issuer_profiles(include_deleted=True)
     today = date.today()
-    defaults = {
+    defaults: dict[str, str | bool] = {
         "number": suggest_invoice_number(seller, numbers) if archive_ready else "",
         "issue_date": today.isoformat(),
         "due_date": (today + timedelta(days=DEFAULT_TERM_DAYS)).isoformat(),
@@ -2359,17 +2544,19 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
                                    else (draft or {}).get("invoice", {}).get("order_reference")) or ""
     # Keep old template notes visible and editable when starting a fresh invoice.
     # Explicitly cleared/submitted and archived values always take precedence.
+    try:
+        design = _assigned_design()
+        design_revision = invoice_design.revision(design)
+        defaults["closing_note"] = design["closing_note"]
+    except invoice_design.DesignError as error:
+        # Keep the draft editable even with an unreadable template store.
+        design_revision = ""
+        design_error = error.code
+        defaults["closing_note"] = ""
     if submitted_form is not None:
         defaults["closing_note"] = submitted_form.get("closing_note", "")
     elif draft is not None:
         defaults["closing_note"] = draft.get("invoice", {}).get("closing_note") or ""
-    else:
-        try:
-            defaults["closing_note"] = invoice_design.assigned_settings(
-                invoice_design.read(SELLER_FILE.parent), current_issuer())["closing_note"]
-        except invoice_design.DesignError:
-            # A damaged design file must not prevent opening the invoice form.
-            defaults["closing_note"] = ""
     # Erststart: noch kein Datenordner gewählt UND keine Stammdaten -> beim ersten
     # Öffnen aktiv nach dem Speicherort fragen (Vorschlag: sichtbarer Dokumente-Ordner
     # statt des versteckten Application-Support-Standards).
@@ -2382,9 +2569,15 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         "form.html",
         seller=seller,
         seller_revision=seller_revision(seller),
+        design_revision=design_revision,
+        default_design_revision=invoice_design.revision(invoice_design.DEFAULT),
+        design_error=design_error,
         correction_revision=_correction_revision(),
+        can_cancel=not _is_cancellation(g.get("correction_original")),
         correction_conflict=correction_conflict,
         archive_ready=archive_ready,
+        pending_review=(pending_invoice_number(output_dir(), changed_since=seller_revision(load_seller()))
+                        if archive_ready and (output_dir() / ".archive-pending").is_dir() else None),
         issuers=active_profiles,
         retired_issuers=[p for p in profiles if p["deleted"]],
         default_issuer_id=default_issuer(active_profiles),
@@ -2549,11 +2742,14 @@ def _design_response(state):
         ]})
     return {"templates": templates, "assigned": assigned,
             "issuer": _design_issuer(),
+            "assigned_revision": invoice_design.revision(invoice_design.assigned_settings(state, current_issuer())),
             "revision": invoice_design.revision(state), "scope": issuer_scope()}
 
 
 @app.errorhandler(invoice_design.DesignError)
 def _design_error(error):
+    if request.endpoint == "generate":
+        return index(submitted_form=request.form, design_error=error.code), error.status
     return {"error": translate(get_ui_lang(request))[error.code]}, error.status
 
 
@@ -2578,7 +2774,16 @@ def design_save():
     except OSError as exc:
         code = "design_delete_failed" if payload.get("action") == "delete" else "design_save_failed"
         raise invoice_design.DesignError(code, 500) from exc
-    return _design_response(updated)
+    result = _design_response(updated)
+    # The designer can edit a shared template from a different issuer. Only
+    # advance the invoice editor if this operation affected its own design.
+    editor = payload.get("editor_issuer")
+    if isinstance(editor, str):
+        before = invoice_design.assigned_settings(state, editor)
+        after = invoice_design.assigned_settings(updated, editor)
+        if before != after:
+            result["editor_change"] = {"before": invoice_design.revision(before), "after": invoice_design.revision(after)}
+    return result
 
 
 @app.route("/designs/logo", methods=["POST"])
@@ -2783,6 +2988,17 @@ def generate():
     from lxml.etree import XMLSyntaxError
 
     ui = translate(get_ui_lang(request))
+    if "_restore_draft" in request.form:
+        return index(submitted_form=request.form)
+    if g.get("recovery_only") or g.get("recovered_number"):
+        # Recovery is a separate action. Keep this draft open for review.
+        completed = g.get("recovered_number") and "_review_pending" in request.form
+        if request.headers.get("X-Requested-With") == "fetch":
+            if completed:
+                return {"ok": True, "message": ui["recover_done"].format(number=g.recovered_number),
+                        "ref_invoices": archived_invoices(), "used_numbers": used_invoice_numbers()}
+            return {"ok": False, "message": ui["recover_gone"]}, 409
+        return index(submitted_form=request.form), 200 if completed else 409
     # Keep one snapshot from review through rendering. A retired issuer may
     # supply only a marker, so compare the raw file again at publication.
     if not _data_dir_ready(seller_file().parent):
@@ -2800,6 +3016,7 @@ def generate():
     # silently refresh the issuer revision and conceal an external master edit.
     if master_changed:
         return index(submitted_form=request.form, master_conflict=True), 409
+    verified_design = _reviewed_design(request.form, exporting=True)
 
     def invalid_form(message, errors=None):
         flash(message, "err")
@@ -2810,7 +3027,8 @@ def generate():
     if inputs.errors:
         return invalid_form(ui["input_check_fields"], [dict(error, message=ui[error["key"]]) for error in inputs.errors])
     try:
-        data, html, totals = _assemble(request.form, inputs=inputs, seller_override=verified_seller)
+        data, html, totals = _assemble(request.form, inputs=inputs, seller_override=verified_seller,
+                                       design_override=verified_design)
     except ArithmeticError:
         return invalid_form(ui["input_number_range"],
                             [{"field": "unit_price", "index": 0, "message": ui["input_number_range"]}])
@@ -2836,8 +3054,17 @@ def generate():
     # Review implicit customer changes before publishing any invoice files.
     previous = previous_customer_name(request.form)
     before = load_customers()
-    customers = prepare_customer_update(data["buyer"], previous, existing=before)
-    confirm_customer_changes(customers, before)
+    reuse_only = False
+    try:
+        customers = prepare_customer_update(data["buyer"], previous, existing=before)
+    except CustomerSelectionMissing:
+        # A confirmed export may already have renamed this customer. Allow the
+        # old form only to retrieve that exact invoice, without a customer write.
+        if prepare_customer_update(data["buyer"], existing=before) != before:
+            raise
+        reuse_only = True
+    else:
+        confirm_customer_changes(customers, before)
 
     try:
         xml = build_xml(data)
@@ -2868,8 +3095,13 @@ def generate():
                                    expected_output_scope=g.output_scope,
                                    allow_inactive=bool(g.get("correction_original")),
                                    correction_files=g.get("correction_files"),
-                                   revision=g.get("revision_grant"))
-    except ArchiveError:
+                                   revision=g.get("revision_grant"), reuse_only=reuse_only)
+    except ArchiveError as exc:
+        if exc.code == "retry_missing":
+            raise CustomerSelectionMissing from exc
+        if exc.code == "cancel_cancellation":
+            message = ui[exc.code]
+            return invalid_form(message, [{"field": "ref_number", "index": 0, "message": message}])
         raise
     except (OSError, ValueError) as exc:
         logger.exception("Invoice could not be archived")
@@ -2893,7 +3125,8 @@ def generate():
     # Only update customer data after a successful final archive operation.
     customer_conflict = False
     try:
-        customer_conflict = not _save_reviewed_customer(data["buyer"], previous, before)
+        if not reuse_only:
+            customer_conflict = not _save_reviewed_customer(data["buyer"], previous, before)
     except (OSError, MasterDataError):
         # Publication is already committed. Keep its success, links and number
         # visible; a failed customer update must not invite another invoice.
@@ -2923,6 +3156,10 @@ def archive_error(error):
     if error.code == "stale_seller" and request.endpoint == "generate":
         return index(submitted_form=request.form, master_conflict=True), 409
     ui = translate(get_ui_lang(request))
+    if error.code == "stale_seller" and request.endpoint == "settings_autosave":
+        number = pending_invoice_number(output_dir(), changed_since=seller_revision(load_seller()))
+        if number:
+            return {"ok": False, "pending_export": True, "message": ui["recover_notice"].format(number=number)}, 409
     if error.code == "revision_conflict" and request.endpoint == "index" and request.args.get("from"):
         return render_template("revision_error.html", title=ui["archive"], message=ui["archive_document_conflict"]), 409
     bundle_conflict = error.code == "revision_conflict" and request.endpoint == "download_zip" and error.filename
@@ -3121,7 +3358,7 @@ def archive_revise():
     grant = {"id": secrets.token_hex(16), "source": source, "sha256": hashes,
              "issuer": current_issuer(), "scope": issuer_scope(),
              "owner": session["change_confirmation_owner"]}
-    ticket = URLSafeTimedSerializer(cast(str, app.secret_key), salt="invoice-revision").dumps(grant)
+    ticket = _revision_serializer().dumps(grant)
     destination = url_for("index", revision_ticket=ticket)
     if request.headers.get("X-Requested-With") == "fetch":
         return {"ok": True, "url": destination}
@@ -3307,8 +3544,9 @@ def _settings_context() -> dict:
     profiles = issuer_profiles(include_deleted=True)
     all_issuers = g.get("archive_all", False)
     selected = [p for p in profiles if p["available"] and (all_issuers or p["id"] == current_issuer())]
+    records = _archives_by_issuer(profile["id"] for profile in selected)
     files = [(profile["id"], p, profile, data)
-             for profile in selected for p, data in archive_records(profile["id"])]
+             for profile in selected for p, data in records[profile["id"]]]
     scope = issuer_store.issuer_scope(DATA_DIR)
     csv_problem = ""
     try:
@@ -3345,8 +3583,8 @@ def _settings_context() -> dict:
                 currency = inv.get("currency") or "EUR"
                 if inv.get("issue_date"):
                     issue_date = date.fromisoformat(inv["issue_date"])
-                # Only check the row shape here. Visible rows get the full
-                # calculation below, exports independently verify their sources.
+                # Check the row shape before filtering. Every filtered candidate
+                # is verified below, and exports independently reread their sources.
                 exportable = isinstance(d.get("items"), list) and all(
                     isinstance(item, dict) and "quantity" in item and "unit_price" in item
                     for item in d["items"])
@@ -3395,6 +3633,7 @@ def _settings_context() -> dict:
                 "year": period_date.year if period_date else None,
                 "quarter": (period_date.month - 1) // 3 + 1 if period_date else None,
                 "can_correct": not problem and _correction_record(d, identity),
+                "is_cancellation": _is_cancellation(d),
                 "can_revise": not problem and has_receipt and not profile["deleted"],
                 "has_versions": (p.parent / ".versions" / p.stem).is_dir(),
                 "revised": bool(d and "revision_id" in (d.get("_archive") or {})),
@@ -3434,16 +3673,32 @@ def _settings_context() -> dict:
     total = len(archive)
     pages = max(1, (total + 99) // 100)
     page = max(1, min(request.args.get("page", 1, type=int) or 1, pages))
-    archive = archive[(page - 1) * 100:page * 100]
-    for row in archive:
+    start = (page - 1) * 100
+    archive = filtered_rows[start:start + 100]
+    # Select all and quarter selections span every page of the filter. Apply
+    # the same document check to each candidate, even when it is off screen.
+    for index, row in enumerate(filtered_rows):
         source = row.pop("amount_source")
         document = issuer_output_dir(row["issuer_id"]) / row["filename"]
-        if source is not None and not invoice_documents.matches_summary(document, source, row["issuer_id"]):
+        if source is not None and not invoice_documents.matches_summary(
+            document, source, row["issuer_id"], scan_index=index
+        ):
             csv_problem = csv_problem or row["filename"]
             row.update(document_conflict=True, number=number_from_stem(document.stem), buyer=None,
                        can_export=False, can_correct=False,
                        can_revise=False, has_draft=False)
-        elif source is not None:
+        elif source is not None and source["_document_hashes"] is not None:
+            # A matching receipt can contain obsolete inputs. Keep its verified
+            # draft available for repair, but never invent a rate or CSV amount.
+            try:
+                row["amount"] = _journal_record(source)["gross"]
+            except (ValueError, ArithmeticError, KeyError, TypeError, AttributeError):
+                csv_problem = csv_problem or row["filename"]
+                row.update(data_error=True, can_export=False, can_correct=False, can_revise=False)
+        if not start <= index < start + 100:
+            continue
+        if source is not None and not row["document_conflict"] and source["_document_hashes"] is None:
+            # Legacy documents already passed the journal comparison above.
             try:
                 inv = source["invoice"]
                 treatment = TAX_TREATMENTS.get(inv.get("tax_treatment") or "de_19", TAX_TREATMENTS["de_19"])
@@ -3670,7 +3925,7 @@ def export_csv():
             if p in selected_revisions and selected_revisions[p] != archive_row_revision(p, identity):
                 raise JournalConflict(p.name, "changed")
             issue = record["date"]
-            treatment = TAX_TREATMENTS[d["invoice"].get("tax_treatment") or "de_19"]
+            treatment = TAX_TREATMENTS[record["tax_treatment"]]
             sign = -1 if record["type"] == "381" else 1
             # Check number and date before filtering: conflicting copies may
             # disagree on the date. Recheck even excluded files at the end.
@@ -3803,6 +4058,35 @@ def data_dir_reconnect():
     return redirect(url_for("index", issuer=None), code=303)
 
 
+def _editor_scopes() -> tuple[str, str]:
+    scope = issuer_scope()
+    return scope, scope if current_issuer() == "default" else _profile_output_scope()
+
+
+def _moved_editor(scope: str) -> dict:
+    """Rebuild links from the copied files. Transfer only the original approval."""
+    updates: dict = {"ref_invoices": archived_invoices(), "used_numbers": used_invoice_numbers()}
+    if g.get("revision_grant"):
+        grant = dict(g.revision_grant, scope=scope)
+        invoice_revisions.source_for_grant(output_dir(), grant)
+        updates["revision_ticket"] = _revision_serializer().dumps(grant)
+        updates["form_url"] = url_for("index", revision_ticket=updates["revision_ticket"])
+    elif g.get("correction_source"):
+        original = correction_original(g.correction_source)
+        if original is None:
+            raise ArchiveError("revision_conflict", "Missing correction source after move.")
+        revision, files = _correction_snapshot(original, scope)
+        if files != g.correction_files:
+            raise ArchiveError("revision_conflict", "Correction source changed during move.")
+        updates["correction_revision"] = revision
+        # A draft carries its own revision for conflict review. A plain reload
+        # must still match the archive row selected for this correction.
+        updates["form_url"] = url_for("index")
+        action = _archive_action(output_dir() / g.correction_source, current_issuer(), scope)
+        updates["reload_url"] = url_for("index", **action)
+    return updates
+
+
 @app.route("/data-dir", methods=["POST"])
 def data_dir_set():
     original = DATA_DIR
@@ -3816,17 +4100,20 @@ def data_dir_set():
     if key == "data_dir_err_archive":
         message = message.format(filename=g.invalid_archive_file)
     if request.headers.get("X-Requested-With") == "fetch":
+        expected = (g.write_scope, request.form.get("output_scope", g.write_scope))
+        updates = {}
         try:
-            scope = issuer_scope()
-            output_scope = scope if current_issuer() == "default" else _profile_output_scope()
+            if ok and DATA_DIR != original:
+                expected = g.moved_scopes
+                if expected != _editor_scopes():
+                    return _stale_editor()
+                updates = _moved_editor(expected[0])
+            # A sync client could have replaced either directory during the scan.
+            if expected != _editor_scopes():
+                return _stale_editor()
         except OSError:
             return _unavailable_folder()
-        expected = (g.write_scope, request.form.get("output_scope", g.write_scope))
-        if ok and DATA_DIR != original:
-            expected = g.moved_scopes
-        if expected != (scope, output_scope):
-            return _stale_editor()
-        return {"ok": ok, "message": message, "issuer_scope": expected[0], "output_scope": expected[1]}
+        return {"ok": ok, "message": message, "issuer_scope": expected[0], "output_scope": expected[1], **updates}
     flash(message, "ok" if ok else "err")
     # Beim Erststart kommt die Auswahl aus dem Willkommens-Dialog -> zurück aufs
     # Formular (nicht in die Einstellungen).

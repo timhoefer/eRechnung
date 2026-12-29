@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 from helpers import confirmed_post, export_invoice
-from lxml import etree
+from lxml import etree, html
 from pypdf import PdfReader
 from test_invoice_inputs import preserved
 from test_invoice_revisions import begin, save
@@ -20,8 +20,9 @@ from invoice_validation import normalize_number
 from zugferd import build_xml, compute_totals, payment_amounts
 
 
-def exported_files(profile):
-    path = next(app.OUTPUT_DIR.glob("*.pdf"))
+def exported_files(profile, path=None):
+    if path is None:
+        path = next(app.OUTPUT_DIR.glob("*.pdf"))
     pdf = PdfReader(path)
     text = " ".join(pdf.pages[0].extract_text().split())
     raw = path.with_suffix(".xml").read_bytes() if profile == "xrechnung" else pdf.attachments["factur-x.xml"][0]
@@ -39,11 +40,19 @@ def test_hidden_reference_is_ignored_in_preview_and_new_documents(client, kind):
     assert inv["ref_number"] is None and inv["ref_date"] is None
 
 
-@pytest.mark.parametrize("profile,language,prepaid", [("en16931", "de", "0"), ("xrechnung", "en", "15")])
+@pytest.mark.parametrize("profile,language,prepaid", [
+    ("en16931", "de", "0"), ("xrechnung", "en", "15"),
+    ("en16931", "de", "15"), ("xrechnung", "en", "0"),
+])
 def test_cancellation_keeps_reference_and_positive_amount_without_requesting_payment(client, profile, language, prepaid):
+    ui_lang = "en" if language == "de" else "de"
+    client.set_cookie("lang", ui_lang)
     fields = dict(FORM, doc_type="381", profile=profile, language=language, prepaid=prepaid,
                   ref_number="EXTERNAL-18", ref_date=f"{YEAR}-09-11")
-    assert export_invoice(client, data=fields).status_code == 200
+    response = export_invoice(client, data=fields)
+    assert response.status_code == 200
+    label = html.fromstring(response.data).xpath('string(//tr[@class="grand"]/td[1])')
+    assert label == app.translate(ui_lang)["pdf_cancellation_balance" if prepaid != "0" else "pdf_cancellation_amount"]
     text, xml = exported_files(profile)
     strings = app.translate(language)
     assert strings["cancellation_intro"] in text and strings["cancellation_terms"] in text
@@ -63,6 +72,36 @@ def test_cancellation_keeps_reference_and_positive_amount_without_requesting_pay
     revised, _ = exported_files(profile)
     assert "Custom note" in revised and "EXTERNAL-18" in revised and "OTHER" not in revised
     assert strings["letter_intro"] not in revised and strings["cancellation_terms"] in revised
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+@pytest.mark.parametrize("preset", ["standard", "editorial-v2"])
+def test_internal_spaces_in_invoice_number_survive_printing(client, profile, preset):
+    state = {"version": 1, "templates": {}, "assignments": {"default": preset}}
+    (app.DATA_DIR / app.invoice_design.FILE_NAME).write_text(json.dumps(state), encoding="utf-8")
+    for number in ("A 12", "A  12"):
+        fields = dict(FORM, number=number, profile=profile, doc_type="384", ref_number="B  34")
+        response = export_invoice(client, data=fields)
+        assert response.status_code == 200
+        path = app.OUTPUT_DIR / f"Invoice_{number.replace(' ', '_')}.pdf"
+        pdf = PdfReader(path)
+        text = pdf.pages[0].extract_text()
+        assert number in text and "B  34" in text
+        raw = path.with_suffix(".xml").read_bytes() if profile == "xrechnung" else pdf.attachments["factur-x.xml"][0]
+        assert etree.fromstring(raw).findtext(".//{*}ExchangedDocument/{*}ID") == number
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_null_seller_street_is_not_printed_as_text(client, profile):
+    app.save_seller(dict(app.load_seller(), address_line=None))
+    fields = dict(FORM, profile=profile)
+    preview = client.post("/preview-html", data=fields)
+    assert preview.status_code == 200
+    assert "None" not in html.fromstring(preview.data).xpath("//body")[0].text_content()
+    assert export_invoice(client, data=fields).status_code == 200
+    text, xml = exported_files(profile)
+    assert "None" not in text and "None" not in "".join(xml.itertext())
+    assert app.load_seller()["address_line"] is None
 
 
 @pytest.mark.parametrize("field", ["description", "unit", "quantity", "unit_price", "item_discount",

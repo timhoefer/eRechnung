@@ -24,7 +24,7 @@ def test_split_placeholder_is_automatic_and_stays_in_designer(client, fast_gener
         logos = html.fromstring(response.data).xpath('//div[@class="brand-mark"]/img/@src')
         assert logos == ([design.preview_logo(expected)] if expected else [])
     assert m.SELLER_FILE.read_bytes() == before
-    preview = client.post('/preview-html', data=fields)
+    preview = client.post('/preview-html', data=fields | {'design_revision': state['assigned_revision']})
     assert preview.status_code == 200 and 'data-design-header="split"' in preview.text
     assert not html.fromstring(preview.data).xpath('//div[@class="brand-mark"]')
     assert export_invoice(client, data=fields).status_code == 200

@@ -89,14 +89,19 @@
     // Keep an unreadable row's place so later line sums remain aligned.
     if (!row) return {item: {qty: "", price: ""}, provisional: true};
     const description = row.description.trim();
-    const qty = row.quantity;
+    const qty = calc.trimNumericInput(row.quantity);
+    const parsedQty = calc.parseNumber(qty);
+    const parsedDiscount = calc.parseNumber(row.item_discount);
     const price = calc.trimNumericInput(row.unit_price);
     const parsedPrice = calc.parseNumber(price);
     const priceReady = price !== "" && parsedPrice !== null && parsedPrice >= 0;
-    const discountReady = modeReady && calc.parseNumber(row.item_discount) !== null;
+    const discountReady = modeReady && parsedDiscount !== null;
     const complete = description && qty && priceReady && row.unit.trim() && discountReady;
     // An untouched blank line is optional. A genuine zero is a complete value.
-    const provisional = !complete && !!(description || !discountReady || calc.num(qty) !== 1 || parsedPrice !== 0);
+    // The preview clamps negative values and substitutes zero while typing.
+    // Never present that fallback as the final amount.
+    const provisional = parsedQty === null || parsedQty < 0 || parsedDiscount < 0 ||
+      (!complete && !!(description || !discountReady || parsedQty !== 1 || parsedPrice !== 0));
     return {
       item: {qty: complete ? qty : "", price, discVal: row.item_discount, discType: row.item_discount_type},
       provisional,

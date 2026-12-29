@@ -116,6 +116,7 @@ function recalc() {
   const items = [];
   const discountModeReady = checkDiscountMode(el.discountType, el.discount);
   let incompleteItems = false;
+  let hasLinePeriod = false;
   rows.forEach((row, index) => {
     const extra = itemExtraOf(row);
     const dInp = extra && extra.querySelector(".disc-input");
@@ -125,12 +126,15 @@ function recalc() {
     if (values) {
       values.item_discount = dInp ? dInp.value : 0;
       values.item_discount_type = dType ? dType.value : "pct";
+      if (!hasLinePeriod && values.description.trim() && extra?.querySelector('[name="item_start"]')?.value
+          && extra.querySelector('[name="item_end"]')?.value) hasLinePeriod = true;
     }
     const line = InvoiceItems.forPreview(values, modeReady);
     if (line.provisional) incompleteItems = true;
     items.push(line.item);
   });
   updateTotalsHint(el, {incompleteItems, discountModeReady});
+  updatePeriodHint(hasLinePeriod);
   const t = InvoiceCalc.totalsCents({
     items: items,
     rate: rate,
@@ -368,30 +372,20 @@ function validateMasterData() {
   if (warn) warn.hidden = complete;
 }
 
-// "entspricht Rechnungsdatum": Zeitraumfelder sperren (Werte bleiben erhalten,
-// werden aber nicht gesendet -> BT-72 = Rechnungsdatum, PDF zeigt Hinweis).
-
-// Den Pflicht-Hinweis nur zeigen, solange die Angabe noch fehlt. Sobald ein
-// Zeitraum eingetragen ODER "entspricht Rechnungsdatum" gewählt ist, ausblenden.
-function updatePeriodHint() {
+// A period on a described line also replaces the invoice-date fallback.
+function updatePeriodHint(hasLinePeriod) {
   const hint = document.getElementById("period-hint");
   if (!hint) return;
-  const docType = (document.querySelector("#doc_type") || {}).value;
-  if (docType === "386") {
-    // Vorausrechnung: Leistung noch nicht erbracht -> eigener Hinweis, immer sichtbar.
-    if (window.MSG_PERIOD_HINT_PREPAY) hint.textContent = window.MSG_PERIOD_HINT_PREPAY;
-    hint.hidden = false;
-    return;
-  }
-  if (window.MSG_PERIOD_HINT) hint.textContent = window.MSG_PERIOD_HINT;
+  const prepayment = document.querySelector("#doc_type")?.value === "386";
+  const message = prepayment ? window.MSG_PERIOD_HINT_PREPAY : window.MSG_PERIOD_HINT;
+  if (message && hint.textContent !== message) hint.textContent = message;
   const s = document.querySelector('#invoice-form [name="service_start"]');
   const en = document.querySelector('#invoice-form [name="service_end"]');
-  const filled = !!(s && en && s.value && en.value);
-  hint.hidden = filled;  // informativ: nur ausblenden, wenn ein Zeitraum eingetragen ist
+  hint.hidden = !prepayment && (hasLinePeriod || !!(s?.value && en?.value));
 }
 
 // Inactive values may be restored in the editor, but are never invoice fields.
-function toggleRefFields() {
+function toggleRefFields(typeChanged = false) {
   const sel = document.querySelector("#doc_type");
   if (!sel) return;
   const show = sel.value === "381" || sel.value === "384";  // Bezug nur bei Storno/Korrektur
@@ -401,6 +395,14 @@ function toggleRefFields() {
   document.querySelectorAll(".ref-field input").forEach(input => { input.disabled = !show; });
   const refNo = document.querySelector("[name='ref_number']");
   if (refNo) refNo.required = show;
+  if (show && refNo && referencesByNumber.get(refNo.value.trim())?.is_cancellation) {
+    // Drop a stale suggestion on restore, but never refill a deliberately blank draft date.
+    if (typeChanged || sel.value === "381") fillRefDate(refNo);
+  }
+  if (referenceDropdown.input) {
+    if (show && refNo && refNo === document.activeElement) openRefMenu(refNo);
+    else closeRefMenu();
+  }
   const due = document.querySelector('#invoice-form [name="due_date"]');
   if (due) {
     due.disabled = sel.value === "381";
@@ -411,9 +413,20 @@ function toggleRefFields() {
 // Bezugs-Datum automatisch füllen, wenn die gewählte/getippte Nummer zu einer
 // im Tool erzeugten Rechnung gehört. Externe Nummern (nicht in der Liste) lassen
 // das Datum unangetastet -> manuell ausfüllbar.
-const REF_DATES = Object.fromEntries(
-  (Array.isArray(window.REF_INVOICES) ? window.REF_INVOICES : []).map((r) => [r.number, r.date])
-);
+function referenceIndex() {
+  const rows = Array.isArray(window.REF_INVOICES) ? window.REF_INVOICES : [];
+  return new Map(rows.map(r => [r.number, r]));
+}
+let referencesByNumber = referenceIndex();
+function refreshArchiveReferences(data) {
+  window.REF_INVOICES = data.ref_invoices;
+  referencesByNumber = referenceIndex();
+  window.USED_NUMBERS = data.used_numbers;
+  checkInvoiceNumber();
+}
+function canReference(reference, kind) {
+  return kind !== "381" || !reference.is_cancellation;
+}
 function fillRefDate(input, selected = false) {
   const dateEl = document.querySelector("[name='ref_date']");
   // Keep the source of a suggested date in drafts across language changes
@@ -421,11 +434,13 @@ function fillRefDate(input, selected = false) {
   const source = document.querySelector("[name='_auto_ref_number']");
   if (!dateEl || !source || dateEl.readOnly) return;
   const number = input.value.trim();
-  if (source.value && source.value !== number) {
+  const reference = referencesByNumber.get(number);
+  const blocked = reference && !canReference(reference, document.getElementById("doc_type")?.value);
+  if (source.value && (source.value !== number || blocked)) {
     dateEl.value = source.value = "";
   }
-  if (Object.hasOwn(REF_DATES, number) && REF_DATES[number] && (selected || !dateEl.value)) {
-    dateEl.value = REF_DATES[number];
+  if (!blocked && reference?.date && (selected || !dateEl.value)) {
+    dateEl.value = reference.date;
     source.value = number;
   }
 }
@@ -566,6 +581,7 @@ function snapshotForm(form) {
 const inactiveDraftFields = '.ref-field input:disabled, [name="due_date"]:disabled';
 function snapshotCustomerDraft(form) {
   const draft = {...snapshotForm(form), _customer_identity: [lastSavedCustomerName]};
+  if (document.getElementById("export-design-conflict")?.hidden === false) draft._review_design = ["1"];
   for (const input of form.querySelectorAll(inactiveDraftFields)) draft[input.name] = [input.value];
   return draft;
 }
@@ -618,7 +634,7 @@ function restoreForm(form, data) {
   if (data._customer_identity) setCustomerIdentity(data._customer_identity[0]);
   restoreItemFields(form, InvoiceItems.fromDraft(data));
   Object.keys(data).forEach((name) => {
-    if (["issuer", "data_scope", "output_scope", "seller_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity", "_review_items"].includes(name) || InvoiceItems.fields.includes(name)) return;
+    if (["issuer", "data_scope", "output_scope", "seller_revision", "design_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity", "_review_items"].includes(name) || InvoiceItems.fields.includes(name)) return;
     if (window.REVISION_TICKET && ["number", "doc_type", "ref_number", "ref_date"].includes(name)) return;
     if (window.CORRECTION_SOURCE && (["ref_number", "ref_date"].includes(name)
       || (name === "doc_type" && !["381", "384"].includes(data[name][0])))) return;
@@ -650,12 +666,12 @@ function fillBuyerFields(scope, buyer) {
   const country = scope.querySelector('[name="buyer_country"]');
   if (country && !country.value) country.value = "DE";
   updateStateField(buyer.state);
-  setCustomerIdentity(buyer.name);
 }
 function fillCustomer(idx) {
   const c = (window.CUSTOMERS || [])[idx];
   if (!c) return;
   fillBuyerFields(document, c);
+  setCustomerIdentity(c.name);
   // Zahlungsziel: eigenes des Kunden, sonst Default 14 Tage – Feld ist immer
   // befüllt, "Fällig am" wird daraus vorbelegt (pro Rechnung manuell änderbar).
   const termEl = document.querySelector('[name="buyer_payment_term_days"]');
@@ -699,6 +715,8 @@ function applyDraft() {
   const form = document.getElementById("invoice-form");
   if (!form) return;
   fillBuyerFields(form, d.buyer || {});
+  // An archived buyer need not have an entry in the current customer list.
+  setCustomerIdentity(currentCustomer()?.name);
 
   const inv = d.invoice || {};
   const items = d.items || [];
@@ -723,11 +741,11 @@ function applyDraft() {
   if (window.CORRECTION_SOURCE || window.REVISION_TICKET) {
     const due = form.querySelector('[name="due_date"]');
     if (due) due.value = inv.due_date || "";
-    // Mirror the XML supply-date fallback: a correction has a new issue date,
-    // so an originally implicit supply date must now be shown explicitly.
-    const fallbackDate = inv.service_date || (
-      !items.some((item) => item.item_end) && inv.doc_type !== "386" ? inv.issue_date : null
-    );
+    // Only a new correction needs to pin the original implicit supply date.
+    // Revisions keep an implicit date implicit and avoid creating a period.
+    const pinIssueDate = window.CORRECTION_SOURCE && inv.doc_type !== "386"
+      && inv.prepayment_reference !== true && !items.some((item) => item.item_end);
+    const fallbackDate = inv.service_date || (pinIssueDate ? inv.issue_date : null);
     set("service_start", inv.service_start || (!inv.service_end ? fallbackDate : null));
     set("service_end", inv.service_end || fallbackDate);
   } else {
@@ -758,7 +776,7 @@ function applyDraft() {
 }
 
 function currentCustomer() {
-  const el = document.querySelector("[name='buyer_name']");
+  const el = document.querySelector('[name="buyer_name"]');
   const name = el && el.value.trim().toLowerCase();
   if (!name) return null;
   return (window.CUSTOMERS || []).find(
@@ -1021,20 +1039,23 @@ function closeRefMenu() { referenceDropdown.close(); }
 function openRefMenu(input) {
   if (input.readOnly) return;
   const q = input.value.trim().toLowerCase();
-  const pool = (window.REF_INVOICES || []).filter(
-    r => !q || (r.number || "").toLowerCase().includes(q)
+  const kind = document.getElementById("doc_type")?.value;
+  const pool = Array.from(referencesByNumber.values()).filter(
+    r => canReference(r, kind) && (!q || (r.number || "").toLowerCase().includes(q))
   );
   referenceDropdown.open(input, pool.map(r => ({label: r.number, detail: r.date})),
     i => chooseRef(pool[i]));
+  referenceDropdown.menu.classList.add("reference-menu");
 }
 let referenceLoadPending = false;
+let dataDirectoryPending = false;
 // These actions all drain the same save queue. Two concurrent drains would
 // keep seeing each other's writes and enqueue new saves indefinitely.
 function editorActionPending() {
   // Once handed to the browser a POST no longer drains the save queue.
   // A stopped navigation need not report an error to the old page, so keep
   // navigation available while still preventing any second export.
-  return referenceLoadPending || issuerDeletionPending || issuerSwitchPending || languageSwitchPending ||
+  return dataDirectoryPending || referenceLoadPending || issuerDeletionPending || issuerSwitchPending || languageSwitchPending ||
     invoiceSubmitState === "saving";
 }
 function loadReference(r) {
@@ -1430,6 +1451,15 @@ function autosaveSeller(interactive = false) {
         if (r.status === 428) return false;
         if (r.status === 409) {
           const data = await r.json();
+          // A pending export only blocks saves until it has been reviewed.
+          // Preserve the actual profile revision for the next save attempt.
+          const recovery = document.getElementById("export-recovery");
+          if (data.pending_export && recovery) {
+            recovery.querySelector("p").textContent = data.message;
+            recovery.hidden = false;
+            if (interactive) recovery.scrollIntoView({block: "center"});
+            return false;
+          }
           showSellerConflict(data.message);
           return false;
         }
@@ -1516,7 +1546,7 @@ function autosaveCustomer() {
     .then(async (r) => {
       showPendingChange("customer", r.status === 428);
       const data = await r.json();
-      if (r.status === 409 && !data.form_errors?.length) flashError(data.message);
+      if (r.status >= 400 && r.status !== 428 && !data.form_errors?.length) flashError(data.message);
       return data;
     })
     .then((d) => {
@@ -1555,6 +1585,7 @@ document.addEventListener("input", (e) => {
     validateMasterData();
     return;
   }
+  if (e.target.form?.id !== "invoice-form") return;
   if (e.target.name === "currency") updateDiscTypeLabels();
   // The change handler first selects the tax treatment for the new country.
   if (e.target.id !== "buyer_country") {
@@ -1572,7 +1603,6 @@ document.addEventListener("input", (e) => {
     if (qu) syncUnitDisplay(qu.querySelector(".unit")); // Plural/Singular nachziehen
   }
   if (e.target.name && e.target.name.startsWith("buyer_")) scheduleCustomerSave();
-  if (e.target.name === "service_start" || e.target.name === "service_end") updatePeriodHint();
   if (e.target.name === "ref_date") document.querySelector("[name='_auto_ref_number']").value = "";
   if (e.target.classList.contains("ref-name")) { fillRefDate(e.target); openRefMenu(e.target); }
   if (e.target.matches('#items [name="description"]')) openComboMenu(e.target);
@@ -1580,11 +1610,10 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("change", (e) => {
   if (e.target.name === "ref_number" || e.target.id === "doc_type") {
-    const number = document.querySelector('[name="ref_number"]')?.value.trim();
-    const reference = (window.REF_INVOICES || []).find(r => r.number === number);
+    const input = document.querySelector('[name="ref_number"]');
+    const reference = referencesByNumber.get(input?.value.trim());
     if (reference) { closeRefMenu(); loadReference(reference); }
   }
-  if (e.target.name === "service_start" || e.target.name === "service_end") updatePeriodHint();
   // Bankkonto über das Custom-Menü gewählt (chooseUnit feuert "change") -> Vorschau.
   if (e.target.id === "bank-account-select") schedulePreview();
   // Kontotyp umgeschaltet -> passende Feldgruppe (data-kind) zeigen, Auswähler + Save.
@@ -1653,8 +1682,9 @@ function repositionMenus() {
 window.addEventListener("scroll", repositionMenus, true);
 window.addEventListener("resize", repositionMenus);
 document.addEventListener("change", (e) => {
+  if (e.target.form?.id !== "invoice-form" && e.target.form?.id !== "settings-form") return;
   if (e.target.id === "tax_treatment") showNote();
-  if (e.target.id === "doc_type") { toggleRefFields(); updatePeriodHint(); }
+  if (e.target.id === "doc_type") toggleRefFields(true);
   if (e.target.classList.contains("disc-type") || e.target.name === "unit") recalc();
   if (e.target.id === "buyer_country") {
     // WA and NT can refer to different states across countries.
@@ -1916,9 +1946,54 @@ window.navigation?.addEventListener("navigate", (event) => {
   // Stop loading can leave this same editor on screen. Never replay a POST.
   event.signal.addEventListener("abort", resetInvoiceSubmission, {once: true});
 });
+// Keep both forms in place. A pending export can prevent autosave, so a
+// full-page confirmation could discard unsubmitted seller and invoice edits.
+async function reviewInterruptedExport(form, button) {
+  if (invoiceSubmitState !== "idle" || editorActionPending()) return;
+  // The pending document lives on disk. Send only the editor context,
+  // independent of the number of items in the current draft.
+  const body = new URLSearchParams({_review_pending: "1"});
+  for (const name of ["issuer", "data_scope", "output_scope", "correction_source", "doc_type",
+                      "correction_revision", "revision_ticket"]) {
+    const field = form.elements.namedItem(name);
+    if (field) body.set(name, field.value);
+  }
+  button.disabled = true;
+  invoiceSubmitState = "saving";
+  try {
+    clearTimeout(sellerSaveTimer);
+    await pendingSellerSave;
+    const response = await changeFetch(form.action, {method: "POST", body});
+    const result = await response.json();
+    if (!response.ok || !result.ok) {
+      flashError(result.message);
+      return;
+    }
+    refreshArchiveReferences(result);
+    const recovery = document.getElementById("export-recovery");
+    recovery.hidden = true;
+    document.getElementById("export-recovered")?.remove();
+    const notice = document.createElement("div");
+    notice.className = "callout";
+    recovery.after(notice);
+    notice.id = "export-recovered";
+    notice.setAttribute("role", "status");
+    notice.textContent = result.message;
+  } catch (error) {
+    changeError(error);
+  } finally {
+    invoiceSubmitState = "idle";
+    button.disabled = false;
+  }
+}
 document.addEventListener("submit", async (e) => {
   const form = e.target;
   if (form.id !== "invoice-form") return;
+  if (e.submitter?.name === "_review_pending" && window.ChangeConfirmation) {
+    e.preventDefault();
+    await reviewInterruptedExport(form, e.submitter);
+    return;
+  }
   if (e.submitter && e.submitter.hasAttribute("formaction")) return; // nur der Erzeugen-Button
   e.preventDefault();
   if (invoiceSubmitState !== "idle" || editorActionPending()) return;
@@ -1949,7 +2024,8 @@ document.addEventListener("submit", async (e) => {
     if (revision && expected) expected.value = revision.value;
     // A previous language navigation can still be waiting for its redirect.
     // This POST carries its own draft and supersedes both saved views.
-    window.InvoiceDraft.clear(languageDraftKey());
+    try { window.InvoiceDraft.clear(languageDraftKey()); }
+    catch { /* Export uses the form itself, even without browser storage. */ }
     form.addEventListener("formdata", appendInactiveDraft, {once: true});
     form.submit();
     invoiceSubmitState = "submitted";
@@ -1975,7 +2051,9 @@ document.addEventListener("input", (e) => {
 const settingsFormEl = document.getElementById("settings-form");
 const masterReload = document.getElementById("master-reload");
 function reloadMasterData() {
-  const target = saveNavigationDraft();
+  let target;
+  try { target = saveNavigationDraft(); }
+  catch (error) { return changeError(error); }
   // Changing only the fragment would keep the stale master data on screen.
   if (window.location.pathname + window.location.search === window.FORM_URL) {
     window.history.replaceState(window.history.state, "", target);
@@ -2236,7 +2314,9 @@ syncBankSelector();
 const initialInvoiceFields = invoiceFieldValues();
 let restoredFromLang = false;
 (function restoreAfterLangSwitch() {
-  const raw = window.InvoiceDraft.take(languageDraftKey());
+  let raw;
+  try { raw = window.InvoiceDraft.take(languageDraftKey()); }
+  catch { /* A submitted draft can still be restored without browser storage. */ }
   if (!window.SUBMITTED_FORM && !raw) return;
   try {
     const parsed = {...(window.SUBMITTED_FORM || JSON.parse(raw))};
@@ -2247,6 +2327,12 @@ let restoredFromLang = false;
       if (draft && !parsed[name]) parsed[name] = draft;
     }
     const form = document.getElementById("invoice-form");
+    // A language switch or an unrelated validation error can also reload
+    // the editor with a newly assigned design. Make that visible on retry.
+    const design = form.querySelector('[name="design_revision"]');
+    if (parsed._review_design || (design && (parsed.design_revision?.[0] ?? design.dataset.default) !== design.value)) {
+      document.getElementById("export-design-conflict").hidden = false;
+    }
     // An unchecked acknowledgement is absent from FormData. Never silently
     // adopt the new revision from a language-switch GET for an older draft.
     const revision = form.querySelector('input[type="hidden"][name="correction_revision"]');
@@ -2254,7 +2340,7 @@ let restoredFromLang = false;
       revision.replaceWith(document.getElementById("correction-conflict-template").content.cloneNode(true));
     }
     restoreForm(form, parsed);
-    if (!parsed._customer_identity) setCustomerIdentity((parsed.buyer_name || [""])[0]);
+    if (!parsed._customer_identity) setCustomerIdentity(currentCustomer()?.name);
     updateStateField((parsed.buyer_state || [])[0]); // Staat-Auswahl nach Sprachwechsel wiederherstellen
     restoredFromLang = true;
   } catch (e) {
@@ -2333,7 +2419,6 @@ updateTaxnrHint();
 validateMasterData();
 toggleRefFields();
 updateStateField();
-updatePeriodHint();
 syncItemExtras();
 syncAllUnitDisplays();
 updateDiscTypeLabels();
@@ -2380,9 +2465,11 @@ function collectAccounts() {
 }
 
 function restoreBankSelection(select, stored) {
-  if (stored == null || stored === "" || !select.options.length) return;
+  if (stored == null || stored === "") return;
   const key = String(stored);
   const options = Array.from(select.options);
+  // Match select_account's legacy default for issuers without an account.
+  if (!options.length && key === "0") return;
   const legacy = options.filter(o => o.dataset?.number === normalizeBankNumber(key));
   if (options.some(o => o.value === key)) select.value = key;
   else if (legacy.length === 1) select.value = legacy[0].value;
@@ -2391,6 +2478,8 @@ function restoreBankSelection(select, stored) {
     select.selectedIndex = Number(key);
   } else {
     // Preserve an unresolved choice across language changes and failed exports.
+    // An empty value is only safe when there is no default bank to fall back to.
+    if (!options.length) select.add(new Option(select.dataset.none, ""));
     const prompt = document.createElement("option");
     prompt.textContent = select.dataset.choose;
     prompt.value = "bank:v1:unresolved";
@@ -2436,11 +2525,10 @@ function syncBankSelector() {
     o.textContent = duplicate ? [label, a.routing, a.code, a.holder].filter(Boolean).join(" · ") : label;
     sel.appendChild(o);
   }
-  if (!accts.length) return;
   // Keep the selected row while editing its bank details. Removing the row
   // requires a fresh choice instead of silently switching payment accounts.
   const current = accts.find(a => a.key === prev) || accts.find(a => a.box === source);
-  restoreBankSelection(sel, current?.key || prev || accts[0].key);
+  restoreBankSelection(sel, current?.key || prev || accts[0]?.key);
 }
 
 // Toast-Element (einmalig) anlegen oder wiederverwenden – Basis für beide Toasts.
@@ -2521,6 +2609,16 @@ function previewRow(row) {
   const label = fileCell ? fileCell.textContent.trim() : "";
   if (row.dataset.previewUrl) showInvoicePreview(row.dataset.previewUrl, label, row.dataset.previewType);
   else showNoPreview(label);
+}
+
+function clearArchivePreview() {
+  const drawer = document.getElementById("drawer-frame");
+  if (lastPreviewUrl && drawer?.getAttribute("src") === lastPreviewUrl) {
+    closePreviewDrawer();
+    drawer.removeAttribute("src");
+  }
+  lastPreviewUrl = null;
+  showNoPreview(window.MSG_LIVE_PREVIEW);
 }
 
 // Platzhalter, falls ein Archiv-Eintrag keine Vorschau-URL enthält.
@@ -2611,8 +2709,7 @@ async function switchArchive(form) {
   });
   try {
     if (await loadSettingsPanel(url.toString(), undefined, keepSelection)) {
-      lastPreviewUrl = null;
-      showNoPreview(window.MSG_LIVE_PREVIEW);
+      clearArchivePreview();
     }
   } finally {
     selects.forEach(select => { select.disabled = false; });
@@ -2620,7 +2717,28 @@ async function switchArchive(form) {
   }
 }
 
+function moveRevisionTicket(ticket) {
+  // The URL-safe ticket also occurs in the server-rendered customer actions
+  // and preview URLs, which do not all submit the invoice form.
+  const replace = url => url.replace(window.REVISION_TICKET, ticket);
+  for (const key of ["PREVIEW_URL", "PREVIEW_PDF_URL", "CUSTOMER_AUTOSAVE_URL", "CUSTOMER_ITEMS_SAVE_URL"]) {
+    window[key] = replace(window[key]);
+  }
+  const invoice = document.getElementById("invoice-form");
+  invoice.action = replace(invoice.action);
+  invoice.elements.revision_ticket.value = ticket;
+  const save = document.getElementById("cust-save-btn");
+  const remove = document.getElementById("cust-delete-confirm");
+  save.formAction = replace(save.formAction);
+  remove.dataset.url = replace(remove.dataset.url);
+  document.querySelectorAll(".langswitch a").forEach(link => { link.href = replace(link.href); });
+  window.REVISION_TICKET = ticket;
+}
+
 async function saveDataDirectory(form) {
+  // An export or language switch must not leave with the pre-move credentials.
+  if (editorActionPending()) return;
+  dataDirectoryPending = true;
   try {
     // The settings pane may have been refreshed after another tab reconnected.
     // Both the original editor and this form must belong to the folder being moved.
@@ -2630,6 +2748,13 @@ async function saveDataDirectory(form) {
     const body = new FormData(form);
     const output = document.querySelector('#invoice-form [name="output_scope"]');
     if (output) body.set("output_scope", output.value);
+    if (window.REVISION_TICKET) body.set("revision_ticket", window.REVISION_TICKET);
+    const correction = document.querySelector('#invoice-form [name="correction_revision"]');
+    if (window.CORRECTION_SOURCE) {
+      body.set("correction_source", window.CORRECTION_SOURCE);
+      body.set("doc_type", document.getElementById("doc_type").value);
+      body.set("correction_revision", correction.value);
+    }
     const response = await fetch(url, {
       method: "POST", body,
       headers: {"X-Requested-With": "fetch", "X-Data-Scope": window.ISSUER_SCOPE},
@@ -2638,7 +2763,17 @@ async function saveDataDirectory(form) {
     if (!response.ok || !data.ok) { flashError(data.message); return; }
     // Saving the current path must not rebind a draft to a replaced archive.
     if (data.issuer_scope !== window.ISSUER_SCOPE) {
-      if (!data.issuer_scope || (output && !data.output_scope)) { flashError(); return; }
+      if (!data.issuer_scope || (output && !data.output_scope) ||
+          (window.REVISION_TICKET && !data.revision_ticket) ||
+          (window.CORRECTION_SOURCE && !data.correction_revision)) { flashError(); return; }
+      if (window.REVISION_TICKET) moveRevisionTicket(data.revision_ticket);
+      // Changing only the value leaves an outstanding review checkbox unchecked.
+      if (window.CORRECTION_SOURCE) correction.value = data.correction_revision;
+      if (data.form_url) {
+        window.FORM_URL = data.form_url;
+        window.history.replaceState(window.history.state, "", data.reload_url || window.FORM_URL);
+      }
+      refreshArchiveReferences(data);
       window.ISSUER_SCOPE = data.issuer_scope;
       if (output) output.value = data.output_scope;
       document.querySelectorAll('input[name="data_scope"]').forEach(field => {
@@ -2646,10 +2781,13 @@ async function saveDataDirectory(form) {
       });
     }
     flashOk(data.message);
-    await loadSettingsPanel();
   } catch (error) {
     flashError();
+    return;
+  } finally {
+    dataDirectoryPending = false;
   }
+  await loadSettingsPanel();
 }
 
 function openSettings(initialSelection = null) {
@@ -2752,8 +2890,7 @@ async function revealArchiveFile(button) {
       e.preventDefault();
       loadSettingsPanel(pageLink.href, undefined, true).then(loaded => {
         if (loaded) {
-          lastPreviewUrl = null;
-          showNoPreview(window.MSG_LIVE_PREVIEW);
+          clearArchivePreview();
           pane.querySelector(".archive-card")?.scrollIntoView({block: "start"});
         }
       });
@@ -2816,7 +2953,17 @@ async function revealArchiveFile(button) {
       del.disabled = true;
       changeFetch(del.dataset.url, { method: "POST", body: fd })
         .then(async response => {
-          if (response.ok) return loadSettingsPanel();
+          if (response.ok) {
+            // A different invoice may have gained focus during the request.
+            const row = del.closest(".arch-row");
+            if (row?.dataset.previewUrl === lastPreviewUrl) clearArchivePreview();
+            if (row) {
+              window.ArchiveSelection?.removeEntry(row);
+              row.remove();
+            }
+            if (settingsOpen) await loadSettingsPanel();
+            return;
+          }
           const data = await response.json().catch(() => ({}));
           flashError(data.message);
         })

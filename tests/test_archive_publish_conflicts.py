@@ -15,6 +15,44 @@ import app
 import invoice_archive as archive
 
 
+def test_recovery_rechecks_cancellation_from_legacy_journal(setup, monkeypatch):
+    root, data = setup
+    data["invoice"].update(doc_type="381", ref_number="CN-01")
+    output = root / "output"
+    pending = output / ".archive-pending"
+
+    def interrupt(*args, **kwargs):
+        raise OSError("Interrupted before first link")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "_link_or_copy_checked", interrupt)
+        with pytest.raises(OSError, match="Interrupted"):
+            publish(root, data)
+    # Older releases only stored the reference in the staged invoice.
+    manifest = pending / "manifest.json"
+    previous = archive._read(manifest)
+    previous.pop("cancellation_reference", None)
+    manifest.write_bytes(archive.canonical(previous))
+    before = {p.name: p.read_bytes() for p in pending.iterdir()}
+    (output / "Synced.json").write_bytes(archive.canonical({"invoice": {"number": "CN-01", "doc_type": "381"}}))
+    with pytest.raises(archive.ArchiveError) as error:
+        archive.recover_archive(output, root / "seller.json")
+    assert error.value.code == "cancel_cancellation"
+    assert before == {p.name: p.read_bytes() for p in pending.iterdir()}
+    assert not list(output.glob("*.pdf"))
+    assert "last_invoice_number" not in read_seller(root)
+
+
+def test_foreign_cancellation_in_same_directory_does_not_block_manual_reference(setup):
+    root, data = setup
+    data["invoice"].update(doc_type="381", ref_number="CN-01")
+    foreign = {"issuer_id": "other", "invoice": {"number": "CN-01", "doc_type": "381"}}
+    path = root / "output" / "Synced.json"
+    path.write_bytes(archive.canonical(foreign))
+    assert not publish(root, data)["reused"]
+    assert path.read_bytes() == archive.canonical(foreign)
+
+
 def on_manifest_read(monkeypatch, output, sync):
     read = archive._read
     arrived = []

@@ -250,6 +250,36 @@ def test_all_supported_tax_treatments_export_legacy_data(invoice, treatment):
     assert export(client, document).status_code == 200
 
 
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+@pytest.mark.parametrize("change", ["missing", "duplicate", "unknown", "different"])
+def test_legacy_reverse_charge_requires_unambiguous_exemption_reason(invoice, profile, change):
+    client, document, data = invoice
+    data["invoice"].update(profile=profile, tax_treatment="non_eu", language="en")
+    root = etree.fromstring(build_xml(data))
+    del data["invoice"]["language"]
+    document.with_suffix(".json").write_text(json.dumps(data))
+    if profile == "xrechnung":
+        document.unlink()
+        document = document.with_suffix(".xml")
+
+    def store_xml():
+        xml = etree.tostring(root)
+        document.write_bytes(xml if profile == "xrechnung" else pdf_with_xml(xml))
+
+    store_xml()
+    assert export(client, document).status_code == 200
+    reason = root.find(".//{*}ApplicableHeaderTradeSettlement/{*}ApplicableTradeTax/{*}ExemptionReason")
+    if change == "missing":
+        reason.getparent().remove(reason)
+    elif change == "duplicate":
+        reason.getparent().append(copy.deepcopy(reason))
+    else:
+        reason.text = "Unknown" if change == "unknown" else TAX_TREATMENTS["eu_reverse"]["reason"]["de"]
+    store_xml()
+    response = export(client, document)
+    assert response.status_code == 409 and response.mimetype != "text/csv"
+
+
 @pytest.mark.parametrize("kind", ["xml-missing", "xml-changed", "xml-linked"])
 def test_xrechnung_uses_xml_even_when_pdf_is_unchanged(invoice, kind, tmp_path):
     client, document, data = invoice

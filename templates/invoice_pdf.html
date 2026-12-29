@@ -14,7 +14,7 @@
   {% endfor %}
   @page { size: A4; margin: 22mm 18mm 24mm 18mm;
     @bottom-center { content: "{{ ti.invoice }} {{ inv.number }} · {{ ti.pdf_page }} " counter(page) " {{ ti.pdf_of }} " counter(pages);
-      font-family: "{{ design.family }}"; font-size: 7pt; color: #666; } }
+      font-family: "{{ design.family }}"; font-size: 7pt; color: #666;{% if '  ' in inv.number|string %} white-space: pre-wrap;{% endif %} } }
   * { box-sizing: border-box; }
   body { font-family: "{{ design.family }}"; margin: 0;
     font-size: 10pt; color: #1a1a1a; line-height: 1.45; }
@@ -38,6 +38,12 @@
 
   .invoice-line { margin-top: 10mm; }
   .invoice-line .no { font-weight: 700; font-size: 14pt; }
+  {% if '  ' in inv.number|string %}
+  .invoice-line {{ '.number-value' if block_label_mm is not none else '.no' }} { white-space: pre-wrap; }
+  {% endif %}
+  {% if '  ' in inv.ref_number|string %}
+  .invoice-line .ref { white-space: pre-wrap; }
+  {% endif %}
   .invoice-line .date { color: #444; font-size: 10pt; margin-top: 1mm; }
   .invoice-line .ref { color: #444; font-size: 10pt; margin-top: .5mm; }
 

@@ -155,7 +155,12 @@
 {% endif %}
 
 {% if revision_mode %}<div class="callout" id="revision-notice">{{ t.revision_notice }} <a href="{{ url_for('validate') }}">{{ t.revision_back }}</a></div>{% endif %}
-{% if master_conflict %}<div class="callout" id="export-conflict" role="alert">{{ t.export_master_conflict }}</div>{% endif %}
+{% if g.recovered_number %}
+<div class="callout" id="export-recovered" role="status">{{ t.recover_done.format(number=g.recovered_number) }}</div>
+{% elif g.recovery_gone %}
+<div class="callout" role="alert">{{ t.recover_gone }}</div>
+{% elif master_conflict and not pending_review %}<div class="callout" id="export-conflict" role="alert">{{ t.export_master_conflict }}</div>{% endif %}
+<div class="callout" id="export-design-conflict" role="alert" {% if not design_error %}hidden{% endif %}>{{ t[design_error or 'export_design_conflict'] }}</div>
 {% set details_chevron -%}
   <span class="details-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></span>
 {%- endset %}
@@ -303,12 +308,20 @@
 </details>
 
 <form method="post" action="{{ url_for('generate') }}" id="invoice-form">
+  {# Enter in a field activates the first submit button. Require explicit save/export. #}
+  <button type="submit" disabled hidden></button>
   <input type="hidden" name="data_scope" value="{{ issuer_scope }}">
   {% if issuer_id != "default" %}
   <input type="hidden" name="output_scope" value="{{ output_scope }}">
   {% endif %}
   {% if not archive_ready %}
   <div class="callout" id="issuer-archive-missing" role="alert">{{ t.issuer_archive_missing }}</div>
+  {% else %}
+  <div class="callout" id="export-recovery" role="alert" {% if not pending_review %}hidden{% endif %}>
+    <p>{{ t.recover_notice.format(number=pending_review) if pending_review else '' }}</p>
+    <button type="submit" class="secondary" formnovalidate formaction="{{ url_for('generate') }}"
+            name="_review_pending" value="1">{{ t.recover_review }}</button>
+  </div>
   {% endif %}
   {% if validation_errors %}
   <div class="callout" id="export-validation-errors" role="alert">
@@ -320,6 +333,7 @@
   <input type="hidden" name="_customer_identity" value="">
   <input type="hidden" name="issuer" value="{{ issuer_id }}">
   <input type="hidden" name="seller_revision" value="{{ seller_revision }}">
+  <input type="hidden" name="design_revision" value="{{ design_revision }}" data-default="{{ default_design_revision }}">
   {% if correction_source %}
   <input type="hidden" name="correction_source" value="{{ correction_source }}">
   {% if not correction_conflict %}
@@ -344,7 +358,7 @@
           <option value="{{ defaults.doc_type }}">{{ {"380": t.doc_type_invoice, "381": t.doc_type_cancel, "384": t.doc_type_correction, "386": t.doc_type_prepayment}[defaults.doc_type] }}</option>
           {% else %}
           {% if not correction_source %}<option value="380">{{ t.doc_type_invoice }}</option>{% endif %}
-          <option value="381" {{ 'selected' if defaults.doc_type == '381' else '' }}>{{ t.doc_type_cancel }}</option>
+          {% if can_cancel %}<option value="381" {{ 'selected' if defaults.doc_type == '381' else '' }}>{{ t.doc_type_cancel }}</option>{% endif %}
           <option value="384" {{ 'selected' if defaults.doc_type == '384' else '' }}>{{ t.doc_type_correction }}</option>
           {% if not correction_source %}<option value="386">{{ t.doc_type_prepayment }}</option>{% endif %}
           {% endif %}
@@ -360,7 +374,8 @@
       <label>{{ t.currency }}<input name="currency" value="EUR" maxlength="3"></label>
       <label class="bank-select" id="bank-select-wrap" hidden>{{ t.bank_account }}
         <span class="unitsel">
-          <select name="bank_account" id="bank-account-select" data-choose="{{ t.bank_choose_again }}" class="unit" aria-hidden="true" tabindex="-1"></select>
+          <select name="bank_account" id="bank-account-select" data-choose="{{ t.bank_choose_again }}"
+                  data-none="{{ t.bank_none }}" class="unit" aria-hidden="true" tabindex="-1"></select>
           <button type="button" class="unitsel-btn" role="combobox" aria-haspopup="listbox" aria-expanded="false"><span class="unitsel-label"></span></button>
           <span class="combo-caret" aria-hidden="true"></span>
         </span>
@@ -390,7 +405,8 @@
         <input name="service_end" type="date" aria-label="{{ t.service_to }}">
       </span>
     </label>
-    <div class="callout callout-why" id="period-hint">{{ t.service_period_hint }}</div>
+    {% set period_hint = t.service_period_hint_prepay_ref if defaults.prepayment_reference else t.service_period_hint %}
+    <div class="callout callout-why" id="period-hint">{{ period_hint }}</div>
     <div class="order-reference">
       <button type="button" class="add-extras add-reference" id="add-order-reference" aria-controls="order-reference-row" aria-expanded="{{ 'true' if defaults.order_reference else 'false' }}" {{ 'hidden' if defaults.order_reference else '' }}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>
@@ -653,7 +669,7 @@
   window.MSG_LIVE_PREVIEW = {{ t['live_preview']|tojson }};
   window.MSG_NO_PREVIEW = {{ t['no_preview']|tojson }};
   window.MSG_PREVIEW_STALE = {{ t['preview_stale']|tojson }};
-  window.MSG_PERIOD_HINT = {{ t['service_period_hint']|tojson }};
+  window.MSG_PERIOD_HINT = {{ period_hint|tojson }};
   window.MSG_PERIOD_HINT_PREPAY = {{ t['service_period_hint_prepay']|tojson }};
   window.MSG_SETTINGS_OPENED = {{ t['settings_opened']|tojson }};
   window.MSG_SETTINGS_CLOSED = {{ t['settings_closed']|tojson }};
