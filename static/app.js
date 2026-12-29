@@ -659,12 +659,12 @@ function fillBuyerFields(scope, buyer) {
   const country = scope.querySelector('[name="buyer_country"]');
   if (country && !country.value) country.value = "DE";
   updateStateField(buyer.state);
-  setCustomerIdentity(buyer.name);
 }
 function fillCustomer(idx) {
   const c = (window.CUSTOMERS || [])[idx];
   if (!c) return;
   fillBuyerFields(document, c);
+  setCustomerIdentity(c.name);
   // Zahlungsziel: eigenes des Kunden, sonst Default 14 Tage – Feld ist immer
   // befüllt, "Fällig am" wird daraus vorbelegt (pro Rechnung manuell änderbar).
   const termEl = document.querySelector('[name="buyer_payment_term_days"]');
@@ -708,6 +708,8 @@ function applyDraft() {
   const form = document.getElementById("invoice-form");
   if (!form) return;
   fillBuyerFields(form, d.buyer || {});
+  // An archived buyer need not have an entry in the current customer list.
+  setCustomerIdentity(currentCustomer()?.name);
 
   const inv = d.invoice || {};
   const items = d.items || [];
@@ -767,7 +769,7 @@ function applyDraft() {
 }
 
 function currentCustomer() {
-  const el = document.querySelector("[name='buyer_name']");
+  const el = document.querySelector('[name="buyer_name"]');
   const name = el && el.value.trim().toLowerCase();
   if (!name) return null;
   return (window.CUSTOMERS || []).find(
@@ -2263,7 +2265,7 @@ let restoredFromLang = false;
       revision.replaceWith(document.getElementById("correction-conflict-template").content.cloneNode(true));
     }
     restoreForm(form, parsed);
-    if (!parsed._customer_identity) setCustomerIdentity((parsed.buyer_name || [""])[0]);
+    if (!parsed._customer_identity) setCustomerIdentity(currentCustomer()?.name);
     updateStateField((parsed.buyer_state || [])[0]); // Staat-Auswahl nach Sprachwechsel wiederherstellen
     restoredFromLang = true;
   } catch (e) {

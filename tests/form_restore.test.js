@@ -1949,8 +1949,8 @@ for (const mode of ['customer', 'template', 'correction', 'revision']) {
       app.setDueDateFromTerm = value => { term = value; };
       app.window.CORRECTION_SOURCE = mode === 'correction' ? 'original.pdf' : null;
       app.window.REVISION_TICKET = mode === 'revision' ? 'ticket' : null;
+      app.window.CUSTOMERS = [buyer];
       if (mode === 'customer') {
-        app.window.CUSTOMERS = [buyer];
         app.fillCustomer(0);
       } else {
         app.window.DRAFT = {buyer, invoice: {order_reference: 'INVOICE-PO'}};

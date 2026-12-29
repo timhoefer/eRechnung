@@ -2009,6 +2009,12 @@ class CustomerRenameRequired(CustomerNameConflict):
     message_key = "customer_rename_required"
 
 
+class CustomerSelectionMissing(CustomerNameConflict):
+    """Another editor deleted or renamed the selected customer."""
+
+    message_key = "customer_selection_missing"
+
+
 @app.errorhandler(CustomerNameConflict)
 def customer_name_conflict(error):
     message = translate(get_ui_lang(request))[error.message_key]
@@ -2020,16 +2026,24 @@ def customer_name_conflict(error):
     return index(submitted_form=request.form, form_errors=errors), 409
 
 
+def _customer_target(customers: list[dict], name: str, previous_name: str) -> dict | None:
+    # A missing selection is never permission to create or switch customers.
+    key = (previous_name or name).lower()
+    target = next((c for c in customers if c["name"].lower() == key), None)
+    if previous_name:
+        if target is None:
+            raise CustomerSelectionMissing
+        if any(c is not target and c["name"].lower() == name.lower() for c in customers):
+            raise CustomerNameConflict
+    return target
+
+
 def prepare_customer_update(buyer: dict, previous_name: str = "", *, existing: list[dict] | None = None) -> list[dict]:
     """Kunden anhand des Namens anlegen oder aktualisieren."""
     customers = load_customers() if existing is None else [dict(c) for c in existing]
     if not buyer.get("name"):
         return customers
-    target = next((c for c in customers if previous_name and c["name"].lower() == previous_name.lower()), None)
-    if target is not None and any(c is not target and c["name"].lower() == buyer["name"].lower() for c in customers):
-        raise CustomerNameConflict
-    if target is None:
-        target = next((c for c in customers if c["name"].lower() == buyer["name"].lower()), None)
+    target = _customer_target(customers, buyer["name"], previous_name)
     if target is None:
         customers.append(buyer)
     else:
@@ -2068,18 +2082,13 @@ def upsert_customer(buyer: dict, previous_name: str = "") -> None:
 def save_customer_items(name: str, items: list, buyer: dict, previous_name: str = "") -> list:
     """Positionen beim Kunden (per Name) ablegen; Kunde anlegen, falls neu."""
     customers = load_customers()
-    renaming = previous_name and previous_name.lower() != name.lower()
-    for c in customers:
-        if c["name"].lower() == name.lower():
-            if renaming:
-                raise CustomerNameConflict
-            c["items"] = items
-            break
+    target = _customer_target(customers, name, previous_name)
+    if previous_name and previous_name.lower() != name.lower():
+        raise CustomerRenameRequired
+    if target is None:
+        customers.append({**buyer, "items": items})
     else:
-        if renaming:
-            raise CustomerRenameRequired
-        buyer = {**buyer, "items": items}
-        customers.append(buyer)
+        target["items"] = items
     save_customers(customers)
     return items
 

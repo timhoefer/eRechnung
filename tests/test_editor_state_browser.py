@@ -219,6 +219,40 @@ def test_discount_modes_preserve_row_alignment_and_legacy_defaults(live_page, cl
     assert page.locator("#t-grand").inner_text() == "1.737,40"
 
 
+@pytest.mark.parametrize("field,value", [("buyer_name", "Be"), ("buyer_email", "changed@example.org")])
+def test_autosave_after_customer_deletion_keeps_draft(client, live_page, field, value):
+    from playwright.sync_api import expect
+
+    app._write_json(app.CUSTOMERS_FILE, [{"name": "Alpha", "city": "Berlin"}])
+    page = open_editor(live_page)
+    page.evaluate("chooseCust(0)")
+    page.locator("[name=description]").fill("Draft service")
+    confirmed_post(client, "/customers/delete", data={"buyer_name": "Alpha"})
+    assert not app.load_customers()
+    with page.expect_response("**/customers/autosave*") as response:
+        page.locator(f"[name={field}]").fill(value)
+    assert response.value.status == 409
+    expect(page.locator("[name=buyer_name]")).to_have_attribute("aria-invalid", "true")
+    expect(page.locator("[name=_customer_identity]")).to_have_value("Alpha")
+    expect(page.locator(f"[name={field}]")).to_have_value(value)
+    expect(page.locator("[name=description]")).to_have_value("Draft service")
+    assert not app.load_customers()
+
+
+def test_archive_template_without_saved_customer_remains_an_editable_draft(client, live_page):
+    assert export_invoice(client, data=FORM).status_code == 200
+    confirmed_post(client, "/customers/delete", data={"buyer_name": FORM["buyer_name"]})
+    page = open_editor(live_page, f"/?from={SOURCE}")
+    assert page.locator("[name=_customer_identity]").input_value() == ""
+    assert page.locator("[name=buyer_name]").input_value() == FORM["buyer_name"]
+    assert not app.load_customers()
+    page.locator("[name=buyer_name]").fill("New customer")
+    with page.expect_response("**/customers/save*") as saved:
+        page.locator("#cust-save-btn").click()
+    assert saved.value.status == 200
+    assert [customer["name"] for customer in app.load_customers()] == ["New customer"]
+
+
 @pytest.mark.parametrize("language", ["de", "en"])
 def test_save_items_requires_confirmed_customer_rename(live_page, language):
     from playwright.sync_api import expect

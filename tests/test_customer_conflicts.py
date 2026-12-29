@@ -22,12 +22,17 @@ def seed_customers():
 @pytest.mark.parametrize('language', ['de', 'en'])
 @pytest.mark.parametrize('endpoint,fetch', [
     ('/generate', False), ('/customers/save', False),
-    ('/customers/save', True), ('/customers/autosave', True),
+    ('/customers/save', True), ('/customers/autosave', True), ('/customers/items/save', True),
 ])
-def test_customer_conflict_preserves_draft_and_json_clients(client, endpoint, fetch, language):
+@pytest.mark.parametrize('previous,name,error', [
+    ('Customer Alpha', 'Customer Beta', 'customer_name_conflict'),
+    ('Deleted', 'Deleted', 'customer_selection_missing'),
+    ('Deleted', 'Customer Beta', 'customer_selection_missing'),
+])
+def test_customer_conflict_preserves_draft_and_json_clients(client, endpoint, fetch, language, previous, name, error):
     seed_customers()
     client.set_cookie('lang', language)
-    fields = dict(FORM, buyer_name='Customer Beta', _customer_identity='Customer Alpha',
+    fields = dict(FORM, buyer_name=name, _customer_identity=previous,
                   note='Keep this draft', order_reference='PO-123',
                   service_start=f'{YEAR}-09-01', service_end=f'{YEAR}-09-30')
     before_seller, before_customers = m.SELLER_FILE.read_bytes(), m.CUSTOMERS_FILE.read_bytes()
@@ -37,7 +42,7 @@ def test_customer_conflict_preserves_draft_and_json_clients(client, endpoint, fe
         response = client.post(endpoint, data=fields,
                                headers={'X-Requested-With': 'fetch'} if fetch else {})
     assert response.status_code == 409
-    message = m.translate(language)['customer_name_conflict']
+    message = m.translate(language)[error]
     if not fetch:
         assert response.mimetype == 'text/html'
         restored = injected(response, 'SUBMITTED_FORM')
