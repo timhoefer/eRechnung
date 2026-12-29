@@ -776,6 +776,26 @@ def _check_output_scope(output: Path, expected: str | None) -> None:
         raise ArchiveError("changed_archive", "The issuer's archive was replaced.")
 
 
+def _check_cancellation_target(output: Path, inventory: dict[str, list[str]], record: dict) -> None:
+    """Use the verified invoice itself, including when resuming an older journal."""
+    invoice = record.get("invoice")
+    if not isinstance(invoice, dict) or invoice.get("doc_type") != "381":
+        return
+    reference = invoice.get("ref_number")
+    if not isinstance(reference, str) or not reference.strip():
+        raise ArchiveError("invalid_archive", "Invalid pending cancellation reference.")
+    reference = reference.strip()
+    for name in inventory.get(reference, []):
+        if Path(name).suffix.lower() != ".json":
+            continue
+        target = _read(output / name)
+        original = target.get("invoice")
+        if not isinstance(original, dict) or str(original.get("number")).strip() != reference:
+            raise ArchiveError("changed_archive", "Reference changed during publication.")
+        if original.get("doc_type") == "381" and belongs_to_issuer(target, record.get("issuer_id", "default")):
+            raise ArchiveError("cancel_cancellation", "Cannot cancel an existing cancellation.")
+
+
 def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging: Path | None = None,
                      expected_output_scope: str | None = None) -> None:
     """Preflight both new and resumed exports before publishing any files."""
@@ -805,6 +825,10 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
         if (target.exists() or target.is_symlink()) and not _matches(target, checksum):
             raise ArchiveError("changed_archive", f"Archive recovery conflict: {name}.")
 
+    # Read once after verifying the payloads. Keep references out of the
+    # manifest so that new and interrupted exports use the same source.
+    record = _read(source / (stem + ".json"))
+
     # A synced invoice may reserve the number under an unrelated filename.
     # Only a resumed export may already own the files verified above.
     def check_owners(*, allow_own: bool) -> None:
@@ -814,18 +838,7 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
             raise ArchiveError("number_conflict", "Another invoice already uses this number.")
         # A manually entered reference may have become local during rendering.
         # Check it under the publication lock, including after a sync or restart.
-        reference = manifest.get("cancellation_reference")
-        if reference is not None:
-            if not isinstance(reference, str) or not reference.strip():
-                raise ArchiveError("invalid_archive", "Invalid pending cancellation reference.")
-            for name in inventory.get(reference, []):
-                if Path(name).suffix.lower() != ".json":
-                    continue
-                original = _read(output / name).get("invoice")
-                if not isinstance(original, dict) or str(original.get("number")).strip() != reference:
-                    raise ArchiveError("changed_archive", "Reference changed during publication.")
-                if original.get("doc_type") == "381":
-                    raise ArchiveError("cancel_cancellation", "Cannot cancel an existing cancellation.")
+        _check_cancellation_target(output, inventory, record)
 
     def other_files() -> dict[str, tuple[int, ...]]:
         # Our own targets will appear during publication. They are checked
@@ -1078,8 +1091,6 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
         payloads[stem + ".json"] = canonical(sidecar)
         manifest = {"number": number, "seller_revision": seller_revision(current_seller),
                     "sha256": {name: digest(content) for name, content in payloads.items()}}
-        if data["invoice"].get("doc_type") == "381" and data["invoice"].get("ref_number"):
-            manifest["cancellation_reference"] = data["invoice"]["ref_number"].strip()
         if correction_files is not None:
             manifest["correction_files"] = correction_files
         staged = {**payloads, "manifest.json": canonical(manifest)}
