@@ -1568,6 +1568,7 @@ document.addEventListener("input", (e) => {
     validateMasterData();
     return;
   }
+  if (e.target.form?.id !== "invoice-form") return;
   if (e.target.name === "currency") updateDiscTypeLabels();
   // The change handler first selects the tax treatment for the new country.
   if (e.target.id !== "buyer_country") {
@@ -1664,6 +1665,7 @@ function repositionMenus() {
 window.addEventListener("scroll", repositionMenus, true);
 window.addEventListener("resize", repositionMenus);
 document.addEventListener("change", (e) => {
+  if (e.target.form?.id !== "invoice-form" && e.target.form?.id !== "settings-form") return;
   if (e.target.id === "tax_treatment") showNote();
   if (e.target.id === "doc_type") toggleRefFields(true);
   if (e.target.classList.contains("disc-type") || e.target.name === "unit") recalc();
@@ -1960,7 +1962,8 @@ document.addEventListener("submit", async (e) => {
     if (revision && expected) expected.value = revision.value;
     // A previous language navigation can still be waiting for its redirect.
     // This POST carries its own draft and supersedes both saved views.
-    window.InvoiceDraft.clear(languageDraftKey());
+    try { window.InvoiceDraft.clear(languageDraftKey()); }
+    catch { /* Export uses the form itself, even without browser storage. */ }
     form.addEventListener("formdata", appendInactiveDraft, {once: true});
     form.submit();
     invoiceSubmitState = "submitted";
@@ -1986,7 +1989,9 @@ document.addEventListener("input", (e) => {
 const settingsFormEl = document.getElementById("settings-form");
 const masterReload = document.getElementById("master-reload");
 function reloadMasterData() {
-  const target = saveNavigationDraft();
+  let target;
+  try { target = saveNavigationDraft(); }
+  catch (error) { return changeError(error); }
   // Changing only the fragment would keep the stale master data on screen.
   if (window.location.pathname + window.location.search === window.FORM_URL) {
     window.history.replaceState(window.history.state, "", target);
@@ -2247,7 +2252,9 @@ syncBankSelector();
 const initialInvoiceFields = invoiceFieldValues();
 let restoredFromLang = false;
 (function restoreAfterLangSwitch() {
-  const raw = window.InvoiceDraft.take(languageDraftKey());
+  let raw;
+  try { raw = window.InvoiceDraft.take(languageDraftKey()); }
+  catch { /* A submitted draft can still be restored without browser storage. */ }
   if (!window.SUBMITTED_FORM && !raw) return;
   try {
     const parsed = {...(window.SUBMITTED_FORM || JSON.parse(raw))};

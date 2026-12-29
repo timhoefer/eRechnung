@@ -22,6 +22,70 @@ from test_review_regressions import seed_archive
 import app as m
 
 
+def test_price_enter_never_saves_a_customer_or_exports_implicitly(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page)
+    calls = []
+    page.on("request", lambda r: calls.append(r.url) if "/customers/save" in r.url or "/generate" in r.url else None)
+    price = page.locator("[name=unit_price]")
+    price.press("Enter")
+    page.wait_for_load_state("networkidle")
+    assert not calls and not m.load_customers() and not list(m.OUTPUT_DIR.glob("*.pdf"))
+    expect(price).to_have_value(FORM["unit_price"])
+
+    # Keyboard activation of an explicit button must still work.
+    with page.expect_response("**/customers/save*") as saved:
+        page.locator("#cust-save-btn").press("Enter")
+    assert saved.value.ok
+    assert [customer["name"] for customer in m.load_customers()] == [FORM["buyer_name"]]
+
+
+def test_blocked_session_storage_preserves_editor_draft_and_export(live_page, fast_generation):
+    from playwright.sync_api import expect
+
+    page, _ = live_page
+    page.add_init_script("""Object.defineProperty(window, 'sessionStorage', {
+        get() { throw new DOMException('Session storage denied', 'SecurityError'); }
+    });""")
+    open_editor(live_page)
+    expect(page.frame_locator("#preview-frame").locator(".grand .amt")).to_be_visible()
+    fill_invoice(page, unit_price="invalid")
+
+    # A language switch needs a saved draft. Stay in the editor when it fails.
+    page.locator(".langswitch a").filter(has_text="EN").click()
+    expect(page.locator("#toast")).to_have_text(page.evaluate("window.MSG_ACTION_FAILED"))
+    assert submit_invoice(page) == 422
+    price = page.locator("[name=unit_price]")
+    expect(price).to_have_value("invalid")
+    expect(page.locator("[name=buyer_name]")).to_have_value(FORM["buyer_name"])
+    price.fill("100")
+    assert submit_invoice(page) == 200
+    assert (m.OUTPUT_DIR / SOURCE).is_file()
+
+
+def test_designer_inputs_do_not_recalculate_the_invoice(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    page.evaluate("""() => {
+        const recalculate = window.recalc;
+        window.recalcCalls = 0;
+        window.recalc = () => { window.recalcCalls++; return recalculate(); };
+    }""")
+    page.locator("[name=unit_price]").fill("100")
+    assert page.evaluate("window.recalcCalls") > 0
+    page.locator("#design-open").click()
+    expect(page.locator("#design-save")).to_be_enabled()
+    before = page.evaluate("window.recalcCalls")
+    color = page.locator("#design-color-text")
+    color.fill("#123456")
+    color.blur()
+    expect(color).to_have_value("#123456")
+    assert page.evaluate("window.recalcCalls") == before
+
+
 @pytest.mark.parametrize("field,invalid", [("item_discount", "-5"), ("quantity", "1e13")])
 def test_item_amount_out_of_range_warns_and_recovers(live_page, field, invalid):
     from playwright.sync_api import expect

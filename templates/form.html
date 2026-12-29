@@ -308,6 +308,8 @@
 </details>
 
 <form method="post" action="{{ url_for('generate') }}" id="invoice-form">
+  {# Enter in a field activates the first submit button. Require explicit save/export. #}
+  <button type="submit" disabled hidden></button>
   <input type="hidden" name="data_scope" value="{{ issuer_scope }}">
   {% if issuer_id != "default" %}
   <input type="hidden" name="output_scope" value="{{ output_scope }}">
