@@ -3538,9 +3538,18 @@ def _settings_context() -> dict:
             row.update(document_conflict=True, number=number_from_stem(document.stem), buyer=None,
                        can_export=False, can_correct=False,
                        can_revise=False, has_draft=False)
+        elif source is not None and source["_document_hashes"] is not None:
+            # A matching receipt can contain obsolete inputs. Keep its verified
+            # draft available for repair, but never invent a rate or CSV amount.
+            try:
+                row["amount"] = _journal_record(source)["gross"]
+            except (ValueError, ArithmeticError, KeyError, TypeError, AttributeError):
+                csv_problem = csv_problem or row["filename"]
+                row.update(data_error=True, can_export=False, can_correct=False, can_revise=False)
         if not start <= index < start + 100:
             continue
-        if source is not None and not row["document_conflict"]:
+        if source is not None and not row["document_conflict"] and source["_document_hashes"] is None:
+            # Legacy documents already passed the journal comparison above.
             try:
                 inv = source["invoice"]
                 treatment = TAX_TREATMENTS.get(inv.get("tax_treatment") or "de_19", TAX_TREATMENTS["de_19"])

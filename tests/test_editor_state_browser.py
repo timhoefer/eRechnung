@@ -124,7 +124,10 @@ def test_unknown_tax_in_template_blocks_export(client, live_page, also_bad_disco
         draft["invoice"]["discount_type"] = "unknown"
     # The obsolete codes were already present when this invoice was archived.
     write_receipted_sidecar(source, draft)
-    url = html.fromstring(client.get("/settings/panel").data).xpath('//a[contains(@href,"from=")]/@href')[0]
+    panel = html.fromstring(client.get("/settings/panel").data)
+    assert not panel.xpath('//tr[@class="arch-row"]//span[@class="arch-amt"]')
+    assert not json.loads(panel.xpath("//script[@data-archive-candidates]/text()")[0])
+    url = panel.xpath('//a[contains(@href,"from=")]/@href')[0]
     page = open_editor(live_page, url)
     field = page.locator("#tax_treatment")
     assert not field.evaluate("el => el.checkValidity()")

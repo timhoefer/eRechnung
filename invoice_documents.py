@@ -64,15 +64,12 @@ def matches_summary(document: Path, summary: dict, issuer: str, *, scan_index: i
         # A sequential scan larger than an LRU evicts each upcoming hit.
         # Still check the overflow, but never let it displace the cached rows.
         cache = scan_index < validation_status.ARCHIVE_CACHE_ROWS
-        # A receipt authenticates the saved values, but an older invoice may
-        # no longer be calculable. Check this before selecting across pages.
-        expected = journal_record(summary)
         if hashes is None:
             # There is no checksum for an optional legacy view copy.
             for path in paths - {primary}:
                 validation_status.document_stamp(path)
             read = _legacy_record if cache else _legacy_record.__wrapped__
-            return read(primary, validation_status.document_stamp(primary)) == expected
+            return read(primary, validation_status.document_stamp(primary)) == journal_record(summary)
         return all(validation_status.document_digest(path, cache=cache) == hashes.get(path.name) for path in paths)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError, JournalConflict):
         return False
