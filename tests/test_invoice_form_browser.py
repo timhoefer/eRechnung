@@ -22,6 +22,21 @@ from test_review_regressions import seed_archive
 import app as m
 
 
+@pytest.mark.parametrize("field,invalid", [("item_discount", "-5"), ("quantity", "1e13")])
+def test_item_amount_out_of_range_warns_and_recovers(live_page, field, invalid):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page, language="de")
+    page.locator("#items .add-extras").click()
+    control = page.locator(f"[name={field}]")
+    control.fill(invalid)
+    hint = page.locator("#totals-provisional")
+    expect(hint).to_be_visible()
+    control.fill("1")
+    expect(hint).to_be_hidden()
+
+
 def test_country_change_updates_totals_and_clears_previous_vat_error(live_page, fast_generation):
     from playwright.sync_api import expect
 

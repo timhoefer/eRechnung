@@ -2195,9 +2195,15 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
         inv["bank_account"] = account_key(bank)
     data = {"seller": seller, "buyer": buyer, "invoice": inv, "items": items, "bank": bank}
 
-    html, (line_total, discount, tax_basis, tax_total, grand_total, treatment) = \
-        render_invoice_preview(seller, buyer, inv, items, mode=form.get("_full") or "")
-    prepaid, due_amount = payment_amounts(grand_total, inv["prepaid"])
+    try:
+        html, (line_total, discount, tax_basis, tax_total, grand_total, treatment) = \
+            render_invoice_preview(seller, buyer, inv, items, mode=form.get("_full") or "")
+        prepaid, due_amount = payment_amounts(grand_total, inv["prepaid"])
+    except ArithmeticError:
+        # Valid individual inputs may exceed the supported range in aggregate.
+        if inputs is not None:
+            raise  # Export restores the submitted form and highlights the field.
+        abort(Response(translate(get_ui_lang(request))["input_number_range"], status=422, mimetype="text/plain"))
     totals = {
         "line_total": line_total,
         "discount": discount,

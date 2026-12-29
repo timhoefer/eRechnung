@@ -90,5 +90,12 @@ test("preview distinguishes zero values, unused rows and unresolved amounts", ()
   }
   assert.deepEqual(preview({unit: ""}), ["", true]);
   assert.deepEqual(preview({item_discount: "?"}), ["", true]);
+  for (const value of ["-5", "1e13", "1e-13", "invalid"]) {
+    assert.equal(items.forPreview({...row, quantity: value}, true).provisional, true, value);
+    assert.equal(items.forPreview({...row, item_discount: value}, true).provisional, true, value);
+  }
+  for (const value of ["0", "1e-12", "1e12", "1,5"]) {
+    assert.equal(items.forPreview({...row, quantity: value, item_discount: value}, true).provisional, false, value);
+  }
   assert.deepEqual(preview({item_discount: "20", item_discount_type: "invalid"}, false), ["", true]);
 });
