@@ -1930,9 +1930,40 @@ window.navigation?.addEventListener("navigate", (event) => {
   // Stop loading can leave this same editor on screen. Never replay a POST.
   event.signal.addEventListener("abort", resetInvoiceSubmission, {once: true});
 });
+// Keep both forms in place. A pending export can prevent autosave, so a
+// full-page confirmation could discard unsubmitted seller and invoice edits.
+async function reviewInterruptedExport(form, button) {
+  if (invoiceSubmitState !== "idle" || editorActionPending()) return;
+  const body = new FormData(form);
+  body.set("_review_pending", "1");
+  button.disabled = true;
+  invoiceSubmitState = "saving";
+  try {
+    const response = await changeFetch(form.action, {method: "POST", body});
+    const result = await response.json();
+    if (!response.ok || !result.ok) {
+      flashError(result.message);
+      return;
+    }
+    const notice = document.getElementById("export-recovery");
+    notice.id = "export-recovered";
+    notice.setAttribute("role", "status");
+    notice.textContent = result.message;
+  } catch (error) {
+    changeError(error);
+  } finally {
+    invoiceSubmitState = "idle";
+    button.disabled = false;
+  }
+}
 document.addEventListener("submit", async (e) => {
   const form = e.target;
   if (form.id !== "invoice-form") return;
+  if (e.submitter?.name === "_review_pending" && window.ChangeConfirmation) {
+    e.preventDefault();
+    await reviewInterruptedExport(form, e.submitter);
+    return;
+  }
   if (e.submitter && e.submitter.hasAttribute("formaction")) return; // nur der Erzeugen-Button
   e.preventDefault();
   if (invoiceSubmitState !== "idle" || editorActionPending()) return;

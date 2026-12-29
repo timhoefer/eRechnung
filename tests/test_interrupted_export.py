@@ -1,5 +1,6 @@
 """A profile changed after one file was linked. Only the exact reviewed job may resume."""
 import json
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from helpers import export_invoice
@@ -7,6 +8,7 @@ from lxml import html
 from test_browser_workflows import browser as browser
 from test_browser_workflows import live_page as live_page
 from test_browser_workflows import open_editor
+from test_invoice_revisions import begin
 from test_issuer_profiles import FORM, SELLER, YEAR
 from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
@@ -93,14 +95,65 @@ def test_recover_from_blank_editor_without_exporting_draft(client, live_page, mo
     review_button = page.locator("#export-recovery button")
     expect(review_button).to_be_visible()
     page.locator("#invoice-number").fill("DRAFT-ONLY")
+    page.locator('[name="due_date"]').fill("2031-04-04")
+    page.locator("#doc_type").select_option("381")
+    page.locator("#master-data").evaluate("(el) => {el.open = true;}")
+    city = page.locator('#settings-form [name="city"]')
+    city.fill("Köln")
     review_button.click()
-    expect(page.locator("#change-submit-button")).to_be_visible()
+    page.locator('#change-confirmation [value="cancel"]').click()
+    expect(review_button).to_be_enabled()
+    expect(city).to_have_value("Köln")
     assert pending.exists()
-    page.locator("#change-submit-button").click()
+    review_button.click()
+    expect(page.locator("#change-confirm-button")).to_be_visible()
+    assert pending.exists()
+    page.locator("#change-confirm-button").click()
     expect(page.locator("#export-recovered")).to_contain_text(FORM["number"])
     expect(page.locator("#invoice-number")).to_have_value("DRAFT-ONLY")
+    page.locator("#doc_type").select_option("380")
+    expect(page.locator('[name="due_date"]')).to_have_value("2031-04-04")
+    expect(city).to_have_value("Köln")
     assert not pending.exists()
     assert app.load_seller()["city"] == "Bonn"
     assert app.load_seller()["last_invoice_number"] == FORM["number"]
     metadata, = app.OUTPUT_DIR.glob("*.json")
     assert json.loads(metadata.read_bytes())["seller"]["city"] == SELLER["city"]
+
+
+def test_review_does_not_report_success_if_link_fails(client, monkeypatch, fast_generation):
+    pending = interrupt(client, monkeypatch)
+    fields = dict(FORM, _review_pending="1")
+    token = review(client, fields)
+
+    def fail_link(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(archive, "_link_or_copy_checked", fail_link)
+    result = client.post("/generate", data=dict(fields, _change_confirmation=token))
+    assert result.status_code == 409 and "export-recovered" not in result.text
+    assert "export-recovery" in result.text and pending.exists()
+    assert not list(app.OUTPUT_DIR.glob("*.pdf"))
+
+
+@pytest.mark.parametrize("revision", [False, True])
+def test_review_preserves_original_context_when_cancelled(client, monkeypatch, fast_generation, revision):
+    number = f"{YEAR}-009"
+    source = f"Invoice_{number}.pdf"
+    assert export_invoice(client, data=dict(FORM, number=number)).status_code == 200
+    if revision:
+        context = {"revision_ticket": parse_qs(urlparse(begin(client, source=source)).query)["revision_ticket"][0]}
+    else:
+        context = {"correction_source": source, "doc_type": "384"}
+    pending = interrupt(client, monkeypatch)
+    fields = dict(FORM, _review_pending="1", **context)
+    response = client.post("/generate", data=fields)
+    assert response.status_code == 428
+    page = html.fromstring(response.data)
+    back = page.xpath('//input[@name="back"]/@value')[0]
+    query = parse_qs(urlparse(back).query)
+    assert all(query[key] == [value] for key, value in context.items())
+    assert page.get_element_by_id("change-cancel-form").get("data-draft-key").endswith(next(iter(context.values())))
+    result = client.post("/generate", data=dict(fields, _restore_draft="1"))
+    assert result.status_code == 200 and pending.exists()
+    assert len(list(app.OUTPUT_DIR.glob("*.pdf"))) == 1

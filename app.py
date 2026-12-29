@@ -1420,7 +1420,7 @@ def _review_pending_export(manifest: dict, record: dict, profile: dict) -> None:
         [g.output_scope, manifest, profile], "resume_export", change_details(record["seller"], profile),
         prefix=_RECOVERY_PREFIX,
     )
-    g.recovered_number = manifest["number"]
+    g.approved_number = manifest["number"]
 
 
 def _recover_before_write() -> None:
@@ -1435,6 +1435,9 @@ def _recover_before_write() -> None:
         g.recovery_gone = True
         return
     recover_archive(output_dir(), seller_file(), review=_review_pending_export, expected_output_scope=g.output_scope)
+    # Approval alone is not success. Linking a payload or updating the counter
+    # can still fail, in which case the journal must stay available for retry.
+    g.recovered_number = g.get("approved_number")
 
 
 @app.before_request
@@ -1468,14 +1471,6 @@ def _select_issuer():
             abort(400)  # A single file always needs its actual issuer.
         g.archive_all = True
         issuer = default_issuer()
-    # Retired issuers allow archive access and adjustments to an archived original,
-    # but no regular invoices or late writes from an old master-data form.
-    archive_endpoints = {
-        "validate", "settings_panel", "settings_depinfo", "view", "archive_preview",
-        "download", "download_zip", "reveal", "export_csv",
-        "data_dir_set", "data_dir_browse", "check_updates", "whats_new_seen", "issuer_restore",
-        "archive_versions", "archive_version_file", "archive_version_reveal",
-    }
     _bind_issuer_paths(issuer)
     if request.endpoint == "index":
         g.output_scope = _profile_output_scope()
@@ -1499,8 +1494,19 @@ def _select_issuer():
                 g.output_scope = submitted[0]
                 return index(submitted_form=request.form), 409
             return _stale_editor()
-    # Read a stable snapshot without completing unfinished invoices as a side effect.
-    if g.get("data_locked") and request.method == "POST" and request.endpoint not in ARCHIVE_READ_ENDPOINTS:
+    # A cancelled confirmation may need a read-only POST if session storage
+    # is unavailable. It must not publish a pending invoice on its way back.
+    restoring = request.endpoint == "generate" and "_restore_draft" in request.form
+    # Bind the original before asking for review, so cancelling a correction
+    # or revision takes the user back to that exact editor. Interrupted
+    # replacements and deletions still need recovery before reading the source.
+    reviewing = (request.endpoint == "generate" and (output_dir() / ".archive-pending").is_dir()
+                 and pending_invoice_number(output_dir()) is not None)
+    if reviewing:
+        if response := _bind_invoice_context(issuer):
+            return response
+    if (g.get("data_locked") and request.method == "POST"
+            and request.endpoint not in ARCHIVE_READ_ENDPOINTS and not restoring):
         try:
             _recover_before_write()
         except (OSError, ValueError) as exc:
@@ -1512,6 +1518,19 @@ def _select_issuer():
         except (OSError, ArchiveError):
             flash(translate(get_ui_lang(request))["archive_delete_failed"], "err")
     _guard_archive_action()
+    if not reviewing:
+        return _bind_invoice_context(issuer)
+
+
+def _bind_invoice_context(issuer: str):
+    # Retired issuers allow archive access and adjustments to an archived original,
+    # but no regular invoices or late writes from an old master-data form.
+    archive_endpoints = {
+        "validate", "settings_panel", "settings_depinfo", "view", "archive_preview",
+        "download", "download_zip", "reveal", "export_csv",
+        "data_dir_set", "data_dir_browse", "check_updates", "whats_new_seen", "issuer_restore",
+        "archive_versions", "archive_version_file", "archive_version_reveal",
+    }
     retired = _issuer_deleted(g.issuer_seller_file)
     # Only current-invoice designer previews use the active form context.
     # Samples use today's issuer details and their own invoice data.
@@ -2961,9 +2980,15 @@ def generate():
     from lxml.etree import XMLSyntaxError
 
     ui = translate(get_ui_lang(request))
+    if "_restore_draft" in request.form:
+        return index(submitted_form=request.form)
     if g.get("recovery_only") or g.get("recovered_number"):
         # Recovery is a separate action. Keep this draft open for review.
         completed = g.get("recovered_number") and "_review_pending" in request.form
+        if request.headers.get("X-Requested-With") == "fetch":
+            if completed:
+                return {"ok": True, "message": ui["recover_done"].format(number=g.recovered_number)}
+            return {"ok": False, "message": ui["recover_gone"]}, 409
         return index(submitted_form=request.form), 200 if completed else 409
     # Keep one snapshot from review through rendering. A retired issuer may
     # supply only a marker, so compare the raw file again at publication.

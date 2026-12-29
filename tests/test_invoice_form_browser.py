@@ -42,13 +42,17 @@ def test_price_enter_never_saves_a_customer_or_exports_implicitly(live_page):
     assert [customer["name"] for customer in m.load_customers()] == [FORM["buyer_name"]]
 
 
+def block_session_storage(page):
+    page.add_init_script("""Object.defineProperty(window, 'sessionStorage', {
+        get() { throw new DOMException('Session storage denied', 'SecurityError'); }
+    });""")
+
+
 def test_blocked_session_storage_preserves_editor_draft_and_export(live_page, fast_generation):
     from playwright.sync_api import expect
 
     page, _ = live_page
-    page.add_init_script("""Object.defineProperty(window, 'sessionStorage', {
-        get() { throw new DOMException('Session storage denied', 'SecurityError'); }
-    });""")
+    block_session_storage(page)
     open_editor(live_page)
     expect(page.frame_locator("#preview-frame").locator(".grand .amt")).to_be_visible()
     fill_invoice(page, unit_price="invalid")
@@ -446,9 +450,13 @@ def test_master_reload_restores_the_draft_only_at_its_destination(live_page, fas
     assert not page.evaluate("location.hash")
 
 
-@pytest.mark.parametrize("stop", [False, True])
-def test_cancelled_customer_confirmation_restores_only_the_intended_invoice(live_page, fast_generation, stop):
+@pytest.mark.parametrize("handoff", ["session", "interrupted", "blocked"])
+def test_cancelled_customer_confirmation_restores_only_the_intended_invoice(live_page, fast_generation, handoff):
+    from playwright.sync_api import expect
+
     m._write_json(m.CUSTOMERS_FILE, [{"name": FORM["buyer_name"], "city": "Nürnberg", "country": "DE"}])
+    if handoff == "blocked":
+        block_session_storage(live_page[0])
     page = open_editor(live_page)
     fill_invoice(page)
     page.locator("#doc_type").select_option("381")
@@ -456,17 +464,30 @@ def test_cancelled_customer_confirmation_restores_only_the_intended_invoice(live
     page.locator("#doc_type").select_option("380")
     assert submit_invoice(page) == 428
     cancel = page.locator("[form=change-cancel-form]")
+    stop = handoff == "interrupted"
     if stop:
         page.route("**/?issuer=default*", lambda route: route.abort("aborted"), times=1)
         with page.expect_event("requestfailed", predicate=lambda req: req.is_navigation_request()):
             cancel.click(no_wait_after=True)
         page.goto(live_page[1] + "/")
     else:
-        with page.expect_navigation():
+        if handoff == "blocked":
+            # Never post the draft if revocation failed. A retry must still work.
+            page.route("**/changes/cancel*", lambda route: route.fulfill(status=503), times=1)
             cancel.click()
+            expect(page.locator("#change-cancel-error")).to_be_visible()
+        with page.expect_navigation() as restored:
+            cancel.click()
+        if handoff == "blocked":
+            request = restored.value.request
+            assert request.method == "POST" and "/generate" in request.url
+            fields = parse_qs(request.post_data, keep_blank_values=True)
+            assert fields["_restore_draft"] == ["1"] and "_change_confirmation" not in fields
     assert page.locator("[name=buyer_name]").input_value() == ("" if stop else FORM["buyer_name"])
     assert page.locator("[name=ref_number]").input_value() == ("" if stop else "TEMP-OTHER-INVOICE")
-    assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(languageDraftKey()))")
+    if handoff != "blocked":
+        assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(languageDraftKey()))")
+    assert m.load_customers()[0]["city"] == "Nürnberg"
     assert not list(m.OUTPUT_DIR.glob("*.json"))
 
 
