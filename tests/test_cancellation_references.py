@@ -59,3 +59,54 @@ def test_known_cancellation_is_scoped_to_issuer_and_retired_menu(client, fast_ge
     assert client.get(links[0]).status_code == 200
     other = dict(FORM, issuer="default", number="CN-2", ref_number="CANCEL", doc_type="381")
     assert export_invoice(client, data=other).status_code == 200
+
+
+def test_identical_retry_of_an_existing_cancellation_does_not_create_a_new_one(client, fast_generation):
+    first = dict(FORM, doc_type="381", number="CN-02", ref_number="CN-01")
+    assert export_invoice(client, data=first).status_code == 200
+    assert export_invoice(client, data=dict(first, number="CN-01", ref_number="EXTERNAL")).status_code == 200
+    before = {p.name: p.read_bytes() for p in app.OUTPUT_DIR.iterdir() if p.is_file()}
+    assert export_invoice(client, data=first).status_code == 200
+    assert {p.name: p.read_bytes() for p in app.OUTPUT_DIR.iterdir() if p.is_file()} == before
+
+
+def test_reference_arriving_while_rendering_is_rechecked_before_publication(client, fast_generation, monkeypatch, tmp_path):
+    first = dict(FORM, doc_type="381", number="CN-01", ref_number="EXTERNAL")
+    assert export_invoice(client, data=first).status_code == 200
+    files = [p.rename(tmp_path / p.name) for p in app.OUTPUT_DIR.glob("Invoice_CN-01.*")]
+    assert len(files) >= 2
+    original = app.build_pdf
+
+    def sync(*args, **kwargs):
+        result = original(*args, **kwargs)
+        for path in files:
+            path.rename(app.OUTPUT_DIR / path.name)
+        return result
+
+    monkeypatch.setattr(app, "build_pdf", sync)
+    before = app.SELLER_FILE.read_bytes()
+    result = export_invoice(client, data=dict(first, number="CN-02", ref_number="CN-01"))
+    assert result.status_code == 422
+    assert not list(app.OUTPUT_DIR.glob("*CN-02*"))
+    assert not (app.OUTPUT_DIR / ".archive-pending").exists()
+    assert app.SELLER_FILE.read_bytes() == before
+
+
+def test_inconsistent_metadata_is_a_conflict_before_cancellation_rules(client, fast_generation):
+    assert export_invoice(client, data=FORM).status_code == 200
+    path = next(app.OUTPUT_DIR.glob("Invoice_*.json"))
+    data = json.loads(path.read_bytes())
+    data["invoice"]["doc_type"] = "381"
+    path.write_text(json.dumps(data))
+    query = {"correction_source": path.with_suffix(".pdf").name, "doc_type": "381"}
+    assert client.get("/", query_string=query).status_code == 409
+
+
+def test_absent_picker_summary_cannot_authorize_another_cancellation(client, fast_generation, monkeypatch):
+    first = dict(FORM, doc_type="381", number="CN-01", ref_number="EXTERNAL")
+    assert export_invoice(client, data=first).status_code == 200
+    monkeypatch.setattr(app, "_summary_for_scan", lambda path, additions: None)
+    assert not injected(client.get("/"), "REF_INVOICES")
+    result = export_invoice(client, data=dict(first, number="CN-02", ref_number="CN-01"))
+    assert result.status_code == 422
+    assert not list(app.OUTPUT_DIR.glob("*CN-02*"))

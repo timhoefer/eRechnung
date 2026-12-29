@@ -1494,13 +1494,13 @@ def _select_issuer():
             raise ArchiveError("revision_conflict", "The correction source is no longer available.")
         if not invoice_context or kind not in REFERENCE_TYPES or original is None:
             abort(410)
-        if kind == "381" and _is_cancellation(original):
-            return Response(translate(get_ui_lang(request))["cancel_cancellation"], status=422, mimetype="text/plain")
         g.correction_source = source
         g.correction_kind = kind
         g.correction_original = original
         # Also validate previews and autosaves carrying a correction context.
         revision = _correction_revision()
+        if kind == "381" and _is_cancellation(original):
+            return Response(translate(get_ui_lang(request))["cancel_cancellation"], status=422, mimetype="text/plain")
         if moving_editor and request.form.getlist("correction_revision") != [revision]:
             raise ArchiveError("revision_conflict", "Cannot move a stale correction.")
     ticket = request.form.get("revision_ticket", request.args.get("revision_ticket", ""))
@@ -2350,15 +2350,6 @@ def _is_cancellation(record: dict | None) -> bool:
     return isinstance(invoice, dict) and invoice.get("doc_type") == "381"
 
 
-def _known_cancellation(number: str) -> bool:
-    """Manual references can bypass the picker. Only match the current issuer's exact number."""
-    return any(
-        data is not None and _record_number(data) == number and _is_cancellation(data)
-        and belongs_to_issuer(data, current_issuer()) and data.get("_document_hashes") != {}
-        for _, data in archive_records()
-    )
-
-
 def used_invoice_numbers() -> list[str]:
     """Reserve pending exports too, even though they are hidden from archive_records."""
     pending = pending_invoice_number(output_dir())
@@ -2917,10 +2908,6 @@ def generate():
     if reference_error := identity.reference_error():
         field, key = reference_error
         return invalid_form(ui[key], [{"field": field, "index": 0, "message": ui[key]}])
-    if (identity.doc_type == "381" and not identity.is_revision and not g.get("correction_original")
-            and identity.ref_number and _known_cancellation(identity.ref_number)):
-        message = ui["cancel_cancellation"]
-        return invalid_form(message, [{"field": "ref_number", "index": 0, "message": message}])
     inv = data["invoice"]
     requested_profile = inv["profile"]
     is_xr = requested_profile == "xrechnung"
@@ -2968,7 +2955,10 @@ def generate():
                                    allow_inactive=bool(g.get("correction_original")),
                                    correction_files=g.get("correction_files"),
                                    revision=g.get("revision_grant"))
-    except ArchiveError:
+    except ArchiveError as exc:
+        if exc.code == "cancel_cancellation":
+            message = ui[exc.code]
+            return invalid_form(message, [{"field": "ref_number", "index": 0, "message": message}])
         raise
     except (OSError, ValueError) as exc:
         logger.exception("Invoice could not be archived")

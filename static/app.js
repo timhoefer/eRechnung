@@ -385,7 +385,7 @@ function updatePeriodHint(hasLinePeriod) {
 }
 
 // Inactive values may be restored in the editor, but are never invoice fields.
-function toggleRefFields() {
+function toggleRefFields(typeChanged = false) {
   const sel = document.querySelector("#doc_type");
   if (!sel) return;
   const show = sel.value === "381" || sel.value === "384";  // Bezug nur bei Storno/Korrektur
@@ -395,6 +395,14 @@ function toggleRefFields() {
   document.querySelectorAll(".ref-field input").forEach(input => { input.disabled = !show; });
   const refNo = document.querySelector("[name='ref_number']");
   if (refNo) refNo.required = show;
+  if (show && refNo && referencesByNumber.get(refNo.value.trim())?.is_cancellation) {
+    // Drop a stale suggestion on restore, but never refill a deliberately blank draft date.
+    if (typeChanged || sel.value === "381") fillRefDate(refNo);
+  }
+  if (referenceDropdown.input) {
+    if (show && refNo && refNo === document.activeElement) openRefMenu(refNo);
+    else closeRefMenu();
+  }
   const due = document.querySelector('#invoice-form [name="due_date"]');
   if (due) {
     due.disabled = sel.value === "381";
@@ -1584,12 +1592,6 @@ document.addEventListener("change", (e) => {
   if (e.target.name === "ref_number" || e.target.id === "doc_type") {
     const input = document.querySelector('[name="ref_number"]');
     const reference = referencesByNumber.get(input?.value.trim());
-    if (e.target.id === "doc_type") {
-      const show = ["381", "384"].includes(e.target.value);
-      if (show && reference?.is_cancellation) fillRefDate(input);
-      if (show && input === document.activeElement) openRefMenu(input);
-      else closeRefMenu();
-    }
     if (reference) { closeRefMenu(); loadReference(reference); }
   }
   // Bankkonto über das Custom-Menü gewählt (chooseUnit feuert "change") -> Vorschau.
@@ -1661,7 +1663,7 @@ window.addEventListener("scroll", repositionMenus, true);
 window.addEventListener("resize", repositionMenus);
 document.addEventListener("change", (e) => {
   if (e.target.id === "tax_treatment") showNote();
-  if (e.target.id === "doc_type") toggleRefFields();
+  if (e.target.id === "doc_type") toggleRefFields(true);
   if (e.target.classList.contains("disc-type") || e.target.name === "unit") recalc();
   if (e.target.id === "buyer_country") {
     // WA and NT can refer to different states across countries.

@@ -77,7 +77,7 @@ def test_customer_write_failure_returns_localized_json(client, monkeypatch, endp
     assert response.json == {"ok": False, "message": app.translate(language)["customer_write_failed"]}
 
 
-def test_customer_write_failure_preserves_form_without_javascript(client, monkeypatch):
+def test_customer_write_failure_preserves_submitted_form_for_editor_reload(client, monkeypatch):
     fail_replace(monkeypatch, app.CUSTOMERS_FILE)
     response = client.post("/customers/save", data=FORM)
     assert response.status_code == 503
