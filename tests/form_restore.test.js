@@ -778,6 +778,7 @@ test("moving data updates language draft storage without resetting the invoice",
   app.FormData = class extends Map { constructor() { super(); } };
   app.flashOk = () => {};
   app.fetch = async (url, options) => {
+    assert.equal(app.editorActionPending(), true);
     assert.equal(options.headers["X-Data-Scope"], "old");
     assert.equal(url.searchParams.get("issuer"), "company");
     assert.equal(options.body.get("output_scope"), "old-company");
@@ -785,6 +786,7 @@ test("moving data updates language draft storage without resetting the invoice",
   };
   app.loadSettingsPanel = async () => true;
   await app.saveDataDirectory({action: "http://localhost/data-dir?issuer=default"});
+  assert.equal(app.editorActionPending(), false);
   assert.equal(output.value, "new-company");
   assert.equal(app.window.ISSUER_SCOPE, "new");
   assert.deepEqual(scopes.map(field => field.value), ["new", "new"]);

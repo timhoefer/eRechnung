@@ -1,16 +1,88 @@
 """An editor may follow a move only to the same, fully verified archive."""
 
 import shutil
+import time
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from helpers import export_invoice
+from test_archive_integrity import adjustment
 from test_editor_data_scope import _invoice_form
+from test_invoice_revisions import SOURCE, begin, files, save
 from test_issuer_profiles import FORM, SELLER, add_issuer
 from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app
+
+
+@pytest.mark.parametrize("change", ["other_session", "original", "correction", "reconnect"])
+def test_stale_approval_does_not_authorize_a_move(client, tmp_path, fast_generation, change):
+    assert export_invoice(client, data=FORM).status_code == 200
+    edit = begin(client)
+    ticket = parse_qs(urlparse(edit).query)["revision_ticket"][0]
+    fields = {"revision_ticket": ticket, "data_scope": app.issuer_scope()}
+    if change == "other_session":
+        client = app.app.test_client()
+    elif change == "reconnect":
+        # A different mount can contain identical copies of every file.
+        other = shutil.copytree(app.DATA_DIR, tmp_path / "other")
+        app.DATA_DIR.rename(tmp_path / "offline")
+        assert client.post("/data-dir/reconnect", data={"data_dir": str(other)}).status_code == 303
+        # Even with a current panel and header the old approval belongs to the old root.
+        client.environ_base["HTTP_X_DATA_SCOPE"] = fields["data_scope"] = app.issuer_scope()
+    else:
+        if change == "correction":
+            fields = adjustment(client, "384") | {"data_scope": app.issuer_scope()}
+        assert save(client, begin(client), description="Replaced original").status_code == 200
+
+    before = files(app.DATA_DIR)
+    target = tmp_path / "new"
+    response = client.post("/data-dir", data=dict(fields, data_dir=str(target)), headers={"X-Requested-With": "fetch"})
+    assert response.status_code == 409 and not response.json["ok"]
+    assert {"issuer_scope", "revision_ticket", "correction_revision"}.isdisjoint(response.json)
+    assert not target.exists() and files(app.DATA_DIR) == before
+
+
+def test_replaced_target_during_reference_refresh_returns_no_approval(client, tmp_path, fast_generation, monkeypatch):
+    assert export_invoice(client, data=FORM).status_code == 200
+    edit = begin(client)
+    scan = app.archived_invoices
+
+    def replace_output():
+        rows = scan()
+        offline = tmp_path / "offline"
+        app.OUTPUT_DIR.rename(offline)
+        shutil.copytree(offline, app.OUTPUT_DIR)
+        return rows
+
+    monkeypatch.setattr(app, "archived_invoices", replace_output)
+    fields = {"data_dir": str(tmp_path / "new"), "revision_ticket": parse_qs(urlparse(edit).query)["revision_ticket"][0]}
+    response = client.post("/data-dir", data=fields, headers={"X-Requested-With": "fetch"})
+    assert response.status_code == 409 and not response.json["ok"]
+    assert {"ref_invoices", "issuer_scope", "revision_ticket"}.isdisjoint(response.json)
+    assert files(app.OUTPUT_DIR) == files(tmp_path / "offline")
+
+
+def test_repeat_move_preserves_revision_deadline_and_owner(client, tmp_path, monkeypatch, fast_generation):
+    assert export_invoice(client, data=FORM).status_code == 200
+    tab = app.app.test_client()
+    now = int(time.time())
+    monkeypatch.setattr(time, "time", lambda: now)
+    edit = begin(tab)
+    for folder in ("first", "second"):
+        now += 3600
+        fields = {"data_scope": app.issuer_scope(), "data_dir": str(tmp_path / folder),
+                  "revision_ticket": parse_qs(urlparse(edit).query)["revision_ticket"][0]}
+        response = tab.post("/data-dir", data=fields, headers={"X-Requested-With": "fetch"})
+        assert response.json["ok"]
+        edit = response.json["form_url"]
+        assert tab.get(edit).status_code == 200
+        assert app.app.test_client().get(edit).status_code == 409
+    now += 2 * 3600 + 1
+    assert tab.get(edit).status_code == 409
+    assert (app.OUTPUT_DIR / SOURCE).is_file()
 
 
 @pytest.mark.parametrize("secondary", [False, True])

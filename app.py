@@ -1386,6 +1386,11 @@ CORRECTION_ENDPOINTS = {
     "index", "generate", "preview", "preview_html", "preview_pdf",
     "customers_autosave", "customers_items_save", "customers_save", "customers_delete",
 }
+REVISION_LIFETIME = 4 * 60 * 60
+
+
+def _revision_serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(cast(str, app.secret_key), salt="invoice-revision")
 
 
 def _bind_issuer_paths(issuer: str) -> None:
@@ -1475,7 +1480,8 @@ def _select_issuer():
     # Samples use today's issuer details and their own invoice data.
     # Keep designer URLs context-free so switching issuers cannot carry a grant
     # in the query string; the form supplies it when it is actually needed.
-    invoice_context = request.endpoint in CORRECTION_ENDPOINTS or (
+    moving_editor = request.endpoint == "data_dir_set" and request.headers.get("X-Requested-With") == "fetch"
+    invoice_context = moving_editor or request.endpoint in CORRECTION_ENDPOINTS or (
         request.endpoint == "design_preview" and request.form.get("design_sample") not in {"short", "long"}
     )
     source = request.form.get("correction_source", request.args.get("correction_source", ""))
@@ -1483,7 +1489,7 @@ def _select_issuer():
             or source and invoice_context):
         kind = request.form.get("doc_type", request.args.get("doc_type"))
         original = correction_original(source) if source else None
-        if original is None and request.endpoint == "generate" and request.form.get("correction_revision"):
+        if original is None and (moving_editor or request.endpoint == "generate") and request.form.get("correction_revision"):
             raise ArchiveError("revision_conflict", "The correction source is no longer available.")
         if not invoice_context or kind not in REFERENCE_TYPES or original is None:
             abort(410)
@@ -1491,14 +1497,18 @@ def _select_issuer():
         g.correction_kind = kind
         g.correction_original = original
         # Also validate previews and autosaves carrying a correction context.
-        _correction_revision()
+        revision = _correction_revision()
+        if moving_editor and request.form.getlist("correction_revision") != [revision]:
+            raise ArchiveError("revision_conflict", "Cannot move a stale correction.")
     ticket = request.form.get("revision_ticket", request.args.get("revision_ticket", ""))
     if ticket and invoice_context:
         try:
-            grant = URLSafeTimedSerializer(cast(str, app.secret_key), salt="invoice-revision").loads(ticket, max_age=4 * 60 * 60)
+            grant, issued = _revision_serializer().loads(ticket, max_age=REVISION_LIFETIME, return_timestamp=True)
+            # Signing for a verified destination must never restart the four-hour clock.
+            expires = grant.setdefault("expires", int(issued.timestamp()) + REVISION_LIFETIME)
             if (retired or source or grant["issuer"] != issuer or grant["scope"] != issuer_scope()
-                    or grant["owner"] != session.get("change_confirmation_owner")):
-                abort(409)
+                    or grant["owner"] != session.get("change_confirmation_owner") or int(time.time()) > expires):
+                raise ArchiveError("revision_conflict", "The revision session is no longer current.")
             original = invoice_revisions.source_for_grant(output_dir(), grant)
         except (BadSignature, KeyError, TypeError, AttributeError, OSError, ValueError) as exc:
             raise ArchiveError("revision_conflict", "The revision session is no longer current.") from exc
@@ -2347,18 +2357,20 @@ def archived_invoices() -> list[dict]:
 DEFAULT_TERM_DAYS = 14  # Standard-Zahlungsziel für neue Kunden (pro Kunde änderbar)
 
 
+def _correction_snapshot(original: dict, scope: str) -> tuple[str, dict[str, str]]:
+    try:
+        path = output_dir() / g.correction_source
+        contents = invoice_documents.verified_documents(path, original, current_issuer())
+        return correction_snapshot(path, original, current_issuer(), scope, contents)
+    except (OSError, ValueError) as exc:
+        raise ArchiveError("revision_conflict", "Cannot read the correction source.") from exc
+
+
 def _correction_revision() -> str:
     if not g.get("correction_original"):
         return ""
     if "correction_revision" not in g:
-        try:
-            path = output_dir() / g.correction_source
-            contents = invoice_documents.verified_documents(path, g.correction_original, current_issuer())
-            g.correction_revision, g.correction_files = correction_snapshot(
-                path, g.correction_original, current_issuer(), issuer_scope(), contents,
-            )
-        except (OSError, ValueError) as exc:
-            raise ArchiveError("revision_conflict", "Cannot read the correction source.") from exc
+        g.correction_revision, g.correction_files = _correction_snapshot(g.correction_original, issuer_scope())
     return g.correction_revision
 
 
@@ -3156,7 +3168,7 @@ def archive_revise():
     grant = {"id": secrets.token_hex(16), "source": source, "sha256": hashes,
              "issuer": current_issuer(), "scope": issuer_scope(),
              "owner": session["change_confirmation_owner"]}
-    ticket = URLSafeTimedSerializer(cast(str, app.secret_key), salt="invoice-revision").dumps(grant)
+    ticket = _revision_serializer().dumps(grant)
     destination = url_for("index", revision_ticket=ticket)
     if request.headers.get("X-Requested-With") == "fetch":
         return {"ok": True, "url": destination}
@@ -3845,6 +3857,35 @@ def data_dir_reconnect():
     return redirect(url_for("index", issuer=None), code=303)
 
 
+def _editor_scopes() -> tuple[str, str]:
+    scope = issuer_scope()
+    return scope, scope if current_issuer() == "default" else _profile_output_scope()
+
+
+def _moved_editor(scope: str) -> dict:
+    """Rebuild links from the copied files. Transfer only the original approval."""
+    updates: dict = {"ref_invoices": archived_invoices(), "used_numbers": used_invoice_numbers()}
+    if g.get("revision_grant"):
+        grant = dict(g.revision_grant, scope=scope)
+        invoice_revisions.source_for_grant(output_dir(), grant)
+        updates["revision_ticket"] = _revision_serializer().dumps(grant)
+        updates["form_url"] = url_for("index", revision_ticket=updates["revision_ticket"])
+    elif g.get("correction_source"):
+        original = correction_original(g.correction_source)
+        if original is None:
+            raise ArchiveError("revision_conflict", "Missing correction source after move.")
+        revision, files = _correction_snapshot(original, scope)
+        if files != g.correction_files:
+            raise ArchiveError("revision_conflict", "Correction source changed during move.")
+        updates["correction_revision"] = revision
+        # A draft carries its own revision for conflict review. A plain reload
+        # must still match the archive row selected for this correction.
+        updates["form_url"] = url_for("index")
+        action = _archive_action(output_dir() / g.correction_source, current_issuer(), scope)
+        updates["reload_url"] = url_for("index", **action)
+    return updates
+
+
 @app.route("/data-dir", methods=["POST"])
 def data_dir_set():
     original = DATA_DIR
@@ -3858,17 +3899,20 @@ def data_dir_set():
     if key == "data_dir_err_archive":
         message = message.format(filename=g.invalid_archive_file)
     if request.headers.get("X-Requested-With") == "fetch":
+        expected = (g.write_scope, request.form.get("output_scope", g.write_scope))
+        updates = {}
         try:
-            scope = issuer_scope()
-            output_scope = scope if current_issuer() == "default" else _profile_output_scope()
+            if ok and DATA_DIR != original:
+                expected = g.moved_scopes
+                if expected != _editor_scopes():
+                    return _stale_editor()
+                updates = _moved_editor(expected[0])
+            # A sync client could have replaced either directory during the scan.
+            if expected != _editor_scopes():
+                return _stale_editor()
         except OSError:
             return _unavailable_folder()
-        expected = (g.write_scope, request.form.get("output_scope", g.write_scope))
-        if ok and DATA_DIR != original:
-            expected = g.moved_scopes
-        if expected != (scope, output_scope):
-            return _stale_editor()
-        return {"ok": ok, "message": message, "issuer_scope": expected[0], "output_scope": expected[1]}
+        return {"ok": ok, "message": message, "issuer_scope": expected[0], "output_scope": expected[1], **updates}
     flash(message, "ok" if ok else "err")
     # Beim Erststart kommt die Auswahl aus dem Willkommens-Dialog -> zurück aufs
     # Formular (nicht in die Einstellungen).

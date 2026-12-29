@@ -405,9 +405,11 @@ function toggleRefFields() {
 // Bezugs-Datum automatisch füllen, wenn die gewählte/getippte Nummer zu einer
 // im Tool erzeugten Rechnung gehört. Externe Nummern (nicht in der Liste) lassen
 // das Datum unangetastet -> manuell ausfüllbar.
-const REF_DATES = Object.fromEntries(
-  (Array.isArray(window.REF_INVOICES) ? window.REF_INVOICES : []).map((r) => [r.number, r.date])
-);
+function referenceDates() {
+  const rows = Array.isArray(window.REF_INVOICES) ? window.REF_INVOICES : [];
+  return new Map(rows.map(r => [r.number, r.date]));
+}
+let refDates = referenceDates();
 function fillRefDate(input, selected = false) {
   const dateEl = document.querySelector("[name='ref_date']");
   // Keep the source of a suggested date in drafts across language changes
@@ -418,8 +420,9 @@ function fillRefDate(input, selected = false) {
   if (source.value && source.value !== number) {
     dateEl.value = source.value = "";
   }
-  if (Object.hasOwn(REF_DATES, number) && REF_DATES[number] && (selected || !dateEl.value)) {
-    dateEl.value = REF_DATES[number];
+  const date = refDates.get(number);
+  if (date && (selected || !dateEl.value)) {
+    dateEl.value = date;
     source.value = number;
   }
 }
@@ -1022,13 +1025,14 @@ function openRefMenu(input) {
     i => chooseRef(pool[i]));
 }
 let referenceLoadPending = false;
+let dataDirectoryPending = false;
 // These actions all drain the same save queue. Two concurrent drains would
 // keep seeing each other's writes and enqueue new saves indefinitely.
 function editorActionPending() {
   // Once handed to the browser a POST no longer drains the save queue.
   // A stopped navigation need not report an error to the old page, so keep
   // navigation available while still preventing any second export.
-  return referenceLoadPending || issuerDeletionPending || issuerSwitchPending || languageSwitchPending ||
+  return dataDirectoryPending || referenceLoadPending || issuerDeletionPending || issuerSwitchPending || languageSwitchPending ||
     invoiceSubmitState === "saving";
 }
 function loadReference(r) {
@@ -2611,7 +2615,28 @@ async function switchArchive(form) {
   }
 }
 
+function moveRevisionTicket(ticket) {
+  // The URL-safe ticket also occurs in the server-rendered customer actions
+  // and preview URLs, which do not all submit the invoice form.
+  const replace = url => url.replace(window.REVISION_TICKET, ticket);
+  for (const key of ["PREVIEW_URL", "PREVIEW_PDF_URL", "CUSTOMER_AUTOSAVE_URL", "CUSTOMER_ITEMS_SAVE_URL"]) {
+    window[key] = replace(window[key]);
+  }
+  const invoice = document.getElementById("invoice-form");
+  invoice.action = replace(invoice.action);
+  invoice.elements.revision_ticket.value = ticket;
+  const save = document.getElementById("cust-save-btn");
+  const remove = document.getElementById("cust-delete-confirm");
+  save.formAction = replace(save.formAction);
+  remove.dataset.url = replace(remove.dataset.url);
+  document.querySelectorAll(".langswitch a").forEach(link => { link.href = replace(link.href); });
+  window.REVISION_TICKET = ticket;
+}
+
 async function saveDataDirectory(form) {
+  // An export or language switch must not leave with the pre-move credentials.
+  if (editorActionPending()) return;
+  dataDirectoryPending = true;
   try {
     // The settings pane may have been refreshed after another tab reconnected.
     // Both the original editor and this form must belong to the folder being moved.
@@ -2621,6 +2646,13 @@ async function saveDataDirectory(form) {
     const body = new FormData(form);
     const output = document.querySelector('#invoice-form [name="output_scope"]');
     if (output) body.set("output_scope", output.value);
+    if (window.REVISION_TICKET) body.set("revision_ticket", window.REVISION_TICKET);
+    const correction = document.querySelector('#invoice-form [name="correction_revision"]');
+    if (window.CORRECTION_SOURCE) {
+      body.set("correction_source", window.CORRECTION_SOURCE);
+      body.set("doc_type", document.getElementById("doc_type").value);
+      body.set("correction_revision", correction.value);
+    }
     const response = await fetch(url, {
       method: "POST", body,
       headers: {"X-Requested-With": "fetch", "X-Data-Scope": window.ISSUER_SCOPE},
@@ -2629,7 +2661,20 @@ async function saveDataDirectory(form) {
     if (!response.ok || !data.ok) { flashError(data.message); return; }
     // Saving the current path must not rebind a draft to a replaced archive.
     if (data.issuer_scope !== window.ISSUER_SCOPE) {
-      if (!data.issuer_scope || (output && !data.output_scope)) { flashError(); return; }
+      if (!data.issuer_scope || (output && !data.output_scope) ||
+          (window.REVISION_TICKET && !data.revision_ticket) ||
+          (window.CORRECTION_SOURCE && !data.correction_revision)) { flashError(); return; }
+      if (window.REVISION_TICKET) moveRevisionTicket(data.revision_ticket);
+      // Changing only the value leaves an outstanding review checkbox unchecked.
+      if (window.CORRECTION_SOURCE) correction.value = data.correction_revision;
+      if (data.form_url) {
+        window.FORM_URL = data.form_url;
+        window.history.replaceState(window.history.state, "", data.reload_url || window.FORM_URL);
+      }
+      window.REF_INVOICES = data.ref_invoices;
+      refDates = referenceDates();
+      window.USED_NUMBERS = data.used_numbers;
+      checkInvoiceNumber();
       window.ISSUER_SCOPE = data.issuer_scope;
       if (output) output.value = data.output_scope;
       document.querySelectorAll('input[name="data_scope"]').forEach(field => {
@@ -2637,10 +2682,13 @@ async function saveDataDirectory(form) {
       });
     }
     flashOk(data.message);
-    await loadSettingsPanel();
   } catch (error) {
     flashError();
+    return;
+  } finally {
+    dataDirectoryPending = false;
   }
+  await loadSettingsPanel();
 }
 
 function openSettings(initialSelection = null) {
