@@ -61,6 +61,7 @@ from invoice_archive import (
     data_lock,
     delete_archive_bundle,
     has_alternate_invoice,
+    invoice_stems,
     is_sync_conflict,
     legacy_document_number,
     lower_suffix_alias,
@@ -68,6 +69,7 @@ from invoice_archive import (
     publish_csv,
     recover_archive,
     recover_interrupted_deletion,
+    with_history_numbers,
 )
 from invoice_core import (
     UNITS,
@@ -345,10 +347,13 @@ def _verified_move_files(directory: Path, hashes: dict[Path, str]) -> dict[Path,
 
 
 def _same_move_files(directory: Path, snapshots: dict[Path, tuple[int, int, int, int]], *,
-                     ignore_receipts: bool = False) -> bool:
+                     ignore_receipts: bool = False, histories: set[Path] | None = None) -> bool:
     """Recheck the verified inventory without reading all invoice contents again."""
     try:
-        paths = set(_move_files(directory))
+        actual: set[Path] = set()
+        paths = set(_move_files(directory, history_dirs=actual))
+        if histories is not None and histories != actual:
+            return False
         if ignore_receipts:
             paths = {p for p in paths if not validation_status.is_receipt(p)}
             snapshots = {p: stamp for p, stamp in snapshots.items() if not validation_status.is_receipt(p)}
@@ -361,6 +366,7 @@ def _same_move_files(directory: Path, snapshots: dict[Path, tuple[int, int, int,
 
 def _drop_identical(src_dir: Path, ref_dir: Path, hashes: dict[Path, str], *,
                     target_hashes: dict[Path, str] | None = None,
+                    source_histories: set[Path] | None = None, target_histories: set[Path] | None = None,
                     directories: dict[Path, tuple[int, int]] | None = None) -> bool:
     """False means activation failed verification and no originals were removed."""
     try:
@@ -372,7 +378,8 @@ def _drop_identical(src_dir: Path, ref_dir: Path, hashes: dict[Path, str], *,
         targets = _verified_move_files(ref_dir, hashes if target_hashes is None else target_hashes)
         if any(sources[p][:2] == targets[p][:2] for p in sources):
             return False
-        if not _same_move_files(src_dir, sources) or not _same_move_files(ref_dir, targets):
+        if (not _same_move_files(src_dir, sources, histories=source_histories)
+                or not _same_move_files(ref_dir, targets, histories=target_histories)):
             return False
         if directories is not None and not _same_move_directories(directories):
             return False
@@ -392,7 +399,7 @@ def _drop_identical(src_dir: Path, ref_dir: Path, hashes: dict[Path, str], *,
     return True
 
 
-def _issuer_data_files(directory: Path) -> list[Path]:
+def _issuer_data_files(directory: Path, *, history_dirs: set[Path] | None = None) -> list[Path]:
     """Files of all issuers, including the legacy root; never follow symlinks."""
     def fail_scan(error: OSError) -> None:
         raise error
@@ -413,13 +420,21 @@ def _issuer_data_files(directory: Path) -> list[Path]:
                 raise OSError("Unfinished archive transaction")
             paths.extend(out.iterdir())
             history = out / ".versions"
-            if history.is_symlink():
+            if history.is_symlink() or history.is_junction():
                 raise OSError("Linked invoice history")
             if history.is_dir():
                 for parent, directories, filenames in os.walk(history, onerror=fail_scan, followlinks=False):
                     children = [Path(parent) / name for name in [*directories, *filenames]]
-                    if any(p.is_symlink() for p in children):
+                    if any(p.is_symlink() or p.is_junction() for p in children):
                         raise OSError("Linked invoice history")
+                    if history_dirs is not None:
+                        folder = Path(parent)
+                        if folder == history:
+                            history_dirs.update((folder / name).relative_to(directory) for name in directories
+                                                if number_from_stem(name))
+                        elif folder.parent == history and number_from_stem(folder.name):
+                            # A sync can create the version ID before any of its files.
+                            history_dirs.update((folder / name).relative_to(directory) for name in directories)
                     paths.extend(Path(parent) / name for name in filenames)
         files.extend(p.relative_to(directory) for p in paths if p.is_file() and not p.is_symlink())
     return files
@@ -545,9 +560,9 @@ def _check_shared_paths(directory: Path) -> None:
         raise OSError("Linked shared data")
 
 
-def _move_files(directory: Path) -> list[Path]:
+def _move_files(directory: Path, *, history_dirs: set[Path] | None = None) -> list[Path]:
     _check_shared_paths(directory)
-    return [*_issuer_data_files(directory), *_shared_export_files(directory),
+    return [*_issuer_data_files(directory, history_dirs=history_dirs), *_shared_export_files(directory),
             *(path for path in _SHARED_FILES if (directory / path).is_file())]
 
 
@@ -558,9 +573,13 @@ def _file_hash(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _move_fingerprint(hashes: dict[Path, str]) -> str:
+def _move_fingerprint(hashes: dict[Path, str], history_dirs: set[Path]) -> str:
     # Pending validation results may evict disposable receipts during a move.
     files = sorted((p.as_posix(), value) for p, value in hashes.items() if not validation_status.is_receipt(p))
+    # File paths already cover populated histories. Keep their fingerprints
+    # compatible with interrupted moves from earlier releases.
+    populated = {parent for p in hashes for parent in p.parents if parent in history_dirs}
+    files.extend((p.as_posix() + "/", "") for p in sorted(history_dirs - populated))
     return hashlib.sha256(json.dumps(files).encode()).hexdigest()
 
 
@@ -573,8 +592,9 @@ def _may_reconnect_after_move(target: Path) -> bool:
     # the interrupted move can be reopened while its inventory is incomplete.
     if target not in {DATA_DIR.resolve(), Path(pending["source"]).resolve()}:
         return True
-    hashes = {p: _file_hash(target / p) for p in _move_files(target)}
-    return _move_fingerprint(hashes) == pending.get("fingerprint")
+    history_dirs: set[Path] = set()
+    hashes = {p: _file_hash(target / p) for p in _move_files(target, history_dirs=history_dirs)}
+    return _move_fingerprint(hashes, history_dirs) == pending.get("fingerprint")
 
 
 def _invoice_number_stems(directory: Path) -> dict[str, set[str]]:
@@ -599,17 +619,50 @@ def _move_number_conflict(source: dict[str, set[str]], target: dict[str, set[str
     return False
 
 
-def _move_bundle_conflict(old: Path, target: Path, source: set[Path], existing: set[Path]) -> bool:
+def _move_history_paths(*inventories: dict[Path, dict[str, set[str]]]) -> dict[Path, set[Path]]:
+    """Use each issuer's actual invoice numbers, including lossy and legacy filenames."""
+    reservations: dict[Path, set[Path]] = {}
+    for inventory in inventories:
+        for directory, by_number in inventory.items():
+            for number, stems in by_number.items():
+                paths = {directory / ".versions" / name for name in invoice_stems(number)}
+                for stem in stems:
+                    reservations.setdefault(directory / stem, set()).update(paths)
+    return reservations
+
+
+def _move_bundle_conflict(old: Path, target: Path, source: set[Path], existing: set[Path],
+                          reservations: dict[Path, set[Path]]) -> bool:
     """Do not combine unrelated documents just because their stems match."""
     groups: dict[Path, set[Path]] = {}
+    histories: dict[Path, set[Path]] = {}
     for path in source | existing:
-        if path.parent.name == "output" and path.suffix.lower() in {".pdf", ".json", ".xml"}:
+        if ".versions" in path.parts[:-1]:
+            index = path.parts.index(".versions")
+            history = Path(*path.parts[:index + 2])
+            histories.setdefault(history, set()).add(path)
+        elif path.parent.name == "output" and path.suffix.lower() in {".pdf", ".json", ".xml"}:
             groups.setdefault(path.with_suffix(""), set()).add(path)
-    for parts in groups.values():
-        if parts <= source or parts <= existing:
-            continue  # Already together. Shared files are compared byte for byte.
-        # Both folders contribute unique files. Only a verified receipt can
-        # establish that the previously separate parts belong together.
+    # Without an active receipt there is no evidence linking two different
+    # histories. Moving a complete copy or a subset of it is still safe.
+    active_histories = {p for stem in groups for p in reservations.get(stem, ())}
+    for path, entries in histories.items():
+        if path not in active_histories and not (entries <= source or entries <= existing):
+            return True
+    for stem, parts in groups.items():
+        # Empty history directories reserve a number too, even though no
+        # corresponding files appear in the move inventory.
+        paths = reservations.get(stem, set())
+        at_source = {p for p in paths if (old / p).exists()}
+        at_target = {p for p in paths if (target / p).exists()}
+        bundle = parts.union(*(histories.get(p, set()) for p in paths))
+        # A failed move can leave identical active files beside a conflicting
+        # history in the target. Their presence cannot authorize a retry.
+        if bundle <= source and at_target <= at_source:
+            continue
+        if bundle <= existing and not at_source and (not at_target or parts.isdisjoint(source)):
+            continue
+        # Only a verified receipt can establish that separate parts belong together.
         metadata = [p for p in parts if p.suffix.lower() == ".json"]
         if len(metadata) != 1:
             return True
@@ -636,10 +689,17 @@ def _move_bundle_conflict(old: Path, target: Path, source: set[Path], existing: 
                         and lower_suffix_alias(dst) is None):
                     return True
                 actual[alias.name] = path
-            expected = invoice_revisions.receipt_hashes(data, next(iter(actual)), issuer)
+            if not actual:
+                return True
+            document_name = next(iter(actual))
+            expected = invoice_revisions.receipt_hashes(data, document_name, issuer)
             if any(expected.get(name) != _file_hash(path) for name, path in actual.items()):
                 return True
-        except (ArchiveError, ValueError, TypeError):
+            outputs = [root / stem.parent for root, reserved in ((old, at_source), (target, at_target))
+                       if reserved]
+            if outputs:
+                invoice_revisions.check_merged_history(outputs, document_name, data, issuer)
+        except (ArchiveError, FileNotFoundError, ValueError, TypeError):
             return True
     return False
 
@@ -669,8 +729,11 @@ def _set_data_dir(raw: str):
         # Reject partial merges of the same profile before moving anything.
         # A conflicting copy needs a deliberate choice, not an automatic overwrite.
         try:
-            existing_target = set(_move_files(target))
-            files = _move_files(old)
+            source_histories: set[Path] = set()
+            existing_histories: set[Path] = set()
+            existing_target = set(_move_files(target, history_dirs=existing_histories))
+            files = _move_files(old, history_dirs=source_histories)
+            target_histories = source_histories | existing_histories
             hashes = {p: _file_hash(old / p) for p in files}
             # Pre-existing target-only files also become part of the active archive.
             target_hashes = hashes | {p: _file_hash(target / p) for p in existing_target - hashes.keys()}
@@ -679,7 +742,8 @@ def _set_data_dir(raw: str):
                                              if p.name == "seller.json" and p.parent.name != "output")}
             # A partial sync can leave an issuer archive without its seller file.
             archive_dirs.update(p.parent for p in files if p.parent.name == "output")
-            destination_dirs = archive_dirs | ({Path("exports")} if exports else set())
+            archive_dirs.update(p.parent.parent for p in source_histories if p.parent.name == ".versions")
+            destination_dirs = archive_dirs | source_histories | ({Path("exports")} if exports else set())
             # Check parents too: a target folder must not redirect a copy elsewhere.
             for relative in [*files, *destination_dirs]:
                 if _linked_move_path(old, relative) or _linked_move_path(target, relative):
@@ -702,7 +766,10 @@ def _set_data_dir(raw: str):
             target_numbers = {d: _invoice_number_stems(target / d) for d in target_dirs}
             if any(_move_number_conflict(numbers, target_numbers[d]) for d, numbers in source_numbers.items()):
                 return False, "issuer_move_conflict"
-            if _move_bundle_conflict(old, target, set(files), existing_target):
+            reservations = _move_history_paths(source_numbers, target_numbers)
+            source_inventory = set(files) | source_histories
+            target_inventory = existing_target | existing_histories
+            if _move_bundle_conflict(old, target, source_inventory, target_inventory, reservations):
                 return False, "issuer_move_conflict"
             # Only start copying after every shared and per-issuer file passed.
             for relative in destination_dirs:
@@ -711,7 +778,7 @@ def _set_data_dir(raw: str):
             # the directory trees before copying, including profile parents.
             folders = {part for d in destination_dirs for part in (*d.parents, d)}
             source_ids = _move_directory_ids(old / part for part in folders)
-            target_ids = _move_directory_ids(target / part for part in folders)
+            target_ids = _move_directory_ids(target / part for part in folders | existing_histories)
             # The editor's archive may have been replaced between validating
             # the request and taking the source snapshot, even at the same path.
             if has_request_context() and "write_scope" in g:
@@ -733,10 +800,13 @@ def _set_data_dir(raw: str):
             if any(_move_number_conflict(source_numbers.get(d, {}), _invoice_number_stems(target / d),
                                          before=numbers) for d, numbers in target_numbers.items()):
                 return False, "issuer_move_conflict"
-            if _move_bundle_conflict(old, target, set(files), existing_target):
+            if _move_bundle_conflict(old, target, source_inventory, target_inventory, reservations):
                 return False, "issuer_move_conflict"
-            _verified_move_files(old, hashes)
+            source_snapshot = _verified_move_files(old, hashes)
             target_snapshot = _verified_move_files(target, target_hashes)
+            if (not _same_move_files(old, source_snapshot, histories=source_histories)
+                    or not _same_move_files(target, target_snapshot, histories=target_histories)):
+                return False, "data_dir_err_write"
             if has_request_context():
                 # Only this verified destination can receive the open draft.
                 profile = issuer_store.issuer_directory(target, current_issuer())
@@ -750,19 +820,21 @@ def _set_data_dir(raw: str):
         return False, "data_dir_err_write"
     # Persist the selected path and its recovery marker atomically before
     # deleting any original. Never expose a partial target after restart.
-    pending = {"source": str(old), "fingerprint": _move_fingerprint(target_hashes)} if moving else None
+    pending = {"source": str(old), "fingerprint": _move_fingerprint(target_hashes, target_histories)} if moving else None
     if not _activate_data_dir(target, pending_move=pending):
         return False, "data_dir_err_save"
     # Verschieben abschließen: identische Originale im alten Ordner entfernen.
     if moving:
         if (_resolve_data_dir() != target
                 or not _drop_identical(old, target, hashes, target_hashes=target_hashes,
+                                       source_histories=source_histories, target_histories=target_histories,
                                        directories=source_ids | target_ids)):
             # Roll back only to a complete source, and never overwrite a third
             # party's choice of a different archive.
             try:
-                _verified_move_files(old, hashes)
-                if (_same_move_directories(source_ids) and _resolve_data_dir() == target
+                restored = _verified_move_files(old, hashes)
+                if (_same_move_files(old, restored, histories=source_histories)
+                        and _same_move_directories(source_ids) and _resolve_data_dir() == target
                         and _remember_data_dir(old) and _resolve_data_dir() == old):
                     return False, "data_dir_err_write"
             except OSError:
@@ -775,7 +847,7 @@ def _set_data_dir(raw: str):
         # A partial source is no longer a safe fallback. Keep the durable
         # recovery marker until all non-cache files and directories still
         # match the verified target, including already cleaned-up members.
-        if (not _same_move_files(target, target_snapshot, ignore_receipts=True)
+        if (not _same_move_files(target, target_snapshot, ignore_receipts=True, histories=target_histories)
                 or not _same_move_directories(target_ids)
                 or _resolve_data_dir() != target or not _remember_data_dir(target)):
             return False, "data_dir_move_incomplete"
@@ -2136,7 +2208,7 @@ def _archive_summary(path: Path, key: tuple[int, ...]) -> dict | None:
     }
     if "_archive" in raw:
         receipt = raw["_archive"]
-        data["_archive"] = fields(receipt, ("created_at", "fingerprint", "revision_id"))
+        data["_archive"] = fields(receipt, ("created_at", "fingerprint", "revision_id", "revised_at"))
         # Older metadata may only contain a timestamp. Distinguish it from
         # billing data that failed an actual receipt check.
         data["_invalid_receipt"] = (data["_document_hashes"] == {} and isinstance(receipt, dict)
@@ -2202,8 +2274,9 @@ def _record_number(data: dict | None) -> str:
 
 def used_invoice_numbers() -> list[str]:
     """Exact saved numbers, falling back to legacy filenames without usable metadata."""
-    return sorted({number for document, data in archive_records()
-                   if (number := _record_number(data) or legacy_document_number(document))})
+    numbers = {number for document, data in archive_records()
+               if (number := _record_number(data) or legacy_document_number(document))}
+    return sorted(with_history_numbers(output_dir(), numbers))
 
 
 def archived_invoices() -> list[dict]:
@@ -2853,9 +2926,12 @@ def archive_error(error):
     if error.code == "revision_conflict" and request.endpoint == "index" and request.args.get("from"):
         return render_template("revision_error.html", title=ui["archive"], message=ui["archive_document_conflict"]), 409
     bundle_conflict = error.code == "revision_conflict" and request.endpoint == "download_zip" and error.filename
-    key = ("archive_number_conflict" if error.code == "number_conflict" else
-           "revision_conflict" if error.code == "revision_conflict" else "archive_save_failed")
-    message = ui["archive_zip_conflict"].format(filename=error.filename) if bundle_conflict else ui[key]
+    key = {
+        "number_conflict": "archive_number_conflict",
+        "revision_conflict": "revision_conflict",
+        "xml_conflict": "archive_unexpected_xml",
+    }.get(error.code, "archive_save_failed")
+    message = ui["archive_zip_conflict" if bundle_conflict else key].format(filename=error.filename)
     if request.headers.get("X-Requested-With") == "fetch":
         return {"ok": False, "message": message}, 409
     if error.code == "revision_conflict" and not g.get("revision_original"):
@@ -3029,7 +3105,7 @@ def archive_revise():
         revision = archive_row_revision(document, current_issuer())
     try:
         original, hashes = invoice_revisions.snapshot(output_dir(), source, current_issuer())
-    except (OSError, ValueError, KeyError) as exc:
+    except (ArchiveError, OSError, ValueError, KeyError) as exc:
         raise ArchiveError("revision_conflict", "Cannot revise this archive entry.") from exc
     if not revision or revision != archive_row_revision(document, current_issuer()):
         raise ArchiveError("revision_conflict", "The selected archive entry changed.")
@@ -3055,17 +3131,20 @@ def archive_revise():
 @app.route("/archive/versions/<filename>")
 def archive_versions(filename):
     try:
-        versions = invoice_revisions.versions(output_dir(), filename)
+        history = invoice_revisions.linked_versions(output_dir(), filename, current_issuer())
+        if not history.records:
+            abort(404)
     except (OSError, ValueError, ArchiveError):
         abort(404)
-    return render_template("archive_versions.html", filename=filename, versions=versions,
+    return render_template("archive_versions.html", filename=filename, versions=history.records,
+                           incomplete=history.incomplete,
                            action=_archive_action(output_dir() / filename, current_issuer(), issuer_scope()))
 
 
 @app.route("/archive/versions/<filename>/<version>/<extension>")
 def archive_version_file(filename, version, extension):
     try:
-        path, raw = invoice_revisions.read_version_file(output_dir(), filename, version, extension)
+        path, raw = invoice_revisions.read_version_file(output_dir(), filename, version, extension, issuer=current_issuer())
     except (OSError, ValueError, ArchiveError):
         abort(404)
     _guard_archive_action()
@@ -3076,7 +3155,7 @@ def archive_version_file(filename, version, extension):
 @app.route("/archive/versions/<filename>/<version>/<extension>/reveal", methods=["POST"])
 def archive_version_reveal(filename, version, extension):
     try:
-        path = invoice_revisions.version_file(output_dir(), filename, version, extension)
+        path, _ = invoice_revisions.read_version_file(output_dir(), filename, version, extension, issuer=current_issuer())
     except (OSError, ValueError, ArchiveError):
         abort(404)
     if not reveal_in_finder(path):
@@ -3375,6 +3454,16 @@ def _settings_context() -> dict:
             except (ValueError, ArithmeticError, KeyError, TypeError, AttributeError):
                 csv_problem = csv_problem or row["filename"]
                 row.update(data_error=True, can_export=False, can_correct=False, can_revise=False, has_draft=False)
+        row["show_history"] = False
+        if row["has_versions"] and row["document_conflict"]:
+            try:
+                history = invoice_revisions.linked_versions(document.parent, document.name, row["issuer_id"])
+                row["show_history"] = bool(history.records)
+            except (OSError, ValueError, ArchiveError):
+                pass
+        elif source is not None and (row["can_revise"] or row["revised"]):
+            row["show_history"], editable = invoice_revisions.history_actions(document, source, row["issuer_id"])
+            row["can_revise"] = row["can_revise"] and editable
         checked_file = document.with_name(row["validation_file"])
         status = validation_status.read(checked_file, ruleset, row["profile_kind"])
         if row.get("document_conflict") and status and status["state"] == "valid":
