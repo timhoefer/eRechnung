@@ -278,6 +278,47 @@ def test_archive_preview_is_cleared_only_after_confirmed_deletion(client, live_p
     expect(page.locator("#preview-label")).to_have_text(page.evaluate("window.MSG_LIVE_PREVIEW"))
 
 
+def test_deleted_invoice_leaves_selection_even_when_archive_reload_fails(client, live_page, fast_generation):
+    from playwright.sync_api import expect
+
+    removed = issue(client, number="INV-A")
+    remaining = issue(client, number="INV-B")
+    page = open_editor(live_page)
+    page.locator("#settings-toggle").click()
+    page.locator("[data-archive-select]").click()
+    select_all = page.locator("[data-archive-all]")
+    select_all.check()
+    count = page.locator("[data-archive-count]")
+    expect(count).to_contain_text("2")
+
+    # The delete succeeds. Without a fresh panel the local selection is authoritative.
+    page.route("**/settings/panel*", lambda route: route.fulfill(status=503))
+
+    def delete(document):
+        row = page.locator(".arch-row").filter(has=page.locator(f'[data-filename="{document.name}"]'))
+        row.locator("summary").click()
+        row.locator(".js-delete").click()
+        with page.expect_response("**/settings/panel*") as reload:
+            page.locator("#change-confirm-button").click()
+        assert reload.value.status == 503 and not document.exists()
+        expect(row).to_have_count(0)
+
+    delete(removed)
+    expect(count).to_contain_text("1")
+    expect(select_all).to_be_checked()
+    expect(page.locator("[data-archive-entry]")).to_be_checked()
+    select_all.uncheck()
+    select_all.check()
+    with page.expect_response("**/export/csv*") as export:
+        page.locator('#archive-selection button[type="submit"]').click()
+    assert export.value.ok
+    assert [entry[1] for entry in export.value.request.post_data_json["entries"]] == [remaining.name]
+
+    delete(remaining)
+    expect(page.locator("[data-archive-select]")).to_be_hidden()
+    expect(page.locator("#archive-selection")).to_be_hidden()
+
+
 def test_standalone_archive_reveals_exact_document_and_allows_retry(client, live_page, monkeypatch):
     from playwright.sync_api import expect
 

@@ -2930,7 +2930,10 @@ async function revealArchiveFile(button) {
             // A different invoice may have gained focus during the request.
             const row = del.closest(".arch-row");
             if (row?.dataset.previewUrl === lastPreviewUrl) clearArchivePreview();
-            row?.remove();
+            if (row) {
+              window.ArchiveSelection?.removeEntry(row);
+              row.remove();
+            }
             if (settingsOpen) await loadSettingsPanel();
             return;
           }

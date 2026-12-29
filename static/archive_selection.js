@@ -1,10 +1,23 @@
 /* Selection is scoped to the displayed year and issuer filter. */
 (() => {
+  const selections = new WeakMap();
   function capture(root = document) {
     const card = root.querySelector('.archive-card');
     if (!card || card.dataset.selecting !== 'true') return null;
-    return {scope: card.dataset.archiveScope,
-      entries: (card._archiveEntries || [...card.querySelectorAll('[data-archive-entry]:not(:disabled)')]).filter(entry => entry.checked).map(entry => entry.value)};
+    const entries = selections.get(card)?.entries || [...card.querySelectorAll('[data-archive-entry]:not(:disabled)')];
+    return {scope: card.dataset.archiveScope, entries: entries.filter(entry => entry.checked).map(entry => entry.value)};
+  }
+
+  // The selection spans all pages. Removing the DOM row alone would leave
+  // the deleted invoice in the count, quarter toggles and CSV export.
+  function removeEntry(row) {
+    const state = selections.get(row.closest('.archive-card'));
+    if (!state) return;
+    const index = state.entries.indexOf(row.querySelector('[data-archive-entry]'));
+    if (index < 0) return;
+    state.entries.splice(index, 1);
+    if (state.entries.length) state.update();
+    else state.setSelecting(false);
   }
 
   function isSortChange(form) {
@@ -77,14 +90,12 @@
         const value = JSON.stringify([issuer, filename, revision]);
         return byValue.get(value) || {value, checked: false, dataset: {quarter}};
       }) : visible;
-      card._archiveEntries = entries;
       const quarters = [...card.querySelectorAll('[data-archive-quarter]')];
       const all = card.querySelector('[data-archive-all]');
       const count = card.querySelector('[data-archive-count]');
       const status = card.querySelector('[data-archive-export-status]');
       const submit = form.querySelector('button[type="submit"]');
       let busy = false;
-      toggle.hidden = entries.length === 0;
       const mark = (checkbox, choices) => {
         const selected = choices.filter(entry => entry.checked).length;
         checkbox.checked = choices.length > 0 && selected === choices.length;
@@ -92,6 +103,7 @@
         checkbox.disabled = choices.length === 0;
       };
       const update = () => {
+        toggle.hidden = entries.length === 0;
         const selected = entries.filter(entry => entry.checked).length;
         count.textContent = card.dataset.archiveCountLabel.replace('{n}', selected);
         submit.disabled = busy || selected === 0;
@@ -109,6 +121,7 @@
         status.textContent = '';
         update();
       };
+      selections.set(card, {entries, update, setSelecting});
       toggle.addEventListener('click', () => setSelecting(card.dataset.selecting !== 'true'));
       const toggleRow = event => {
         const page = event.type === 'click' && event.target.closest('[data-archive-page]');
@@ -185,6 +198,6 @@
       } else update();
     });
   }
-  window.ArchiveSelection = {init, capture, isSortChange, rememberSort, rememberPage};
+  window.ArchiveSelection = {init, capture, removeEntry, isSortChange, rememberSort, rememberPage};
   init(document, takeSavedSort());
 })();
