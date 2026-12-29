@@ -86,7 +86,26 @@ def test_customer_conflict_can_be_resolved_without_losing_adjustment_context(cli
         assert restored[context][0]
         assert f'name="{context}"' in response.get_data(as_text=True)
     assert files(m.DATA_DIR) == before
-    assert submit(dict(fields, buyer_name='Renamed customer')).status_code == 200
+    renamed = dict(fields, buyer_name='Renamed customer')
+    assert submit(renamed).status_code == 200
     customers = m.load_customers()
     assert [customer['name'] for customer in customers] == ['Renamed customer', 'Customer Beta']
     assert customers[0]['items'] == [{'description': 'Saved service'}]
+
+    # The original form still identifies Alpha even after the confirmed rename.
+    before = files(m.DATA_DIR)
+    retry = submit(renamed)
+    assert retry.status_code == 200
+    assert m.translate('de')['archive_reused'] in retry.text
+    if mode == 'revision':
+        url = begin(client)  # A fresh grant would otherwise allow replacement.
+    else:
+        assert submit(dict(renamed, number=f'{YEAR}-013')).status_code == 409
+    assert submit(dict(renamed, unit_price='101')).status_code == 409
+    assert files(m.DATA_DIR) == before
+
+    customers[0]['city'] = 'Bremen'
+    m._write_json(m.CUSTOMERS_FILE, customers)
+    changed = files(m.DATA_DIR)
+    assert submit(renamed).status_code == 409
+    assert files(m.DATA_DIR) == changed

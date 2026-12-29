@@ -483,7 +483,8 @@ def recover_revision(output: Path, manifest: dict) -> None:
 
 
 def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file: Path,
-                   grant: dict, lock_directory: Path | None = None, *, expected_output_scope: str | None = None) -> dict:
+                   grant: dict, lock_directory: Path | None = None, *, expected_output_scope: str | None = None,
+                   reuse_only: bool = False) -> dict:
     with data_lock(lock_directory or seller_file.parent):
         recover_archive(output, seller_file)
         if _read(seller_file).get("_deleted"):
@@ -507,6 +508,8 @@ def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file
             _fail()
         if current["_archive"].get("fingerprint") == expected_fingerprint:
             return {"reused": True, "filename": document.name, "archive_revision": revision}
+        if reuse_only:
+            raise ArchiveError("retry_missing", "No matching archived invoice.")
         if retry:
             _fail()
         payloads = {stem + ".pdf": pdf}

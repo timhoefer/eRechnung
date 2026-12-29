@@ -1042,13 +1042,13 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
                     expected_output_scope: str | None = None,
                     lock_directory: Path | None = None, allow_inactive: bool = False,
                     correction_files: dict[str, str] | None = None,
-                    revision: dict | None = None) -> dict:
+                    revision: dict | None = None, reuse_only: bool = False) -> dict:
     """Publish already validated invoice files; identical retries reuse originals."""
     _check_output_scope(output, expected_output_scope)
     if revision is not None:
         from invoice_revisions import revise_invoice
         return revise_invoice(data, pdf, xml, output, seller_file, revision, lock_directory,
-                              expected_output_scope=expected_output_scope)
+                              expected_output_scope=expected_output_scope, reuse_only=reuse_only)
     number = data["invoice"]["number"].strip()
     if not number:
         raise ArchiveError("missing_number", "An invoice number is required.")
@@ -1079,6 +1079,8 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
                 if correction_files is not None:
                     _check_correction_source(output, correction_files)
                 return retry
+        if reuse_only:
+            raise ArchiveError("retry_missing", "No matching archived invoice.")
         if occupied:
             raise ArchiveError("number_conflict", "The archive already contains this number or filename. Nothing was overwritten.")
         stem = stems[0]

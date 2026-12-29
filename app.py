@@ -2931,8 +2931,17 @@ def generate():
     # Review implicit customer changes before publishing any invoice files.
     previous = previous_customer_name(request.form)
     before = load_customers()
-    customers = prepare_customer_update(data["buyer"], previous, existing=before)
-    confirm_customer_changes(customers, before)
+    reuse_only = False
+    try:
+        customers = prepare_customer_update(data["buyer"], previous, existing=before)
+    except CustomerSelectionMissing:
+        # A confirmed export may already have renamed this customer. Allow the
+        # old form only to retrieve that exact invoice, without a customer write.
+        if prepare_customer_update(data["buyer"], existing=before) != before:
+            raise
+        reuse_only = True
+    else:
+        confirm_customer_changes(customers, before)
 
     try:
         xml = build_xml(data)
@@ -2963,8 +2972,10 @@ def generate():
                                    expected_output_scope=g.output_scope,
                                    allow_inactive=bool(g.get("correction_original")),
                                    correction_files=g.get("correction_files"),
-                                   revision=g.get("revision_grant"))
+                                   revision=g.get("revision_grant"), reuse_only=reuse_only)
     except ArchiveError as exc:
+        if exc.code == "retry_missing":
+            raise CustomerSelectionMissing from exc
         if exc.code == "cancel_cancellation":
             message = ui[exc.code]
             return invalid_form(message, [{"field": "ref_number", "index": 0, "message": message}])
@@ -2991,7 +3002,8 @@ def generate():
     # Only update customer data after a successful final archive operation.
     customer_conflict = False
     try:
-        customer_conflict = not _save_reviewed_customer(data["buyer"], previous, before)
+        if not reuse_only:
+            customer_conflict = not _save_reviewed_customer(data["buyer"], previous, before)
     except (OSError, MasterDataError):
         # Publication is already committed. Keep its success, links and number
         # visible; a failed customer update must not invite another invoice.
