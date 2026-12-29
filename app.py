@@ -66,6 +66,7 @@ from invoice_archive import (
     is_sync_conflict,
     legacy_document_number,
     lower_suffix_alias,
+    matches_issuer_identity,
     number_from_stem,
     pending_invoice_number,
     publish_csv,
@@ -1022,7 +1023,7 @@ class ChangeConfirmationRequired(Exception):
         self.confirmation = confirmation
 
 
-def confirm_change(title: str, message: str, before, after, details: list[dict]) -> None:
+def confirm_change(title: str, message: str, before, after, details: list[dict], *, prefix: str = "") -> None:
     """Protect changes to saved data while DATA_LOCK is held.
 
     All handlers check before their first persistent side effect. The signature
@@ -1040,7 +1041,7 @@ def confirm_change(title: str, message: str, before, after, details: list[dict])
     token = request.headers.get("X-Change-Confirmation") or request.form.get("_change_confirmation", "")
     acknowledgement = (translate(get_ui_lang(request))["revision_ack"]
                        if request.endpoint == "archive_revise" else "")
-    fresh = CHANGE_CONFIRMATIONS.check(token, owner, fingerprint)
+    fresh = CHANGE_CONFIRMATIONS.check(token, owner, fingerprint, prefix=prefix)
     if fresh:
         raise ChangeConfirmationRequired({
             "token": fresh, "title": title, "message": message, "details": details,
@@ -1401,6 +1402,41 @@ def _bind_issuer_paths(issuer: str) -> None:
     g.issuer_output_dir = OUTPUT_DIR if issuer == "default" else directory / "output"
 
 
+_RECOVERY_PREFIX = "recover."
+
+
+def _review_pending_export(manifest: dict, record: dict, profile: dict) -> None:
+    """Approve this existing receipt only, never the invoice in the open form."""
+    receipt = record.get("_archive")
+    if (not isinstance(receipt, dict) or not matches_issuer_identity(record, current_issuer())
+            or not isinstance(record.get("invoice"), dict) or not isinstance(record.get("buyer"), dict)
+            or record["invoice"].get("number") != manifest["number"]
+            or receipt.get("sha256") != {k: v for k, v in manifest["sha256"].items() if not k.endswith(".json")}):
+        raise ArchiveError("changed_archive", "The interrupted export does not match this issuer.")
+    ui = translate(get_ui_lang(request))
+    confirm_change(
+        ui["recover_title"].format(number=manifest["number"]),
+        ui["recover_question"].format(name=record["buyer"].get("name", "")),
+        [g.output_scope, manifest, profile], "resume_export", change_details(record["seller"], profile),
+        prefix=_RECOVERY_PREFIX,
+    )
+    g.recovered_number = manifest["number"]
+
+
+def _recover_before_write() -> None:
+    if request.endpoint != "generate":
+        recover_archive(output_dir(), seller_file())
+        return
+    # A replay after another window completed recovery must never submit the
+    # unrelated draft, even if the original journal has disappeared.
+    token = request.headers.get("X-Change-Confirmation") or request.form.get("_change_confirmation", "")
+    g.recovery_only = "_review_pending" in request.form or token.startswith(_RECOVERY_PREFIX)
+    if g.recovery_only and not pending_invoice_number(output_dir(), changed_since=seller_revision(load_seller())):
+        g.recovery_gone = True
+        return
+    recover_archive(output_dir(), seller_file(), review=_review_pending_export, expected_output_scope=g.output_scope)
+
+
 @app.before_request
 def _select_issuer():
     if request.endpoint in {"static", "setlang", "change_confirmation_cancel", "data_dir_reconnect", "data_dir_browse"}:
@@ -1466,7 +1502,7 @@ def _select_issuer():
     # Read a stable snapshot without completing unfinished invoices as a side effect.
     if g.get("data_locked") and request.method == "POST" and request.endpoint not in ARCHIVE_READ_ENDPOINTS:
         try:
-            recover_archive(output_dir(), seller_file())
+            _recover_before_write()
         except (OSError, ValueError) as exc:
             raise ArchiveError("archive_io", str(exc)) from exc
     elif request.endpoint in {"index", "validate", "settings_panel"} and (output_dir() / ".archive-pending").is_dir():
@@ -2480,6 +2516,8 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         can_cancel=not _is_cancellation(g.get("correction_original")),
         correction_conflict=correction_conflict,
         archive_ready=archive_ready,
+        pending_review=(pending_invoice_number(output_dir(), changed_since=seller_revision(load_seller()))
+                        if archive_ready and (output_dir() / ".archive-pending").is_dir() else None),
         issuers=active_profiles,
         retired_issuers=[p for p in profiles if p["deleted"]],
         default_issuer_id=default_issuer(active_profiles),
@@ -2878,6 +2916,10 @@ def generate():
     from lxml.etree import XMLSyntaxError
 
     ui = translate(get_ui_lang(request))
+    if g.get("recovery_only") or g.get("recovered_number"):
+        # Recovery is a separate action. Keep this draft open for review.
+        completed = g.get("recovered_number") and "_review_pending" in request.form
+        return index(submitted_form=request.form), 200 if completed else 409
     # Keep one snapshot from review through rendering. A retired issuer may
     # supply only a marker, so compare the raw file again at publication.
     if not _data_dir_ready(seller_file().parent):

@@ -18,7 +18,7 @@ import sys
 import tempfile
 import threading
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -364,7 +364,7 @@ def archive_created_at(data: dict) -> datetime | None:
         return None
 
 
-def pending_invoice_number(output: Path) -> str | None:
+def pending_invoice_number(output: Path, *, changed_since: str | None = None) -> str | None:
     """Reserve a staged export's number without completing or exposing the invoice."""
     pending = output / ".archive-pending"
     manifest = pending / "manifest.json"
@@ -373,7 +373,11 @@ def pending_invoice_number(output: Path) -> str | None:
                 or pending.is_symlink() or pending.is_junction() or not pending.is_dir()
                 or manifest.is_symlink() or not manifest.is_file()):
             return None
-        number = _read(manifest).get("number")
+        journal = _read(manifest)
+        if changed_since is not None and (journal.get("type") or
+                                          journal.get("seller_revision", changed_since) == changed_since):
+            return None
+        number = journal.get("number")
         # A filename can be lossy (A/B -> A_B). Use the journal's exact
         # number only if the corresponding payload is present.
         if isinstance(number, str) and number:
@@ -729,7 +733,11 @@ def recover_interrupted_deletion(output: Path) -> None:
         _rollback_deletion(output, manifest)
 
 
-def recover_archive(output: Path, seller_file: Path) -> None:
+RecoveryReview = Callable[[dict, dict, dict], None]
+
+
+def recover_archive(output: Path, seller_file: Path, *, review: RecoveryReview | None = None,
+                    expected_output_scope: str | None = None) -> None:
     """Finish a previously authorized transaction. Caller holds data_lock."""
     pending = output / ".archive-pending"
     if output.is_symlink() or pending.is_symlink():
@@ -756,7 +764,7 @@ def recover_archive(output: Path, seller_file: Path) -> None:
         from invoice_revisions import recover_revision
         recover_revision(output, manifest)
         return
-    _publish_invoice(output, seller_file, manifest)
+    _publish_invoice(output, seller_file, manifest, review=review, expected_output_scope=expected_output_scope)
 
 
 def _number_inventory(output: Path) -> dict[str, tuple[int, ...]]:
@@ -797,6 +805,7 @@ def _check_cancellation_target(output: Path, inventory: dict[str, list[str]], re
 
 
 def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging: Path | None = None,
+                     review: RecoveryReview | None = None,
                      expected_output_scope: str | None = None) -> None:
     """Preflight both new and resumed exports before publishing any files."""
     pending = output / ".archive-pending"
@@ -899,7 +908,14 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
         check_journal()
         # Older journals lack this revision. Still bind the counter update to
         # the profile seen during recovery.
-        seller = _read_seller(seller_file, manifest.get("seller_revision"))
+        seller = _read_seller(seller_file)
+        revision = seller_revision(seller)
+        if manifest.get("seller_revision", revision) != revision:
+            if staging is not None or review is None or seller.get("_deleted"):
+                raise ArchiveError("stale_seller", "The pending export needs review.")
+            # Only an explicit review of this journal and this exact profile
+            # may resume an interrupted write. Keep the original payloads.
+            review(manifest, record, seller)
         if "correction_files" in manifest:
             _check_correction_source(output, manifest["correction_files"])
         # A sync can complete while the manifest or any payload is being read.
@@ -914,11 +930,14 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
             _rename_exclusive(pending, staging)
             _sync_dir(output)
         raise
-    for name in sorted(checksums, key=lambda name: name.endswith(".pdf")):
+    # Metadata first even for XRechnung, where the XML is itself the invoice.
+    # The PDF remains the final marker for a complete bundle.
+    for name in (stem + ".json", stem + ".xml", stem + ".pdf"):
+        if name not in checksums:
+            continue
         target = output / name
-        if name.endswith(".pdf"):
-            # Do not publish the PDF if a number was taken while linking
-            # the sidecar or the standalone XML.
+        if name.endswith((".xml", ".pdf")):
+            # A number can be taken between the individual links.
             recheck_owners(allow_own=True)
             if "correction_files" in manifest:
                 _check_correction_source(output, manifest["correction_files"])
@@ -927,6 +946,7 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
                 raise ArchiveError("changed_archive", f"Archive recovery conflict: {name}.")
         else:
             # Atomic and exclusive: the PDF cannot be observed half-written.
+            _read_seller(seller_file, revision)
             _check_output_scope(output, expected_output_scope)
             _link_or_copy_checked(pending / name, target, checksums[name], publishing=True)
             _sync_dir(output)
@@ -937,7 +957,7 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
         if not _matches(output / name, checksum):
             raise ArchiveError("changed_archive", f"Archive publication conflict: {name}.")
     recheck_owners(allow_own=True)
-    _remember_number(seller_file, number, manifest.get("seller_revision") or seller_revision(seller))
+    _remember_number(seller_file, number, revision)
     recheck_owners(allow_own=True)
     _finish_journal(output, manifest)
 

@@ -155,7 +155,11 @@
 {% endif %}
 
 {% if revision_mode %}<div class="callout" id="revision-notice">{{ t.revision_notice }} <a href="{{ url_for('validate') }}">{{ t.revision_back }}</a></div>{% endif %}
-{% if master_conflict %}<div class="callout" id="export-conflict" role="alert">{{ t.export_master_conflict }}</div>{% endif %}
+{% if g.recovered_number %}
+<div class="callout" id="export-recovered" role="status">{{ t.recover_done.format(number=g.recovered_number) }}</div>
+{% elif g.recovery_gone %}
+<div class="callout" role="alert">{{ t.recover_gone }}</div>
+{% elif master_conflict and not pending_review %}<div class="callout" id="export-conflict" role="alert">{{ t.export_master_conflict }}</div>{% endif %}
 {% set details_chevron -%}
   <span class="details-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></span>
 {%- endset %}
@@ -309,6 +313,12 @@
   {% endif %}
   {% if not archive_ready %}
   <div class="callout" id="issuer-archive-missing" role="alert">{{ t.issuer_archive_missing }}</div>
+  {% elif pending_review %}
+  <div class="callout" id="export-recovery" role="alert">
+    <p>{{ t.recover_notice.format(number=pending_review) }}</p>
+    <button type="submit" class="secondary" formnovalidate formaction="{{ url_for('generate') }}"
+            name="_review_pending" value="1">{{ t.recover_review }}</button>
+  </div>
   {% endif %}
   {% if validation_errors %}
   <div class="callout" id="export-validation-errors" role="alert">
