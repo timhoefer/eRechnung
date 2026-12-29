@@ -400,6 +400,9 @@ def _value_column_mm(rows, design, seller, sender_values, logo_size, account_mm:
 def render_invoice_preview(seller, buyer, inv, items, mode=""):
     """Rechnungs-HTML für Live-Vorschau und neue Exporte rendern.
     Rückgabe: (html, (line_total, discount, tax_basis, tax_total, grand_total, treatment))."""
+    # Display missing legacy address fields as empty in both header and footer.
+    seller = dict(seller, address_line=seller.get("address_line") or "",
+                  postcode=seller.get("postcode") or "", city=seller.get("city") or "")
     inv_lang = inv.get("language") or "de"
     tt = inv.get("tax_treatment", "de_19")
     if tt not in TAX_TREATMENTS:
