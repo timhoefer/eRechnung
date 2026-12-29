@@ -26,6 +26,7 @@ from pathlib import Path
 import validation_status
 from invoice_core import safe_name
 from invoice_design import design_for_comparison
+from invoice_identity import REFERENCE_TYPES
 from issuer_store import issuer_scope, seller_revision, valid_seller
 
 
@@ -896,6 +897,13 @@ def comparison_fingerprint(identity: dict, previous_invoice: object) -> str:
         # 1.4.1 omitted an empty closing note.
         if "closing_note" not in previous_invoice and invoice.get("closing_note") is None:
             invoice.pop("closing_note", None)
+        # Older follow-ups had no prepayment marker. Only a complete period
+        # prevented their PDF and XML from defaulting to the issue date.
+        if ("prepayment_reference" not in previous_invoice and invoice.get("prepayment_reference") is True
+                and invoice.get("doc_type") in REFERENCE_TYPES):
+            header_period = invoice.get("service_start") and invoice.get("service_end")
+            if header_period or any(item.get("item_start") and item.get("item_end") for item in identity["items"]):
+                del invoice["prepayment_reference"]
         design, previous = invoice.get("design"), previous_invoice.get("design")
         if isinstance(design, dict) and isinstance(previous, dict):
             invoice["design"] = design_for_comparison(design, previous)

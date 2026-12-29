@@ -14,6 +14,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from countries import COUNTRIES
 from i18n import t as translate
 from invoice_design import compact_header_layout, logo_dimensions, render_style, text_width
+from invoice_identity import is_prepayment_related
 from seller_legal import company_fields, legal_information
 from zugferd import TAX_TREATMENTS, _dec, compute_totals, fmt_money, loc, payment_amounts
 
@@ -358,7 +359,7 @@ def _supply_detail(inv, items, ti, labelled: bool) -> tuple[str, str] | None:
         return ti["pdf_service_period"], f"{datefmt_filter(start)} – {datefmt_filter(end)}"
     if inv.get("doc_type") == "386":
         return "", ti["pdf_prepayment_note"]
-    if any(item.get("item_start") and item.get("item_end") for item in items):
+    if is_prepayment_related(inv) or any(item.get("item_start") and item.get("item_end") for item in items):
         return None
     if labelled:
         return ti["pdf_service_date"], ti["pdf_same_date"]

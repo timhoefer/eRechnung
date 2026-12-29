@@ -20,8 +20,9 @@ from invoice_validation import normalize_number
 from zugferd import build_xml, compute_totals, payment_amounts
 
 
-def exported_files(profile):
-    path = next(app.OUTPUT_DIR.glob("*.pdf"))
+def exported_files(profile, path=None):
+    if path is None:
+        path = next(app.OUTPUT_DIR.glob("*.pdf"))
     pdf = PdfReader(path)
     text = " ".join(pdf.pages[0].extract_text().split())
     raw = path.with_suffix(".xml").read_bytes() if profile == "xrechnung" else pdf.attachments["factur-x.xml"][0]

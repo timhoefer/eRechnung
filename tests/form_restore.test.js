@@ -1166,7 +1166,7 @@ test("selecting corrected customer details keeps the original correction deadlin
 
 for (const mode of ["template", "active correction", "retired correction", "revision"]) {
   const correction = mode !== "template";
-  for (const dates of ["period", "line", "implicit", "legacy", "prepayment"]) {
+  for (const dates of ["period", "line", "implicit", "legacy", "prepayment", "prepayment correction"]) {
     test(`${mode} restores discounts and ${correction ? "original" : "fresh"} service dates: ${dates}`, () => {
       const app = loadApp();
       app.window.ISSUER_RETIRED = mode === "retired correction";
@@ -1199,6 +1199,7 @@ for (const mode of ["template", "active correction", "retired correction", "revi
       const invoice = {number: "2026-019", issue_date: "2026-09-03", due_date: "2026-09-17", doc_type: dates === "prepayment" ? "386" : "380"};
       if (dates === "period") Object.assign(invoice, {service_start: "2026-09-01", service_end: "2026-09-02"});
       if (dates === "legacy") invoice.service_date = "2026-08-31";
+      if (dates === "prepayment correction") Object.assign(invoice, {doc_type: "384", prepayment_reference: true});
       app.window.DRAFT = {items, invoice};
       app.applyDraft();
       for (const [name, value] of Object.entries(items[0])) {
@@ -1208,8 +1209,8 @@ for (const mode of ["template", "active correction", "retired correction", "revi
       assert.equal(fields.item_discount_reason[1].value, "");
       const expected = !correction ? ["", ""] : {
         period: ["2026-09-01", "2026-09-02"], line: ["", ""],
-        implicit: ["2026-09-03", "2026-09-03"], legacy: ["2026-08-31", "2026-08-31"],
-        prepayment: ["", ""],
+        implicit: mode === "revision" ? ["", ""] : ["2026-09-03", "2026-09-03"],
+        legacy: ["2026-08-31", "2026-08-31"], prepayment: ["", ""], "prepayment correction": ["", ""],
       }[dates];
       assert.equal(fields.service_start[0].value, expected[0]);
       assert.equal(fields.service_end[0].value, expected[1]);

@@ -6,7 +6,8 @@ from helpers import export_invoice
 from lxml import html
 from test_export_consistency import exported_files
 from test_invoice_integration import native_dependencies as native_dependencies
-from test_issuer_profiles import FORM
+from test_invoice_revisions import SOURCE, begin, files, save
+from test_issuer_profiles import FORM, YEAR
 from test_issuer_profiles import client as client
 
 import app
@@ -66,3 +67,87 @@ def test_cancellation_ignores_stale_due_date_but_keeps_service_day(client):
     for text in texts:
         assert "Fällig" not in text and "2024-02-31" not in text
         assert "19.02.2024" in text and "21.02.2024" in text
+
+
+@pytest.mark.parametrize("kind", ["381", "384"])
+@pytest.mark.parametrize("profile,language", [("en16931", "de"), ("xrechnung", "en")])
+@pytest.mark.parametrize("period", [None, "service", "item"])
+def test_prepayment_followup_uses_only_explicit_supply_dates(client, kind, profile, language, period):
+    original = dict(FORM, doc_type="386", profile=profile)
+    assert export_invoice(client, data=original).status_code == 200
+    source = app.OUTPUT_DIR / SOURCE
+    before = {p: p.read_bytes() for p in app.OUTPUT_DIR.glob(source.stem + ".*")}
+    changes = dict(doc_type=kind, language=language, profile=profile, issue_date=f"{YEAR}-10-23")
+    if period:
+        changes.update({f"{period}_start": f"{YEAR}-11-04", f"{period}_end": f"{YEAR}-11-07"})
+    fields = dict(FORM, number="FOLLOWUP", correction_source=SOURCE, **changes)
+    preview = client.post("/preview-html", data=fields)
+    assert preview.status_code == 200
+    assert export_invoice(client, data=fields).status_code == 200
+    document, = app.OUTPUT_DIR.glob("*_FOLLOWUP.pdf")
+    pdf, xml = exported_files(profile, document)
+    strings = app.translate(language)
+    for text in (" ".join(html.fromstring(preview.data).text_content().split()), pdf):
+        assert f"23.10.{YEAR}" in text and FORM["number"] in text
+        assert strings["pdf_same_date"] not in text and strings["pdf_service_eq_issue"] not in text
+        assert strings["pdf_prepayment_note"] not in text
+        assert (f"04.11.{YEAR} – 07.11.{YEAR}" in text) == bool(period)
+    assert xml.findtext(".//{*}ExchangedDocument/{*}TypeCode") == kind
+    assert xml.findtext(".//{*}InvoiceReferencedDocument/{*}IssuerAssignedID") == FORM["number"]
+    assert xml.findtext(".//{*}OccurrenceDateTime/{*}DateTimeString") == (f"{YEAR}1107" if period else None)
+    header = xml.find(".//{*}ApplicableHeaderTradeSettlement/{*}BillingSpecifiedPeriod")
+    line = xml.find(".//{*}SpecifiedLineTradeSettlement/{*}BillingSpecifiedPeriod")
+    assert (header is not None) == (period == "service")
+    assert (line is not None) == (period == "item")
+    if profile == "xrechnung":
+        checked = client.post("/validate", data={"filename": document.with_suffix(".xml").name})
+        assert checked.status_code == 200
+        assert ("BR-DE-TMP-32" in checked.text) == (period is None)
+    if not period:
+        assert xml.find(".//{*}ActualDeliverySupplyChainEvent") is None
+        # A revision only sees the follow-up's archive record.
+        editor = begin(client, source=document.name)
+        assert save(client, editor, note="Updated note", **changes).status_code == 200
+        revised, xml = exported_files(profile, document)
+        assert "Updated note" in revised and strings["pdf_same_date"] not in revised
+        assert xml.find(".//{*}ActualDeliverySupplyChainEvent") is None
+    assert all(path.read_bytes() == contents for path, contents in before.items())
+
+
+def test_manual_reference_cannot_suppress_ordinary_supply_date(client):
+    fields = dict(FORM, doc_type="384", ref_number="EXTERNAL", prepayment_reference="true")
+    assert export_invoice(client, data=fields).status_code == 200
+    pdf, xml = exported_files("en16931")
+    assert app.translate("en")["pdf_same_date"] in pdf
+    assert xml.findtext(".//{*}OccurrenceDateTime/{*}DateTimeString") == FORM["issue_date"].replace("-", "")
+    invoice = json.loads((app.OUTPUT_DIR / SOURCE).with_suffix(".json").read_bytes())["invoice"]
+    assert "prepayment_reference" not in invoice
+
+
+@pytest.mark.parametrize("kind,profile", [("381", "en16931"), ("384", "xrechnung")])
+@pytest.mark.parametrize("period", [None, "service", "item"])
+def test_legacy_prepayment_retry_requires_identical_supply_dates(client, kind, profile, period):
+    original = dict(FORM, doc_type="386", profile=profile)
+    if period:
+        # Cover both an explicit single day and a period entered only on a line.
+        start = "07" if period == "service" else "04"
+        original.update({f"{period}_start": f"{YEAR}-11-{start}", f"{period}_end": f"{YEAR}-11-07"})
+    assert export_invoice(client, data=original).status_code == 200
+    fields = dict(original, number="FOLLOWUP", doc_type=kind, issue_date=f"{YEAR}-10-23")
+    # A manual reference reproduces the older archive schema and issue-date fallback.
+    legacy = dict(fields, ref_number=original["number"], ref_date=original["issue_date"])
+    assert export_invoice(client, data=legacy).status_code == 200
+    document, = app.OUTPUT_DIR.glob("*_FOLLOWUP.pdf")
+    assert "prepayment_reference" not in json.loads(document.with_suffix(".json").read_bytes())["invoice"]
+    _, xml = exported_files(profile, document)
+    expected_date = f"{YEAR}1107" if period else f"{YEAR}1023"
+    assert xml.findtext(".//{*}OccurrenceDateTime/{*}DateTimeString") == expected_date
+    before = files(app.OUTPUT_DIR)
+
+    retry = dict(fields, correction_source=SOURCE)
+    assert export_invoice(client, data=retry).status_code == (200 if period else 409)
+    if period:
+        # A matching BT-72 alone is insufficient if the period itself changed.
+        retry[f"{period}_start"] = f"{YEAR}-11-05"
+        assert export_invoice(client, data=retry).status_code == 409
+    assert files(app.OUTPUT_DIR) == before

@@ -2371,7 +2371,7 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
     numbers = used_invoice_numbers() if archive_ready else []
     profiles = issuer_profiles(include_deleted=True)
     today = date.today()
-    defaults = {
+    defaults: dict[str, str | bool] = {
         "number": suggest_invoice_number(seller, numbers) if archive_ready else "",
         "issue_date": today.isoformat(),
         "due_date": (today + timedelta(days=DEFAULT_TERM_DAYS)).isoformat(),

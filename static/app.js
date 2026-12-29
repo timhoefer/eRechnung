@@ -116,6 +116,7 @@ function recalc() {
   const items = [];
   const discountModeReady = checkDiscountMode(el.discountType, el.discount);
   let incompleteItems = false;
+  let hasLinePeriod = false;
   rows.forEach((row, index) => {
     const extra = itemExtraOf(row);
     const dInp = extra && extra.querySelector(".disc-input");
@@ -125,12 +126,15 @@ function recalc() {
     if (values) {
       values.item_discount = dInp ? dInp.value : 0;
       values.item_discount_type = dType ? dType.value : "pct";
+      if (!hasLinePeriod && values.description.trim() && extra?.querySelector('[name="item_start"]')?.value
+          && extra.querySelector('[name="item_end"]')?.value) hasLinePeriod = true;
     }
     const line = InvoiceItems.forPreview(values, modeReady);
     if (line.provisional) incompleteItems = true;
     items.push(line.item);
   });
   updateTotalsHint(el, {incompleteItems, discountModeReady});
+  updatePeriodHint(hasLinePeriod);
   const t = InvoiceCalc.totalsCents({
     items: items,
     rate: rate,
@@ -368,26 +372,16 @@ function validateMasterData() {
   if (warn) warn.hidden = complete;
 }
 
-// "entspricht Rechnungsdatum": Zeitraumfelder sperren (Werte bleiben erhalten,
-// werden aber nicht gesendet -> BT-72 = Rechnungsdatum, PDF zeigt Hinweis).
-
-// Den Pflicht-Hinweis nur zeigen, solange die Angabe noch fehlt. Sobald ein
-// Zeitraum eingetragen ODER "entspricht Rechnungsdatum" gewählt ist, ausblenden.
-function updatePeriodHint() {
+// A period on a described line also replaces the invoice-date fallback.
+function updatePeriodHint(hasLinePeriod) {
   const hint = document.getElementById("period-hint");
   if (!hint) return;
-  const docType = (document.querySelector("#doc_type") || {}).value;
-  if (docType === "386") {
-    // Vorausrechnung: Leistung noch nicht erbracht -> eigener Hinweis, immer sichtbar.
-    if (window.MSG_PERIOD_HINT_PREPAY) hint.textContent = window.MSG_PERIOD_HINT_PREPAY;
-    hint.hidden = false;
-    return;
-  }
-  if (window.MSG_PERIOD_HINT) hint.textContent = window.MSG_PERIOD_HINT;
+  const prepayment = document.querySelector("#doc_type")?.value === "386";
+  const message = prepayment ? window.MSG_PERIOD_HINT_PREPAY : window.MSG_PERIOD_HINT;
+  if (message && hint.textContent !== message) hint.textContent = message;
   const s = document.querySelector('#invoice-form [name="service_start"]');
   const en = document.querySelector('#invoice-form [name="service_end"]');
-  const filled = !!(s && en && s.value && en.value);
-  hint.hidden = filled;  // informativ: nur ausblenden, wenn ein Zeitraum eingetragen ist
+  hint.hidden = !prepayment && (hasLinePeriod || !!(s?.value && en?.value));
 }
 
 // Inactive values may be restored in the editor, but are never invoice fields.
@@ -723,11 +717,11 @@ function applyDraft() {
   if (window.CORRECTION_SOURCE || window.REVISION_TICKET) {
     const due = form.querySelector('[name="due_date"]');
     if (due) due.value = inv.due_date || "";
-    // Mirror the XML supply-date fallback: a correction has a new issue date,
-    // so an originally implicit supply date must now be shown explicitly.
-    const fallbackDate = inv.service_date || (
-      !items.some((item) => item.item_end) && inv.doc_type !== "386" ? inv.issue_date : null
-    );
+    // Only a new correction needs to pin the original implicit supply date.
+    // Revisions keep an implicit date implicit and avoid creating a period.
+    const pinIssueDate = window.CORRECTION_SOURCE && inv.doc_type !== "386"
+      && inv.prepayment_reference !== true && !items.some((item) => item.item_end);
+    const fallbackDate = inv.service_date || (pinIssueDate ? inv.issue_date : null);
     set("service_start", inv.service_start || (!inv.service_end ? fallbackDate : null));
     set("service_end", inv.service_end || fallbackDate);
   } else {
@@ -1572,7 +1566,6 @@ document.addEventListener("input", (e) => {
     if (qu) syncUnitDisplay(qu.querySelector(".unit")); // Plural/Singular nachziehen
   }
   if (e.target.name && e.target.name.startsWith("buyer_")) scheduleCustomerSave();
-  if (e.target.name === "service_start" || e.target.name === "service_end") updatePeriodHint();
   if (e.target.name === "ref_date") document.querySelector("[name='_auto_ref_number']").value = "";
   if (e.target.classList.contains("ref-name")) { fillRefDate(e.target); openRefMenu(e.target); }
   if (e.target.matches('#items [name="description"]')) openComboMenu(e.target);
@@ -1584,7 +1577,6 @@ document.addEventListener("change", (e) => {
     const reference = (window.REF_INVOICES || []).find(r => r.number === number);
     if (reference) { closeRefMenu(); loadReference(reference); }
   }
-  if (e.target.name === "service_start" || e.target.name === "service_end") updatePeriodHint();
   // Bankkonto über das Custom-Menü gewählt (chooseUnit feuert "change") -> Vorschau.
   if (e.target.id === "bank-account-select") schedulePreview();
   // Kontotyp umgeschaltet -> passende Feldgruppe (data-kind) zeigen, Auswähler + Save.
@@ -1654,7 +1646,7 @@ window.addEventListener("scroll", repositionMenus, true);
 window.addEventListener("resize", repositionMenus);
 document.addEventListener("change", (e) => {
   if (e.target.id === "tax_treatment") showNote();
-  if (e.target.id === "doc_type") { toggleRefFields(); updatePeriodHint(); }
+  if (e.target.id === "doc_type") toggleRefFields();
   if (e.target.classList.contains("disc-type") || e.target.name === "unit") recalc();
   if (e.target.id === "buyer_country") {
     // WA and NT can refer to different states across countries.
@@ -2333,7 +2325,6 @@ updateTaxnrHint();
 validateMasterData();
 toggleRefFields();
 updateStateField();
-updatePeriodHint();
 syncItemExtras();
 syncAllUnitDisplays();
 updateDiscTypeLabels();
