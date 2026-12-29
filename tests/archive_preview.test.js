@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function loadApp() {
+function loadApp(navigation) {
   const elements = {};
   const document = {
     querySelector: () => null,
@@ -15,11 +15,12 @@ function loadApp() {
   };
   const context = vm.createContext({
     document,
-    window: { addEventListener() {}, MSG_LIVE_PREVIEW: "Live preview" },
+    window: Object.assign(new EventTarget(), {navigation, MSG_LIVE_PREVIEW: "Live preview"}),
     sessionStorage: { getItem: () => null },
     InvoiceCalc: require("../static/calc.js"),
     InvoiceItems: require("../static/invoice_items.js"),
     AbortController,
+    requestAnimationFrame: setImmediate,
     URLSearchParams,
     FormData: class extends URLSearchParams {},
     setTimeout: () => 1,
@@ -73,6 +74,65 @@ test("returning to displayed A cancels a late B and failed previews are retried"
   assert.equal(frame.srcdoc, "Preview C");
   assert.equal(elements["preview-label"].textContent, "Live preview");
 });
+
+test("committing an already previewed value on blur keeps the live title during export", async () => {
+  const {app, elements} = loadApp();
+  elements["invoice-form"] = {note: "A"};
+  app.window.PREVIEW_URL = "/preview-html";
+  app.window.MSG_PREVIEW_PAUSED = "Preview paused";
+  app.fetch = async () => ({ok: true, text: async () => "Preview A"});
+  app.updatePreview();
+  await new Promise(resolve => setImmediate(resolve));
+  // The change event on blur queues the same draft even after a successful input preview.
+  app.schedulePreview();
+  app.cancelLivePreview();
+  app.previewHandedOff();
+  assert.equal(elements["preview-label"].textContent, "Live preview");
+});
+
+for (const outcome of ["abort", "back", "superseded", "no navigation API"]) {
+  test(`language navigation during the preview debounce: ${outcome}`, async () => {
+    const navigation = outcome === "no navigation API" ? undefined : new EventTarget();
+    const {app, elements} = loadApp(navigation);
+    const form = elements["invoice-form"] = {note: "A"};
+    const requests = [];
+    app.window.PREVIEW_URL = "/preview-html";
+    app.window.MSG_PREVIEW_PAUSED = "Preview paused";
+    app.fetch = async (_, {body}) => {
+      requests.push(body.get("note"));
+      return {ok: true, text: async () => "Preview " + body.get("note")};
+    };
+    const attempt = new AbortController();
+    app.window.location = {assign() {
+      navigation?.dispatchEvent(Object.assign(new Event("navigate"), {signal: attempt.signal}));
+    }};
+    app.flushSellerSaves = async () => true;
+    app.saveNavigationDraft = () => "#draft-b";
+    app.updatePreview();
+    await new Promise(resolve => setImmediate(resolve));
+    form.note = "B";
+    app.schedulePreview();
+    await app.switchLanguage("/setlang/en");
+    assert.deepEqual(requests, ["A"]);
+    if (outcome === "back") {
+      app.window.dispatchEvent(Object.assign(new Event("pageshow"), {persisted: true}));
+    } else if (!navigation) {
+      assert.equal(elements["preview-label"].textContent, "Preview paused");
+      app.window.dispatchEvent(new Event("keydown"));
+      app.window.dispatchEvent(new Event("pointerdown"));
+    } else {
+      attempt.abort();
+      if (outcome === "superseded") {
+        navigation.dispatchEvent(Object.assign(new Event("navigate"), {signal: new AbortController().signal}));
+      }
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    const expected = outcome === "superseded" ? ["A"] : ["A", "B"];
+    assert.deepEqual(requests, expected);
+    assert.equal(elements["preview-frame"].srcdoc, "Preview " + expected.at(-1));
+    assert.equal(elements["preview-label"].textContent, outcome === "superseded" ? "Preview paused" : "Live preview");
+  });
+}
 
 test("archive refreshes reuse the dependency check and retry after HTTP errors", async () => {
   const {app, elements} = loadApp();

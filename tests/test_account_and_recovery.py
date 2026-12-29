@@ -14,6 +14,7 @@ from test_issuer_profiles import client as client
 from test_review_regressions import seed_archive
 
 import app as m
+import invoice_journal
 from invoice_core import account_key, select_account, seller_accounts
 
 BANKS = dict(SELLER, iban="", bic="", bank_kind="intl", account_number="01234567",
@@ -152,12 +153,32 @@ def test_defective_metadata_only_disables_affected_rows(client):
     assert len(page.xpath("//input[@data-archive-entry and not(@disabled)]")) == 1
 
 
-def test_archive_limited_to_visible_totals(client, monkeypatch):
+def test_archive_reuses_totals_across_pages_but_rechecks_changed_records(client, monkeypatch):
     seed_archive(205)
-    calculate = Mock(wraps=m.compute_totals)
-    monkeypatch.setattr(m, "compute_totals", calculate)
-    assert client.get("/settings/panel?year=all&page=3").status_code == 200
-    assert calculate.call_count == 5
+    calculate = Mock(wraps=invoice_journal.compute_totals)
+    monkeypatch.setattr(invoice_journal, "compute_totals", calculate)
+
+    def panel(page):
+        response = client.get(f"/settings/panel?year=all&page={page}&sort=number")
+        assert response.status_code == 200
+        return html.fromstring(response.data)
+
+    assert client.get("/").status_code == 200
+    calculate.assert_not_called()
+    assert len(panel(3).xpath('//span[@class="arch-amt"]')) == 5
+    assert calculate.call_count == 205  # Selection covers even the other pages.
+    assert len(panel(1).xpath('//span[@class="arch-amt"]')) == 100
+    assert calculate.call_count == 205
+
+    sidecar = m.OUTPUT_DIR / "Rechnung_TEST-0000.json"
+    data = json.loads(sidecar.read_bytes())
+    data["items"][0]["unit_price"] = "200"
+    m._write_json(sidecar, data)
+    visible = panel(3)
+    assert calculate.call_count == 206
+    assert len(visible.xpath('//span[@class="arch-amt"]')) == 4
+    assert len(visible.xpath('//input[@data-archive-entry and @disabled]')) == 1
+    assert client.get("/export/csv").status_code == 409
 
 
 def test_dep_info_is_cached_and_desktop_help_is_actionable(client, monkeypatch):

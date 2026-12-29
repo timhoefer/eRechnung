@@ -771,9 +771,15 @@ def _render_pdf_document(html: str, *, pdf_a: bool = False):
     return document
 
 
-def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
+def render_html_pdf_with_pages(html: str, *, pdf_a: bool = False) -> tuple[bytes, int]:
+    """Return the PDF and the final page count after fitting short invoices."""
     document = _render_pdf_document(html, pdf_a=pdf_a)
-    return document.write_pdf(**({"pdf_variant": "pdf/a-3b"} if pdf_a else {}))
+    pdf = document.write_pdf(**({"pdf_variant": "pdf/a-3b"} if pdf_a else {}))
+    return pdf, len(document.pages)
+
+
+def render_html_pdf(html: str, *, pdf_a: bool = False) -> bytes:
+    return render_html_pdf_with_pages(html, pdf_a=pdf_a)[0]
 
 
 def _guideline_id(xml: bytes) -> str:

@@ -18,9 +18,14 @@
 <div class="card status ok"><p>{{ t.archive_reused }}</p></div>
 {% endif %}
 
-<div class="card status ok">
+<div class="card status ok{% if validation_warnings %} warn{% endif %}">
+  {% if validation_warnings %}
+  <strong>{{ t.valid_with_warnings }}</strong>
+  <ul>{% for warning in validation_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+  {% else %}
   <strong>&#10003; {{ t.valid_ok }}</strong>
   <p>{{ t.valid_ok_text_xr if is_xrechnung else t.valid_ok_text }}</p>
+  {% endif %}
   <p class="hint">{{ t.valid_hint }}</p>
   {% if customer_conflict %}
   <p role="alert">{{ t.customer_export_conflict }}

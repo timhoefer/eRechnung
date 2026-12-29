@@ -1,7 +1,7 @@
 """Bind a saved invoice to its documents for archive display and fresh reads."""
 from __future__ import annotations
 
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 import invoice_revisions
@@ -14,6 +14,16 @@ from invoice_journal import (
     journal_record,
     verify_document,
 )
+
+
+class DisplaySummary(dict):
+    """Read-only fields from one sidecar version in the bounded archive cache."""
+
+    @cached_property
+    def journal(self) -> dict:
+        # The editor needs only references. Defer amounts until the archive
+        # is opened. Never cache the outcome of checking a file against them.
+        return journal_record(self)
 
 
 def display_hashes(sidecar: Path, data: dict) -> dict[str, str] | None:
@@ -42,7 +52,7 @@ def _documents(document: Path, data: dict, issuer: str, include_view_copy: bool)
         raise ValueError("Missing invoice document")
     paths = {document, primary}
     pdf = document.with_suffix(".pdf")
-    if include_view_copy and (pdf.exists() or pdf.is_symlink()):
+    if include_view_copy and pdf not in paths and (pdf.exists() or pdf.is_symlink()):
         paths.add(pdf)
     return primary, paths
 
@@ -56,7 +66,7 @@ def _legacy_record(document: Path, stamp: tuple[int, ...]) -> dict:
     return record
 
 
-def matches_summary(document: Path, summary: dict, issuer: str, *, scan_index: int = 0) -> bool:
+def matches_summary(document: Path, summary: DisplaySummary, issuer: str, *, scan_index: int = 0) -> bool:
     """Only for archive display and selection. Actions must recheck fresh bytes."""
     try:
         primary, paths = _documents(document, summary, issuer, True)
@@ -69,7 +79,7 @@ def matches_summary(document: Path, summary: dict, issuer: str, *, scan_index: i
             for path in paths - {primary}:
                 validation_status.document_stamp(path)
             read = _legacy_record if cache else _legacy_record.__wrapped__
-            return read(primary, validation_status.document_stamp(primary)) == journal_record(summary)
+            return read(primary, validation_status.document_stamp(primary)) == summary.journal
         return all(validation_status.document_digest(path, cache=cache) == hashes.get(path.name) for path in paths)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError, JournalConflict):
         return False

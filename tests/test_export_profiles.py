@@ -5,7 +5,7 @@ from lxml import etree, html
 from pypdf import PdfReader
 from test_invoice_inputs import preserved
 from test_invoice_integration import native_dependencies as native_dependencies
-from test_issuer_profiles import FORM
+from test_issuer_profiles import FORM, YEAR
 from test_issuer_profiles import client as client
 from test_xml import make_data
 
@@ -81,37 +81,69 @@ def test_profile_requires_the_actual_guideline_id(profile, original, replacement
 
 
 @pytest.mark.parametrize("language", ["de", "en"])
-def test_xrechnung_prepayment_without_delivery_date_exports_with_notice(client, language):
+@pytest.mark.parametrize("doc_type,planned,rules", [
+    ("380", False, []),
+    ("386", False, ["BR-DE-17", "BR-DE-TMP-32"]),
+    ("386", True, ["BR-DE-17"]),
+])
+def test_xrechnung_export_shows_same_notices_as_recheck(client, language, doc_type, planned, rules):
     client.set_cookie("lang", language)
-    fields = dict(FORM, profile="xrechnung", doc_type="386", language=language)
-    assert export_invoice(client, data=fields).status_code == 200
+    fields = dict(FORM, profile="xrechnung", doc_type=doc_type, language=language)
+    if planned:
+        fields.update(service_start=f"{YEAR}-12-01", service_end=f"{YEAR}-12-31")
+    response = export_invoice(client, data=fields)
+    assert response.status_code == 200
     document, = app.OUTPUT_DIR.glob("*.xml")
-    pdf = PdfReader(document.with_suffix(".pdf"))
-    assert app.translate(language)["pdf_prepayment"] in " ".join(pdf.pages[0].extract_text().split())
+    ui = app.translate(language)
+    if doc_type == "386":
+        pdf = PdfReader(document.with_suffix(".pdf"))
+        assert ui["pdf_prepayment"] in " ".join(pdf.pages[0].extract_text().split())
     xml = document.read_bytes()
     root = etree.fromstring(xml)
-    assert root.findtext(".//{*}ExchangedDocument/{*}TypeCode") == "386"
-    assert root.find(".//{*}ActualDeliverySupplyChainEvent") is None
+    assert root.findtext(".//{*}ExchangedDocument/{*}TypeCode") == doc_type
+    if doc_type == "386" and not planned:
+        assert root.find(".//{*}ActualDeliverySupplyChainEvent") is None
+    elif planned:
+        assert root.findtext(".//{*}OccurrenceDateTime/{*}DateTimeString") == f"{YEAR}1231"
     checked = app.document_validation.check_xml(xml, expected_profile="xrechnung")
     assert checked.ok and checked.sch["xrechnung"] and not checked.sch["errors"]
-    assert any("BR-DE-TMP-32" in message for message in checked.sch["warnings"])
+    assert [msg.split()[0] for msg in checked.sch["warnings"]] == [f"[{rule}]" for rule in rules]
+
+    exported, = html.fromstring(response.data).xpath('//div[contains(@class, "card status ok")]')
+    notices = exported.xpath("./ul/li/text()")
+    assert notices == [app.localize_rule(msg, language) for msg in checked.sch["warnings"]]
+    if rules:
+        assert exported.findtext("strong") == ui["valid_with_warnings"]
+        assert ui["valid_ok_text_xr"] not in exported.text_content()
+        if language == "en":
+            assert "recommended invoice type codes" in notices[0]
+            if not planned:
+                assert "date of delivery or service" in notices[1]
+        else:
+            assert notices == checked.sch["warnings"]
+    else:
+        assert exported.findtext("strong") == "✓ " + ui["valid_ok"]
+        assert ui["valid_ok_text_xr"] in exported.text_content()
 
     response = client.post("/validate", data={"filename": document.name})
+    assert response.status_code == 200
     result, = html.fromstring(response.data).xpath('//div[contains(@class, "validation-result ok")]')
-    assert "BR-DE-TMP-32" in result.text_content()
+    assert result.xpath("./ul/li/text()") == notices
 
 
-def test_xrechnung_prepayment_notice_does_not_mask_missing_seller_phone(client, monkeypatch):
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_xrechnung_prepayment_notice_does_not_mask_missing_seller_phone(client, monkeypatch, language):
     # Omit the required phone number after form validation to exercise the real BR-DE rules.
     def missing_phone(data):
         return zugferd.build_xml({**data, "seller": {**data["seller"], "phone": ""}})
 
     monkeypatch.setattr(app, "build_xml", missing_phone)
+    client.set_cookie("lang", language)
     fields = dict(FORM, profile="xrechnung", doc_type="386")
     response = export_invoice(client, data=fields)
     preserved(response, fields)
     errors = html.fromstring(response.data).get_element_by_id("export-validation-errors").text_content()
-    assert "BR-DE-6" in errors and "BR-DE-TMP-32" not in errors
+    assert "BR-DE-6" in errors and "BR-DE-17" not in errors and "BR-DE-TMP-32" not in errors
     assert not list(app.OUTPUT_DIR.iterdir())
 
 

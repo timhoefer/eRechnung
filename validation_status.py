@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import tempfile
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -24,9 +25,9 @@ def is_receipt(path: Path) -> bool:
 
 
 def document_stamp(document: Path) -> tuple[int, ...]:
-    if document.is_symlink() or not document.is_file():
+    info = document.lstat()
+    if not stat.S_ISREG(info.st_mode):
         raise OSError("Document is missing or linked")
-    info = document.stat()
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 

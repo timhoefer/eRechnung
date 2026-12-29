@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterable
 from datetime import datetime
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 from typing import cast
 
@@ -130,6 +131,14 @@ def journal_record(data: dict) -> dict:
     }
 
 
+@lru_cache(maxsize=32)
+def _field_xpath(path: str):
+    """Compile the fixed journal queries once. No XML or results are cached here."""
+    from lxml import etree
+
+    return etree.XPath(path, namespaces=NS, smart_strings=False)
+
+
 def _record(xml: bytes) -> dict:
     from lxml import etree
 
@@ -140,7 +149,7 @@ def _record(xml: bytes) -> dict:
         raise ValueError("Not a CII invoice")
 
     def value(path, *, optional=False):
-        nodes = root.xpath(path, namespaces=NS)
+        nodes = _field_xpath(path)(root)
         if optional and not nodes:
             return ""
         if len(nodes) != 1 or len(nodes[0]):
@@ -148,7 +157,7 @@ def _record(xml: bytes) -> dict:
         return nodes[0].text or ""
 
     def number(path, *, optional=False):
-        if optional and not root.xpath(path, namespaces=NS):
+        if optional and not _field_xpath(path)(root):
             return Decimal("0")
         result = Decimal(value(path))
         if not result.is_finite():
@@ -162,10 +171,10 @@ def _record(xml: bytes) -> dict:
     tax = settlement + "ApplicableTradeTax/ram:"
     totals = settlement + "SpecifiedTradeSettlementHeaderMonetarySummation/ram:"
     date_path = header + "IssueDateTime/udt:DateTimeString"
-    if root.xpath(date_path + "/@format", namespaces=NS) != ["102"]:
+    if _field_xpath(date_path + "/@format")(root) != ["102"]:
         raise ValueError("Unsupported invoice date")
     currency = value(settlement + "InvoiceCurrencyCode")
-    if root.xpath(totals + "TaxTotalAmount/@currencyID", namespaces=NS) != [currency]:
+    if _field_xpath(totals + "TaxTotalAmount/@currencyID")(root) != [currency]:
         raise ValueError("Ambiguous tax currency")
     if value(tax + "TypeCode") != "VAT":
         raise ValueError("Unsupported tax")

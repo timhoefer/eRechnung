@@ -341,7 +341,7 @@ select {
 .combo-lock { position: absolute; right: 11px; top: 50%; transform: translateY(-50%);
   width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
 .combo-menu { position: fixed; z-index: 80; background: var(--card); border: 1px solid var(--line);
-  border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.16); max-height: 260px;
+  border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.16); max-height: min(260px, var(--menu-space, 100vh));
   overflow-y: auto; padding: 4px; }
 #format-menu { max-width: 420px; }
 .disclaimer { margin: 10px 0 24px; }
@@ -354,10 +354,12 @@ select {
 .combo-opt { display: flex; justify-content: space-between; align-items: baseline; gap: 14px;
   padding: 8px 10px; border-radius: 6px; cursor: pointer; }
 .combo-opt:hover, .combo-opt.active { background: var(--tint); }
-.combo-opt-desc { font-size: var(--text-base); color: var(--ink); }
-.reference-menu .combo-opt-desc { white-space: pre-wrap; overflow-wrap: anywhere; }
+.combo-opt-desc { font-size: var(--text-base); color: var(--ink); overflow-wrap: anywhere; }
+.reference-menu .combo-opt-desc { white-space: pre-wrap; }
 .combo-opt-price { font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums;
-  white-space: nowrap; }
+  overflow-wrap: anywhere; }
+#format-menu .combo-opt-price { white-space: nowrap; }
+.combo-menu:not(#format-menu) .combo-opt-price { flex-shrink: 0; max-width: 60%; }
 .totals, .line-sum, table.summary td:last-child { font-variant-numeric: tabular-nums; }
 .period { display: flex; align-items: center; gap: 8px; }
 .period-sep { color: var(--muted); }

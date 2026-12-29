@@ -316,11 +316,13 @@ LANG = {
         "dup_number_text": "Die Nummer {number} war bereits im Archiv vorhanden. Es wurde nichts überschrieben – beide Rechnungen bleiben erhalten; diese wurde als „{filename}“ gespeichert.",
         "pdf_preview": "PDF-Vorschau",
         "live_preview": "Live-Vorschau",
+        "preview_paused": "Vorschau pausiert",
         "totals_provisional": "Die Summen in Formular und Vorschau sind vorläufig.",
         "totals_incomplete_items": "Unvollständige Positionen werden nicht mitgerechnet.",
         "totals_invalid_discount": "Der Gesamtrabatt ist ungültig und wird nicht abgezogen.",
         "totals_invalid_prepaid": "Die Anzahlung ist ungültig und wird nicht abgezogen.",
-        "preview_multipage": "· mehrseitig (⤢ für alle Seiten)",
+        "preview_overflow": "· Umbruch im PDF prüfen",
+        "preview_multipage": "· {pages} Seiten im PDF",
         "preview_loading": "PDF wird erzeugt …",
         "preview_expand": "In Originalgröße öffnen",
         "close": "Schließen",
@@ -334,6 +336,7 @@ LANG = {
         # Ergebnis
         "result_title": "Rechnung erstellt",
         "valid_ok": "Validierung bestanden",
+        "valid_with_warnings": "Validierung bestanden mit Hinweisen",
         "valid_ok_text": "Das eingebettete XML entspricht der EN-16931-Struktur (XSD) und den Geschäftsregeln (Schematron).",
         "valid_ok_text_xr": "Die XRechnung-XML entspricht der EN-16931-Struktur (XSD) und den Geschäftsregeln (Schematron, inkl. BR-DE).",
         "valid_err": "Validierung fehlgeschlagen",
@@ -846,11 +849,13 @@ LANG = {
         "dup_number_text": "The number {number} already existed in the archive. Nothing was overwritten – both invoices are kept; this one was saved as “{filename}”.",
         "pdf_preview": "PDF preview",
         "live_preview": "Live preview",
+        "preview_paused": "Preview paused",
         "totals_provisional": "Totals in the form and preview are provisional.",
         "totals_incomplete_items": "Incomplete items are excluded.",
         "totals_invalid_discount": "The invoice discount is invalid and has not been deducted.",
         "totals_invalid_prepaid": "The prepayment is invalid and has not been deducted.",
-        "preview_multipage": "· multi-page (⤢ for all pages)",
+        "preview_overflow": "· Check page breaks in PDF",
+        "preview_multipage": "· {pages} pages in PDF",
         "preview_loading": "Generating PDF …",
         "preview_expand": "Open at full size",
         "close": "Close",
@@ -863,6 +868,7 @@ LANG = {
         "xrechnung_result_hint": "The XML is the submittable invoice (Leitweg-ID/portal); the PDF is a visual copy.",
         "result_title": "Invoice created",
         "valid_ok": "Validation passed",
+        "valid_with_warnings": "Validation passed with warnings",
         "valid_ok_text": "The embedded XML conforms to the EN 16931 structure (XSD) and business rules (Schematron).",
         "valid_ok_text_xr": "The XRechnung XML conforms to the EN 16931 structure (XSD) and business rules (Schematron, incl. BR-DE).",
         "valid_err": "Validation failed",
@@ -1195,20 +1201,29 @@ RULE_DE = {
     "BR-O-14": "Eine Rechnung mit einer USt-Aufschlüsselung „Nicht steuerbar“ darf keinen Dokument-Zuschlag einer anderen Kategorie enthalten.",
 }
 
+RULE_EN = {
+    "BR-DE-17": (
+        "The recommended invoice type codes (BT-3) from UNTDID 1001 are 326 (partial invoice), "
+        "380 (commercial invoice), 384 (corrected invoice), 389 (self-billed invoice), 381 (credit note), "
+        "875 (partial construction invoice), 876 (partial final construction invoice) and 877 (final construction invoice)."
+    ),
+    "BR-DE-TMP-32": (
+        "An invoice should specify the date of delivery or service using the actual delivery date (BT-72), "
+        "the invoicing period (BG-14) or a period for each invoice line (BG-26)."
+    ),
+}
+
+_RULE_TRANSLATIONS = {"de": RULE_DE, "en": RULE_EN}
 _RULE_RE = re.compile(r"^\[([A-Z0-9-]+)\]\s*[-–—]?\s*(.*?)\s*(\(×\d+\))?$", re.S)
 
 
 def localize_rule(msg: str, lang: str) -> str:
-    """Schematron-Meldung an die UI-Sprache anpassen. Bei 'de' werden bekannte
-    EN16931-Regeln durch deutsche Texte ersetzt; alles andere bleibt unverändert
-    (englische EN16931-Texte als Fallback, deutsche BR-DE-Regeln unangetastet)."""
-    if lang != "de":
-        return msg
+    """Bekannte Schematron-Meldungen in der UI-Sprache anzeigen, sonst im Original."""
     m = _RULE_RE.match(msg or "")
     if not m:
         return msg
-    code, _orig, count = m.group(1), m.group(2), m.group(3)
-    de = RULE_DE.get(code)
-    if not de:
+    code, _orig, count = m.groups()
+    translated = _RULE_TRANSLATIONS.get(lang, {}).get(code)
+    if not translated:
         return msg
-    return f"[{code}] {de}" + (f" {count}" if count else "")
+    return f"[{code}] {translated}" + (f" {count}" if count else "")
