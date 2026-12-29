@@ -66,6 +66,44 @@ def test_opening_old_invoice_requires_new_choice_if_account_is_ambiguous_or_gone
     assert select.input_value() == account_key(seller_accounts(BANKS)[1])
 
 
+def test_template_missing_last_account_requires_explicit_choice_before_export(client, live_page):
+    assert export_invoice(client, data=FORM).status_code == 200
+    (original,) = m.OUTPUT_DIR.glob("*.json")
+    m.save_seller(dict(SELLER, iban="", bic="", bank_name="", account_name=""))
+    page = open_editor(live_page, "/?from=" + original.with_suffix(".pdf").name)
+    bank = page.locator("#bank-account-select")
+    assert bank.input_value() == "bank:v1:unresolved"
+    assert page.locator("#bank-select-wrap").is_visible()
+    assert submit_invoice(page) == 422
+    assert list(m.OUTPUT_DIR.glob("*.json")) == [original]
+    assert list(m.OUTPUT_DIR.glob("*.pdf")) == [original.with_suffix(".pdf")]
+
+    with page.expect_navigation():
+        page.locator(".langswitch a").filter(has_text="EN").click()
+    assert bank.input_value() == "bank:v1:unresolved"
+    page.locator("#bank-select-wrap .unitsel-btn").click()
+    page.locator(".combo-menu:visible .combo-opt").get_by_text("No bank account").click()
+    assert bank.input_value() == ""
+    assert submit_invoice(page) == 200
+    (copy,) = set(m.OUTPUT_DIR.glob("*.json")) - {original}
+    assert json.loads(copy.read_bytes())["invoice"]["bank_account"] == ""
+
+
+def test_removing_last_account_and_entering_a_replacement_keeps_choice_open(live_page):
+    page = open_editor(live_page)
+    page.locator("#master-data > summary").click()
+    iban = page.locator("#settings-form [name=iban]")
+    bank = page.locator("#bank-account-select")
+    iban.fill("")
+    assert bank.input_value() == "bank:v1:unresolved"
+    iban.fill("DE89370400440532013000")
+    assert bank.input_value() == "bank:v1:unresolved"
+    assert bank.locator('option[value=""]').count() == 0
+    page.locator("#bank-select-wrap .unitsel-btn").click()
+    page.locator(".combo-menu:visible .combo-opt").get_by_text("Testbank", exact=False).click()
+    assert "DE89370400440532013000" in bank.input_value()
+
+
 def test_select_second_bank_in_form_and_export(live_page):
     m.save_seller(BANKS)
     page = open_editor(live_page)

@@ -360,7 +360,8 @@
       <label>{{ t.currency }}<input name="currency" value="EUR" maxlength="3"></label>
       <label class="bank-select" id="bank-select-wrap" hidden>{{ t.bank_account }}
         <span class="unitsel">
-          <select name="bank_account" id="bank-account-select" data-choose="{{ t.bank_choose_again }}" class="unit" aria-hidden="true" tabindex="-1"></select>
+          <select name="bank_account" id="bank-account-select" data-choose="{{ t.bank_choose_again }}"
+                  data-none="{{ t.bank_none }}" class="unit" aria-hidden="true" tabindex="-1"></select>
           <button type="button" class="unitsel-btn" role="combobox" aria-haspopup="listbox" aria-expanded="false"><span class="unitsel-label"></span></button>
           <span class="combo-caret" aria-hidden="true"></span>
         </span>

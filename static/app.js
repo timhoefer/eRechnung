@@ -2388,9 +2388,11 @@ function collectAccounts() {
 }
 
 function restoreBankSelection(select, stored) {
-  if (stored == null || stored === "" || !select.options.length) return;
+  if (stored == null || stored === "") return;
   const key = String(stored);
   const options = Array.from(select.options);
+  // Match select_account's legacy default for issuers without an account.
+  if (!options.length && key === "0") return;
   const legacy = options.filter(o => o.dataset?.number === normalizeBankNumber(key));
   if (options.some(o => o.value === key)) select.value = key;
   else if (legacy.length === 1) select.value = legacy[0].value;
@@ -2399,6 +2401,8 @@ function restoreBankSelection(select, stored) {
     select.selectedIndex = Number(key);
   } else {
     // Preserve an unresolved choice across language changes and failed exports.
+    // An empty value is only safe when there is no default bank to fall back to.
+    if (!options.length) select.add(new Option(select.dataset.none, ""));
     const prompt = document.createElement("option");
     prompt.textContent = select.dataset.choose;
     prompt.value = "bank:v1:unresolved";
@@ -2444,11 +2448,10 @@ function syncBankSelector() {
     o.textContent = duplicate ? [label, a.routing, a.code, a.holder].filter(Boolean).join(" · ") : label;
     sel.appendChild(o);
   }
-  if (!accts.length) return;
   // Keep the selected row while editing its bank details. Removing the row
   // requires a fresh choice instead of silently switching payment accounts.
   const current = accts.find(a => a.key === prev) || accts.find(a => a.box === source);
-  restoreBankSelection(sel, current?.key || prev || accts[0].key);
+  restoreBankSelection(sel, current?.key || prev || accts[0]?.key);
 }
 
 // Toast-Element (einmalig) anlegen oder wiederverwenden – Basis für beide Toasts.

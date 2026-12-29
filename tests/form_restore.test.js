@@ -145,6 +145,8 @@ for (const [name, stored, accounts, expected] of [
   ["IBAN after reordering", "DE456", ["DE456", "DE123"], "DE456"],
   ["legacy string index", "1", ["DE123", "DE456"], "DE456"],
   ["legacy numeric index", 1, ["DE123", "DE456"], "DE456"],
+  ["empty choice without a bank account", "", [], ""],
+  ["legacy default without a bank account", "0", [], ""],
   ["removed account needs a choice", "DE999", ["DE123", "DE456"], "bank:v1:unresolved"],
   ["missing number with leading zeros is not an index", "0001", ["DE123", "DE456"], "bank:v1:unresolved"],
 ]) {
