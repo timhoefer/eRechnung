@@ -15,7 +15,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter, OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -57,6 +57,7 @@ from invoice_archive import (
     archive_invoice,
     archive_row_revision,
     belongs_to_issuer,
+    config_lock,
     correction_snapshot,
     data_lock,
     delete_archive_bundle,
@@ -142,7 +143,7 @@ if TEST_MODE or "--selftest" in sys.argv or "--gui-selftest" in sys.argv:
     # shutdown. Remove what is possible without an atexit traceback.
     _SELFTEST_DIR = tempfile.TemporaryDirectory(
         prefix="erechnung-selftest-", ignore_cleanup_errors=(sys.platform == "win32"))
-    BASE = Path(_SELFTEST_DIR.name)
+    BASE = Path(_SELFTEST_DIR.name).resolve()
 BASE.mkdir(parents=True, exist_ok=True)
 
 
@@ -220,6 +221,23 @@ def _save_app_config(config: dict) -> bool:
     return True
 
 
+def _update_app_config(change: Callable[[dict], None]) -> dict | None:
+    """Serialize all settings changes, even when two apps lock different backups."""
+    try:
+        with config_lock(CONFIG_FILE):
+            config = _load_app_config()
+            if config is None or not _config_state.matches(CONFIG_FILE, config, BASE, DATA_DIR):
+                return None
+            updated = config.copy()
+            change(updated)
+            if updated != config and not _save_app_config(updated):
+                return None
+            return updated
+    except (OSError, ArchiveError):
+        logger.warning("Cannot lock app configuration", exc_info=True)
+        return None
+
+
 def _resolve_data_dir() -> Path | None:
     """Keep the selected archive even while its volume is disconnected."""
     if TEST_MODE:
@@ -249,8 +267,8 @@ def _open_configured_archive() -> bool:
         return False
     directory = data_directory.configured_folder(BASE, config)
     _config_state.bound(CONFIG_FILE, config)
-    if directory == BASE and _config_state.pending_move is None:
-        data_directory.initialize_default_archive(BASE, CONFIG_FILE)
+    if not config.get("data_dir") and _config_state.pending_move is None:
+        data_directory.initialize_default_archive(directory, CONFIG_FILE)
     _bind_data_dir(directory)
     return True
 
@@ -270,9 +288,8 @@ def _selection_error() -> str:
 
 def _move_target(raw: str) -> Path:
     """Reject invalid requests before creating the destination or its lock file."""
-    raw = (raw or "").strip()
-    target = Path(raw).expanduser().resolve() if raw else BASE.resolve()
-    if TEST_MODE and target != BASE.resolve():
+    target = data_directory.selected_folder(raw).resolve() if raw else BASE.resolve()
+    if TEST_MODE and str(target) != str(BASE.resolve()):
         raise data_move.MoveError("test_data_dir_locked")
     config = _load_app_config() if _archive_initialized else None
     if config is None:
@@ -324,7 +341,7 @@ def _check_move_editor(source: Path) -> None:
 
 def _set_data_dir(target: Path) -> tuple[bool, str]:
     """Activate a verified folder under the source and destination locks."""
-    if TEST_MODE and target.resolve() != BASE.resolve():
+    if TEST_MODE and str(target.resolve()) != str(BASE.resolve()):
         return False, "test_data_dir_locked"
     move = data_move.prepare(DATA_DIR, target, check_editor=_check_move_editor)
     if move:
@@ -335,11 +352,13 @@ def _set_data_dir(target: Path) -> tuple[bool, str]:
         move.check_directories()
     if not data_directory.is_ready(target):
         return False, "data_dir_err_write"
-    # Persist the selected path and recovery marker together before cleanup.
-    if not _activate_data_dir(target, pending_move=move.recovery_marker() if move else None):
-        return False, "data_dir_err_save"
-    if move:
-        _finish_move(move)
+    # A second instance can see the marker and try to reopen a different
+    # backup. Keep the selection locked until cleanup and marker removal finish.
+    with config_lock(CONFIG_FILE):
+        if not _activate_data_dir(target, pending_move=move.recovery_marker() if move else None):
+            return False, "data_dir_err_save"
+        if move:
+            _finish_move(move)
     if has_request_context():
         # Rebind paths only. The request belongs to the source directory.
         _bind_issuer_paths(current_issuer())
@@ -375,22 +394,22 @@ def _activate_data_dir(target: Path, *, pending_move: dict | None = None) -> boo
 
 
 def _remember_data_dir(target: Path, *, pending_move: dict | None = None) -> bool:
-    cfg = _load_app_config()
-    if cfg is None or data_directory.root_error(target) or not data_directory.stable_target(target):
-        return False
-    if not _config_state.matches(CONFIG_FILE, cfg, BASE, DATA_DIR):
-        return False
-    cfg["data_dir"] = "" if target.resolve() == BASE.resolve() else str(target)
-    if pending_move is None:
-        cfg.pop("pending_move", None)
-    else:
-        cfg["pending_move"] = pending_move
-    if not _save_app_config(cfg):
+    if data_directory.root_error(target) or not data_directory.stable_target(target):
         return False
 
+    def select(config: dict) -> None:
+        config["data_dir"] = "" if str(target.resolve()) == str(BASE.resolve()) else str(target)
+        if pending_move is None:
+            config.pop("pending_move", None)
+        else:
+            config["pending_move"] = pending_move
+
+    cfg = _update_app_config(select)
+    if cfg is None:
+        return False
     _config_state.bound(CONFIG_FILE, cfg)
-    # Bind the same path that startup will read, including an aliased default.
-    _bind_data_dir(data_directory.configured_folder(BASE, cfg))
+    # Bind the verified path even if the default alias changed during the save.
+    _bind_data_dir(target)
     with _summary_lock:
         _summary_cache.clear()
     return True
@@ -605,7 +624,7 @@ def _guard_configuration():
         # to the active archive. A new selection requires a restart.
         with DATA_LOCK:
             restored = _resolve_data_dir()
-            if restored != DATA_DIR:
+            if restored is None or str(restored) != str(DATA_DIR):
                 return _config_recovery(changed=restored is not None)
             _config_state.failed = None
             return
@@ -1262,14 +1281,15 @@ def whats_new_seen():
         return abort(404)
     if not isinstance(data, dict) or data.get("id") != ANNOUNCEMENT["id"]:
         return abort(400)
-    config = _load_app_config()
-    if config is None:
+    announcement_id = ANNOUNCEMENT["id"]
+
+    def acknowledge(config: dict) -> None:
+        seen = config.get("seen_announcements", [])
+        if announcement_id not in seen:
+            config["seen_announcements"] = [*seen, announcement_id]
+
+    if _update_app_config(acknowledge) is None:
         return _config_recovery()
-    seen = config.get("seen_announcements", [])
-    if ANNOUNCEMENT["id"] not in seen:
-        config["seen_announcements"] = [*seen, ANNOUNCEMENT["id"]]
-        if not _save_app_config(config):
-            return {"ok": False}, 503
     return {"ok": True}
 
 
@@ -3167,7 +3187,7 @@ def _settings_context() -> dict:
         "archive_issuers": profiles,
         "default_issuer_id": default_issuer(),
         "data_dir": str(DATA_DIR),
-        "data_dir_custom": DATA_DIR.resolve() != BASE.resolve(),
+        "data_dir_custom": str(DATA_DIR.resolve()) != str(BASE.resolve()),
         "can_browse": can_browse_folder(app.config),
         "conflicts": data_directory.conflicts(BASE, DATA_DIR),
         "app_version": APP_VERSION,
@@ -3461,10 +3481,10 @@ def journal_conflict(error):
 def data_dir_reconnect():
     """Reopen an existing archive explicitly, without copying or deleting anything."""
     with DATA_LOCK:
-        if TEST_MODE or (_config_state.pending_move != CONFIG_FILE and not data_directory.root_error(DATA_DIR)):
+        if TEST_MODE or (_config_state.pending_move != CONFIG_FILE and not data_directory.needs_recovery(DATA_DIR)):
             return redirect(url_for("index", issuer=None), code=303)
         try:
-            target = Path(request.form.get("data_dir", "").strip()).expanduser()
+            target = data_directory.selected_folder(request.form.get("data_dir", ""))
             if not target.is_absolute():
                 return _unavailable_folder("data_dir_reconnect_invalid")
             target = target.resolve(strict=True)

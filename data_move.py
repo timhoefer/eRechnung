@@ -29,12 +29,26 @@ class MoveError(Exception):
         self.key = key
 
 
+def _same_move_root(source: Path, target: Path) -> bool:
+    old, new = source.resolve(), target.resolve()
+    if old != new:
+        return False
+    # Windows path equality alone cannot prove a re-selection. On a
+    # case-sensitive share a false no-op would switch archives without a copy.
+    if str(old) != str(new):
+        info = old.stat()
+        if not info.st_ino or not os.path.samestat(info, new.stat()):
+            raise OSError("Ambiguous archive roots")
+    return True
+
+
 def recover_profiles(source: Path, target: Path) -> None:
     """Finish source transactions but never modify a pending destination."""
+    same = _same_move_root(source, target)
     for profile in issuer_store.issuer_profiles(source):
         directory = issuer_store.issuer_directory(source, profile["id"])
         recover_archive(directory / "output", directory / "seller.json")
-    if target.resolve() != source.resolve():
+    if not same:
         for profile in issuer_store.issuer_profiles(target):
             directory = issuer_store.issuer_directory(target, profile["id"])
             if (directory / "output" / ".archive-pending").exists():
@@ -86,7 +100,11 @@ def _history_files(root: Path, history: Path, history_dirs: set[Path]) -> Iterab
         return
     for parent, directories, filenames in os.walk(history, onerror=fail_scan, followlinks=False):
         folder = Path(parent)
-        children = (folder / name for name in [*directories, *filenames])
+        children = [folder / name for name in [*directories, *filenames]]
+        # Detect Windows name collisions before a set can discard a reserved
+        # number or an empty version directory on a case-sensitive share.
+        if len(set(children)) != len(children):
+            raise OSError("Ambiguous invoice history names")
         if any(p.is_symlink() or p.is_junction() for p in children):
             raise OSError("Linked invoice history")
         if folder == history:
@@ -150,12 +168,16 @@ def _fingerprint(hashes: dict[Path, str], history_dirs: set[Path]) -> str:
     return hashlib.sha256(json.dumps(files).encode()).hexdigest()
 
 
-def _same_location(target: Path, participant: Path) -> bool:
+def _may_be_participant(target: Path, participant: Path) -> bool:
     # resolve() can retain different spellings on case-insensitive volumes.
     try:
         return target == participant.resolve() or target.samefile(participant)
     except FileNotFoundError:
         return False  # The other participant may be offline.
+    except (OSError, RuntimeError):
+        # Access denied, a replaced parent or a link loop can make identity
+        # uncertain. Require a complete matching inventory from the selection.
+        return True
 
 
 def may_reconnect(current: Path, target: Path, config: dict | None) -> bool:
@@ -164,7 +186,7 @@ def may_reconnect(current: Path, target: Path, config: dict | None) -> bool:
         return False
     # The user may explicitly choose another backup. Neither participant in
     # the interrupted move can be reopened while its inventory is incomplete.
-    if not _same_location(target, current) and not _same_location(target, Path(pending["source"])):
+    if not _may_be_participant(target, current) and not _may_be_participant(target, Path(pending["source"])):
         return True
     return Inventory.scan(target).fingerprint() == pending.get("fingerprint")
 
@@ -330,7 +352,7 @@ def prepare(old: Path, target: Path, *, check_editor: Callable[[Path], None]) ->
         raise MoveError("data_dir_err_nested")
     with tempfile.TemporaryFile(dir=target) as probe:
         probe.write(b"ok")
-    if target.resolve() == old.resolve():
+    if _same_move_root(old, target):
         return None
 
     existing_histories: set[Path] = set()

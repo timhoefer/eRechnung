@@ -37,20 +37,38 @@ class ArchiveError(Exception):
         super().__init__(message)
 
 
+DATA_LOCK_NAME = ".erechnung.lock"
 _mutex = threading.RLock()
 _held = threading.local()
 
 
-@contextmanager
 def data_lock(directory: Path, *, blocking: bool = True):
     """Reentrant in a thread and exclusive across local app processes."""
+    return _file_lock(directory, DATA_LOCK_NAME, blocking=blocking)
+
+
+def config_lock(config_file: Path):
+    """Lock a stable sibling of the atomically replaced settings file.
+
+    Acquire last, after any archive locks. A broken default archive lock must
+    not block recovery to another folder, so the two locks are independent.
+    """
+    return _file_lock(config_file.parent, ".erechnung.config.lock", blocking=False)
+
+
+@contextmanager
+def _file_lock(directory: Path, name: str, *, blocking: bool):
     directory = directory.resolve()
     with _mutex:
-        held: set[Path] = getattr(_held, "directories", set())
-        if directory in held:
+        # Windows paths compare equal even on shares with distinct A/a folders.
+        info = directory.stat()
+        identity = (info.st_dev, info.st_ino) if info.st_ino else str(directory)
+        key = identity, name
+        held: set[tuple[tuple[int, int] | str, str]] = getattr(_held, "locks", set())
+        if key in held:
             yield
             return
-        lock_path = directory / ".erechnung.lock"
+        lock_path = directory / name
         if lock_path.is_symlink():
             raise ArchiveError("linked_archive", "The data lock must not be a link.")
         with lock_path.open("a+b") as lock:
@@ -63,11 +81,11 @@ def data_lock(directory: Path, *, blocking: bool = True):
             else:
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-            _held.directories = held | {directory}
+            _held.locks = held | {key}
             try:
                 yield
             finally:
-                _held.directories = held
+                _held.locks = held
                 if sys.platform == "win32":
                     lock.seek(0)
                     msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)

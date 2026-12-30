@@ -1,4 +1,5 @@
 """Path spellings must identify one stable data folder throughout a move."""
+import json
 from pathlib import PureWindowsPath
 
 import pytest
@@ -52,7 +53,8 @@ def test_windows_case_sensitive_share_cannot_collapse_two_export_names(tmp_path,
 
 
 @pytest.mark.parametrize("operation", ["move", "reconnect"])
-def test_alias_to_folder_with_trailing_space_is_never_saved(client, tmp_path, operation):
+@pytest.mark.parametrize("selection", ["direct", "alias", "padded"])
+def test_trailing_space_never_redirects_selection_to_sibling(client, tmp_path, operation, selection):
     source = app.DATA_DIR
     seller = app.SELLER_FILE.read_bytes()
     folder = tmp_path / "invoices "
@@ -66,20 +68,35 @@ def test_alias_to_folder_with_trailing_space_is_never_saved(client, tmp_path, op
     (folder / "output").mkdir()
     # A trimmed configuration would open a different, usable archive.
     (trimmed / "output").mkdir(parents=True)
-    alias = tmp_path / "selected"
-    _link(alias, folder)
-    if alias.resolve() != folder.resolve():
-        pytest.skip("Symlink resolution strips trailing spaces")
+    previous = trimmed / "output" / "Invoice_001.pdf"
+    previous.write_bytes(b"Unrelated draft")
+    raw = str(folder)
+    if selection == "alias":
+        alias = tmp_path / "selected"
+        _link(alias, folder)
+        if alias.resolve() != folder.resolve():
+            pytest.skip("Symlink resolution strips trailing spaces")
+        raw = str(alias)
+    elif selection == "padded":
+        raw = "  " + raw
     if operation == "move":
-        assert app.set_data_dir(str(alias)) == (False, "data_dir_err_write")
+        response = client.post("/data-dir", data={"data_dir": raw}, headers={"X-Requested-With": "fetch"})
+        assert not response.json["ok"]
     else:
         app.OUTPUT_DIR.rename(tmp_path / "offline")
-        response = client.post("/data-dir/reconnect", data={"data_dir": str(alias)})
+        response = client.post("/data-dir/reconnect", data={"data_dir": raw})
         assert response.status_code == 503
     assert app.DATA_DIR == source and not app.CONFIG_FILE.exists()
     assert (source / "seller.json").read_bytes() == seller
     assert not (folder / "seller.json").exists()
     assert not (trimmed / "seller.json").exists()
+    assert previous.read_bytes() == b"Unrelated draft"
+    assert not (trimmed / ".erechnung.lock").exists()
+
+
+def test_saved_folder_name_is_literal_even_when_it_has_spaces(tmp_path):
+    folder = str(tmp_path / "old archive ")
+    assert str(data_directory.configured_folder(tmp_path, {"data_dir": folder})) == folder
 
 
 def test_reselect_default_through_alias_keeps_same_binding_and_editor(client, tmp_path, monkeypatch):
@@ -112,3 +129,22 @@ def test_moving_back_to_aliased_default_reopens_same_complete_archive(client, tm
     assert app._open_configured_archive()
     assert app.SELLER_FILE.read_bytes() == seller
     assert app.issuer_scope() == response.json["issuer_scope"]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_next_move_after_reselecting_linked_default(client, tmp_path, monkeypatch, restart):
+    folder = app.DATA_DIR
+    alias = tmp_path / "linked-default"
+    _link(alias, folder)
+    monkeypatch.setattr(app, "BASE", alias)
+    monkeypatch.setattr(app, "CONFIG_FILE", alias / "config.json")
+    assert app._open_configured_archive()
+    seller = app.SELLER_FILE.read_bytes()
+    assert app.set_data_dir(str(alias)) == (True, "data_dir_ok")
+    assert json.loads(app.CONFIG_FILE.read_bytes())["data_dir"] == ""
+    if restart:
+        assert app._open_configured_archive()
+    target = tmp_path / "next"
+    assert app.set_data_dir(str(target)) == (True, "data_dir_ok")
+    assert app._open_configured_archive() and app.DATA_DIR == target.resolve()
+    assert app.SELLER_FILE.read_bytes() == seller and not (folder / "seller.json").exists()

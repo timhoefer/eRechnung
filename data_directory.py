@@ -14,7 +14,7 @@ from pathlib import Path
 import invoice_design
 import issuer_store
 import validation_status
-from invoice_archive import ArchiveError, data_lock, is_sync_conflict
+from invoice_archive import DATA_LOCK_NAME, ArchiveError, data_lock, is_sync_conflict
 
 logger = logging.getLogger(__name__)
 SHARED_FILES = (Path("issuer_preferences.json"), Path("customers.json"), Path(invoice_design.FILE_NAME))
@@ -61,7 +61,9 @@ class ConfigState:
         """Only compare the selection and transaction, not unrelated settings."""
         if self.active_file != path:
             return True  # No archive was opened from this settings file.
-        return (configured_folder(base, config) == current
+        # Windows Path equality ignores case even on a case-sensitive share.
+        # A different spelling needs a fresh binding before further writes.
+        return (str(configured_folder(base, config)) == str(current)
                 and ("pending_move" in config) == (self.pending_move == path)
                 and config.get("pending_move") == self._marker)
 
@@ -90,14 +92,38 @@ def _read_config(config_file: Path, mode: int) -> dict | None:
 
 
 def configured_folder(base: Path, config: dict) -> Path:
-    raw = config.get("data_dir", "").strip()
-    return Path(raw) if raw else base
+    # Saved selections are literal, including any spaces. Resolve only the
+    # default, so startup uses the same root as a verified move back to it.
+    # A custom (possibly offline or relative) path must not be reinterpreted.
+    raw = config.get("data_dir", "")
+    return Path(raw) if raw else base.resolve()
+
+
+def selected_folder(raw: str) -> Path:
+    """Keep the picker's exact path. Only tolerate padding around pasted paths."""
+    trimmed = raw.strip()
+    path = Path(trimmed).expanduser()
+    if raw == trimmed:
+        return path
+    # A picker returns an absolute path, never leading padding. Trimming a
+    # trailing space could move data into an entirely different archive.
+    if not raw[0].isspace() or not path.is_absolute():
+        raise ValueError("Ambiguous data folder name")
+    if raw != raw.rstrip():
+        literal = Path(raw.lstrip()).expanduser()
+        try:
+            literal.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if not literal.samefile(path):
+                raise ValueError("Ambiguous data folder name")
+    return path
 
 
 def stable_target(target: Path) -> bool:
-    # Newly selected paths must round-trip through configured_folder. Also
-    # reject an alias introduced between selection and acquiring the locks.
-    return str(target) == str(target).strip() and target.resolve() == target
+    # Reject ambiguous names and aliases introduced since the folder picker.
+    return str(target) == str(target).strip() and str(target.resolve()) == str(target)
 
 
 def is_ready(directory: Path) -> bool:
@@ -124,11 +150,33 @@ def root_error(directory: Path) -> str:
     return ""
 
 
+def needs_recovery(directory: Path) -> bool:
+    """A stale reconnect form must not switch away from a usable or busy archive."""
+    if root_error(directory):
+        return True
+    lock = directory / DATA_LOCK_NAME
+    try:
+        # lstat also catches dangling links. Never follow one or replace a bad lock.
+        if not stat.S_ISREG(lock.lstat().st_mode):
+            return True
+        # Probe only read/write access. Acquiring the lock would mistake a
+        # competing process for a permanent error on some platforms.
+        with lock.open("r+b"):
+            return False
+    except PermissionError as exc:
+        # Windows reports sharing and lock violations as permission errors.
+        return getattr(exc, "winerror", None) not in (32, 33)
+    except OSError:
+        # Missing lock files are normal on first use. Transient errors are
+        # no grounds for activating a different folder either.
+        return False
+
+
 def initialize_default_archive(base: Path, config_file: Path) -> None:
     """Create output only on first use, including a source checkout with code in base."""
     # The process lock file persists across restarts. Older installations may
     # have only a profile or shared files and no lock or explicit folder setting.
-    markers = (base / ".erechnung.lock", config_file, base / "seller.json",
+    markers = (base / DATA_LOCK_NAME, config_file, base / "seller.json",
                base / "issuers", base / "exports", *(base / name for name in SHARED_FILES))
     try:
         if issuer_store.is_issuer_subfolder(base.resolve(strict=True)):

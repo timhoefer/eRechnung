@@ -275,3 +275,60 @@ def test_receipt_cannot_be_reused_for_different_archive_profile(tmp_path, pendin
     else:
         status.save(document, raw, 'rules', 'valid', 'en16931')
     assert status.read(document, 'rules', 'xrechnung')['state'] == 'file_changed'
+
+
+def test_unsaved_status_aliased_default(archive, validator, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    client, _ = archive
+    client.post("/settings/panel", data={"filename": FILE})
+    assert status.read(m.OUTPUT_DIR / FILE, "rules-1")["state"] == "valid"
+    folder = shutil.copytree(m.DATA_DIR, tmp_path / "real")
+    alias = tmp_path / "base-link"
+    try:
+        alias.symlink_to(folder, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"Symlinks unavailable: {exc}")
+    monkeypatch.setattr(m, "BASE", alias)
+    monkeypatch.setattr(m, "CONFIG_FILE", alias / "config.json")
+    m.CONFIG_FILE.write_text(json.dumps({"data_dir": str(m.DATA_DIR)}))
+    assert m._open_configured_archive()
+
+    def fail_save(*args):
+        raise OSError("Disk full")
+
+    monkeypatch.setattr(status, "save", fail_save)
+    monkeypatch.setattr(
+        m.document_validation,
+        "validate_schematron",
+        lambda raw: {
+            "available": True,
+            "ok": False,
+            "errors": ["Invalid invoice"],
+            "warnings": [],
+            "error": None,
+        },
+    )
+    client.post("/settings/panel", data={"filename": FILE})
+    warning = m.translate("de")["validation_save_failed"]
+    assert warning in client.get("/settings/panel").text
+    assert status.read(m.OUTPUT_DIR / FILE, "rules-1")["state"] == "invalid"
+    original = Path.unlink
+
+    def unavailable(self, *args, **kwargs):
+        if self.resolve() == status.receipt_path(folder / "output" / FILE):
+            raise OSError("No write access to old validation cache")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unavailable)
+    assert m.set_data_dir("") == (True, "data_dir_ok")
+    assert m.OUTPUT_DIR.samefile(folder / "output")
+    assert status.receipt_path(folder / "output" / FILE).is_file()
+    assert m._resolve_data_dir() == m.DATA_DIR
+    assert status.read(folder / "output" / FILE, "rules-1")["state"] == "invalid"
+    active = status.read(m.OUTPUT_DIR / FILE, "rules-1")
+    response = client.get("/settings/panel")
+    assert response.status_code == 200
+    page = html.fromstring(response.text)
+    assert not page.xpath('//span[@class="arch-validation valid"]')
+    assert active and active["state"] == "invalid" and warning in response.text

@@ -15,6 +15,9 @@ import app
 print(json.dumps({'base': str(app.BASE), 'data': str(app.DATA_DIR),
                   'seller': app.load_seller(), 'config': app._load_app_config(),
                   'customers': app.load_customers(), 'files': list(p.name for p in app.OUTPUT_DIR.iterdir())}))
+assert app._config_state.matches(app.CONFIG_FILE, {}, app.BASE, app.DATA_DIR)
+assert app.set_data_dir('') == (True, 'data_dir_ok')
+assert app.DATA_DIR == app.BASE
 """
     results = []
     for _ in range(2):
