@@ -108,7 +108,7 @@ test("a design saved during language switch reaches the preview after a silent c
     app.updatePreview(true);
     return true;
   };
-  await app.switchLanguage("/setlang/en");
+  await app.editorNavigation.switchLanguage("/setlang/en");
   assert.equal(elements["preview-frame"].srcdoc, "before");
   app.window.dispatchEvent(new Event("pointerdown"));
   await new Promise(resolve => setImmediate(resolve));
@@ -137,7 +137,7 @@ for (const outcome of ["abort", "back", "superseded", "no navigation API"]) {
     await new Promise(resolve => setImmediate(resolve));
     form.note = "B";
     app.schedulePreview();
-    await app.switchLanguage("/setlang/en");
+    await app.editorNavigation.switchLanguage("/setlang/en");
     assert.deepEqual(requests, ["A"]);
     if (outcome === "back") {
       app.window.dispatchEvent(Object.assign(new Event("pageshow"), {persisted: true}));

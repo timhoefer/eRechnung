@@ -8,11 +8,12 @@ function startEditor(context, beforeStart) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../static", file), "utf8"), context, {filename: file});
   }
   for (const file of ["editor_dialogs.js", "editor_dropdowns.js", "editor_notifications.js",
-    "editor_autosave.js", "invoice_draft.js", "editor_drafts.js", "preview_layout.js",
+    "editor_autosave.js", "invoice_draft.js", "editor_drafts.js", "editor_navigation.js", "preview_layout.js",
     "preview_drawer.js", "invoice_preview.js", "editor_export.js"]) run(file);
   beforeStart?.(context);
   run("app.js");
   context.autosave = vm.runInContext("autosave", context);
+  context.editorNavigation = vm.runInContext("editorNavigation", context);
   context.preview = vm.runInContext("invoicePreview", context);
   return context;
 }
