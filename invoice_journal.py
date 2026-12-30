@@ -13,6 +13,7 @@ from typing import cast
 from invoice_archive import (
     digest,
     is_sync_conflict,
+    lower_suffix_alias,
     matches_issuer_identity,
     number_from_stem,
 )
@@ -106,6 +107,10 @@ def verify_csv_inventory(root: Path, available: set[str], documents: Iterable[tu
                     if _invoice_file(path):
                         raise JournalConflict(str(seller.relative_to(root)), "issuer")
                 elif (identity, path.stem) in known:
+                    # The journal reads <stem>.json. A distinct .JSON can be
+                    # another invoice, even if a legacy PDF shares its stem.
+                    if path.suffix.lower() == ".json" and path.suffix != ".json" and lower_suffix_alias(path) is None:
+                        raise JournalConflict(path.name, "unreadable")
                     # A sidecar can also appear for a previously skipped legacy PDF.
                     inventory.add(path)
                 elif _invoice_file(path):
