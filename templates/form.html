@@ -649,6 +649,7 @@
   window.ISSUER_SCOPE = {{ issuer_scope|tojson }};
   window.MSG_MASTER_SAVED = {{ t.master_saved|tojson }};
   window.MSG_EXPORT_CHANGED = {{ t.export_draft_changed|tojson }};
+  window.MSG_NAVIGATION_CHANGED = {{ t.navigation_draft_changed|tojson }};
   window.CUSTOMERS = {{ customers|tojson }};
   window.BUYER_STATES = {{ buyer_states|tojson }};
   window.DRAFT = {{ draft|tojson }};
@@ -711,10 +712,12 @@
 <script src="{{ url_for('static', filename='calc.js') }}?v={{ asset_version('calc.js') }}"></script>
 <script src="{{ url_for('static', filename='invoice_items.js') }}?v={{ asset_version('invoice_items.js') }}"></script>
 <script src="{{ url_for('static', filename='editor_drafts.js') }}?v={{ asset_version('editor_drafts.js') }}"></script>
+<script src="{{ url_for('static', filename='editor_navigation.js') }}?v={{ asset_version('editor_navigation.js') }}"></script>
 <script src="{{ url_for('static', filename='archive_selection.js') }}?v={{ asset_version('archive_selection.js') }}"></script>
 <script src="{{ url_for('static', filename='preview_layout.js') }}?v={{ asset_version('preview_layout.js') }}"></script>
 <script src="{{ url_for('static', filename='preview_drawer.js') }}?v={{ asset_version('preview_drawer.js') }}"></script>
 <script src="{{ url_for('static', filename='invoice_preview.js') }}?v={{ asset_version('invoice_preview.js') }}"></script>
+<script src="{{ url_for('static', filename='editor_export.js') }}?v={{ asset_version('editor_export.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}?v={{ asset_version('app.js') }}"></script>
 <script>
   // The synchronous editor scripts unlock the form only after restoring the draft.
