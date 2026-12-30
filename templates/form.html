@@ -622,8 +622,8 @@
 </details>
 </div><!-- /layout -->
 
-<div class="drawer-backdrop" id="preview-drawer" hidden>
-  <div class="drawer" role="dialog" aria-modal="true" aria-label="{{ t.pdf_preview }}">
+<dialog class="drawer-backdrop" id="preview-drawer" aria-label="{{ t.pdf_preview }}">
+  <div class="drawer">
     <div class="drawer-head">
       <span>{{ t.pdf_preview }}</span>
       <button type="button" id="drawer-close" class="drawer-close" title="{{ t.close }}" aria-label="{{ t.close }}">&times;</button>
@@ -632,7 +632,7 @@
       <iframe id="drawer-frame" title="{{ t.pdf_preview }}"></iframe>
     </div>
   </div>
-</div>
+</dialog>
 
 {% if not issuer_deleted %}{% include "_invoice_designer.html" %}{% endif %}
 
@@ -706,6 +706,9 @@
 <script src="{{ url_for('static', filename='calc.js') }}?v={{ asset_version('calc.js') }}"></script>
 <script src="{{ url_for('static', filename='invoice_items.js') }}?v={{ asset_version('invoice_items.js') }}"></script>
 <script src="{{ url_for('static', filename='archive_selection.js') }}?v={{ asset_version('archive_selection.js') }}"></script>
+<script src="{{ url_for('static', filename='preview_layout.js') }}?v={{ asset_version('preview_layout.js') }}"></script>
+<script src="{{ url_for('static', filename='preview_drawer.js') }}?v={{ asset_version('preview_drawer.js') }}"></script>
+<script src="{{ url_for('static', filename='invoice_preview.js') }}?v={{ asset_version('invoice_preview.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}?v={{ asset_version('app.js') }}"></script>
 {% include "_whats_new.html" %}
 <script src="{{ url_for('static', filename='invoice_designer.js') }}?v={{ asset_version('invoice_designer.js') }}"></script>
