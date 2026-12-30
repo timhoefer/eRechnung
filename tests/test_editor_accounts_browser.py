@@ -105,13 +105,112 @@ def test_opening_legacy_invoice_promotes_an_unambiguous_selection_to_the_exact_k
     expect(page.frame_locator("#preview-frame").locator("body")).to_contain_text(SECOND["iban"])
 
 
-def test_otherwise_identical_labels_show_only_the_extra_digit_needed_to_choose(live_page):
+@pytest.mark.parametrize("legacy", ["\ufeff1", "\ufeff", "00001"])
+def test_corrupt_archived_account_stays_unresolved_until_explicit_choice(live_page, legacy):
+    from playwright.sync_api import expect
+
+    seller = dict(SELLER, accounts=[SECOND])
+    app.save_seller(seller)
+    archived = {"invoice": {"number": "OLD", "bank_account": legacy}, "buyer": {}, "items": []}
+    app._write_json(app.OUTPUT_DIR / "Rechnung_OLD.json", archived)
+    page = open_editor(live_page, "/?from=Rechnung_OLD.pdf")
+    bank = page.locator("#bank-account-select")
+    expect(bank).to_have_value("bank:v1:unresolved")
+    fill_invoice(page)
+    assert submit_invoice(page) == 422
+    assert not list(app.OUTPUT_DIR.glob("*.pdf"))
+    with page.expect_navigation():
+        page.locator(".langswitch a").filter(has_text="EN").click()
+    expect(bank).to_have_value("bank:v1:unresolved")
+    choose_bank(page, SECOND["bank_name"])
+    assert submit_invoice(page) == 200
+    pdf, xml = exported_files("en16931")
+    assert SECOND["iban"] in pdf and SELLER["iban"] not in pdf
+    assert xml.findtext(".//{*}IBANID") == SECOND["iban"]
+
+
+def test_pasted_iban_bom_is_absent_from_selected_key_and_documents(live_page):
+    page = open_editor(live_page, "/?edit_issuer=1")
+    fill_invoice(page)
+    page.locator("#settings-form [name=iban]").fill("\ufeff" + SELLER["iban"])
+    assert page.locator("#bank-account-select").input_value() == account_key(seller_accounts(SELLER)[0])
+    assert submit_invoice(page) == 200
+    assert app.load_seller()["iban"] == SELLER["iban"]
+    pdf, xml = exported_files("en16931")
+    assert SELLER["iban"] in pdf
+    assert xml.findtext(".//{*}IBANID") == SELLER["iban"]
+
+
+@pytest.mark.parametrize("action", ["save", "language", "export"])
+def test_started_extra_account_blocks_handoff_until_completed(live_page, action):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page, "/?edit_issuer=1")
+    fill_invoice(page)
+    page.locator("#add-account").click()
+    holder = page.locator("[name=acct_account_name]")
+    holder.fill(SECOND["account_name"])
+    page.locator("[name=acct_bank_name]").fill(SECOND["bank_name"])
+    page.locator("[name=acct_bic]").fill(SECOND["bic"])
+    language = page.locator(".langswitch a").filter(has_text="EN")
+    trigger = {"save": page.locator("#settings-form button[type=submit]"),
+               "language": language, "export": page.locator("#generate-btn")}[action]
+    with page.expect_response("**/settings/autosave*") as saved:
+        trigger.click()
+    assert saved.value.status == 422
+    expect(page.locator("#toast")).to_have_text(app.translate("de")["acct_incomplete"])
+    expect(page.locator("#master-change-pending")).to_be_visible()
+    expect(page.locator(".master-status .ok-check")).to_be_hidden()
+    expect(page.locator(".field-error [name=acct_iban]")).to_be_visible()
+    expect(holder).to_have_value(SECOND["account_name"])
+    assert app.load_seller() == SELLER
+    assert not list(app.OUTPUT_DIR.iterdir())
+    page.locator("[name=acct_iban]").fill(SECOND["iban"])
+    expect(page.locator(".master-status .ok-check")).to_be_visible()
+    language.click()
+    with page.expect_navigation():
+        page.locator("#change-confirm-button").click()
+    expect(holder).to_have_value(SECOND["account_name"])
+    assert app.load_seller()["accounts"] == [SECOND]
+
+
+def test_blank_international_number_blocks_export_until_corrected(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page, "/?edit_issuer=1")
+    fill_invoice(page)
+    page.locator("#add-account").click()
+    page.locator("[name=acct_kind]").select_option("intl")
+    page.locator("[name=acct_bank_name]").fill("Example Bank")
+    number = page.locator("[name=acct_account_number]")
+    number.fill("\ufeff \ufeff")
+    expect(page.locator(".field-error [name=acct_account_number]")).to_be_visible()
+    expect(page.locator("#bank-account-select option")).to_have_count(1)
+    with page.expect_response("**/settings/autosave*") as saved:
+        page.locator("#generate-btn").click()
+    assert saved.value.status == 422
+    expect(page.locator("#toast")).to_have_text(app.translate("de")["acct_incomplete"])
+    assert app.load_seller() == SELLER
+    assert not list(app.OUTPUT_DIR.iterdir())
+    number.fill("ACb 123")
+    choose_bank(page, "Example Bank")
+    page.locator("#generate-btn").click()
+    with page.expect_navigation() as exported:
+        page.locator("#change-confirm-button").click()
+    assert exported.value.status == 200
+    pdf, xml = exported_files("en16931")
+    assert "ACb 123" in pdf
+    assert xml.findtext(".//{*}PayeePartyCreditorFinancialAccount/{*}ProprietaryID") == "ACb 123"
+
+
+@pytest.mark.parametrize("bank_name", ["Example Bank", "Example  Bank"])
+def test_otherwise_identical_labels_show_only_the_extra_digit_needed_to_choose(live_page, bank_name):
     from playwright.sync_api import expect
 
     # These accounts share the bank, holder, BIC and last four digits.
     similar = dict(SECOND, iban="DE49120300000000232051", bic=SELLER["bic"],
-                   bank_name=SELLER["bank_name"], account_name=SELLER["account_name"])
-    seller = dict(SELLER, accounts=[similar, SECOND])
+                   bank_name=bank_name, account_name=SELLER["account_name"])
+    seller = dict(SELLER, bank_name="Example Bank", accounts=[similar, SECOND])
     app.save_seller(seller)
     page = open_editor(live_page)
     page.locator("#bank-select-wrap .unitsel-btn").click()

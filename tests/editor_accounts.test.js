@@ -27,6 +27,7 @@ function setup(primary, ...extras) {
   const elements = {"bank-select-wrap": wrap, "bank-account-select": select, "settings-form": form};
   const context = {
     window: {},
+    InvoiceCalc: require("../static/calc.js"),
     document: {getElementById: id => elements[id], createElement: () => ({dataset: {}})},
     Option: class { constructor(text, value) { this.textContent = text; this.value = value; } },
   };
@@ -113,4 +114,49 @@ test("the re-selection prompt never counts as a legacy account index", () => {
   assert.equal(select.label, "…2222");
   api.restore(select, "de 11 11");
   assert.equal(select.label, "…1111");
+});
+
+test("legacy keys use Python whitespace and never clean a BOM as a pasted IBAN", () => {
+  const {api, select} = setup({iban: "DE1111"}, {iban: " \ufeffDE 2222 "});
+  const second = select.options[1].value;
+  assert.equal(second, 'bank:v1:["iban","DE2222","","","",""]');
+  for (const key of ["\ufeff1", "\ufeff", "1\ufeff", "DE\ufeff2222", "\ufeff" + second, "00001"]) {
+    api.restore(select, key);
+    assert.equal(select.value, "bank:v1:unresolved", key);
+  }
+  for (const key of ["\u001c1\u0085", "de\u00852222", second]) {
+    api.restore(select, key);
+    assert.equal(select.value, second, key);
+  }
+});
+
+test("BOMs alone never create a payment option or change a valid proprietary ID", () => {
+  const {api, select, form} = setup({bank_kind: "intl", account_number: "\ufeff \ufeff"},
+    {kind: "intl", account_number: "ACb 123"}, {kind: "intl", account_number: "\ufeff"});
+  const key = 'bank:v1:["intl","ACB123","","","",""]';
+  assert.equal(select.options.length, 1);
+  api.restore(select, key);
+  assert.equal(select.value, key);
+  assert.equal(api.snapshot(select, form)[2][0], "ACb 123");
+});
+
+test("colliding account keys require review and snapshots follow the actual row", () => {
+  const {api, select, form, rows} = setup({iban: "DE1111"},
+    {kind: "intl", account_number: "ACb123"}, {kind: "intl", account_number: "ACB123"});
+  const second = select.options[2].value;
+  assert.equal(select.options[1].value, second);
+  api.restore(select, second);
+  assert.equal(select.value, "bank:v1:unresolved");
+  select.selectedIndex = 3;
+  assert.equal(api.snapshot(select, form)[2][0], "ACB123");
+  rows.pop();
+  api.sync();
+  assert.equal(select.value, "bank:v1:unresolved");
+});
+
+test("collapsed space in bank and holder labels still reveals distinct suffixes", () => {
+  const {select} = setup({iban: "DE02051", bank_name: "Test  Bank", account_name: "Test Co"},
+    {iban: "DE32051", bank_name: "Test Bank", account_name: "Test  Co"});
+  assert.deepEqual(select.options.map(o => o.textContent),
+    ["Test Bank · …02051 · Test Co", "Test Bank · …32051 · Test Co"]);
 });

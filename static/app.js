@@ -280,14 +280,7 @@ function validateMasterData() {
     markField(el, !ok);
     if (!ok) complete = false;
   });
-  // Zahlungskonto: je nach Kontotyp ist die IBAN oder die Kontonummer Pflicht; das
-  // jeweils andere (ausgeblendete) Feld nie rot markieren.
-  const intl = (form.querySelector('[name="bank_kind"]') || {}).value === "intl";
-  const keyEl = form.querySelector(`[name="${intl ? "account_number" : "iban"}"]`);
-  const keyOk = keyEl && keyEl.value.trim();
-  markField(keyEl, !keyOk);
-  markField(form.querySelector(`[name="${intl ? "iban" : "account_number"}"]`), false);
-  if (!keyOk) complete = false;
+  if (!bankAccounts.validate(form, markField)) complete = false;
   const check = document.querySelector(".ok-check");
   const warn = document.querySelector(".warn-badge");
   if (check) check.hidden = !complete;
@@ -674,7 +667,7 @@ function itemChoices(input) {
     it => !q || (it.description || "").toLowerCase().includes(q)
   );
   return {
-    options: pool.map(it => ({label: it.description, detail: it.unit_price})),
+    options: pool.map(it => ({label: it.description, detail: String(it.unit_price ?? "")})),
     choose: i => chooseComboItem(input, pool[i]),
   };
 }
@@ -684,16 +677,23 @@ function chooseComboItem(input, it) {
   if (!row) return;
   input.value = it.description || "";
   clearInvoiceInputError(input);
-  if (it.quantity) clearInvoiceInputError(row.querySelector(".qty"));
-  if (it.unit_price) clearInvoiceInputError(row.querySelector(".price"));
-  if (it.quantity) row.querySelector(".qty").value = InvoiceItems.quantityInputValue(it.quantity);
+  // Older customer files can contain numeric zeros as well as strings.
+  if (it.quantity != null && it.quantity !== "") {
+    const quantity = row.querySelector(".qty");
+    clearInvoiceInputError(quantity);
+    quantity.value = InvoiceItems.quantityInputValue(it.quantity);
+  }
+  if (it.unit_price != null && it.unit_price !== "") {
+    const price = row.querySelector(".price");
+    clearInvoiceInputError(price);
+    price.value = it.unit_price;
+  }
   const u = row.querySelector(".unit");
   if (u && it.unit != null) {
     restoreItemUnit(u, it.unit);
     if (it.unit) clearInvoiceInputError(u);
   }
   syncUnitDisplay(u);
-  if (it.unit_price) row.querySelector(".price").value = it.unit_price;
   editorMenus.closeItems();
   recalc();
   schedulePreview();
@@ -1152,7 +1152,12 @@ document.addEventListener("click", (e) => {
   const accRemove = e.target.closest(".acct-remove");
   if (accRemove) {
     const block = accRemove.closest(".extra-account");
-    if (block) { block.remove(); autosave.seller.schedule(); bankAccounts.sync(); } // entfernen + speichern
+    if (block) {
+      block.remove();
+      autosave.seller.schedule();
+      bankAccounts.sync();
+      validateMasterData();
+    }
     return;
   }
   if (e.target.closest("#add-row")) {

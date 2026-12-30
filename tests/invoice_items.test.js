@@ -2,11 +2,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const items = require("../static/invoice_items.js");
 
-test("quantity restoration preserves digits and empty inputs in HTML number fields", () => {
+test("quantity restoration preserves digits, empty inputs and invalid text for correction", () => {
   for (const [value, expected] of [
     ["+2", "2"], ["2.", "2"], ["2,e+2", "2e+2"], ["1.234,56", "1234.56"],
     ["+1.000000000000000001", "1.000000000000000001"], ["0", "0"], ["", ""],
     ["\u0085", ""], ["\u001c+2\u0085", "2"], ["\ufeff2", "\ufeff2"],
+    [0, "0"], ["1,5", "1.5"], ["1,,5", "1,,5"], ["-1,5", "-1.5"],
   ]) assert.equal(items.quantityInputValue(value), expected);
 });
 

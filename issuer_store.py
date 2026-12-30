@@ -16,6 +16,14 @@ SELLER_FIELDS = (
 )
 
 
+def clean_account_identifier(field: str, value: str) -> str:
+    """Drop pasted BOMs from IBANs. Preserve nonblank proprietary IDs verbatim."""
+    visible = value.replace("\ufeff", "").strip()
+    if field == "account_number" and visible:
+        return value
+    return visible
+
+
 def valid_seller(seller: object) -> bool:
     """Check the stored profile and counter before displaying or updating them."""
     def valid_text(record, fields):

@@ -67,10 +67,18 @@ window.EditorAutosave = (() => {
           const revision = form.querySelector('[name="seller_revision"]');
           body.set("seller_revision", revision.value);
           const response = await request(window.SELLER_AUTOSAVE_URL, {method: "POST", body}, interactive);
-          showPendingChange("master", response.status === 428);
+          showPendingChange("master", response.status === 428 || response.status === 422);
           if (response.status === 428) return false;
           if (response.status === 409) {
             handleConflict(await response.json(), interactive);
+            return false;
+          }
+          if (response.status === 422) {
+            if (interactive) {
+              const details = document.getElementById("master-data");
+              if (details) details.open = true;
+              window.EditorNotifications.error((await response.json()).message);
+            }
             return false;
           }
           if (!response.ok) throw new Error("Seller save failed");
