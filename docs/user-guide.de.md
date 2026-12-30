@@ -324,6 +324,11 @@ Im Archiv öffnet **Bearbeiten und neu erzeugen** eine Auswahl: Ohne Häkchen f�
 Original. Nur wenn du bestätigst, dass die Rechnung noch nicht versendet oder
 verbucht wurde, kannst du sie unter derselben Nummer überarbeiten.
 
+Bei älteren Rechnungen ordnet eRechnung das Bankkonto anhand der damals
+gespeicherten Ausstellerdaten zu. Fehlt das Konto oder ist die Zuordnung
+unklar, wähle es vor dem Export erneut aus. Das gilt auch für Vorlagen und
+Stornos. Ist kein Konto mehr hinterlegt, kannst du **Ohne Bankkonto** wählen.
+
 Bei der Überarbeitung bleiben Nummer und Ausstellerdaten erhalten. Erst der
 erfolgreich geprüfte Export ersetzt die aktuelle Fassung; die bisherigen PDF-,
 XML- und Rechnungsdaten bleiben im Versionsverlauf gespeichert. Frühere PDF- und

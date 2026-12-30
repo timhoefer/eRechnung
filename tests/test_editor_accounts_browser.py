@@ -96,7 +96,7 @@ def test_opening_legacy_invoice_promotes_an_unambiguous_selection_to_the_exact_k
 
     seller = dict(SELLER, accounts=[SECOND])
     app.save_seller(seller)
-    archived = {"invoice": {"number": "OLD", "bank_account": legacy},
+    archived = {"seller": seller, "invoice": {"number": "OLD", "bank_account": legacy},
                 "buyer": {"name": "Former customer"}, "items": []}
     (app.OUTPUT_DIR / "Rechnung_OLD.json").write_text(json.dumps(archived), encoding="utf-8")
     page = open_editor(live_page, "/?from=Rechnung_OLD.pdf")
@@ -105,13 +105,20 @@ def test_opening_legacy_invoice_promotes_an_unambiguous_selection_to_the_exact_k
     expect(page.frame_locator("#preview-frame").locator("body")).to_contain_text(SECOND["iban"])
 
 
-@pytest.mark.parametrize("legacy", ["\ufeff1", "\ufeff", "00001"])
-def test_corrupt_archived_account_stays_unresolved_until_explicit_choice(live_page, legacy):
+@pytest.mark.parametrize("legacy,with_issuer", [
+    ("\ufeff1", True), ("\ufeff", True), ("00001", True),
+    ("1", False), ("de89 3704 0044 0532 0130 00", False),
+])
+def test_unknown_archived_account_stays_unresolved_until_explicit_choice(live_page, legacy, with_issuer):
     from playwright.sync_api import expect
 
     seller = dict(SELLER, accounts=[SECOND])
     app.save_seller(seller)
     archived = {"invoice": {"number": "OLD", "bank_account": legacy}, "buyer": {}, "items": []}
+    # Corrupted values are unsafe even with the original issuer. A standalone
+    # template has no issuer to identify even a well-formed legacy reference.
+    if with_issuer:
+        archived["seller"] = seller
     app._write_json(app.OUTPUT_DIR / "Rechnung_OLD.json", archived)
     page = open_editor(live_page, "/?from=Rechnung_OLD.pdf")
     bank = page.locator("#bank-account-select")

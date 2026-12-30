@@ -299,6 +299,12 @@ unchecked, **Create correction** opens a new invoice with a new number and a
 reference to the original. Editing under the same number requires confirmation
 that the invoice has not yet been sent or booked.
 
+For older invoices, eRechnung identifies the bank account using the issuer
+details saved with the original. If the account is missing or the match is
+ambiguous, select an account again before exporting. This also applies to
+templates and cancellations. If no accounts remain, you can choose
+**No bank account**.
+
 Revisions keep the invoice number and original issuer details. Only a successfully
 validated export replaces the current version; the previous PDF, XML and saved
 invoice data remain in the version history. Download earlier PDF and XML files

@@ -15,7 +15,7 @@ from countries import COUNTRIES
 from i18n import t as translate
 from invoice_design import compact_header_layout, logo_dimensions, render_style, text_width
 from invoice_identity import is_prepayment_related
-from issuer_store import clean_account_identifier
+from issuer_store import clean_account_identifier, valid_seller
 from seller_legal import company_fields, legal_information
 from zugferd import TAX_TREATMENTS, _dec, compute_totals, fmt_money, loc, payment_amounts
 
@@ -112,6 +112,9 @@ class DuplicateBankAccount(BankSelectionError):
     """Multiple rows share the same versioned key, even after an explicit choice."""
 
 
+UNRESOLVED_ACCOUNT_KEY = "bank:v1:unresolved"
+
+
 def account_key(account: dict) -> str:
     """Versioned form key shared with EditorAccounts. Independent of list order."""
     intl = account["kind"] == "intl"
@@ -120,6 +123,22 @@ def account_key(account: dict) -> str:
               _norm_iban(account["swift" if intl else "bic"]),
               (account["bank_name"] or "").strip(), (account["account_name"] or "").strip()]
     return "bank:v1:" + json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
+
+
+def _legacy_account(accounts: list, key: str) -> dict | None:
+    """Distinguish a missing legacy reference from an ambiguous one."""
+    # Historical invoices used the number alone. Never guess between banks.
+    legacy = _norm_iban(key)
+    matches = [a for a in accounts if _norm_iban(_acct_id(a)) == legacy]
+    if len(matches) > 1:
+        raise BankSelectionError
+    if matches:
+        return matches[0]
+    # Legacy indices were canonical integers. Never treat a missing account
+    # such as 00000001 as an instruction to select the second bank.
+    if re.fullmatch(r"0|[1-9][0-9]{0,8}", key) and int(key) < len(accounts):
+        return accounts[int(key)]
+    return None
 
 
 def select_account(seller: dict, key, *, strict=False) -> dict | None:
@@ -137,20 +156,68 @@ def select_account(seller: dict, key, *, strict=False) -> dict | None:
         if matches:
             return matches[0]
         raise BankSelectionError
-    # Historical invoices used the number alone. Never guess between banks.
-    legacy = _norm_iban(k)
-    matches = [a for a in accounts if _norm_iban(_acct_id(a)) == legacy]
-    if len(matches) > 1:
-        raise BankSelectionError
-    if matches:
-        return matches[0]
-    # Legacy indices were canonical integers. Never treat a missing account
-    # such as 00000001 as an instruction to select the second bank.
-    if re.fullmatch(r"0|[1-9][0-9]{0,8}", k) and int(k) < len(accounts):
-        return accounts[int(k)]
+    match = _legacy_account(accounts, k)
+    if match is not None:
+        return match
     if strict and not (k == "0" and not accounts):
         raise BankSelectionError
     return accounts[0] if accounts else None
+
+
+def archived_account_key(draft: dict, current_seller: dict) -> str:
+    """Resolve legacy indices and numbers only in the issuer snapshot they came from."""
+    stored = draft.get("invoice", {}).get("bank_account")
+    key = str(stored if stored is not None else "").strip()
+    if key.startswith("bank:v1:"):
+        return key
+
+    original = draft.get("seller")
+    if not isinstance(original, dict) or not valid_seller(original):
+        # Standalone templates without a payment choice have no account to restore.
+        return UNRESOLVED_ACCOUNT_KEY if key else ""
+    try:
+        account = select_account(original, key, strict=True)
+    except BankSelectionError:
+        return UNRESOLVED_ACCOUNT_KEY
+    if account:
+        return account_key(account)
+    # Older versions also wrote index 0 when there was no bank at all.
+    # Don't silently attach a newly added account to that choice.
+    return UNRESOLVED_ACCOUNT_KEY if seller_accounts(current_seller) else ""
+
+
+def submitted_account_key(submitted: str | None, seller: dict, original: dict | None) -> str:
+    """Resolve the same payment choice for previews, exports and restored submissions."""
+    key = (submitted or "").strip()
+    if original is None or key.startswith("bank:v1:"):
+        return key
+    if not key and submitted is not None and not seller_accounts(seller):
+        return ""  # Explicit "No bank account", distinct from an omitted selector.
+
+    if not valid_seller(original.get("seller")):
+        return UNRESOLVED_ACCOUNT_KEY
+    previous = archived_account_key(original, seller)
+    if not key or previous == UNRESOLVED_ACCOUNT_KEY:
+        return previous
+
+    # A legacy number or index can refer to different banks after a change of
+    # routing code or list order. This applies to secondary accounts too.
+    try:
+        historical = _legacy_account(seller_accounts(original["seller"]), key)
+        accounts = seller_accounts(seller)
+        if historical is None:
+            # A new account can be requested by its explicit number. An index
+            # outside the original list cannot identify a later addition.
+            if any(_norm_iban(_acct_id(a)) == _norm_iban(key) for a in accounts):
+                return key  # select_account still checks uniqueness.
+            return UNRESOLVED_ACCOUNT_KEY
+        expected = account_key(historical)
+        if not any(account_key(a) == expected for a in accounts):
+            return expected  # Keep the missing key so the editor can request a replacement.
+        current = _legacy_account(accounts, key)
+    except BankSelectionError:
+        return UNRESOLVED_ACCOUNT_KEY
+    return expected if current and account_key(current) == expected else UNRESOLVED_ACCOUNT_KEY
 
 
 def xrechnung_missing(seller: dict, buyer: dict) -> list:

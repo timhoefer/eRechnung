@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from helpers import confirmed_post, export_invoice
+from helpers import confirmed_post, export_invoice, set_archived_bank_reference
 from lxml import html
 from test_issuer_profiles import FORM, SELLER, YEAR, add_issuer
 from test_issuer_profiles import client as client
@@ -15,6 +15,7 @@ import app as appmod
 import invoice_archive as archive
 import invoice_design as design
 import invoice_revisions as revisions
+from invoice_core import account_key, seller_accounts
 
 SOURCE = f"Invoice_{FORM['number']}.pdf"
 
@@ -48,6 +49,60 @@ def save(client, editor_url, **updates):
 
 def files(directory):
     return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+
+
+def export_legacy_bank(client, seller, selected, legacy):
+    appmod.save_seller(seller)
+    assert export_invoice(client, data=dict(FORM, bank_account=selected)).status_code == 200
+    set_archived_bank_reference(appmod.OUTPUT_DIR / SOURCE, legacy)
+
+
+@pytest.mark.parametrize("legacy", ["1", 1, "de89 3704 0044 0532 0130 00"], ids=["index", "integer", "iban"])
+def test_legacy_bank_retry_and_unchanged_revision_reuse_original_files(client, fast_generation, legacy):
+    seller = dict(SELLER, accounts=[dict(iban="DE89370400440532013000", bank_name="Second")])
+    selected = account_key(seller_accounts(seller)[1])
+    export_legacy_bank(client, seller, selected, legacy)
+    before = files(appmod.OUTPUT_DIR)
+    assert export_invoice(client, data=dict(FORM, bank_account=selected)).status_code == 200
+    assert save(client, begin(client), bank_account=selected).status_code == 200
+    assert not revisions.versions(appmod.OUTPUT_DIR, SOURCE)
+    assert files(appmod.OUTPUT_DIR) == before
+
+
+def test_legacy_bank_zero_without_accounts_still_means_no_bank(client, fast_generation):
+    seller = dict(SELLER, iban="", bic="", bank_name="", account_name="")
+    export_legacy_bank(client, seller, "", 0)
+    before = files(appmod.OUTPUT_DIR)
+    assert save(client, begin(client), bank_account="").status_code == 200
+    assert files(appmod.OUTPUT_DIR) == before
+
+
+def test_legacy_bank_retry_still_requires_exact_receipt(client, fast_generation):
+    selected = account_key(seller_accounts(SELLER)[0])
+    export_legacy_bank(client, SELLER, selected, "0")
+    path = (appmod.OUTPUT_DIR / SOURCE).with_suffix(".json")
+    record = json.loads(path.read_bytes())
+    record["invoice"]["bank_account"] = 0  # Same bank, but the original receipt covers a string.
+    path.write_bytes(archive.canonical(record))
+    before = files(appmod.OUTPUT_DIR)
+    assert export_invoice(client, data=dict(FORM, bank_account=selected)).status_code == 409
+    assert files(appmod.OUTPUT_DIR) == before
+
+
+@pytest.mark.parametrize("legacy", ["1", "0123 4567", "00000001", ""])
+def test_changed_or_ambiguous_legacy_bank_requires_real_revision(client, fast_generation, legacy):
+    first = dict(kind="intl", account_number="01234567", routing="000000001", swift="AAAAUS01")
+    second = dict(first, routing="000000002", swift="BBBBUS02")
+    seller = dict(SELLER, iban="", bic="", accounts=[first, second])
+    new_key, old_key = map(account_key, seller_accounts(seller))
+    export_legacy_bank(client, seller, old_key, legacy)
+    before = files(appmod.OUTPUT_DIR)
+    assert export_invoice(client, data=dict(FORM, bank_account=new_key)).status_code == 409
+    assert files(appmod.OUTPUT_DIR) == before
+    assert save(client, begin(client), bank_account=new_key).status_code == 200
+    assert len(revisions.versions(appmod.OUTPUT_DIR, SOURCE)) == 1
+    record = json.loads((appmod.OUTPUT_DIR / SOURCE).with_suffix(".json").read_bytes())
+    assert record["invoice"]["bank_account"] == new_key
 
 
 def export_previous_design(client, monkeypatch, old, profile):
