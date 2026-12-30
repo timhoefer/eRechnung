@@ -13,6 +13,7 @@ from lxml import html
 from werkzeug.datastructures import MultiDict
 
 import app as m
+import invoice_journal
 
 YEAR = date.today().year
 COMPANY = "b" * 32
@@ -119,7 +120,7 @@ def selected(client, pairs, issuer="all"):
 def test_large_csv_selection_exports_every_invoice(archive, count, monkeypatch):
     # This transport/selection stress test uses placeholder files; document
     # consistency is exercised with real PDF/XML in test_journal_consistency.
-    monkeypatch.setattr(m, "verify_csv_source", lambda *args: {})
+    monkeypatch.setattr(invoice_journal, "verify_csv_source", lambda *args: {})
     client, folders = archive
     template = json.loads((folders["default"] / FILE).with_suffix(".json").read_text())
     pairs = []

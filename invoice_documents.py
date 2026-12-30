@@ -16,6 +16,25 @@ from invoice_journal import (
 )
 
 
+def correction_record(draft: dict | None, identity: str) -> bool:
+    """Shared eligibility check; actual correction requests always reread their source."""
+    return (isinstance(draft, dict) and belongs_to_issuer(draft, identity)
+            and isinstance(draft.get("invoice"), dict) and bool(draft["invoice"].get("number"))
+            and isinstance(draft.get("seller"), dict) and bool(draft["seller"].get("name"))
+            and isinstance(draft.get("buyer"), dict) and isinstance(draft.get("items"), list))
+
+
+def record_number(data: dict | None) -> str:
+    invoice = (data or {}).get("invoice")
+    number = invoice.get("number") if isinstance(invoice, dict) else None
+    return number.strip() if isinstance(number, str) else ""
+
+
+def is_cancellation(record: dict | None) -> bool:
+    invoice = (record or {}).get("invoice")
+    return isinstance(invoice, dict) and invoice.get("doc_type") == "381"
+
+
 class DisplaySummary(dict):
     """Read-only fields from one sidecar version in the bounded archive cache."""
 

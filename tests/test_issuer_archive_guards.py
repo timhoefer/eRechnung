@@ -12,6 +12,7 @@ from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app
+import invoice_journal
 
 
 def test_missing_profile_output_blocks_reissue_and_move(client, fast_generation, tmp_path):
@@ -102,7 +103,7 @@ def test_desktop_csv_does_not_recreate_disconnected_archive(client, fast_generat
     app._write_json(folder / "seller.json", SELLER)
     fields = dict(FORM, issuer=other)
     assert export_invoice(client, data=fields).status_code == 200
-    verify = app.verify_csv_inventory
+    verify = invoice_journal.verify_csv_inventory
 
     def disconnect(*args, **kwargs):
         result = verify(*args, **kwargs)
@@ -111,7 +112,7 @@ def test_desktop_csv_does_not_recreate_disconnected_archive(client, fast_generat
         return result
 
     with monkeypatch.context() as patch:
-        patch.setattr(app, "verify_csv_inventory", disconnect)
+        patch.setattr(invoice_journal, "verify_csv_inventory", disconnect)
         patch.setitem(app.app.config, "DESKTOP", True)
         patch.setattr(app, "sys", SimpleNamespace(platform="darwin"))
         patch.setattr(app, "reveal_in_finder", lambda path: True)

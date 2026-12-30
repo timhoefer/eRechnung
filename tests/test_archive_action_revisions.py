@@ -14,6 +14,7 @@ from test_issuer_profiles import fast_generation as fast_generation
 
 import app
 import invoice_archive
+import invoice_journal
 import invoice_revisions
 
 FETCH = {"X-Requested-With": "fetch"}
@@ -116,7 +117,7 @@ def test_sync_during_inventory_cannot_rebind_displayed_archive_actions(client, f
     with app.app.test_request_context("/"):
         reference = app.archived_invoices()[0]["384"]
     archive_row(client)  # Also exercise a warmed summary cache.
-    verify = app.verify_csv_inventory
+    verify = invoice_journal.verify_csv_inventory
 
     def replace_before_pagination(*args):
         path = (app.OUTPUT_DIR / SOURCE).with_suffix(".json")
@@ -126,7 +127,7 @@ def test_sync_during_inventory_cannot_rebind_displayed_archive_actions(client, f
         return verify(*args)
 
     with monkeypatch.context() as patch:
-        patch.setattr(app, "verify_csv_inventory", replace_before_pagination)
+        patch.setattr(invoice_journal, "verify_csv_inventory", replace_before_pagination)
         row = archive_row(client)
     assert FORM["buyer_name"] in row.text_content()
     assert client.get(reference).status_code == 409
@@ -477,7 +478,7 @@ def test_swap_after_first_revision_check(client, fast_generation, monkeypatch, k
     monkeypatch.setitem(app.app.config, "DESKTOP", kind == "reveal")
     page = html.fromstring(client.get("/settings/panel").data)
     row = page.xpath('//tr[@class="arch-row"]')[0]
-    scan = app.archive_documents
+    scan = invoice_archive.archive_documents
     done = False
 
     def replace_once(*args, **kwargs):
@@ -487,7 +488,7 @@ def test_swap_after_first_revision_check(client, fast_generation, monkeypatch, k
             sync()
         return scan(*args, **kwargs)
 
-    monkeypatch.setattr(app, "archive_documents", replace_once)
+    monkeypatch.setattr(invoice_archive, "archive_documents", replace_once)
     monkeypatch.setattr(app, "reveal_in_finder", lambda path: pytest.fail(f"Revealed {path}"))
     if kind == "selection":
         entries = [json.loads(v) for v in page.xpath('//*[@data-archive-entry]/@value')]
