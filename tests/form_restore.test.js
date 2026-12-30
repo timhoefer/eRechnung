@@ -24,7 +24,7 @@ function loadApp(beforeStart) {
     InvoiceCalc: require("../static/calc.js"),
     InvoiceItems: require("../static/invoice_items.js"),
   });
-  for (const name of ["editor_dialogs.js", "editor_dropdowns.js", "editor_notifications.js", "editor_autosave.js"]) {
+  for (const name of ["editor_dialogs.js", "editor_dropdowns.js", "editor_notifications.js", "editor_accounts.js", "editor_autosave.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../static", name), "utf8"), context);
   }
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);
@@ -2324,7 +2324,7 @@ test("a queued customer edit uses the confirmed name and its own snapshot of buy
 });
 
 test("a missing editor dependency leaves the language draft available on reload", () => {
-  for (const missing of ["InvoiceCalc", "InvoiceItems", "EditorAutosave"]) {
+  for (const missing of ["InvoiceCalc", "InvoiceItems", "EditorAutosave", "EditorAccounts"]) {
     const key = "erechnung:lang:legacy:default";
     const draft = JSON.stringify({buyer_name: ["Studio Nord"]});
     const storage = new Map([[key, draft], [key + ":target", "#draft-once"]]);
