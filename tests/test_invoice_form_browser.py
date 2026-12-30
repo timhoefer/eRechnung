@@ -132,6 +132,24 @@ def test_country_change_updates_totals_and_clears_previous_vat_error(live_page, 
     assert submit_invoice(page) == 200
 
 
+@pytest.mark.parametrize('width,height', [(960, 640), (1280, 1000)])
+def test_missing_vat_is_visible_before_focus_can_move_again(live_page, width, height):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    page.set_viewport_size({'width': width, 'height': height})
+    page.locator('#buyer_country').select_option('AT')
+    page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+    vat = page.locator('[name=buyer_vat_id]')
+    assert vat.evaluate('el => el.getBoundingClientRect().bottom < 0')
+    # Check within the same event turn. Moving focus can cancel WebKit's deferred scroll.
+    assert vat.evaluate("""el => {
+        document.getElementById('generate-btn').click();
+        const rect = el.closest('label').getBoundingClientRect();
+        return document.activeElement === el && el.validity.customError
+            && Math.round(rect.top) >= 0 && Math.round(rect.bottom) <= window.innerHeight;
+    }""")
+
+
 def test_picking_saved_customer_revalidates_vat_and_price(live_page):
     from playwright.sync_api import expect
 
@@ -863,11 +881,12 @@ def test_locked_archive_file_shows_server_error_and_keeps_row(live_page, client,
     assert not (m.OUTPUT_DIR / '.archive-pending').exists()
 
 
-def test_typing_past_known_reference_clears_only_the_suggested_date(live_page, fast_generation):
+@pytest.mark.parametrize('kind', ['381', '384'])
+def test_typing_past_known_reference_clears_only_the_suggested_date(live_page, kind):
     seed_archive(1)
     page = open_editor(live_page)
     fill_invoice(page)
-    page.locator('#doc_type').select_option('384')
+    page.locator('#doc_type').select_option(kind)
     ref = page.locator('[name=ref_number]')
     ref_date = page.locator('[name=ref_date]')
     ref.fill('TEST-0000')
@@ -877,11 +896,61 @@ def test_typing_past_known_reference_clears_only_the_suggested_date(live_page, f
     ref.press('Tab')
     assert ref.input_value() == 'TEST-00002'
     assert ref_date.input_value() == ''
+    assert page.locator('[name=_auto_ref_number]').input_value() == ''
+    # WebKit can report validity.valid while still blocking the form submission.
+    assert ref_date.evaluate('el => el.checkValidity()')
     assert submit_invoice(page) == 200
-    saved, = [json.loads(path.read_text(encoding='utf-8'))['invoice']
-              for path in m.OUTPUT_DIR.glob('*.json') if path.stem != 'Rechnung_TEST-0000']
+    path, = [p for p in m.OUTPUT_DIR.glob('*.json') if p.stem != 'Rechnung_TEST-0000']
+    saved = json.loads(path.read_text(encoding='utf-8'))['invoice']
     assert saved['ref_number'] == 'TEST-00002'
     assert not saved['ref_date']
+    text, xml = exported_files('en16931', path.with_suffix('.pdf'))
+    assert 'TEST-00002' in text
+    reference = xml.find('.//{*}InvoiceReferencedDocument')
+    assert reference.findtext('{*}IssuerAssignedID') == 'TEST-00002'
+    assert reference.find('{*}FormattedIssueDateTime') is None
+
+
+def test_clearing_suggested_date_keeps_an_existing_validation_error(live_page):
+    seed_archive(1)
+    page = open_editor(live_page)
+    page.locator('#doc_type').select_option('384')
+    ref = page.locator('[name=ref_number]')
+    ref_date = page.locator('[name=ref_date]')
+    ref.fill('TEST-0000')
+    assert ref_date.input_value()
+    ref_date.evaluate("el => el.setCustomValidity('Existing error')")
+    ref.fill('TEST-00002')
+    assert ref_date.input_value() == ''
+    assert ref_date.evaluate('el => el.validationMessage') == 'Existing error'
+    assert not ref_date.evaluate('el => el.checkValidity()')
+
+
+def test_cleared_deadline_remains_valid_after_language_switch(live_page, fast_generation):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    due = page.locator('[name=due_date]')
+    due.fill('')
+    assert due.evaluate('el => el.checkValidity()')
+    with page.expect_navigation():
+        page.locator('.langswitch a').filter(has_text='EN').click()
+    assert due.input_value() == ''
+    assert due.evaluate('el => el.checkValidity()')
+    assert submit_invoice(page) == 200
+
+
+def test_removing_item_period_does_not_block_export(live_page, fast_generation):
+    page = open_editor(live_page)
+    fill_invoice(page)
+    page.locator('#items .add-extras').click()
+    page.locator('[name=item_start]').fill('2025-03-01')
+    page.locator('[name=item_end]').fill('2025-03-04')
+    page.locator('#items .del-extras').click()
+    for name in ('item_start', 'item_end'):
+        field = page.locator(f'[name={name}]')
+        assert field.input_value() == ''
+        assert field.evaluate('el => el.checkValidity()')
+    assert submit_invoice(page) == 200
 
 
 def test_manually_edited_reference_date_survives_typing(live_page):
