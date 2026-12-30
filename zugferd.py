@@ -8,6 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any, cast
 
 from invoice_identity import is_prepayment_related
+from issuer_store import clean_account_identifier
 from seller_legal import legal_information
 
 TWO = Decimal("0.01")
@@ -504,22 +505,24 @@ def build_xml(data) -> bytes:
         "swift": seller.get("swift", ""),
     }
     kind = acct.get("kind") or ("intl" if acct.get("account_number") else "iban")
+    field = "account_number" if kind == "intl" else "iban"
+    identifier = clean_account_identifier(field, acct.get(field) or "")
     if kind == "intl":
         # International (kein SEPA): Kontonummer als ProprietaryID, SWIFT als BIC.
         # Routing/ABA hat in EN16931 kein eigenes Feld -> nur im PDF-Zahlblock.
-        if acct.get("account_number"):
+        if identifier:
             pm = PaymentMeans()
             pm.type_code = "30"  # Credit transfer (non-SEPA / international)
-            pm.payee_account.proprietary_id = acct["account_number"]
+            pm.payee_account.proprietary_id = identifier
             if acct.get("account_name"):
                 pm.payee_account.account_name = acct["account_name"]
             if acct.get("swift"):
                 pm.payee_institution.bic = acct["swift"]
             doc.trade.settlement.payment_means.add(pm)
-    elif acct.get("iban"):
+    elif identifier:
         pm = PaymentMeans()
         pm.type_code = "58"  # SEPA credit transfer
-        pm.payee_account.iban = acct["iban"]
+        pm.payee_account.iban = identifier
         if acct.get("account_name"):
             pm.payee_account.account_name = acct["account_name"]
         if acct.get("bic"):

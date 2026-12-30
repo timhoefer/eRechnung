@@ -5,11 +5,41 @@ window.EditorAccounts = (() => {
   const unresolved = "bank:v1:unresolved";
 
   function normalize(value) {
-    return value.replace(/\s+/g, "").toUpperCase();
+    // Match Python str.split(). JS \s would silently remove U+FEFF from
+    // archived keys and overlook some whitespace recognized by Python.
+    return value.replace(/[\p{White_Space}\u001c-\u001f]+/gu, "").toUpperCase();
+  }
+
+  function clean(name, value) {
+    // Match clean_account_identifier. BOMs alone aren't an account number,
+    // but a nonempty proprietary ID must retain its exact spelling.
+    if (name.endsWith("iban") || name.endsWith("account_number")) {
+      const visible = InvoiceCalc.trimNumericInput(value.replace(/\ufeff/g, ""));
+      if (!visible || name.endsWith("iban")) return visible;
+    }
+    return InvoiceCalc.trimNumericInput(value);
+  }
+
+  function validate(form, markField) {
+    let complete = true;
+    for (const box of [form, ...form.querySelectorAll(".extra-account")]) {
+      // An untouched additional row is optional. As soon as any of its
+      // fields is populated, highlight the identifier for the active kind.
+      const required = box === form || [...box.querySelectorAll("input")].some(el => clean(el.name, el.value));
+      const prefix = box === form ? "" : "acct_";
+      const intl = box.querySelector(".acct-kind")?.value === "intl";
+      for (const field of ["iban", "account_number"]) {
+        const el = box.querySelector('[name="' + prefix + field + '"]');
+        const missing = required && field === (intl ? "account_number" : "iban") && !clean(field, el?.value || "");
+        markField(el, missing);
+        if (missing) complete = false;
+      }
+    }
+    return complete;
   }
 
   function read(box, prefix) {
-    const field = name => box.querySelector('[name="' + prefix + name + '"]')?.value.trim() || "";
+    const field = name => clean(name, box.querySelector('[name="' + prefix + name + '"]')?.value || "");
     const kind = field(prefix ? "kind" : "bank_kind") || "iban";
     const intl = kind === "intl";
     const paymentFields = [field(intl ? "account_number" : "iban"),
@@ -32,9 +62,10 @@ window.EditorAccounts = (() => {
   // The key normalizes whitespace and case. A PDF or XML can still change
   // if only the spelling or the fallback payee changes during a pending save.
   function snapshot(select, form) {
-    const account = collect(form).find(a => a.key === select.value);
+    const source = select.options[select.selectedIndex]?.accountSource;
+    const account = collect(form).find(a => a.box === source);
     if (!account) return [select.name, select.value];
-    const payee = account.holder || form.querySelector('[name="name"]')?.value.trim() || "";
+    const payee = account.holder || InvoiceCalc.trimNumericInput(form.querySelector('[name="name"]')?.value);
     return [select.name, select.value, account.paymentFields, payee];
   }
 
@@ -44,9 +75,12 @@ window.EditorAccounts = (() => {
   }
 
   function labels(accounts) {
-    const short = accounts.map(account => label(account));
-    const details = accounts.map(a => [a.routing, a.code, a.holder].filter(Boolean).join(" · "));
-    return accounts.map((account, index) => {
+    // The browser collapses spaces in option text. Compare what is visible
+    // without modifying the bank name or holder used in the payment key.
+    const visible = text => text.replace(/\s+/g, " ").trim();
+    const short = accounts.map(account => visible(label(account)));
+    const details = accounts.map(a => visible([a.routing, a.code, a.holder].filter(Boolean).join(" · ")));
+    const texts = accounts.map((account, index) => {
       let duplicate = false;
       let digits = 4;
       for (let i = 0; i < accounts.length; i++) {
@@ -61,13 +95,15 @@ window.EditorAccounts = (() => {
                account.number[account.number.length - common - 1] === other[other.length - common - 1]) common++;
         digits = Math.max(digits, common + 1);
       }
-      return duplicate ? [label(account, digits), details[index]].filter(Boolean).join(" · ") : short[index];
+      return duplicate ? [visible(label(account, digits)), details[index]].filter(Boolean).join(" · ") : short[index];
     });
+    // Identical numbers can still belong to separate rows in the issuer form.
+    return texts.map((text, i) => texts.indexOf(text) === texts.lastIndexOf(text) ? text : text + " (" + (i + 1) + ")");
   }
 
   function resolve(options, key) {
-    const exact = options.findIndex(option => option.value === key);
-    if (exact >= 0 || key.startsWith("bank:v1:")) return exact;
+    const exact = options.filter(option => option.value === key);
+    if (exact.length || key.startsWith("bank:v1:")) return exact.length === 1 ? options.indexOf(exact[0]) : -1;
     // A legacy number takes priority over an index, even if ambiguous.
     const number = normalize(key);
     const matches = options.filter(option => option.dataset?.number === number);
@@ -83,7 +119,7 @@ window.EditorAccounts = (() => {
 
   function create(syncDisplay) {
     function restore(select, stored) {
-      const key = String(stored ?? "").trim();
+      const key = InvoiceCalc.trimNumericInput(stored);
       if (!key || (!select.options.length && key === "0")) return;
       const index = resolve(Array.from(select.options), key);
       if (index >= 0) select.selectedIndex = index;
@@ -121,18 +157,18 @@ window.EditorAccounts = (() => {
         option.textContent = texts[index];
         select.appendChild(option);
       });
-      // Follow the selected row even if it temporarily has the same key as
-      // another row. Use the stored key only if that row is no longer present.
+      // Follow the selected row even if it temporarily shares another
+      // row's key. If it disappears, never switch to the other row.
       const current = accounts.findIndex(account => account.box === source);
       if (current >= 0) {
         select.selectedIndex = current;
         syncDisplay(select);
       } else {
-        restore(select, previous || accounts[0]?.key);
+        restore(select, source ? unresolved : previous || accounts[0]?.key);
       }
     }
 
-    return {sync, restore, snapshot};
+    return {sync, restore, snapshot, validate};
   }
 
   return {create};

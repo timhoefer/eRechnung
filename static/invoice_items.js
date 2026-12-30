@@ -18,8 +18,8 @@
   // pass validation even when it removes a free line or a service period.
   const reviewIfLost = new Set(["description", "item_start", "item_end", "item_discount_reason"]);
 
-  // HTML number inputs reject a leading plus and a trailing decimal point.
-  // Preserve all digits and keep deliberately cleared quantities empty.
+  // Keep the canonical spelling used by older drafts. Preserve all digits,
+  // deliberately cleared quantities and invalid text that still needs fixing.
   function quantityInputValue(value) {
     const text = calc.trimNumericInput(value);
     if (!text) return "";

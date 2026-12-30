@@ -7,6 +7,7 @@ from lxml import etree
 from test_browser_workflows import browser as browser
 from test_browser_workflows import fill_invoice, open_editor, submit_invoice
 from test_browser_workflows import live_page as live_page
+from test_export_consistency import exported_files
 from test_issuer_profiles import client as client
 
 import app
@@ -40,6 +41,83 @@ def assert_exported_totals(lines, total):
                      '/*[local-name()="LineTotalAmount"]/text()')
     assert [Decimal(amount) for amount in net] == lines
     assert root.xpath('//*[local-name()="GrandTotalAmount"]/text()') == [total]
+
+
+@pytest.mark.parametrize("locale", ["en-US", "de-DE"])
+@pytest.mark.parametrize("text", ["1.5", "1,5"])
+def test_typed_decimal_quantity_reaches_preview_pdf_and_xml(live_page, browser, locale, text):
+    from playwright.sync_api import expect
+
+    _, base = live_page
+    context = browser.new_context(locale=locale)
+    try:
+        context.add_cookies([{"name": "lang", "value": "de", "url": base}])
+        page = open_editor((context.new_page(), base))
+        fill_invoice(page)
+        quantity = page.locator("[name=quantity]")
+        quantity.fill("")
+        # A browser can discard a single comma keystroke in a number input.
+        quantity.press_sequentially(text)
+        expect(quantity).to_have_value(text)
+        expect(page.locator("#t-grand")).to_have_text("178,50")
+        preview = page.frame_locator("#preview-frame")
+        expect(preview.locator("table.items tbody td").nth(1)).to_have_text("1.5 Pieces")
+        expect(preview.locator(".grand .amt")).to_have_text("EUR 178.50")
+        assert submit_invoice(page) == 200
+        pdf, xml = exported_files("en16931")
+        assert "1.5 Pieces" in pdf and "EUR 178.50" in pdf
+        assert Decimal(xml.findtext(".//{*}BilledQuantity")) == Decimal("1.5")
+        assert Decimal(xml.findtext(".//{*}GrandTotalAmount")) == Decimal("178.50")
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("invalid", ["-1", "1,,5", "1e", ""])
+def test_quantity_rejected_then_corrected_by_pasting_and_restored(live_page, invalid):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    fill_invoice(page, quantity=invalid)
+    quantity = page.locator("[name=quantity]")
+    expect(page.locator("#totals-provisional")).to_be_visible()
+    assert submit_invoice(page) == 422
+    expect(quantity).to_have_value(invalid)
+    expect(quantity).to_have_attribute("aria-invalid", "true")
+    assert not list(app.OUTPUT_DIR.iterdir())
+    quantity.select_text()
+    page.keyboard.insert_text("1,5")
+    expect(quantity).to_have_value("1,5")
+    expect(page.locator("#totals-provisional")).to_be_hidden()
+    switch_language(page)
+    expect(quantity).to_have_value("1.5")
+    expect(page.locator("#t-grand")).to_have_text("178.50")
+    assert submit_invoice(page) == 200
+    assert_exported_totals([150], "178.50")
+
+
+@pytest.mark.parametrize("quantity,price", [(2, 0), (2, "0"), (0, 0)])
+def test_saved_free_item_replaces_previous_price_through_export(live_page, quantity, price):
+    from playwright.sync_api import expect
+
+    item = dict(description="Included", quantity=quantity, unit="HUR", unit_price=price)
+    app._write_json(app.CUSTOMERS_FILE, [dict(name="Client", items=[item])])
+    page = open_editor(live_page)
+    fill_invoice(page)
+    row = add_position(page, "", "150")
+    row.locator("[name=description]").click()
+    page.locator(".combo-menu:visible .combo-opt").filter(has_text="Included").click()
+    expect(row.locator("[name=quantity]")).to_have_value(str(quantity))
+    expect(row.locator("[name=unit_price]")).to_have_value("0")
+    expect(row.locator(".line-sum")).to_have_text("0,00")
+    amounts = page.frame_locator("#preview-frame").locator("table.items tbody tr").last.locator("td").last
+    expect(amounts).to_have_text("EUR 0.00")
+    assert submit_invoice(page) == 200
+    pdf, xml = exported_files("en16931")
+    amount = "2 Hours" if quantity else "0 Hour"
+    assert f"Included {amount} EUR 0.00 EUR 0.00" in pdf
+    prices = xml.findall(".//{*}NetPriceProductTradePrice/{*}ChargeAmount")
+    assert [Decimal(amount.text) for amount in prices] == [100, 0]
+    assert_exported_totals([100, 0], "119.00")
 
 
 @pytest.mark.parametrize("field,add_third,switch", [

@@ -73,6 +73,7 @@ from invoice_archive import (
 from invoice_core import (
     UNITS,
     BankSelectionError,
+    DuplicateBankAccount,
     account_key,
     datefmt_filter,
     money_filter,
@@ -94,7 +95,7 @@ from invoice_validation import (
     read_invoice_header,
     validate_invoice_inputs,
 )
-from issuer_store import SELLER_FIELDS, valid_seller
+from issuer_store import SELLER_FIELDS, clean_account_identifier, valid_seller
 from issuer_store import seller_revision as seller_revision
 from seller_legal import LEGAL_FIELDS
 from version import __version__ as APP_VERSION
@@ -1319,12 +1320,19 @@ def save_seller(data: dict) -> None:
     _write_json(seller_file(), data)
 
 
+class IncompleteAccount(ValueError):
+    """An additional payment account has details but no active identifier."""
+
+
 def save_seller_form() -> tuple[dict, int]:
     """Compare and write under DATA_LOCK; an old tab must never overwrite newer data."""
     seller = load_seller()
     expected = request.form.get("seller_revision")
     current_revision = seller_revision(seller)
-    updated = apply_seller_form(dict(seller), request.form)
+    try:
+        updated = apply_seller_form(dict(seller), request.form)
+    except IncompleteAccount:
+        return {"ok": False, "message": translate(get_ui_lang(request))["acct_incomplete"]}, 422
     updated_revision = seller_revision(updated)
     if not expected or (expected != current_revision and updated_revision != current_revision):
         return {"ok": False, "message": translate(get_ui_lang(request))["master_conflict"]}, 409
@@ -1347,6 +1355,8 @@ def apply_seller_form(seller: dict, form) -> dict:
     for field in SELLER_FIELDS:
         if field in form:
             value = form.get(field, "").strip()
+            if field in ("iban", "account_number"):
+                value = clean_account_identifier(field, value)
             # Keep the revision of existing issuers stable when no company details are set.
             if field in LEGAL_FIELDS and not value:
                 seller.pop(field, None)
@@ -1363,40 +1373,24 @@ def apply_seller_form(seller: dict, form) -> dict:
     # (iban/bic/...); zusätzliche Konten landen in seller["accounts"]. Nur anfassen,
     # wenn das Formular die Sektion wirklich enthält -> Teil-Posts wischen nichts weg.
     if form.get("has_accounts_section"):
-        kinds = form.getlist("acct_kind")
-        holders = form.getlist("acct_account_name")
-        banks = form.getlist("acct_bank_name")
-        ibans = form.getlist("acct_iban")
-        bics = form.getlist("acct_bic")
-        accnums = form.getlist("acct_account_number")
-        routings = form.getlist("acct_routing")
-        swifts = form.getlist("acct_swift")
-
-        def at(lst: list, j: int) -> str:
-            return lst[j].strip() if j < len(lst) else ""
-
-        # Jede Konto-Zeile liefert genau einen Eintrag in jeder getlist (alle Felder
-        # sind stets im DOM), daher fluchten die Listen über den Zeilenindex.
+        columns = {name: form.getlist("acct_" + name) for name in ("kind", *issuer_store.ACCOUNT_FIELDS)}
+        count = max(map(len, columns.values()))
+        # Older forms omit entire columns. A short column could silently
+        # attach an identifier to the wrong bank or holder.
+        if any(values and len(values) != count for values in columns.values()):
+            raise IncompleteAccount
         extras = []
-        n = max(len(kinds), len(ibans), len(accnums))
-        for i in range(n):
-            if at(kinds, i) == "intl":
-                accnum = at(accnums, i)
-                if not accnum:  # leere Blöcke überspringen
-                    continue
-                extras.append({
-                    "kind": "intl", "account_name": at(holders, i),
-                    "bank_name": at(banks, i), "account_number": accnum,
-                    "routing": at(routings, i), "swift": at(swifts, i),
-                })
-            else:
-                iban = at(ibans, i)
-                if not iban:  # leere Blöcke überspringen
-                    continue
-                extras.append({
-                    "kind": "iban", "account_name": at(holders, i),
-                    "bank_name": at(banks, i), "iban": iban, "bic": at(bics, i),
-                })
+        for i in range(count):
+            row = {name: values[i].strip() if values else "" for name, values in columns.items()}
+            kind = row.pop("kind") or "iban"
+            for field in ("iban", "account_number"):
+                row[field] = clean_account_identifier(field, row[field])
+            if not any(row.values()):
+                continue
+            fields = ("account_number", "routing", "swift") if kind == "intl" else ("iban", "bic")
+            if kind not in ("iban", "intl") or not row[fields[0]]:
+                raise IncompleteAccount
+            extras.append({"kind": kind, **{name: row[name] for name in ("account_name", "bank_name", *fields)}})
         seller["accounts"] = extras
     return seller
 
@@ -2211,7 +2205,8 @@ def preview_pdf():
 
 @app.errorhandler(BankSelectionError)
 def bank_selection_error(error):
-    message = translate(get_ui_lang(request))["bank_choose_again"]
+    key = "bank_duplicate" if isinstance(error, DuplicateBankAccount) else "bank_choose_again"
+    message = translate(get_ui_lang(request))[key]
     if request.endpoint == "generate":
         flash(message, "err")
         return index(submitted_form=request.form), 422

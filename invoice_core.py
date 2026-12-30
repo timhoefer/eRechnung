@@ -15,6 +15,7 @@ from countries import COUNTRIES
 from i18n import t as translate
 from invoice_design import compact_header_layout, logo_dimensions, render_style, text_width
 from invoice_identity import is_prepayment_related
+from issuer_store import clean_account_identifier
 from seller_legal import company_fields, legal_information
 from zugferd import TAX_TREATMENTS, _dec, compute_totals, fmt_money, loc, payment_amounts
 
@@ -62,8 +63,8 @@ def _norm_account(a: dict) -> dict:
         "kind": kind,
         "account_name": a.get("account_name", ""),
         "bank_name": a.get("bank_name", ""),
-        "iban": a.get("iban") or "", "bic": a.get("bic", ""),
-        "account_number": a.get("account_number") or "",
+        "iban": clean_account_identifier("iban", a.get("iban") or ""), "bic": a.get("bic", ""),
+        "account_number": clean_account_identifier("account_number", a.get("account_number") or ""),
         "routing": a.get("routing", ""), "swift": a.get("swift", ""),
     }
 
@@ -102,6 +103,10 @@ class BankSelectionError(ValueError):
     """The selected payment account cannot be uniquely identified."""
 
 
+class DuplicateBankAccount(BankSelectionError):
+    """Multiple rows share the same versioned key, even after an explicit choice."""
+
+
 def account_key(account: dict) -> str:
     """Versioned form key shared with EditorAccounts. Independent of list order."""
     intl = account["kind"] == "intl"
@@ -119,9 +124,13 @@ def select_account(seller: dict, key, *, strict=False) -> dict | None:
     if not k:
         return accounts[0] if accounts else None
     if k.startswith("bank:v1:"):
-        for account in accounts:
-            if account_key(account) == k:
-                return account
+        # A proprietary ID is printed verbatim. Two different spellings can
+        # have the same normalized v1 key and must never select the first row.
+        matches = [account for account in accounts if account_key(account) == k]
+        if len(matches) > 1:
+            raise DuplicateBankAccount
+        if matches:
+            return matches[0]
         raise BankSelectionError
     # Historical invoices used the number alone. Never guess between banks.
     legacy = _norm_iban(k)

@@ -3,19 +3,20 @@ import json
 from unittest.mock import Mock
 
 import pytest
-from helpers import export_invoice
+from helpers import confirmed_post, export_invoice
 from lxml import html
 from pypdf import PdfReader
 from test_browser_workflows import browser as browser
 from test_browser_workflows import fill_invoice, open_editor, submit_invoice
 from test_browser_workflows import live_page as live_page
-from test_issuer_profiles import FORM, SELLER
+from test_export_consistency import exported_files
+from test_issuer_profiles import FORM, SELLER, revision
 from test_issuer_profiles import client as client
 from test_review_regressions import seed_archive
 
 import app as m
 import invoice_journal
-from invoice_core import account_key, select_account, seller_accounts
+from invoice_core import BankSelectionError, account_key, select_account, seller_accounts
 
 BANKS = dict(SELLER, iban="", bic="", bank_kind="intl", account_number="01234567",
              routing="000000001", swift="AAAAUS01", bank_name="Alpha Bank",
@@ -35,6 +36,82 @@ def test_ambiguous_legacy_key_requires_choice(client):
         assert result.status_code == 422
         assert FORM["buyer_name"] in result.get_data(as_text=True)
         assert not list(m.OUTPUT_DIR.glob("*.pdf"))
+
+
+def test_legacy_account_whitespace_matches_browser_resolution():
+    seller = dict(SELLER, accounts=[dict(iban="DE2222")])
+    second = seller_accounts(seller)[1]
+    key = account_key(second)
+    for bad in ("\ufeff1", "\ufeff", "1\ufeff", "DE\ufeff2222", "\ufeff" + key, "00001"):
+        with pytest.raises(BankSelectionError):
+            select_account(seller, bad, strict=True)
+    for valid in ("\u001c1\u0085", "de\u00852222", key):
+        assert select_account(seller, valid, strict=True) == second
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_colliding_proprietary_ids_never_export_the_first_match(client, profile):
+    base = dict(kind="intl", routing="123456789", swift="CHASUS33",
+                bank_name="Example Bank", account_name="Example")
+    extras = [dict(base, account_number=value) for value in ("ACb123", "ACB123")]
+    seller = dict(SELLER, accounts=extras)
+    m.save_seller(seller)
+    _, first, selected = seller_accounts(seller)
+    key = account_key(selected)
+    assert key == account_key(first)
+    with pytest.raises(BankSelectionError):
+        select_account(seller, key, strict=True)
+    fields = dict(FORM, profile=profile, bank_account=key)
+    assert client.post("/preview-html", data=fields).status_code == 422
+    assert export_invoice(client, data=fields).status_code == 422
+    assert not list(m.OUTPUT_DIR.iterdir())
+    # Distinguishing the two banks makes the selected key unambiguous again.
+    extras[0]["bank_name"] = "Another Bank"
+    m.save_seller(seller)
+    assert export_invoice(client, data=fields).status_code == 200
+    pdf, xml = exported_files(profile)
+    assert selected["account_number"] in pdf and first["account_number"] not in pdf
+    assert xml.findtext(".//{*}PayeePartyCreditorFinancialAccount/{*}ProprietaryID") == selected["account_number"]
+
+
+@pytest.mark.parametrize("endpoint", ["/settings", "/settings/autosave"])
+@pytest.mark.parametrize("partial", [
+    dict(acct_kind="iban", acct_iban=" \ufeff ", acct_bank_name="New Bank"),
+    dict(acct_kind="intl", acct_account_number=" ", acct_routing="123456789"),
+    dict(acct_kind="intl", acct_account_number="\ufeff \ufeff", acct_bank_name="New Bank"),
+    dict(acct_kind="intl", acct_iban="DE1234"),
+    dict(acct_bic="BYLADEM1001"),
+    dict(acct_account_name=["First", "Second"], acct_iban=["DE1234"]),
+])
+def test_partial_account_cannot_replace_saved_bank_details(client, endpoint, partial):
+    m.save_seller(BANKS)
+    previous = m.SELLER_FILE.read_bytes()
+    fields = dict(has_accounts_section="1", seller_revision=revision(client), **partial)
+    response = client.post(endpoint, data=fields)
+    assert response.status_code == 422
+    assert response.json == {"ok": False, "message": m.translate("de")["acct_incomplete"]}
+    assert m.SELLER_FILE.read_bytes() == previous
+
+
+def test_empty_extra_row_is_optional_and_pasted_iban_is_cleaned(client):
+    fields = dict(has_accounts_section="1", seller_revision=revision(client),
+                  iban="\ufeff" + SELLER["iban"], acct_kind=["intl", "iban"],
+                  acct_bank_name=[" ", "Example"], acct_iban=["", " \ufeffDE1234 "])
+    assert confirmed_post(client, "/settings/autosave", data=fields).status_code == 204
+    seller = m.load_seller()
+    assert seller["iban"] == SELLER["iban"]
+    assert seller["accounts"] == [dict(kind="iban", bank_name="Example", account_name="", iban="DE1234", bic="")]
+
+
+@pytest.mark.parametrize("kind,field", [("iban", "iban"), ("intl", "account_number")])
+def test_no_payment_block_for_invisible_legacy_primary_identifier(client, kind, field):
+    seller = dict(SELLER, bank_kind=kind, **{field: " \ufeff \ufeff "})
+    m.save_seller(seller)
+    assert not seller_accounts(seller)
+    assert export_invoice(client, data=FORM).status_code == 200
+    pdf, xml = exported_files("en16931")
+    assert "Payable to" not in pdf and SELLER["bank_name"] not in pdf
+    assert xml.find(".//{*}PayeePartyCreditorFinancialAccount") is None
 
 
 @pytest.mark.parametrize("index", [0, 1])

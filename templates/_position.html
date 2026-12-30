@@ -10,7 +10,7 @@
           </label>
           <label class="f-qtyunit">{{ t.quantity }}
             <span class="qtyunit">
-              <input type="number" name="quantity" value="1" min="0" step="any" class="num qty">
+              <input type="text" inputmode="decimal" name="quantity" value="1" class="num qty">
               <div class="unitsel">
                 <select name="unit" class="unit" aria-hidden="true" tabindex="-1">
                   {% for code, label, plural in units %}

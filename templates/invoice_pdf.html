@@ -1,9 +1,10 @@
 <!doctype html>
 {% set cancelled = inv.doc_type == '381' %}
 {% set legacy_footer = design.footer_version == '1' %}
-{% set acct = bank if bank else {'iban': seller.iban, 'bic': seller.bic, 'bank_name': seller.bank_name, 'account_name': seller.account_name, 'account_number': seller.account_number, 'routing': seller.routing, 'swift': seller.swift, 'kind': seller.bank_kind} %}
-{% set akind = acct.kind or ('intl' if acct.account_number else 'iban') %}
-{% set has_payment_account = (akind == 'intl' and acct.account_number) or (akind != 'intl' and acct.iban) %}
+{# select_account already considers the flat primary account and excludes blank identifiers. #}
+{% set acct = bank %}
+{% set akind = bank.kind if bank else '' %}
+{% set has_payment_account = bank is not none %}
 <html lang="{{ inv.language }}" class="{{ body_class }}">
 <head>
 <meta charset="utf-8">
