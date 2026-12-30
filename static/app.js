@@ -557,27 +557,6 @@ function alignItemFields({target: form, formData}) {
 }
 document.getElementById("invoice-form")?.addEventListener("formdata", alignItemFields);
 
-function snapshotForm(form) {
-  const data = {};
-  new FormData(form).forEach((v, k) => {
-    (data[k] = data[k] || []).push(v);
-  });
-  return data;
-}
-const inactiveDraftFields = '.ref-field input:disabled, [name="due_date"]:disabled';
-function snapshotCustomerDraft(form) {
-  const draft = {...snapshotForm(form), _customer_identity: [lastSavedCustomerName]};
-  if (document.getElementById("export-design-conflict")?.hidden === false) draft._review_design = ["1"];
-  for (const input of form.querySelectorAll(inactiveDraftFields)) draft[input.name] = [input.value];
-  return draft;
-}
-function appendInactiveDraft({target, formData}) {
-  // Only the local export POST can return these as editor metadata on failure.
-  // A successful submission leaves no draft behind for the next invoice.
-  for (const input of target.querySelectorAll(inactiveDraftFields)) {
-    formData.set("_draft_" + input.name, input.value);
-  }
-}
 function revealInvoiceExtras(form) {
   if (!form) return;
   const orderReference = form.querySelector('[name="order_reference"]');
@@ -610,25 +589,38 @@ function restoreItemFields(form, {rows, needsReview}) {
     }
   }
 }
-function restoreForm(form, data) {
-  if (!form || !data) return;
-  if (data.issuer && data.issuer[0] !== window.ISSUER_ID) return;
-  // A secondary archive can change while the shared folder and draft key stay
-  // the same. Keep the draft's original scope so the server can reject it.
-  const output = form.querySelector('[name="output_scope"]');
-  if (output) output.value = data.output_scope?.[0] ?? "";
-  if (data._customer_identity) setCustomerIdentity(data._customer_identity[0]);
-  restoreItemFields(form, InvoiceItems.fromDraft(data));
-  Object.keys(data).forEach((name) => {
-    if (["issuer", "data_scope", "output_scope", "seller_revision", "design_revision", "correction_source", "correction_revision", "revision_ticket", "_customer_identity", "_review_items"].includes(name) || InvoiceItems.fields.includes(name)) return;
-    if (window.REVISION_TICKET && ["number", "doc_type", "ref_number", "ref_date"].includes(name)) return;
-    if (window.CORRECTION_SOURCE && (["ref_number", "ref_date"].includes(name)
-      || (name === "doc_type" && !["381", "384"].includes(data[name][0])))) return;
+function restoreReviewPrompts(form, review) {
+  const design = form.querySelector('[name="design_revision"]');
+  if (review.designChanged || (design && (review.designRevision ?? design.dataset.default) !== design.value)) {
+    document.getElementById("export-design-conflict").hidden = false;
+  }
+  // An unchecked acknowledgement is absent from FormData. Never silently
+  // adopt the new revision from a language-switch GET for an older draft.
+  const revision = form.querySelector('input[type="hidden"][name="correction_revision"]');
+  if (revision && review.correctionRevision !== revision.value) {
+    revision.replaceWith(document.getElementById("correction-conflict-template").content.cloneNode(true));
+  }
+}
+
+function restoreForm(form, submitted) {
+  const draft = window.EditorDrafts.take(submitted);
+  if (!form || !draft) return;
+  if (draft.review) restoreReviewPrompts(form, draft.review);
+  if (draft.buyer) fillBuyerFields(form, draft.buyer);
+  for (const [name, value] of Object.entries(draft.fields)) {
     const el = form.querySelector(`[name="${name}"]`);
-    if (el && name === "bank_account") restoreBankSelection(el, data[name][0]);
-    else if (el?.type === "date") setDateValue(el, data[name][0]);
-    else if (el) el.value = name === "discount_type" ? InvoiceItems.discountMode(data[name][0]) : data[name][0];
-  });
+    if (!el) continue;
+    if (name === "bank_account") restoreBankSelection(el, value);
+    else if (el.type === "date") setDateValue(el, value);
+    else el.value = value;
+  }
+  // Customer selection would overwrite the draft's manual payment deadline.
+  // Only a new template can derive one from a saved term, including zero days.
+  const days = paymentTermDays(draft.paymentTerm);
+  if (days !== null) setDueDateFromTerm(days);
+  if (!draft.buyer) updateStateField(draft.fields.buyer_state);
+  setCustomerIdentity(draft.customerIdentity ?? currentCustomer()?.name);
+  if (draft.items.rows.length || draft.items.needsReview) restoreItemFields(form, draft.items);
   revealInvoiceExtras(form);
 }
 
@@ -694,73 +686,6 @@ function setDueDateFromTerm(days) {
   const inRange = Number.isFinite(d.getTime()) && d.getUTCFullYear() <= 9999;
   setDateValue(due, inRange ? d.toISOString().slice(0, 10) : "");
   schedulePreview();
-}
-
-// Archivierte Rechnung als Vorlage laden: Inhalt übernehmen, Nummer/Datum bleiben frisch.
-function applyDraft() {
-  const d = window.DRAFT;
-  if (!d) return;
-  const form = document.getElementById("invoice-form");
-  if (!form) return;
-  fillBuyerFields(form, d.buyer || {});
-  // An archived buyer need not have an entry in the current customer list.
-  setCustomerIdentity(currentCustomer()?.name);
-
-  const inv = d.invoice || {};
-  const items = d.items || [];
-  const set = (n, v) => {
-    const el = form.querySelector(`[name="${n}"]`);
-    if (el && v != null && v !== "") el.value = v;
-  };
-  set("currency", inv.currency);
-  set("note", inv.note);
-  const closingNote = form.querySelector('[name="closing_note"]');
-  if (closingNote) closingNote.value = inv.closing_note || "";
-  set("language", inv.language);
-  if (inv.tax_treatment !== undefined) {
-    form.querySelector("#tax_treatment").value = inv.tax_treatment ?? "";
-  }
-  if (inv.profile !== undefined) form.querySelector("#profile").value = inv.profile ?? "";
-  const orderReference = form.querySelector('[name="order_reference"]');
-  if (orderReference) {
-    orderReference.value = inv.order_reference || "";
-    setOrderReferenceVisible(!!orderReference.value.trim());
-  }
-  if (window.CORRECTION_SOURCE || window.REVISION_TICKET) {
-    const due = form.querySelector('[name="due_date"]');
-    if (due) setDateValue(due, inv.due_date || "");
-    // Only a new correction needs to pin the original implicit supply date.
-    // Revisions keep an implicit date implicit and avoid creating a period.
-    const pinIssueDate = window.CORRECTION_SOURCE && inv.doc_type !== "386"
-      && inv.prepayment_reference !== true && !items.some((item) => item.item_end);
-    const fallbackDate = inv.service_date || (pinIssueDate ? inv.issue_date : null);
-    set("service_start", inv.service_start || (!inv.service_end ? fallbackDate : null));
-    set("service_end", inv.service_end || fallbackDate);
-  } else {
-    // Templates start with a new issue date. Apply the saved term, including zero days.
-    const days = paymentTermDays(d.buyer?.payment_term_days);
-    if (days !== null) setDueDateFromTerm(days);
-  }
-  const bank = form.querySelector('[name="bank_account"]');
-  if (bank) restoreBankSelection(bank, inv.bank_account);
-  // Gesamtrabatt wiederherstellen und ggf. ausklappen.
-  set("discount", inv.discount);
-  set("discount_reason", inv.discount_reason);
-  const dt = form.querySelector('[name="discount_type"]');
-  // Legacy archived totals used a fixed amount, unlike old submitted forms.
-  if (dt) {
-    dt.value = InvoiceItems.discountMode(inv.discount_type, num(inv.discount) ? "abs" : "pct");
-    syncUnitDisplay(dt);
-  }
-  // Anzahlung wiederherstellen und ggf. ausklappen.
-  set("prepaid", inv.prepaid);
-  set("prepaid_ref", inv.prepaid_ref);
-  revealInvoiceExtras(form);
-
-  if (items.length) {
-    const keepPeriods = !!(window.CORRECTION_SOURCE || window.REVISION_TICKET);
-    restoreItemFields(form, InvoiceItems.fromArchive(items, {keepPeriods}));
-  }
 }
 
 function currentCustomer() {
@@ -1169,9 +1094,9 @@ const autosave = window.EditorAutosave.create({
 function flushSellerSaves(options) {
   const form = document.getElementById("settings-form");
   const state = () => {
-    const fields = form ? snapshotForm(form) : {};
-    delete fields.seller_revision;
-    return JSON.stringify(fields);
+    if (!form) return "";
+    // Seller writes and export must still work if the tab handoff is unavailable.
+    return JSON.stringify([...new FormData(form)].filter(([name]) => name !== "seller_revision"));
   };
   return autosave.flush(state, options);
 }
@@ -1562,11 +1487,7 @@ document.addEventListener("submit", async (e) => {
     const revision = document.getElementById("settings-form")?.querySelector('[name="seller_revision"]');
     const expected = form.querySelector('[name="seller_revision"]');
     if (revision && expected) expected.value = revision.value;
-    // A previous language navigation can still be waiting for its redirect.
-    // This POST carries its own draft and supersedes both saved views.
-    try { window.InvoiceDraft.clear(languageDraftKey()); }
-    catch { /* Export uses the form itself, even without browser storage. */ }
-    form.addEventListener("formdata", appendInactiveDraft, {once: true});
+    window.EditorDrafts.prepareExport(form);
     // Both snapshots are now final. /generate reviews the customer itself.
     // Cancel only existing timers. A stopped navigation can leave this page
     // editable without notifying us, so later input must still schedule saves.
@@ -1773,15 +1694,8 @@ for (const id of ["issuer-switch-form", "issuer-create-form"]) {
   });
 }
 
-function languageDraftKey() {
-  const key = "erechnung:lang:" + (window.ISSUER_SCOPE || "legacy") + ":" + (window.ISSUER_ID || "default");
-  if (window.REVISION_TICKET) return key + ":revision:" + window.REVISION_TICKET;
-  return window.CORRECTION_SOURCE ? key + ":correction:" + window.CORRECTION_SOURCE : key;
-}
-
 function saveNavigationDraft() {
-  const form = document.getElementById("invoice-form");
-  return window.InvoiceDraft.save(languageDraftKey(), form && snapshotCustomerDraft(form));
+  return window.EditorDrafts.save(document.getElementById("invoice-form"), lastSavedCustomerName);
 }
 
 let languageSwitchPending = false;
@@ -1825,7 +1739,7 @@ async function switchLanguage(url) {
           panelUrl.searchParams.set(select.name, select.value);
         }
       }
-      sessionStorage.setItem(languageDraftKey() + ":settings", JSON.stringify({
+      sessionStorage.setItem(window.EditorDrafts.key() + ":settings", JSON.stringify({
         url: panelUrl.href, selection: window.ArchiveSelection?.capture(pane),
       }));
     }
@@ -1849,49 +1763,10 @@ document.addEventListener("submit", (event) => {
   return switchIssuer(event.target);
 });
 
-// Konto-Auswähler VOR den Restore-Pfaden aufbauen, damit restoreForm (Sprachwechsel)
-// und applyDraft die gespeicherte Konto-Auswahl in existierende Optionen schreiben.
+// Build bank options and record the clean state before applying any source.
 syncBankSelector();
-
-// Capture the defaults before restoring an unsaved draft or a failed export.
 const initialInvoiceFields = invoiceFieldValues();
-let restoredFromLang = false;
-(function restoreAfterLangSwitch() {
-  let raw;
-  try { raw = window.InvoiceDraft.take(languageDraftKey()); }
-  catch { /* A submitted draft can still be restored without browser storage. */ }
-  if (!window.SUBMITTED_FORM && !raw) return;
-  try {
-    const parsed = {...(window.SUBMITTED_FORM || JSON.parse(raw))};
-    // Both a rejected export and a cancelled confirmation can return a POST.
-    // Only restore these inputs, with explicitly submitted fields taking priority.
-    for (const name of ["due_date", "ref_number", "ref_date", "_auto_ref_number"]) {
-      const draft = parsed["_draft_" + name];
-      if (draft && !parsed[name]) parsed[name] = draft;
-    }
-    const form = document.getElementById("invoice-form");
-    // A language switch or an unrelated validation error can also reload
-    // the editor with a newly assigned design. Make that visible on retry.
-    const design = form.querySelector('[name="design_revision"]');
-    if (parsed._review_design || (design && (parsed.design_revision?.[0] ?? design.dataset.default) !== design.value)) {
-      document.getElementById("export-design-conflict").hidden = false;
-    }
-    // An unchecked acknowledgement is absent from FormData. Never silently
-    // adopt the new revision from a language-switch GET for an older draft.
-    const revision = form.querySelector('input[type="hidden"][name="correction_revision"]');
-    if (revision && parsed.correction_revision?.[0] !== revision.value) {
-      revision.replaceWith(document.getElementById("correction-conflict-template").content.cloneNode(true));
-    }
-    restoreForm(form, parsed);
-    if (!parsed._customer_identity) setCustomerIdentity(currentCustomer()?.name);
-    updateStateField((parsed.buyer_state || [])[0]); // Staat-Auswahl nach Sprachwechsel wiederherstellen
-    restoredFromLang = true;
-  } catch (e) {
-    /* ignorieren */
-  }
-})();
-
-if (!restoredFromLang) applyDraft();
+restoreForm(document.getElementById("invoice-form"), window.SUBMITTED_FORM);
 // Even a plain GET can restore a local draft via its URL fragment. Keep the
 // inputs in FormData but block editing and export until restoration finishes.
 
@@ -2394,7 +2269,7 @@ async function revealArchiveFile(button) {
 })();
 
 async function restoreSettingsAfterLanguage() {
-  const key = languageDraftKey() + ":settings";
+  const key = window.EditorDrafts.key() + ":settings";
   try {
     const raw = sessionStorage.getItem(key);
     if (!raw) return;

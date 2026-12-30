@@ -223,4 +223,4 @@ def test_language_redirect_preserves_draft_until_original_archive_returns(live_p
     assert restored.value.status == 200 and "draft_scope" not in page.url
     assert page.locator('[name="buyer_name"]').input_value() == "Draft Studio"
     assert page.locator('[name="unit_price"]').input_value() == "779"
-    assert not page.evaluate("sessionStorage.getItem(languageDraftKey())")
+    assert not page.evaluate("sessionStorage.getItem(window.EditorDrafts.key())")

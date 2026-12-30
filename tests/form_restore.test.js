@@ -28,7 +28,7 @@ function loadApp(beforeStart) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../static", name), "utf8"), context);
   }
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);
-  for (const script of ["preview_layout.js", "preview_drawer.js", "invoice_preview.js"]) {
+  for (const script of ["editor_drafts.js", "preview_layout.js", "preview_drawer.js", "invoice_preview.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/", script), "utf8"), context);
   }
   beforeStart?.(context);
@@ -107,7 +107,7 @@ for (const journey of ["template", "correction", "cancellation", "revision", "la
       app.restoreForm(form, {order_reference: [value]});
     } else {
       app.window.DRAFT = {invoice: {order_reference: value}};
-      app.applyDraft();
+      app.restoreForm(form);
     }
     assert.equal(input.value, value);
     assert.equal(row.hidden, false);
@@ -118,9 +118,9 @@ for (const journey of ["template", "correction", "cancellation", "revision", "la
 
 for (const value of [undefined, null, ""]) {
   test(`an old invoice with order ${String(value)} does not inherit a buyer reference`, () => {
-    const {app, input, row, add} = orderReferenceForm();
+    const {app, form, input, row, add} = orderReferenceForm();
     app.window.DRAFT = {invoice: {order_reference: value}, buyer: {reference: "OLD-PO-OR-ROUTING"}};
-    app.applyDraft();
+    app.restoreForm(form);
     assert.equal(input.value, "");
     assert.equal(row.hidden, true);
     assert.equal(add.hidden, false);
@@ -158,7 +158,7 @@ for (const [name, stored, accounts, expected] of [
   ["removed account needs a choice", "DE999", ["DE123", "DE456"], "bank:v1:unresolved"],
   ["missing number with leading zeros is not an index", "0001", ["DE123", "DE456"], "bank:v1:unresolved"],
 ]) {
-  test(`applyDraft restores bank selection: ${name}`, () => {
+  test(`archive restores bank selection: ${name}`, () => {
     const app = loadApp();
     const select = bankSelect(accounts);
     const form = { querySelector: (s) => s === '[name="bank_account"]' ? select : null };
@@ -166,7 +166,7 @@ for (const [name, stored, accounts, expected] of [
     app.document.createElement = () => ({ get text() { return this.textContent; } });
     app.document.getElementById = (id) => ({ "invoice-form": form, "bank-select-wrap": wrap })[id];
     app.window.DRAFT = { invoice: { bank_account: stored } };
-    app.applyDraft();
+    app.restoreForm(form);
     assert.equal(select.value, expected);
     if (expected === "bank:v1:unresolved") {
       assert.equal(select.label.textContent, "Please choose");
@@ -200,12 +200,12 @@ test("language drafts are scoped to both the data directory and issuer", () => {
   const app = loadApp();
   app.window.ISSUER_SCOPE = "folder-a";
   app.window.ISSUER_ID = "default";
-  const first = app.languageDraftKey();
+  const first = app.window.EditorDrafts.key();
   app.window.ISSUER_ID = "company";
-  assert.notEqual(app.languageDraftKey(), first);
+  assert.notEqual(app.window.EditorDrafts.key(), first);
   app.window.ISSUER_ID = "default";
   app.window.ISSUER_SCOPE = "folder-b";
-  assert.notEqual(app.languageDraftKey(), first);
+  assert.notEqual(app.window.EditorDrafts.key(), first);
 });
 
 test("a restored secondary draft never inherits the current archive's scope", () => {
@@ -223,24 +223,24 @@ test("a restored secondary draft never inherits the current archive's scope", ()
 
 test("correction drafts cannot inherit a normal invoice or another original's draft", () => {
   const app = loadApp();
-  const normal = app.languageDraftKey();
+  const normal = app.window.EditorDrafts.key();
   app.window.CORRECTION_SOURCE = "Rechnung_2026-001.pdf";
-  const first = app.languageDraftKey();
+  const first = app.window.EditorDrafts.key();
   assert.notEqual(first, normal);
   app.window.CORRECTION_SOURCE = "Rechnung_2026-002.pdf";
-  assert.notEqual(app.languageDraftKey(), first);
+  assert.notEqual(app.window.EditorDrafts.key(), first);
   app.window.CORRECTION_SOURCE = "Rechnung_2026-001.pdf";
-  assert.equal(app.languageDraftKey(), first);
+  assert.equal(app.window.EditorDrafts.key(), first);
 });
 
 test("revision drafts are isolated by their signed editing session", () => {
   const app = loadApp();
-  const ordinary = app.languageDraftKey();
+  const ordinary = app.window.EditorDrafts.key();
   app.window.REVISION_TICKET = "first-ticket";
-  const first = app.languageDraftKey();
+  const first = app.window.EditorDrafts.key();
   assert.notEqual(first, ordinary);
   app.window.REVISION_TICKET = "second-ticket";
-  assert.notEqual(app.languageDraftKey(), first);
+  assert.notEqual(app.window.EditorDrafts.key(), first);
 });
 
 test("revision restoration cannot change its number, type, reference or permission", async () => {
@@ -318,6 +318,95 @@ test("external references and already linked corrections do not reload the edito
   await app.loadReference({number: "EXTERNAL-42"});
   app.window.CORRECTION_SOURCE = "original.pdf";
   await app.loadReference({"384": "/?correction_source=original.pdf"});
+});
+
+test("an export response supersedes and consumes the local draft even when there is an archive", () => {
+  const app = loadApp();
+  const drafts = app.window.EditorDrafts;
+  app.window.DRAFT = {invoice: {note: "Original"}};
+  const storage = new Map([[drafts.key(), JSON.stringify({note: ["Older edit"]})]]);
+  app.sessionStorage = {getItem: key => storage.get(key), removeItem: key => storage.delete(key)};
+  const submitted = {
+    note: [""], description: ["First", "Second"], _customer_identity: [""],
+    due_date: [""], _draft_due_date: ["2026-01-02"], _draft_ref_number: ["REF"],
+    _draft_ref_date: ["2026-01-01"], _draft__auto_ref_number: ["REF"],
+    _draft_buyer_name: ["Ignored"], _review_design: ["1"],
+  };
+  const draft = drafts.take(submitted);
+  assert.equal(draft.fields.note, "");
+  assert.equal(draft.fields.due_date, "");
+  assert.equal(draft.fields.ref_number, "REF");
+  assert.equal(draft.fields.ref_date, "2026-01-01");
+  assert.equal(draft.fields._auto_ref_number, "REF");
+  assert.equal(draft.fields.buyer_name, undefined);
+  assert.equal(draft.customerIdentity, "");
+  assert.equal(draft.review.designChanged, true);
+  assert.equal(draft.items.rows[1].description, "Second");
+  assert.equal(submitted.ref_number, undefined);
+  assert.equal(storage.size, 0);
+  assert.equal(drafts.take().fields.note, "Original");
+});
+
+test("returning a POST does not depend on working tab storage", () => {
+  const app = loadApp();
+  app.sessionStorage.getItem = () => { throw new Error("storage unavailable"); };
+  app.window.DRAFT = {invoice: {note: "Original"}};
+  const draft = app.window.EditorDrafts.take({note: ["Latest edit"], _draft_due_date: ["2026-01-02"]});
+  assert.equal(draft.fields.note, "Latest edit");
+  assert.equal(draft.fields.due_date, "2026-01-02");
+});
+
+test("unusable local drafts cannot replace an archive or its conflict prompts", () => {
+  const app = loadApp();
+  const drafts = app.window.EditorDrafts;
+  app.window.ISSUER_ID = "current";
+  app.window.ISSUER_SCOPE = "folder";
+  app.window.DRAFT = {invoice: {note: "Original"}, items: [{description: "Archived"}]};
+  for (const raw of ["{", "null", "[]", "{}", '{"note":"not a list"}', '{"note":[]}',
+    '{"_review_design":["1"]}', '{"output_scope":["stale"]}',
+    '{"issuer":["other"],"_review_design":["1"]}', '{"data_scope":["elsewhere"],"note":["Other"]}']) {
+    const storage = new Map([[drafts.key(), raw]]);
+    app.sessionStorage = {getItem: key => storage.get(key), removeItem: key => storage.delete(key)};
+    const draft = drafts.take();
+    assert.equal(draft.fields.note, "Original", raw);
+    assert.equal(draft.items.rows[0].description, "Archived");
+    assert.equal(draft.review, undefined);
+    assert.equal(storage.size, 0);
+  }
+});
+
+test("a rejected export keeps all edits when repeated issuer and scope values agree", () => {
+  const app = loadApp();
+  const drafts = app.window.EditorDrafts;
+  app.window.ISSUER_ID = "current";
+  app.window.ISSUER_SCOPE = "folder";
+  app.window.DRAFT = {items: [{description: "Archived"}]};
+  const fields = {
+    issuer: ["current", "current"], data_scope: ["folder", "folder"],
+    description: ["First", "Second"], unit_price: ["10", "invalid"],
+  };
+  const draft = drafts.take(fields);
+  assert.equal(draft.items.rows.length, 2);
+  assert.equal(draft.items.rows[1].unit_price, "invalid");
+  for (const mismatch of [{issuer: []}, {issuer: ["current", "other"]}, {data_scope: ["folder", "other"]}]) {
+    assert.equal(drafts.take({...fields, ...mismatch}).items.rows[0].description, "Archived");
+  }
+});
+
+test("stored correction and revision edits must match the selected original", () => {
+  const app = loadApp();
+  const drafts = app.window.EditorDrafts;
+  app.window.DRAFT = {invoice: {note: "Original"}};
+  for (const [field, context] of [["correction_source", "CORRECTION_SOURCE"], ["revision_ticket", "REVISION_TICKET"]]) {
+    app.window[context] = "current";
+    const storage = new Map();
+    app.sessionStorage = {getItem: key => storage.get(key), removeItem: key => storage.delete(key)};
+    storage.set(drafts.key(), JSON.stringify({[field]: ["unrelated"], note: ["Other"]}));
+    assert.equal(drafts.take().fields.note, "Original");
+    storage.set(drafts.key(), JSON.stringify({[field]: ["current"], note: [""]}));
+    assert.equal(drafts.take().fields.note, "");
+    delete app.window[context];
+  }
 });
 
 test("restoring an invoice from another issuer does not change any field", () => {
@@ -778,7 +867,7 @@ test("moving data updates language draft storage without resetting the invoice",
   app.URL = URL;
   app.window.ISSUER_SCOPE = "old";
   app.window.ISSUER_ID = "company";
-  const oldKey = app.languageDraftKey();
+  const oldKey = app.window.EditorDrafts.key();
   const scopes = [{value: "old"}, {value: "old"}];
   const output = {value: "old-company"};
   app.document.querySelector = selector => selector === '#invoice-form [name="output_scope"]' ? output : null;
@@ -798,7 +887,7 @@ test("moving data updates language draft storage without resetting the invoice",
   assert.equal(output.value, "new-company");
   assert.equal(app.window.ISSUER_SCOPE, "new");
   assert.deepEqual(scopes.map(field => field.value), ["new", "new"]);
-  assert.notEqual(app.languageDraftKey(), oldKey);
+  assert.notEqual(app.window.EditorDrafts.key(), oldKey);
   assert.equal(app.window.ISSUER_ID, "company");
   assert.equal(content.hidden, false);
 });
@@ -990,8 +1079,8 @@ test('language click waits for master confirmation and edits made during approva
   requests[1].resolve({ok: true, headers: {get: () => 'latest-approved'}});
   await switching;
   assert.deepEqual(destinations, ['/lang/en#draft-one-time']);
-  assert.deepEqual(stored, [{key: app.languageDraftKey() + ':target', fields: '#draft-one-time'},
-    {key: app.languageDraftKey(), fields: {
+  assert.deepEqual(stored, [{key: app.window.EditorDrafts.key() + ':target', fields: '#draft-one-time'},
+    {key: app.window.EditorDrafts.key(), fields: {
     buyer_name: ['Draft customer'], description: ['First line', 'Second line'],
     _customer_identity: [''],
   }}]);
@@ -1116,7 +1205,7 @@ test("loading current master data preserves the invoice draft before reloading",
   app.sessionStorage.setItem = (key, value) => saved.set(key, value);
   app.window.FORM_URL = "/?issuer=company";
   app.window.location = {assign(url) {
-    const key = app.languageDraftKey();
+    const key = app.window.EditorDrafts.key();
     assert.equal(saved.get(key + ":target"), "#draft-one-time");
     assert.equal(url, app.window.FORM_URL + saved.get(key + ":target"));
     assert.deepEqual(JSON.parse(saved.get(key)), {
@@ -1162,7 +1251,7 @@ test("correction without an original due date does not introduce a payment deadl
   const due = {value: "2026-12-17"};
   const form = {querySelector: (selector) => selector === '[name="due_date"]' ? due : null};
   app.document.getElementById = (id) => id === "invoice-form" ? form : null;
-  app.applyDraft();
+  app.restoreForm(form);
   assert.equal(due.value, "");
 });
 
@@ -1211,7 +1300,7 @@ for (const mode of ["template", "active correction", "retired correction", "revi
       if (dates === "legacy") invoice.service_date = "2026-08-31";
       if (dates === "prepayment correction") Object.assign(invoice, {doc_type: "384", prepayment_reference: true});
       app.window.DRAFT = {items, invoice};
-      app.applyDraft();
+      app.restoreForm(form);
       for (const [name, value] of Object.entries(items[0])) {
         assert.equal(fields[name][0].value, !correction && ["item_start", "item_end"].includes(name) ? "" : value ?? "", name);
       }
@@ -1358,7 +1447,7 @@ test("export drains a second customer write and rechecks edits to the seller", a
   const {app, submissions, timers, submit} = customerExport();
   app.document.getElementById = id => id === "settings-form" ? {querySelector: () => null} : null;
   let name = "First";
-  app.snapshotForm = () => ({name});
+  app.FormData = class extends URLSearchParams { constructor() { super({name}); } };
   const saves = [];
   app.autosave.seller.save = async () => { saves.push(name); return true; };
   const enqueue = () => {
@@ -1436,7 +1525,7 @@ test("reactivation from the archive or dialog respects draft cancellation and pe
   assert.equal(submissions, 1);
 });
 
-for (const source of ["restoreForm", "applyDraft"]) {
+for (const source of ["submitted form", "archive"]) {
   for (const currency of ["EUR", "USD"]) {
     test(source + " reveals and preserves imported discounts and prepayments in " + currency, () => {
       const app = loadApp();
@@ -1457,11 +1546,11 @@ for (const source of ["restoreForm", "applyDraft"]) {
         currency, discount: "25", discount_type: "abs", discount_reason: "Project discount",
         prepaid: "100", prepaid_ref: "Paid invoice EX-001",
       };
-      if (source === "restoreForm") {
+      if (source === "submitted form") {
         app.restoreForm(form, Object.fromEntries(Object.entries(invoice).map(([key, val]) => [key, [val]])));
       } else {
         app.window.DRAFT = {invoice};
-        app.applyDraft();
+        app.restoreForm(form);
       }
       for (const [key, value] of Object.entries(invoice)) assert.equal(fields[key].value, value);
       assert.equal(elements["discount-row"].hidden, false);
@@ -1647,7 +1736,7 @@ for (const isNew of [false, true]) {
     app.window.location = {assign() {}};
     app.flushSellerSaves = async () => true;
     await app.switchLanguage('/lang/en');
-    const draft = JSON.parse(storage.get(app.languageDraftKey()));
+    const draft = JSON.parse(storage.get(app.window.EditorDrafts.key()));
     // Simulate a fresh page's selection before restoring the language draft.
     app.fillCustomer(1);
     const form = app.document.getElementById('invoice-form');
@@ -2101,7 +2190,7 @@ for (const mode of ['customer', 'template', 'correction', 'revision']) {
         app.fillCustomer(0);
       } else {
         app.window.DRAFT = {buyer, invoice: {order_reference: 'INVOICE-PO'}};
-        app.applyDraft();
+        app.restoreForm(form);
       }
       for (const name of names) {
         let expected = buyer[name] || '';

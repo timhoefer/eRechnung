@@ -227,9 +227,9 @@ def test_legacy_partial_column_requires_review_even_after_language_switch(live_p
     add_position(page, "Layout", "300")
     # Older snapshots lack the position of the omitted field.
     page.evaluate("""() => {
-        const draft = snapshotForm(document.getElementById('invoice-form'));
+        const draft = window.InvoiceDraft.snapshot(document.getElementById('invoice-form'));
         draft.unit_price.splice(1, 1);
-        sessionStorage.setItem(languageDraftKey(), JSON.stringify(draft));
+        sessionStorage.setItem(window.EditorDrafts.key(), JSON.stringify(draft));
     }""")
     page.reload()
     review = page.locator("#review-items")

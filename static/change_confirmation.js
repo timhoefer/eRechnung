@@ -120,15 +120,12 @@ if (changeCancelForm) changeCancelForm.addEventListener("submit", async (event) 
     if (!response.ok) throw new Error("Cancellation failed");
     if (changeCancelForm.dataset.draftKey) {
       const form = document.getElementById("change-submit-form");
-      const draft = {};
-      for (const [key, value] of new FormData(form)) {
-        if (key !== "_change_confirmation") (draft[key] ||= []).push(value);
-      }
       let target;
       try {
+        const draft = window.InvoiceDraft.snapshot(form);
         target = window.InvoiceDraft.save(changeCancelForm.dataset.draftKey, draft);
       } catch {
-        // Storage is unavailable. Return the draft to the editor without
+        // Local handoff unavailable. Return the draft to the editor without
         // resubmitting the revoked approval or exporting an invoice.
         const marker = form.querySelector('[name="_change_confirmation"], [name="_restore_draft"]');
         marker.name = "_restore_draft";
