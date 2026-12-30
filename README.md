@@ -265,6 +265,9 @@ geschlossener App: Er enthält neben PDF und XML auch Kunden, Ausstellerprofile,
 Nummernstände und gespeicherte Formulardaten. Eine Sicherung nur der PDFs reicht
 nicht, um den vollständigen Arbeitsstand wiederherzustellen.
 
+Bei einem Versionswechsel erstellt eRechnung eine geprüfte lokale ZIP-Kopie.
+[So prüfst du den Ordner und öffnest bei Bedarf eine Sicherung](docs/user-guide.de.md#sicherungen-beim-update).
+
 Ein synchronisierter Ordner macht die App nicht mehrbenutzerfähig. Gleichzeitiges
 Schreiben auf mehreren Rechnern wird derzeit nicht unterstützt.
 

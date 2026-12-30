@@ -1,7 +1,18 @@
 """Verify a restored upgrade-test installer before executing it on Windows."""
 import hashlib
+import re
 import sys
 from pathlib import Path
+
+
+def baseline_commit(version: str) -> str:
+    """Keep regular pre-release PRs installable while version.py still says 1.6.3."""
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-rc\.[1-9]\d*)?", version)
+    if not match:
+        raise ValueError("Invalid eRechnung version")
+    if tuple(map(int, match.groups())) >= (1, 7, 0):
+        return "2b49d21a12417d67f54d5cde8cc1b184938373fe"  # v1.6.3
+    return "a2b6a69612960564f3b270eead88501dca706a9a"  # v1.3.0
 
 
 def verify_baseline(directory: Path, source: str) -> str:

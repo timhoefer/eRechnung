@@ -214,6 +214,11 @@ details.card summary::-webkit-details-marker { display: none; }
 .field-error input, .field-error select { border-color: var(--err); background: var(--field-err); }
 .field-error input:focus, .field-error select:focus { border-color: var(--err); box-shadow: 0 0 0 2px var(--err); }
 h2 { margin: 0 0 14px; font-size: var(--text-lg); }
+.card.archive-recovery { max-width: min(38rem, 94%); margin: clamp(16px, 5vh, 60px) auto; overflow-wrap: anywhere; }
+.archive-recovery h1 { margin: 0; font-size: var(--text-xl); }
+.archive-recovery h2 { margin: 22px 0 14px; padding-top: 18px; border-top: 1px solid var(--line); }
+.archive-recovery .hint { margin: 18px 0 10px; }
+.archive-recovery .check { padding-bottom: 14px; }
 .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 14px; margin-top: 14px; }
 .grid.grid-3 { grid-template-columns: repeat(3, 1fr); }
 /* justify-content: flex-end -> Inputs einer Grid-Zeile bleiben auf einer Linie,

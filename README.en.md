@@ -257,6 +257,9 @@ Besides PDF and XML files, it contains customers, issuer profiles, invoice numbe
 counters and saved form data. Backing up only the PDFs is not enough to restore
 your complete working data.
 
+When you change versions, eRechnung creates and verifies a local ZIP backup.
+[How to check the folder and open a backup](docs/user-guide.en.md#update-backups).
+
 A synchronized folder does not make the app a multi-user system. Writing from
 multiple computers at the same time is not currently supported.
 

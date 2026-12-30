@@ -1847,12 +1847,14 @@ async function revealArchiveFile(button) {
       const out = pane.querySelector("#update-result");
       upd.disabled = true;
       if (out) { out.hidden = false; out.textContent = window.MSG_UPDATE_CHECKING || "…"; }
-      fetch("/check-updates", { method: "POST" })
+      fetch("/check-updates", {
+        method: "POST", headers: { "X-Data-Scope": window.ISSUER_SCOPE, "X-Requested-With": "fetch" },
+      })
         .then((r) => r.json())
         .then((d) => {
           if (!out) return;
-          if (d.error) {
-            out.textContent = window.MSG_UPDATE_OFFLINE || "Offline.";
+          if (d.error || d.ok === false) {
+            out.textContent = d.message || window.MSG_UPDATE_OFFLINE || "Offline.";
           } else if (d.update_available) {
             out.innerHTML = "";
             const strong = document.createElement("strong");
@@ -1860,7 +1862,9 @@ async function revealArchiveFile(button) {
             const a = document.createElement("a");
             a.href = d.url; a.target = "_blank"; a.className = "link";
             a.textContent = window.MSG_UPDATE_OPEN || "Releases öffnen";
-            out.appendChild(strong); out.appendChild(a);
+            out.appendChild(strong);
+            if (d.backup) out.append(d.backup + " ");
+            out.appendChild(a);
           } else {
             out.textContent = "✓ " + (window.MSG_UPDATE_UPTODATE || "Aktuell.");
           }

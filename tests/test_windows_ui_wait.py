@@ -1,10 +1,12 @@
 """Exercise the Windows harness selectors against actual DOM trees, without Win32."""
+import json
 from types import SimpleNamespace
 
 import cssselect2
 import pytest
 from lxml import html
 
+import upgrade_snapshot
 from scripts import windows_ui_test as ui
 
 
@@ -63,3 +65,56 @@ def test_only_success_for_the_requested_invoice_completes_export(markup):
 def test_successful_result_is_ready_for_new_exports_and_revisions(prefix, query):
     markup = RESULT.replace("Rechnung_", f"{prefix}_").replace("?issuer=default", query)
     assert ui.invoice_result_ready(HtmlPage(markup), f"{prefix}_2026-003.pdf")
+
+
+@pytest.fixture
+def upgrade_data(tmp_path):
+    base = tmp_path / "Profile/eRechnung Beta"
+    data = tmp_path / "Rechnungen ä"
+    base.mkdir(parents=True)
+    (data / "output").mkdir(parents=True)
+    (base / "config.json").write_text('{"seen_announcements": ["1.6.3"]}')
+    (data / "seller.json").write_text('{"name": "Windows Test Studio"}')
+    (data / "customers.json").write_text("[]")
+    (data / "output/Invoice_2026-011.xml").write_text("<example/>")
+    # The installer manifest always comes from a Windows host, including on macOS CI.
+    seed = {name.replace("/", "\\"): sha for name, sha in ui.snapshot(tmp_path).items()}
+    return base, data, seed
+
+
+def _finish_upgrade(base, data):
+    identity = "a" * 32
+    version = "1.7.0-rc.1"
+    archive = upgrade_snapshot.create_snapshot(base, data, version, archive_id=identity)
+    (base / ".erechnung-installation.json").write_text(json.dumps({"id": identity, "version": version}))
+    (data / "output/.erechnung-archive-id").write_text(identity)
+    return archive
+
+
+def test_installed_backup_checked_against_old_profile_and_preserved_on_uninstall(tmp_path, upgrade_data):
+    base, data, seed = upgrade_data
+    archive = _finish_upgrade(base, data)
+    (base / "config.json").write_text('{"seen_announcements": ["1.7.0-rc.1"]}')
+    (data / "seller.json").write_text('{"name": "Changed after upgrade"}')
+    assert ui.verify_upgrade_backup(tmp_path, seed, "1.7.0-rc.1") == (archive.name, ui.digest(archive))
+    after = ui.snapshot(tmp_path)
+    archive.unlink()
+    with pytest.raises(AssertionError, match="Lost user file"):
+        ui.verify_snapshot(tmp_path, after)
+
+
+@pytest.mark.parametrize("change", ["different_contents", "missing_file", "second_copy", "wrong_version", "other_archive"])
+def test_installed_backup_cannot_pass_on_valid_but_wrong_zip(tmp_path, upgrade_data, change):
+    base, data, seed = upgrade_data
+    if change == "different_contents":
+        (data / "seller.json").write_text("{}")
+    elif change == "missing_file":
+        (data / "customers.json").unlink()
+    _finish_upgrade(base, data)
+    if change == "second_copy":
+        upgrade_snapshot.create_snapshot(base, data, "1.7.0-rc.1")
+    if change == "other_archive":
+        (data / "output/.erechnung-archive-id").write_text("b" * 32)
+    version = "1.7.0" if change == "wrong_version" else "1.7.0-rc.1"
+    with pytest.raises(AssertionError):
+        ui.verify_upgrade_backup(tmp_path, seed, version)

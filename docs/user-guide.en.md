@@ -13,6 +13,7 @@ Downloads, prerequisites, installation and app builds are covered together in th
 - [Live preview](#live-preview)
 - [Invoice design and logo](#invoice-design-and-logo)
 - [Multiple invoice issuers](#multiple-invoice-issuers)
+- [Update backups](#update-backups)
 - [Confirming changes](#confirming-changes)
 - [Revising or correcting invoices](#revising-or-correcting-invoices)
 - [Archive and CSV selection](#archive-and-csv-selection)
@@ -274,6 +275,37 @@ sender details to be saved and checked for conflicts.
 Concurrent writing on multiple Macs with separate synchronized copies is still
 not protected. Local simulations and the outstanding test on two physical Macs
 are documented in [Multi-device validation (German)](multi-device-validation.md).
+
+## Update backups
+
+Before updating from **1.6.3 or earlier**, close the app and copy your entire
+data folder to another drive. For this first upgrade, the automatic backup runs
+on first launch of the new version, before it changes your invoices or resumes
+any interrupted operations.
+
+If **Check your data folder** appears, compare the path, issuer and last invoice
+number with your records. Confirm only the correct folder. If anything is missing,
+wait for sync to finish or reconnect the drive. When moving the archive, include
+hidden files such as `output/.erechnung-archive-id`.
+
+On subsequent upgrades, eRechnung backs up your existing data on first launch
+of the new version. If **Check for updates** finds a newer version, the app also
+creates and verifies a local ZIP before displaying the download link. You can
+find the location under **Settings → App version**.
+
+- On macOS, backups are stored in `~/Library/Application Support/eRechnung/Backups`.
+- On Windows, backups are stored in `%LOCALAPPDATA%\eRechnung Beta\Backups`.
+
+These ZIP files contain unencrypted invoice and customer data. Protect them
+like the originals and allow disk space for full copies. Keep making regular
+backups on a separate drive in case the original drive fails.
+
+If the original folder is unavailable, try reconnecting it first. **Open backup
+as a copy** verifies the selected backup and opens it in a new folder. The original
+remains intact. eRechnung ignores the archived storage path and continues using
+the copy on restart. Before exporting, check the last invoices and next number
+for each issuer against the invoices you actually sent. Changes since the backup
+may be missing.
 
 ## Confirming changes
 

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ t.archive_check }} · eRechnung</title>
+  {% include "_theme_script.html" %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ asset_version('style.css') }}">
+</head>
+<body>
+<main class="card archive-recovery">
+  <h1>{{ t.archive_check }}</h1>
+  <p>{{ t.archive_empty if review.empty else t.archive_review }}</p>
+  <p><code>{{ folder }}</code></p>
+  {% if review.name %}<p><strong>{{ review.name }}</strong></p>{% endif %}
+  {% if review.number %}<p>{{ t.archive_last_number }} <strong>{{ review.number }}</strong></p>{% endif %}
+  <form method="post" action="{{ url_for('archive_accept', issuer=None) }}">
+    <input type="hidden" name="scope" value="{{ review.scope }}">
+    {% if review.empty %}
+    <label class="check"><input type="checkbox" name="confirm" value="yes" required>{{ t.archive_empty_check }}</label>
+    {% else %}
+    <input type="hidden" name="confirm" value="yes">
+    {% endif %}
+    <button id="confirm-existing-archive" type="submit">{{ t.archive_start_new if review.empty else t.archive_confirm }}</button>
+  </form>
+  <h2>{{ t.archive_other_folder }}</h2>
+  {% include "_reconnect.html" %}
+</main>
+</body>
+</html>

@@ -7,8 +7,19 @@ from pathlib import Path
 
 import pytest
 
-from scripts.check_windows_baseline import verify_baseline
+from scripts.check_windows_baseline import baseline_commit, verify_baseline
 from scripts.windows_ci_scope import changed_files, check_results, full_vm_reason
+
+
+@pytest.mark.parametrize("version", ["1.7.0-rc.1", "1.7.0", "1.10.0", "2.0.0"])
+def test_release_candidates_and_releases_upgrade_from_163(version):
+    assert baseline_commit(version) == "2b49d21a12417d67f54d5cde8cc1b184938373fe"
+
+
+def test_development_installer_still_upgrades_from_older_version():
+    assert baseline_commit("1.6.3") == "a2b6a69612960564f3b270eead88501dca706a9a"
+    with pytest.raises(ValueError):
+        baseline_commit("1.7.0-rc.")
 
 
 @pytest.mark.parametrize("paths", [

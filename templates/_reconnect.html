@@ -1,0 +1,23 @@
+  <form method="post" action="{{ url_for('data_dir_reconnect', issuer=None) }}">
+    <label class="wide">{{ t.datadir_label }}
+      <input name="data_dir" required id="data-dir-input" value="{{ folder }}">
+    </label>
+    <div class="settings-actions">
+      {% if can_browse %}<button type="button" class="secondary" id="browse">{{ t.datadir_browse }}</button>{% endif %}
+      <button type="submit"{% if review is defined %} class="secondary"{% endif %}>{{ t.data_dir_reconnect }}</button>
+    </div>
+  </form>
+{% if can_browse %}
+<script>
+  document.getElementById("browse").addEventListener("click", async function () {
+    this.disabled = true;
+    try {
+      const response = await fetch({{ url_for('data_dir_browse', issuer=None)|tojson }}, {method: "POST"});
+      const result = await response.json();
+      if (result.ok && result.path) document.getElementById("data-dir-input").value = result.path;
+    } finally {
+      this.disabled = false;
+    }
+  });
+</script>
+{% endif %}

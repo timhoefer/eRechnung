@@ -42,3 +42,8 @@ assets/icon_master.png
 
 # Windows build inventory
 /native-packages.txt
+
+# Local archive association and private update copies
+.erechnung-installation.json
+Backups/
+Restored-*/

@@ -147,7 +147,7 @@ def _shared_export_files(directory: Path) -> list[Path]:
             if p.suffix.lower() == ".csv" and p.is_file() and not p.is_symlink()]
 
 
-def _files(directory: Path, *, history_dirs: set[Path]) -> list[Path]:
+def _files(directory: Path, *, history_dirs: set[Path], include_finder: bool = False) -> list[Path]:
     data_directory.check_shared_paths(directory)
     paths = [*_issuer_data_files(directory, history_dirs=history_dirs), *_shared_export_files(directory),
              *(path for path in data_directory.SHARED_FILES if (directory / path).is_file())]
@@ -155,7 +155,8 @@ def _files(directory: Path, *, history_dirs: set[Path]) -> list[Path]:
     # Never collapse two files into a single entry in a checksum dictionary.
     if len(set(paths)) != len(paths):
         raise OSError("Ambiguous archive file names")
-    return paths
+    # Each folder keeps its own Finder settings, including during cleanup.
+    return paths if include_finder else [p for p in paths if p.name != ".DS_Store"]
 
 
 def _fingerprint(hashes: dict[Path, str], history_dirs: set[Path]) -> str:
@@ -188,11 +189,14 @@ def may_reconnect(current: Path, target: Path, config: dict | None) -> bool:
     # the interrupted move can be reopened while its inventory is incomplete.
     if not _may_be_participant(target, current) and not _may_be_participant(target, Path(pending["source"])):
         return True
-    inventory = Inventory.scan(target)
     expected = pending.get("fingerprint")
-    # Earlier markers included Finder metadata. Accept an exact old marker too.
-    return (inventory.fingerprint() == expected
-            or _fingerprint(inventory.hashes, inventory.histories) == expected)
+    if Inventory.scan(target).fingerprint() == expected:
+        return True
+    # Reconstruct the exact legacy inventory only for an older move marker.
+    histories: set[Path] = set()
+    paths = _files(target, history_dirs=histories, include_finder=True)
+    return (any(p.name == ".DS_Store" for p in paths)
+            and _fingerprint({p: data_directory.file_hash(target / p) for p in paths}, histories) == expected)
 
 
 @dataclass(frozen=True)
@@ -210,10 +214,7 @@ class Inventory:
         return cls(root, hashes, histories)
 
     def fingerprint(self) -> str:
-        # Finder may create .DS_Store when a user locates a recovery folder.
-        # Keep copying and checking files during the move; only the reconnect
-        # identity ignores this non-document metadata.
-        return _fingerprint({p: h for p, h in self.hashes.items() if p.name != ".DS_Store"}, self.histories)
+        return _fingerprint(self.hashes, self.histories)
 
     def verified_files(self) -> dict[Path, FileStamp]:
         histories: set[Path] = set()

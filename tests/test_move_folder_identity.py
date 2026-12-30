@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from helpers import export_invoice
+from helpers import accept_existing_archive, export_invoice
 from test_archive_integrity import adjustment
 from test_editor_data_scope import _invoice_form
 from test_invoice_revisions import SOURCE, begin, files, save
@@ -157,8 +157,9 @@ def test_swapped_output_cannot_renew_draft_for_duplicate_invoice(
     offline.rename(moved)
     assert tab.post("/data-dir/reconnect", data={"data_dir": str(target)}).status_code == 303
     assert app._open_configured_archive() and tab.get("/").status_code == 200
+    accept_existing_archive(tab)
     assert export_invoice(tab, data={**data, "unit_price": "789"}).status_code == 409
-    assert {p.name: p.read_bytes() for p in moved.iterdir()} == saved
+    assert {p.name: p.read_bytes() for p in moved.iterdir() if p.name != app.archive_guard.MARKER} == saved
 
 
 @pytest.mark.parametrize("failure", ["begin", "complete"])

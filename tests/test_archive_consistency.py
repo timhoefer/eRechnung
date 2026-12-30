@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from helpers import configure_test_store, confirmed_post, export_invoice
+from helpers import accept_existing_archive, configure_test_store, confirmed_post, export_invoice
 from lxml import html
 from pypdf import PdfReader
 from test_export_consistency import exported_files
@@ -36,6 +36,7 @@ def test_first_open_respects_destination_preference(tmp_path, monkeypatch, retir
     monkeypatch.setattr(app, "_config_state", data_directory.ConfigState())
     monkeypatch.setitem(app.app.config, "DESKTOP", True)
     configure_test_store(monkeypatch, tmp_path / "empty")
+    app.OUTPUT_DIR.rmdir()  # A pre-existing empty output now requires review.
     assert app._open_configured_archive()
     other = tmp_path / "existing"
     (other / "output").mkdir(parents=True)
@@ -144,11 +145,13 @@ def test_first_open_of_partially_synced_archive(tmp_path, monkeypatch):
     assert app._open_configured_archive()
     app._write_json(app.SELLER_FILE, SELLER)
     web = app.app.test_client()
+    accept_existing_archive(web)
     fields = dict(FORM, number="INV-CUSTOM", buyer_name="First customer")
     assert export_invoice(web, data=fields).status_code == 200
     offline = (existing / "output").rename(tmp_path / "offline")
     assert web.get("/").status_code == 503
     configure_test_store(monkeypatch, tmp_path / "fresh_desktop")
+    app.OUTPUT_DIR.rmdir()
     monkeypatch.setattr(app, "_config_state", data_directory.ConfigState())
     assert app._open_configured_archive()
     new = app.app.test_client()
@@ -166,6 +169,7 @@ def test_interrupted_move_finder(tmp_path, monkeypatch, fast_generation):
     app._write_json(app.SELLER_FILE, SELLER)
     assert app._open_configured_archive()
     client = app.app.test_client()
+    accept_existing_archive(client)
     assert export_invoice(client, data=FORM).status_code == 200
     files = {f.name: f.read_bytes() for f in app.OUTPUT_DIR.iterdir() if f.is_file()}
     target = tmp_path / "destination"
@@ -372,6 +376,7 @@ def test_first_open_checks_markers_before_creating_output(tmp_path, monkeypatch,
     monkeypatch.setitem(app.app.config, "DESKTOP", True)
     monkeypatch.setattr(app, "_config_state", data_directory.ConfigState())
     initial = configure_test_store(monkeypatch, tmp_path / "initial")
+    app.OUTPUT_DIR.rmdir()
     assert app._open_configured_archive()
     other = tmp_path / "other"
     other.mkdir()
