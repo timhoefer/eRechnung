@@ -15,6 +15,7 @@ from lxml import html
 
 import app as appmod
 import data_move
+import invoice_generation
 import zugferd
 
 YEAR = date.today().year
@@ -64,8 +65,9 @@ def revision(client, issuer="default"):
 
 @pytest.fixture
 def fast_generation(monkeypatch):
-    monkeypatch.setattr(appmod, "build_pdf", lambda markup, xml: pdf_with_xml(xml))
-    monkeypatch.setattr(appmod, "render_html_pdf", lambda markup: pdf_with_xml(None))
+    for renderer in (appmod, invoice_generation):
+        monkeypatch.setattr(renderer, "build_pdf", lambda markup, xml: pdf_with_xml(xml))
+        monkeypatch.setattr(renderer, "render_html_pdf", lambda markup: pdf_with_xml(None))
     monkeypatch.setattr(appmod, "render_html_pdf_with_pages", lambda markup: (pdf_with_xml(None), 1))
     monkeypatch.setattr(appmod.document_validation, "validate_xml_bytes", lambda xml: (True, []))
     # Detect the real profile from the generated XML. Skip only the costly XSLT runs.
@@ -667,7 +669,7 @@ def test_real_pdf_and_xml_use_selected_issuer_and_preserve_original(client, prof
     file = directory / "output" / f"Invoice_{YEAR}-011.pdf"
     pdf = file.read_bytes()
     xml = (file.with_suffix(".xml").read_bytes() if profile == "xrechnung"
-           else appmod.extract_xml_from_pdf(pdf))
+           else zugferd.extract_xml_from_pdf(pdf))
     assert b"Company Example" in xml and b"Company Account" in xml
     assert b"Freelance Example" not in xml
     assert "Company Example" in PdfReader(io.BytesIO(pdf)).pages[0].extract_text()
@@ -1133,7 +1135,7 @@ def test_real_lifecycle_with_address_change_adjustment_and_reactivation(client, 
                            correction_source=original_pdf, bank_account=account))
     assert response.status_code == 200 and "Validierung bestanden" in response.get_data(as_text=True)
     file = folder / "output" / f"Invoice_{YEAR}-012.pdf"
-    embedded = appmod.extract_xml_from_pdf(file.read_bytes())
+    embedded = zugferd.extract_xml_from_pdf(file.read_bytes())
     xml = file.with_suffix(".xml").read_bytes() if profile == "xrechnung" else embedded
     assert (embedded is None) == (profile == "xrechnung")
     root = etree.fromstring(xml)

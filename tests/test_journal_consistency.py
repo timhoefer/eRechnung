@@ -16,7 +16,7 @@ from test_archive_storage import setup as setup
 import app as m
 import invoice_archive as archive
 import invoice_journal
-from zugferd import TAX_TREATMENTS, build_xml
+from zugferd import TAX_TREATMENTS, build_xml, validation_ruleset
 
 
 @pytest.fixture
@@ -214,7 +214,7 @@ def test_successful_revalidation_does_not_approve_stale_accounting_data(invoice)
     document.write_bytes(pdf_with_xml(build_xml(data)))
     response = client.post("/settings/panel", data={"filename": document.name})
     assert response.status_code == 200
-    assert m.validation_status.read(document, m.validation_ruleset(), "en16931")["state"] == "valid"
+    assert m.validation_status.read(document, validation_ruleset(), "en16931")["state"] == "valid"
     assert export(client, document).status_code == 409
 
 

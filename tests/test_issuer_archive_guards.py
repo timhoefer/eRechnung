@@ -12,6 +12,7 @@ from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app
+import invoice_archive
 import invoice_journal
 
 
@@ -51,13 +52,13 @@ def test_no_number_suggestion_while_secondary_archive_is_missing(client, fast_ge
 def test_archive_lost_between_form_check_and_publication(client, fast_generation, monkeypatch, tmp_path):
     other, folder = add_issuer(client)
     app._write_json(folder / "seller.json", SELLER)
-    publish = app.archive_invoice
+    publish = invoice_archive.archive_invoice
 
     def disconnect(*args, **kwargs):
         (folder / "output").rename(tmp_path / "offline")
         return publish(*args, **kwargs)
 
-    monkeypatch.setattr(app, "archive_invoice", disconnect)
+    monkeypatch.setattr(invoice_archive, "archive_invoice", disconnect)
     assert export_invoice(client, data=dict(FORM, issuer=other)).status_code == 409
     assert not (folder / "output").exists()
 

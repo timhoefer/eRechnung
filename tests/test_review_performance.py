@@ -12,6 +12,7 @@ from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app as m
+import invoice_generation
 from scripts.windows_ui_test import dismiss_news
 
 
@@ -19,7 +20,7 @@ def test_rejected_xrechnung_never_renders_pdf(client, monkeypatch):
     def unexpected_render(markup):
         pytest.fail("Rendering rejected XRechnung")
 
-    monkeypatch.setattr(m, 'render_html_pdf', unexpected_render)
+    monkeypatch.setattr(invoice_generation, 'render_html_pdf', unexpected_render)
     monkeypatch.setattr(m.document_validation, 'validate_xml_bytes', lambda xml: (False, ['Rejected']))
     monkeypatch.setattr(m.document_validation, 'validate_schematron', lambda xml: None)
     response = export_invoice(client, data=dict(FORM, profile="xrechnung"))

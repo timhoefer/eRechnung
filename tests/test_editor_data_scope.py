@@ -13,6 +13,8 @@ from test_issuer_profiles import fast_generation as fast_generation
 
 import app
 import data_directory
+import invoice_archive
+import invoice_generation
 
 
 def _invoice_form(tab, issuer="default"):
@@ -67,14 +69,14 @@ def test_replaced_output_cannot_reuse_a_number(client, fast_generation, tmp_path
     if when == "before_submit":
         replace_output()
     else:
-        name = "build_pdf" if when == "render" else "archive_invoice"
-        original_call = getattr(app, name)
+        module, name = (invoice_generation, "build_pdf") if when == "render" else (invoice_archive, "archive_invoice")
+        original_call = getattr(module, name)
 
         def swap(*args, **kwargs):
             replace_output()
             return original_call(*args, **kwargs)
 
-        monkeypatch.setattr(app, name, swap)
+        monkeypatch.setattr(module, name, swap)
 
     assert confirmed_post(tab, url, data=dict(fields, unit_price="789")).status_code == 409
     assert not list(output.iterdir())
@@ -84,8 +86,8 @@ def test_replaced_output_cannot_reuse_a_number(client, fast_generation, tmp_path
 
 @pytest.mark.parametrize("committed", [False, True])
 def test_disconnect_reports_actual_publication_state(client, fast_generation, tmp_path, monkeypatch, committed):
-    name = "_save_reviewed_customer" if committed else "archive_invoice"
-    original = getattr(app, name)
+    module, name = (app, "_save_reviewed_customer") if committed else (invoice_archive, "archive_invoice")
+    original = getattr(module, name)
     offline = tmp_path / "offline"
     scope = app.issuer_scope()
 
@@ -93,7 +95,7 @@ def test_disconnect_reports_actual_publication_state(client, fast_generation, tm
         app.OUTPUT_DIR.rename(offline)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(app, name, disconnect)
+    monkeypatch.setattr(module, name, disconnect)
     response = export_invoice(client, data=FORM)
     assert not app.OUTPUT_DIR.exists()
     assert scope in response.text

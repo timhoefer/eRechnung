@@ -61,7 +61,7 @@ def test_manual_validation_never_marks_wrong_container_valid(archive, document_k
     path.write_bytes(xml if document_kind == 'pdf' else m.build_pdf('<p>Test invoice</p>', xml))
     response = client.post('/settings/panel', data={'filename': path.name})
     assert response.status_code == 200
-    state = status.read(path, m.validation_ruleset())
+    state = status.read(path, m.document_validation.validation_ruleset())
     assert state['state'] == 'invalid', state
 
 
@@ -215,12 +215,12 @@ def test_recheck_rejects_profile_switch_and_recovers(archive, endpoint, expected
     original = content()
     document.write_bytes(original)
     assert client.post(endpoint, data={'filename': document.name}).status_code == 200
-    assert status.read(document, m.validation_ruleset(), expected)['state'] == 'valid'
+    assert status.read(document, m.document_validation.validation_ruleset(), expected)['state'] == 'valid'
 
     data['invoice']['profile'] = 'en16931' if expected == 'xrechnung' else 'xrechnung'
     replacement = content()
     document.write_bytes(replacement)
-    assert status.read(document, m.validation_ruleset(), expected)['state'] == 'file_changed'
+    assert status.read(document, m.document_validation.validation_ruleset(), expected)['state'] == 'file_changed'
     before = {p: p.read_bytes() for p in folders['default'].iterdir() if p.suffix != '.validation'}
     message = m.translate(lang)['validation_profile_mismatch'].format(
         profile='XRechnung' if expected == 'xrechnung' else 'ZUGFeRD (EN 16931)')
@@ -243,7 +243,7 @@ def test_recheck_rejects_profile_switch_and_recovers(archive, endpoint, expected
     document.write_bytes(original)
     response = client.post(endpoint, data={'filename': document.name})
     assert html.fromstring(response.text).xpath('//span[@class="arch-validation valid"]')
-    assert status.read(document, m.validation_ruleset(), expected)['state'] == 'valid'
+    assert status.read(document, m.document_validation.validation_ruleset(), expected)['state'] == 'valid'
 
 
 @pytest.mark.parametrize('endpoint', ['/settings/panel', '/validate'])

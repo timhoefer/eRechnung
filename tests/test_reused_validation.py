@@ -39,7 +39,7 @@ def test_retry_rejects_wrong_archived_profile_and_preserves_draft(client, profil
     document = historical_document(client, profile, other_profile=True)
     if recheck:
         assert client.post("/validate", data={"filename": document.name}).status_code == 200
-    state = validation_status.read(document, app.validation_ruleset(), profile)["state"]
+    state = validation_status.read(document, app.document_validation.validation_ruleset(), profile)["state"]
     assert state == ("invalid" if recheck else "rules_changed")
 
     before = files(app.DATA_DIR)
@@ -58,7 +58,7 @@ def test_retry_rejects_wrong_archived_profile_and_preserves_draft(client, profil
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
 def test_retry_only_shows_warnings_for_the_archived_xml(client, monkeypatch, profile):
     document = historical_document(client, profile, other_profile=False)
-    archived = document.read_bytes() if profile == "xrechnung" else app.extract_xml_from_pdf(document.read_bytes())
+    archived = document.read_bytes() if profile == "xrechnung" else app.document_validation.extract_xml_from_pdf(document.read_bytes())
     validate = app.document_validation.validate_schematron
 
     def with_warning(xml):

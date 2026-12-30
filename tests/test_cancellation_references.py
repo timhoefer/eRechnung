@@ -91,11 +91,13 @@ def test_identical_retry_of_an_existing_cancellation_does_not_create_a_new_one(c
 
 
 def test_reference_arriving_while_rendering_is_rechecked_before_publication(client, fast_generation, monkeypatch, tmp_path):
+    import invoice_generation
+
     first = dict(FORM, doc_type="381", number="CN-01", ref_number="EXTERNAL")
     assert export_invoice(client, data=first).status_code == 200
     files = [p.rename(tmp_path / p.name) for p in app.OUTPUT_DIR.glob("Invoice_CN-01.*")]
     assert len(files) >= 2
-    original = app.build_pdf
+    original = invoice_generation.build_pdf
 
     def sync(*args, **kwargs):
         result = original(*args, **kwargs)
@@ -103,7 +105,7 @@ def test_reference_arriving_while_rendering_is_rechecked_before_publication(clie
             path.rename(app.OUTPUT_DIR / path.name)
         return result
 
-    monkeypatch.setattr(app, "build_pdf", sync)
+    monkeypatch.setattr(invoice_generation, "build_pdf", sync)
     before = app.SELLER_FILE.read_bytes()
     result = export_invoice(client, data=dict(first, number="CN-02", ref_number="CN-01"))
     assert result.status_code == 422

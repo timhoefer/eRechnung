@@ -18,6 +18,7 @@ from helpers import (
 )
 
 import app as appmod
+import invoice_generation
 from invoice_validation import normalize_number
 from zugferd import _dec
 
@@ -167,7 +168,7 @@ def test_generate_creates_pdf_and_sidecar(client, language, ui_language, stem):
     pdf = appmod.OUTPUT_DIR / f"{stem}.pdf"
     assert list(appmod.OUTPUT_DIR.glob("*.pdf")) == [pdf]
     assert pdf.with_suffix(".json").exists()
-    assert appmod.validation_status.read(pdf, appmod.validation_ruleset())["state"] == "valid"
+    assert appmod.validation_status.read(pdf, appmod.document_validation.validation_ruleset())["state"] == "valid"
     assert f"/download/{pdf.name}" in r.text
     download = client.get(f"/download/{pdf.name}")
     assert download.headers["Content-Disposition"] == f'attachment; filename="{pdf.name}"'
@@ -191,8 +192,8 @@ def test_xrechnung_writes_standalone_xml(client, language, ui_language, stem):
     xml = pdf.with_suffix(".xml")
     assert xml.exists()  # einreichbare XRechnung
     assert b"xrechnung_3.0" in xml.read_bytes()  # korrekte CIUS-Spec-ID
-    assert appmod.validation_status.read(xml, appmod.validation_ruleset())["state"] == "valid"
-    assert appmod.validation_status.read(pdf, appmod.validation_ruleset()) is None
+    assert appmod.validation_status.read(xml, appmod.document_validation.validation_ruleset())["state"] == "valid"
+    assert appmod.validation_status.read(pdf, appmod.document_validation.validation_ruleset()) is None
     d = client.get(f"/download/{xml.name}")
     assert d.status_code == 200 and "xml" in d.headers["Content-Type"]
     assert d.headers["Content-Disposition"] == f'attachment; filename="{xml.name}"'
@@ -222,7 +223,7 @@ def test_generate_retry_reuses_original_and_conflict_is_rejected(client):
     assert len(list(appmod.OUTPUT_DIR.glob("*.pdf"))) == 1
     assert "bereits unverändert" in retry.get_data(as_text=True)
     # Reuse returns the original file, not the newly rendered/checked bytes.
-    assert appmod.validation_status.read(path, appmod.validation_ruleset())["state"] == "rules_changed"
+    assert appmod.validation_status.read(path, appmod.document_validation.validation_ruleset())["state"] == "rules_changed"
     conflict = export_invoice(client, data=dict(_FORM, unit_price="200"), follow_redirects=True)
     import re
     flashes = json.loads(re.search(r"window.FLASHES = (.*);", conflict.get_data(as_text=True)).group(1))
@@ -682,9 +683,9 @@ def test_csv_storno_offsets_original(client):
 
 
 def _mock_generation(monkeypatch):
-    monkeypatch.setattr(appmod, 'build_xml', lambda data: b'<xml/>')
-    monkeypatch.setattr(appmod, 'build_pdf', lambda html, xml: b'%PDF-test')
-    monkeypatch.setattr(appmod, 'extract_xml_from_pdf', lambda pdf: b'<xml/>')
+    monkeypatch.setattr(invoice_generation, 'build_xml', lambda data: b'<xml/>')
+    monkeypatch.setattr(invoice_generation, 'build_pdf', lambda html, xml: b'%PDF-test')
+    monkeypatch.setattr(appmod.document_validation, 'extract_xml_from_pdf', lambda pdf: b'<xml/>')
     monkeypatch.setattr(appmod.document_validation, 'validate_xml_bytes', lambda xml: (True, []))
     monkeypatch.setattr(appmod.document_validation, 'validate_schematron', lambda xml: {
         'available': True, 'ok': True, 'errors': [], 'error': None, 'guideline': 'urn:cen.eu:en16931:2017',
@@ -701,7 +702,7 @@ def test_generation_warns_when_only_validation_receipt_cannot_be_saved(client, m
     assert appmod.translate('de')['validation_save_failed'] in response.text
     pdf = appmod.OUTPUT_DIR / 'Rechnung_2026-001.pdf'
     assert pdf.is_file() and pdf.with_suffix('.json').is_file()
-    assert appmod.validation_status.read(pdf, appmod.validation_ruleset())['state'] == 'unsaved'
+    assert appmod.validation_status.read(pdf, appmod.document_validation.validation_ruleset())['state'] == 'unsaved'
 
 
 @pytest.mark.parametrize('sch', [
@@ -730,7 +731,7 @@ def test_generate_preserves_updated_seller(client, monkeypatch):
         appmod.save_seller(seller)
         return b'%PDF-test'
     with monkeypatch.context() as patch:
-        patch.setattr(appmod, 'build_pdf', render)
+        patch.setattr(invoice_generation, 'build_pdf', render)
         conflict = export_invoice(client, data=_FORM)
     assert conflict.status_code == 409
     assert 'id="export-conflict"' in conflict.text
@@ -857,7 +858,7 @@ def test_failed_validation_leaves_archive_customers_and_counter_unchanged(client
             "available": failure != "unavailable", "ok": False, "errors": ["Failed rule"],
         })
     else:
-        monkeypatch.setattr(appmod, "extract_xml_from_pdf", lambda _: None if failure == "missing_xml" else b"<other/>")
+        monkeypatch.setattr(appmod.document_validation, "extract_xml_from_pdf", lambda _: None if failure == "missing_xml" else b"<other/>")
     response = export_invoice(client, data=_FORM)
     assert response.status_code == 422
     assert 'id="export-validation-errors"' in response.text

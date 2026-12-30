@@ -14,17 +14,18 @@ from test_issuer_profiles import fast_generation as fast_generation
 import app as m
 import data_move
 import invoice_archive as archive
+import invoice_generation
 
 
 def during_render(monkeypatch, sync):
-    render = m.build_pdf
+    render = invoice_generation.build_pdf
 
     def render_and_sync(markup, xml):
         result = render(markup, xml)
         sync()
         return result
 
-    monkeypatch.setattr(m, "build_pdf", render_and_sync)
+    monkeypatch.setattr(invoice_generation, "build_pdf", render_and_sync)
 
 
 def test_customer_sync_preserves_unrelated_changes(client, fast_generation, monkeypatch):
@@ -37,6 +38,23 @@ def test_customer_sync_preserves_unrelated_changes(client, fast_generation, monk
     first, second = m.load_customers()
     assert first == added
     assert second["name"] == FORM["buyer_name"] and second["items"] == old["items"]
+
+
+@pytest.mark.parametrize("raw", [
+    rb'[{"name":"Other customer","city":"\ud800"}]',
+    b'[{"name":"Other customer","items":' + b'[' * 5000 + b']' * 5000 + b'}]',
+], ids=["unpaired-surrogate", "deeply-nested"])
+def test_unwritable_synced_customers_do_not_hide_the_archived_invoice(client, fast_generation, monkeypatch, raw):
+    during_render(monkeypatch, lambda: m.CUSTOMERS_FILE.write_bytes(raw))
+    response = export_invoice(client, data=FORM)
+    assert response.status_code == 200
+    page = html.fromstring(response.data)
+    assert m.translate("de")["customer_save_after_export_failed"] in page.xpath('//p[@role="alert"]/text()')
+    link, = page.xpath('//a[contains(@href, "/download/")]/@href')
+    download = client.get(link)
+    assert download.status_code == 200 and download.data == (m.OUTPUT_DIR / SOURCE).read_bytes()
+    assert m.load_seller()["last_invoice_number"] == FORM["number"]
+    assert m.CUSTOMERS_FILE.read_bytes() == raw
 
 
 @pytest.mark.parametrize("event", ["edit", "delete", "rename_target", "invalid"])
@@ -278,14 +296,14 @@ def test_counter_update_cannot_adopt_another_issuer(client, fast_generation, mon
 
 
 def test_committed_invoice_still_shows_success(client, fast_generation, monkeypatch):
-    remember = m._remember_validation
+    remember = m.document_validation.remember_validation
 
     def sync_after_commit(*args, **kwargs):
         result = remember(*args, **kwargs)
         m.save_seller(dict(m.load_seller(), iban=123, name="Another seller"))
         return result
 
-    monkeypatch.setattr(m, "_remember_validation", sync_after_commit)
+    monkeypatch.setattr(m.document_validation, "remember_validation", sync_after_commit)
     response = export_invoice(client, data=FORM)
     assert (m.OUTPUT_DIR / SOURCE).is_file()
     assert m._read_master(m.SELLER_FILE, None)["last_invoice_number"] == FORM["number"]

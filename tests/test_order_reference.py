@@ -11,6 +11,7 @@ from test_issuer_profiles import fast_generation as fast_generation
 from test_xml import make_data
 
 import app as appmod
+import invoice_archive
 from zugferd import build_xml, validate_xml_bytes
 
 
@@ -99,7 +100,7 @@ def test_failed_export_does_not_restore_removed_order_from_original(client, fast
     def unavailable(*args, **kwargs):
         raise OSError("Archive unavailable")
 
-    monkeypatch.setattr(appmod, "archive_invoice", unavailable)
+    monkeypatch.setattr(invoice_archive, "archive_invoice", unavailable)
     response = export_invoice(client, data=dict(FORM, number=f"{YEAR}-012", order_reference="",
                               correction_source=f"Invoice_{FORM['number']}.pdf", doc_type="384"))
     assert response.status_code == 409

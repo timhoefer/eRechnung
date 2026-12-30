@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import codecs
+import dataclasses
 import hashlib
 import json
 import logging
@@ -42,6 +43,7 @@ import document_validation
 import invoice_archive
 import invoice_design
 import invoice_documents
+import invoice_generation
 import invoice_journal
 import invoice_revisions
 import issuer_store
@@ -54,7 +56,6 @@ from i18n import LANGUAGES, get_ui_lang, localize_rule, text_sort_key
 from i18n import t as translate
 from invoice_archive import (
     ArchiveError,
-    archive_invoice,
     archive_row_revision,
     belongs_to_issuer,
     config_lock,
@@ -82,7 +83,6 @@ from invoice_core import (
     render_invoice_preview,
     select_account,
     suggest_invoice_number,
-    xrechnung_missing,
 )
 from invoice_core import safe_name as safe_name
 from invoice_core import seller_accounts as seller_accounts
@@ -105,12 +105,10 @@ from zugferd import (
     TAX_TREATMENTS,
     build_pdf,
     build_xml,
-    extract_xml_from_pdf,
     loc,
     payment_amounts,
     render_html_pdf,
     render_html_pdf_with_pages,
-    validation_ruleset,
 )
 
 logger = logging.getLogger("erechnung")
@@ -2343,31 +2341,6 @@ def bank_selection_error(error):
 _PROFILE_NAMES = {"en16931": "ZUGFeRD (EN 16931)", "xrechnung": "XRechnung"}
 
 
-def _document_xml(raw: bytes, *, is_xml: bool, label: str) -> bytes | None:
-    if is_xml:
-        return raw
-    try:
-        return extract_xml_from_pdf(raw)
-    except Exception:  # A damaged PDF must fail validation without crashing the request.
-        logger.warning("extract_xml_from_pdf failed for %s", label, exc_info=True)
-        return None
-
-
-def _check_reused_document(path: Path, revision: str, generated_xml: bytes,
-                           checked: document_validation.DocumentValidation) -> document_validation.DocumentValidation:
-    """Only reuse the check if the original invoice contains the very same XML."""
-    issuer = current_issuer()
-    if (not revision or path.parent.is_symlink() or path.is_symlink() or not path.is_file()
-            or archive_row_revision(path, issuer) != revision):
-        raise OSError("Archived invoice changed before validation")
-    xml = _document_xml(path.read_bytes(), is_xml=path.suffix.lower() == ".xml", label=path.name)
-    if xml != generated_xml:
-        checked = document_validation.check_xml(xml, expected_profile=checked.expected_profile)
-    if archive_row_revision(path, issuer) != revision:
-        raise OSError("Archived invoice changed during validation")
-    return checked
-
-
 def _xml_messages(checked: document_validation.DocumentValidation) -> list[str]:
     if checked.missing_xml:
         return [translate(get_ui_lang(request))["validation_missing_xml"]]
@@ -2398,12 +2371,78 @@ def _failed_export(checked: document_validation.DocumentValidation, *, archived_
                  validation_errors=messages or [ui["input_xml_invalid"]]), 422
 
 
-@app.route("/generate", methods=["POST"])
-def generate():
-    from lxml.etree import XMLSyntaxError
+def _invalid_invoice(error: invoice_generation.InvalidInvoice):
+    ui = translate(get_ui_lang(request))
+    message = ui[error.key]
+    errors = []
+    if error.missing:
+        fields = {"xr_seller_phone": "phone", "xr_seller_email": "email",
+                  "xr_buyer_email": "buyer_email", "xr_buyer_ref": "buyer_reference"}
+        message += " " + ", ".join(ui[k] for k in error.missing)
+        errors = [{"field": fields[k], "index": 0, "message": ui["input_required"]} for k in error.missing]
+    elif error.field:
+        errors = [{"field": error.field, "index": 0, "message": message}]
+    flash(message, "err")
+    return index(submitted_form=request.form, form_errors=errors), 422
+
+
+@dataclasses.dataclass(frozen=True)
+class _CustomerReview:
+    previous: str
+    before: list[dict]
+    reuse_only: bool = False
+
+
+def _review_export_customer(buyer: dict) -> _CustomerReview:
+    """Review implicit customer changes before publishing any invoice files."""
+    previous = previous_customer_name(request.form)
+    before = load_customers()
+    try:
+        customers = prepare_customer_update(buyer, previous, existing=before)
+    except CustomerSelectionMissing:
+        # A confirmed export may already have renamed this customer. Allow the
+        # old form only to retrieve that exact invoice, without a customer write.
+        if prepare_customer_update(buyer, existing=before) != before:
+            raise
+        return _CustomerReview(previous, before, reuse_only=True)
+    confirm_customer_changes(customers, before)
+    return _CustomerReview(previous, before)
+
+
+def _export_result(receipt: invoice_generation.ExportReceipt, data: dict, totals: dict, review: _CustomerReview):
+    customer_conflict = False
+    customer_save_failed = False
+    try:
+        if not review.reuse_only:
+            customer_conflict = not _save_reviewed_customer(data["buyer"], review.previous, review.before)
+    except (OSError, MasterDataError, UnicodeError, RecursionError):
+        # A synced customer record can parse but fail to round-trip as UTF-8 JSON.
+        # Publication is already committed. Keep its success, links and number
+        # visible; a failed customer update must not invite another invoice.
+        logger.warning("Invoice archived, but customer update failed", exc_info=True)
+        customer_save_failed = True
 
     lang = get_ui_lang(request)
-    ui = translate(lang)
+    return render_template(
+        "result.html",
+        action={"issuer": current_issuer(), "scope": issuer_scope(), "archive_revision": receipt.archive_revision},
+        filename=receipt.filename,
+        xml_filename=receipt.xml_filename,
+        is_xrechnung=receipt.xml_filename is not None,
+        inv=data["invoice"],
+        buyer=data["buyer"],
+        totals=totals,
+        reused=receipt.reused,
+        validation_warnings=[localize_rule(msg, lang) for msg in receipt.warnings],
+        validation_save_failed=receipt.validation_save_failed,
+        customer_save_failed=customer_save_failed,
+        customer_conflict=customer_conflict,
+    )
+
+
+@app.route("/generate", methods=["POST"])
+def generate():
+    ui = translate(get_ui_lang(request))
     if "_restore_draft" in request.form:
         return index(submitted_form=request.form)
     if g.get("recovery_only") or g.get("recovered_number"):
@@ -2434,136 +2473,45 @@ def generate():
         return index(submitted_form=request.form, master_conflict=True), 409
     verified_design = _reviewed_design(request.form, exporting=True)
 
-    def invalid_form(message, errors=None):
-        flash(message, "err")
-        return index(submitted_form=request.form, form_errors=errors), 422
-
     identity = _invoice_identity(request.form)
     inputs = validate_invoice_inputs(request.form, identity=identity)
     if inputs.errors:
-        return invalid_form(ui["input_check_fields"], [dict(error, message=ui[error["key"]]) for error in inputs.errors])
+        flash(ui["input_check_fields"], "err")
+        errors = [dict(error, message=ui[error["key"]]) for error in inputs.errors]
+        return index(submitted_form=request.form, form_errors=errors), 422
     try:
         data, html, totals = _assemble(request.form, inputs=inputs, seller_override=verified_seller,
                                        design_override=verified_design)
     except ArithmeticError:
-        return invalid_form(ui["input_number_range"],
-                            [{"field": "unit_price", "index": 0, "message": ui["input_number_range"]}])
-    seller = data["seller"]
-    if not data["items"]:
-        return invalid_form(ui["need_item"], [{"field": "description", "index": 0, "message": ui["need_item"]}])
-    if data["invoice"]["tax_treatment"] in ("eu_reverse", "non_eu") and not data["buyer"].get("vat_id"):
-        return invalid_form(ui["need_buyer_vat"], [{"field": "buyer_vat_id", "index": 0, "message": ui["need_buyer_vat"]}])
-    if reference_error := identity.reference_error():
-        field, key = reference_error
-        return invalid_form(ui[key], [{"field": field, "index": 0, "message": ui[key]}])
-    inv = data["invoice"]
-    requested_profile = inv["profile"]
-    is_xr = requested_profile == "xrechnung"
-    if is_xr:
-        missing = xrechnung_missing(seller, data["buyer"])
-        if missing:
-            fields = {"xr_seller_phone": "phone", "xr_seller_email": "email",
-                      "xr_buyer_email": "buyer_email", "xr_buyer_ref": "buyer_reference"}
-            return invalid_form(ui["need_xrechnung"] + " " + ", ".join(ui[k] for k in missing),
-                                [{"field": fields[k], "index": 0, "message": ui["input_required"]} for k in missing])
-
-    # Review implicit customer changes before publishing any invoice files.
-    previous = previous_customer_name(request.form)
-    before = load_customers()
-    reuse_only = False
-    try:
-        customers = prepare_customer_update(data["buyer"], previous, existing=before)
-    except CustomerSelectionMissing:
-        # A confirmed export may already have renamed this customer. Allow the
-        # old form only to retrieve that exact invoice, without a customer write.
-        if prepare_customer_update(data["buyer"], existing=before) != before:
-            raise
-        reuse_only = True
-    else:
-        confirm_customer_changes(customers, before)
+        return _invalid_invoice(invoice_generation.InvalidInvoice("input_number_range", "unit_price"))
 
     try:
-        xml = build_xml(data)
-    except (ValueError, XMLSyntaxError):
-        # XML-incompatible characters and schema errors must leave the entire
-        # draft editable, without exposing library diagnostics or customer data.
-        return invalid_form(ui["input_xml_invalid"])
-    # Check the profile before embedding the XML.
-    ruleset = validation_ruleset()
-    checked = document_validation.check_xml(xml, expected_profile=requested_profile)
-    if not checked.ok:
-        return _failed_export(checked)
-
-    if is_xr:
-        # The standalone XML is the invoice. The PDF is a viewing copy.
-        pdf = render_html_pdf(html)
-    else:
-        pdf = build_pdf(html, xml)
-        # The hybrid PDF must contain the exact bytes that passed validation.
-        if _document_xml(pdf, is_xml=False, label="export") != xml:
-            return index(submitted_form=request.form, validation_errors=[ui["archive_xml_mismatch"]]), 422
-
-    validation_save_failed = False
-    customer_save_failed = False
-    try:
-        archived = archive_invoice(dict(data, issuer_id=current_issuer()), pdf, xml, output_dir(), seller_file(),
-                                   lock_directory=SELLER_FILE.parent, expected_seller=expected_seller,
-                                   expected_output_scope=g.output_scope,
-                                   allow_inactive=bool(g.get("correction_original")),
-                                   correction_files=g.get("correction_files"),
-                                   revision=g.get("revision_grant"), reuse_only=reuse_only)
+        invoice_generation.check_requirements(data, identity)
+        review = _review_export_customer(data["buyer"])
+        target = invoice_generation.ArchiveTarget(
+            issuer=current_issuer(), output=output_dir(), seller_file=seller_file(),
+            lock_directory=SELLER_FILE.parent, expected_seller=expected_seller,
+            expected_output_scope=g.output_scope, allow_inactive=bool(g.get("correction_original")),
+            correction_files=g.get("correction_files"), revision=g.get("revision_grant"),
+        )
+        receipt = invoice_generation.export_invoice(data, html, target, reuse_only=review.reuse_only)
+    except invoice_generation.InvalidInvoice as exc:
+        return _invalid_invoice(exc)
+    except invoice_generation.ValidationFailed as exc:
+        return _failed_export(exc.checked, archived_file=exc.archived_file)
+    except invoice_generation.EmbeddedXMLMismatch:
+        return index(submitted_form=request.form, validation_errors=[ui["archive_xml_mismatch"]]), 422
+    except invoice_generation.ReusedDocumentChanged:
+        flash(ui["archive_changed"], "err")
+        return index(submitted_form=request.form), 409
     except ArchiveError as exc:
         if exc.code == "retry_missing":
             raise CustomerSelectionMissing from exc
-        if exc.code == "cancel_cancellation":
-            message = ui[exc.code]
-            return invalid_form(message, [{"field": "ref_number", "index": 0, "message": message}])
         raise
-    except (OSError, ValueError) as exc:
-        logger.exception("Invoice could not be archived")
-        raise ArchiveError("archive_io", str(exc)) from exc
-    filename = archived["filename"]
-    reused = archived["reused"]
-    xml_filename = str(Path(filename).with_suffix(".xml")) if is_xr else None
-    document = output_dir() / (xml_filename or filename)
-    if reused:
-        try:
-            checked = _check_reused_document(document, archived["archive_revision"], xml, checked)
-        except OSError:
-            flash(ui["archive_changed"], "err")
-            return index(submitted_form=request.form), 409
-        if not checked.ok:
-            return _failed_export(checked, archived_file=document.name)
-    else:
-        validation_save_failed = not _remember_validation(document, xml if is_xr else pdf, ruleset, checked)
+
     # A later profile sync must not change the issuer or hide a committed receipt.
     g.receipt_seller = verified_seller
-    # Only update customer data after a successful final archive operation.
-    customer_conflict = False
-    try:
-        if not reuse_only:
-            customer_conflict = not _save_reviewed_customer(data["buyer"], previous, before)
-    except (OSError, MasterDataError):
-        # Publication is already committed. Keep its success, links and number
-        # visible; a failed customer update must not invite another invoice.
-        logger.warning("Invoice archived, but customer update failed", exc_info=True)
-        customer_save_failed = True
-
-    return render_template(
-        "result.html",
-        action={"issuer": current_issuer(), "scope": issuer_scope(), "archive_revision": archived["archive_revision"]},
-        filename=filename,
-        xml_filename=xml_filename,
-        is_xrechnung=is_xr,
-        inv=data["invoice"],
-        buyer=data["buyer"],
-        totals=totals,
-        reused=reused,
-        validation_warnings=[localize_rule(msg, lang) for msg in (checked.sch or {}).get("warnings", [])],
-        validation_save_failed=validation_save_failed,
-        customer_save_failed=customer_save_failed,
-        customer_conflict=customer_conflict,
-    )
+    return _export_result(receipt, data, totals, review)
 
 
 @app.errorhandler(ArchiveError)
@@ -2956,7 +2904,7 @@ def check_updates():
 
 def _settings_context() -> dict:
     """Gemeinsamer Kontext für die Einstellungen/Archiv (Vollseite + In-Place-Panel)."""
-    ruleset = validation_ruleset()
+    ruleset = document_validation.validation_ruleset()
     profiles = issuer_profiles(include_deleted=True)
     issuer = None if g.get("archive_all", False) else current_issuer()
     selected = issuer_store.archive_profiles(profiles, issuer)
@@ -3244,19 +3192,6 @@ def data_dir_browse():
     return {"ok": True, "path": r.stdout.strip() or None}
 
 
-def _remember_validation(path: Path, raw: bytes, ruleset: str | None,
-                         checked: document_validation.DocumentValidation) -> bool:
-    if not ruleset or ruleset != validation_ruleset():
-        return False  # Rules changed during the check, or their version is unavailable.
-    try:
-        return validation_status.save(path, raw, ruleset, checked.state, checked.expected_profile)
-    except OSError:
-        # A disposable receipt must not turn a successful invoice into a failure.
-        validation_status.remember_unsaved(path, raw, ruleset, checked.state, checked.expected_profile)
-        logger.warning("Could not save validation status for %s", path.name, exc_info=True)
-        return False
-
-
 def _validate_request():
     upload = request.files.get("file")
     filename = request.form.get("filename")
@@ -3285,13 +3220,13 @@ def _validate_request():
     else:
         return None
 
-    ruleset = validation_ruleset()
+    ruleset = document_validation.validation_ruleset()
 
     # Archived files have a known container: an XML named .pdf (or vice versa)
     # must not acquire a successful persisted status through content sniffing.
     is_xml = (archive_path.suffix.lower() == ".xml" if archive_path is not None
               else raw.removeprefix(codecs.BOM_UTF8).lstrip().startswith(b"<"))
-    xml = _document_xml(raw, is_xml=is_xml, label=label)
+    xml = document_validation.document_xml(raw, is_xml=is_xml, label=label)
     checked = document_validation.check_xml(xml, expected_profile=expected_profile)
     profile_message = None
     if checked.profile_mismatch and expected_profile is not None:
@@ -3306,7 +3241,7 @@ def _validate_request():
         "profile_message": profile_message,
     }
     if archive_path is not None:
-        result["save_failed"] = not _remember_validation(archive_path, raw, ruleset, checked)
+        result["save_failed"] = not document_validation.remember_validation(archive_path, raw, ruleset, checked)
     return result
 
 

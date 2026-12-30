@@ -10,6 +10,7 @@ from test_issuer_profiles import fast_generation as fast_generation
 from werkzeug.datastructures import MultiDict
 
 import app as m
+import invoice_archive
 
 
 @pytest.mark.parametrize("failure", ["number_conflict", "archive_io"])
@@ -39,7 +40,7 @@ def test_archive_error_preserves_complete_draft(client, fast_generation, monkeyp
     if failure == "archive_io":
         def unavailable(*args, **kwargs):
             raise OSError("Archive disk unavailable")
-        monkeypatch.setattr(m, "archive_invoice", unavailable)
+        monkeypatch.setattr(invoice_archive, "archive_invoice", unavailable)
     response = export_invoice(client, data=fields, follow_redirects=True)
     assert response.status_code == 409
     assert not response.history

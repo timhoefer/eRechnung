@@ -16,7 +16,7 @@ from zugferd import extract_xml_from_pdf
 
 @pytest.mark.parametrize("sidecar", ["foreign", "missing", "unreadable"])
 def test_pdf_row_does_not_inherit_the_check_of_a_loose_xml(client, fast_generation, monkeypatch, sidecar):
-    monkeypatch.setattr(app, "validation_ruleset", lambda: "rules-1")
+    monkeypatch.setattr(app.document_validation, "validation_ruleset", lambda: "rules-1")
     other, folder = add_issuer(client)
     app._write_json(folder / "seller.json", dict(SELLER, name="Second Example"))
     foreign = issue(client, issuer=other, profile="en16931", buyer_name="Alpha")
