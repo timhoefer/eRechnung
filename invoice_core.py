@@ -103,7 +103,7 @@ class BankSelectionError(ValueError):
 
 
 def account_key(account: dict) -> str:
-    """Versioned form key shared with collectAccounts. Independent of list order."""
+    """Versioned form key shared with EditorAccounts. Independent of list order."""
     intl = account["kind"] == "intl"
     fields = [account["kind"], _norm_iban(_acct_id(account)),
               _norm_iban(account["routing"]) if intl else "",

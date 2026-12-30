@@ -1,7 +1,7 @@
 // Restoring a language handoff consumes it. Fail before reading it if the
 // modules needed to restore and edit the invoice did not load.
 if (typeof InvoiceCalc === "undefined" || typeof InvoiceItems === "undefined"
-    || !window.EditorAutosave || !window.EditorExport || !window.EditorNavigation || !window.EditorCustomers) {
+    || !window.EditorAutosave || !window.EditorExport || !window.EditorNavigation || !window.EditorCustomers || !window.EditorAccounts) {
   throw new Error("Missing invoice editor module");
 }
 
@@ -611,7 +611,7 @@ function restoreForm(form, submitted) {
   for (const [name, value] of Object.entries(draft.fields)) {
     const el = form.querySelector(`[name="${name}"]`);
     if (!el) continue;
-    if (name === "bank_account") restoreBankSelection(el, value);
+    if (name === "bank_account") bankAccounts.restore(el, value);
     else if (el.type === "date") setDateValue(el, value);
     else el.value = value;
   }
@@ -1100,7 +1100,7 @@ document.addEventListener("input", (e) => {
     if (e.target.name === "vat_id" || e.target.name === "tax_number") updateTaxnrHint();
     // Bank-/Kontofelder ändern -> Auswähler live nachziehen.
     if (["iban", "bic", "bank_name", "account_name", "account_number", "bank_kind", "routing", "swift"].includes(e.target.name)
-        || (e.target.name || "").startsWith("acct_")) syncBankSelector();
+        || (e.target.name || "").startsWith("acct_")) bankAccounts.sync();
     validateMasterData();
     return;
   }
@@ -1138,7 +1138,7 @@ document.addEventListener("change", (e) => {
   if (e.target.classList.contains("acct-kind")) {
     const head = e.target.closest(".acct-head");
     if (head) head.dataset.kind = e.target.value === "intl" ? "intl" : "iban";
-    syncBankSelector();
+    bankAccounts.sync();
     if (e.target.closest("#settings-form")) { autosave.seller.schedule(); validateMasterData(); }
   }
 });
@@ -1198,7 +1198,7 @@ document.addEventListener("click", (e) => {
   const accRemove = e.target.closest(".acct-remove");
   if (accRemove) {
     const block = accRemove.closest(".extra-account");
-    if (block) { block.remove(); autosave.seller.schedule(); syncBankSelector(); } // entfernen + speichern
+    if (block) { block.remove(); autosave.seller.schedule(); bankAccounts.sync(); } // entfernen + speichern
     return;
   }
   if (e.target.closest("#add-row")) {
@@ -1412,15 +1412,7 @@ function invoiceFieldValues({forExport = false} = {}) {
       // Editing the default account alone doesn't create an invoice draft.
       // Export, however, must compare the exact payment details at click time.
       if (!forExport && el.name === "bank_account" && el.selectedIndex <= 0) return [el.name, ""];
-      if (forExport && el.name === "bank_account") {
-        // The selection key normalizes payment fields. PDF and XML keep their
-        // spelling, and the PDF falls back to the issuer name for the payee.
-        const account = collectAccounts().find(a => a.key === el.value);
-        if (account) {
-          const payee = account.holder || settingsFormEl.querySelector('[name="name"]')?.value.trim() || "";
-          return [el.name, el.value, account.paymentFields, payee];
-        }
-      }
+      if (forExport && el.name === "bank_account") return bankAccounts.snapshot(el, settingsFormEl);
       return [el.name, el.type === "checkbox" ? el.checked : el.value];
     });
 }
@@ -1494,7 +1486,8 @@ document.addEventListener("submit", (event) => {
 });
 
 // Build bank options and record the clean state before applying any source.
-syncBankSelector();
+const bankAccounts = window.EditorAccounts.create(syncUnitDisplay);
+bankAccounts.sync();
 const initialInvoiceFields = invoiceFieldValues();
 restoreForm(document.getElementById("invoice-form"), window.SUBMITTED_FORM);
 // Even a plain GET can restore a local draft via its URL fragment. Keep the
@@ -1551,59 +1544,6 @@ updatePreview();
 
 // === Einstellungen-/Archiv-Panel (In-Place auf der Startseite) ==============
 
-function normalizeBankNumber(value) {
-  return value.replace(/\s+/g, "").toUpperCase();
-}
-
-// Keep the versioned key in sync with invoice_core.account_key. A local
-// account number alone can be shared by banks with different routing codes.
-function collectAccounts() {
-  const form = document.getElementById("settings-form");
-  if (!form) return [];
-  const accounts = [];
-  function add(box, prefix) {
-    const field = name => box.querySelector('[name="' + prefix + name + '"]')?.value.trim() || "";
-    const kind = field(prefix ? "kind" : "bank_kind") || "iban";
-    const intl = kind === "intl";
-    const paymentFields = [field(intl ? "account_number" : "iban"),
-      intl ? field("routing") : "", field(intl ? "swift" : "bic")];
-    const [number, routing, code] = paymentFields.map(normalizeBankNumber);
-    if (!number) return;
-    const bank = field("bank_name"), holder = field("account_name");
-    const key = "bank:v1:" + JSON.stringify([kind, number, routing, code, bank, holder]);
-    accounts.push({key, paymentFields, number, bank, routing, code, holder, box});
-  }
-  add(form, "");
-  form.querySelectorAll(".extra-account").forEach(box => add(box, "acct_"));
-  return accounts;
-}
-
-function restoreBankSelection(select, stored) {
-  if (stored == null || stored === "") return;
-  const key = String(stored);
-  const options = Array.from(select.options);
-  // Match select_account's legacy default for issuers without an account.
-  if (!options.length && key === "0") return;
-  const legacy = options.filter(o => o.dataset?.number === normalizeBankNumber(key));
-  if (options.some(o => o.value === key)) select.value = key;
-  else if (legacy.length === 1) select.value = legacy[0].value;
-  else if (!legacy.length && /^(?:0|[1-9]\d{0,8})$/.test(key) && options[Number(key)]) {
-    // Historical indices were written without leading zeroes.
-    select.selectedIndex = Number(key);
-  } else {
-    // Preserve an unresolved choice across language changes and failed exports.
-    // An empty value is only safe when there is no default bank to fall back to.
-    if (!options.length) select.add(new Option(select.dataset.none, ""));
-    const prompt = document.createElement("option");
-    prompt.textContent = select.dataset.choose;
-    prompt.value = "bank:v1:unresolved";
-    select.prepend(prompt);
-    select.selectedIndex = 0;
-    document.getElementById("bank-select-wrap").hidden = false;
-  }
-  syncUnitDisplay(select);
-}
-
 // Nativen Ordner-Dialog öffnen und den gewählten Pfad ins Eingabefeld schreiben –
 // genutzt vom Erststart-Dialog und vom Datenordner-Feld in den Einstellungen.
 function browseDataDir(btn, input) {
@@ -1613,36 +1553,6 @@ function browseDataDir(btn, input) {
     .then((d) => { if (d.ok && d.path && input) input.value = d.path; })
     .catch(() => window.EditorNotifications.error())
     .finally(() => { btn.disabled = false; });
-}
-
-function acctDisplay(a) {
-  const tail = "…" + a.number.slice(-4);
-  return a.bank ? a.bank + " · " + tail : tail;
-}
-
-function syncBankSelector() {
-  const wrap = document.getElementById("bank-select-wrap");
-  const sel = document.getElementById("bank-account-select");
-  if (!wrap || !sel) return;
-  const accts = collectAccounts();
-  const prev = sel.value;
-  const source = sel.options[sel.selectedIndex]?.accountSource;
-  sel.innerHTML = "";
-  wrap.hidden = accts.length < 2;
-  for (const a of accts) {
-    const o = document.createElement("option");
-    o.value = a.key;
-    o.dataset.number = a.number;
-    o.accountSource = a.box;
-    const label = acctDisplay(a);
-    const duplicate = accts.some(other => other !== a && acctDisplay(other) === label);
-    o.textContent = duplicate ? [label, a.routing, a.code, a.holder].filter(Boolean).join(" · ") : label;
-    sel.appendChild(o);
-  }
-  // Keep the selected row while editing its bank details. Removing the row
-  // requires a fresh choice instead of silently switching payment accounts.
-  const current = accts.find(a => a.key === prev) || accts.find(a => a.box === source);
-  restoreBankSelection(sel, current?.key || prev || accts[0]?.key);
 }
 
 // Replacing the archive panel also replaces its dependency card. Reuse an
