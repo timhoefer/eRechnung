@@ -1376,6 +1376,60 @@ def submit_invoice(page):
     return response.value.status
 
 
+def hold_editor_script(page, monkeypatch):
+    requested, release = threading.Event(), threading.Event()
+    send_static = m.app.send_static_file
+
+    def delayed_script(filename):
+        if filename == 'app.js':
+            requested.set()
+            if not release.wait(15):
+                raise TimeoutError('Test did not release editor script')
+        return send_static(filename)
+
+    # Routing disables the HTTP cache. Do not intercept app.js itself, as
+    # waiting on the server event would also block Playwright's route handler.
+    page.route('**/__disable_cache__', lambda route: route.continue_())
+    monkeypatch.setattr(m.app, 'send_static_file', delayed_script)
+    return requested, release
+
+
+def test_revision_accepts_edits_only_after_restoring_the_archived_invoice(client, live_page, monkeypatch):
+    from playwright.sync_api import expect
+    from test_invoice_revisions import SOURCE
+
+    assert export_invoice(client, data=FORM | {'order_reference': 'PO-123'}).status_code == 200
+    page = open_editor(live_page)
+    page.locator('#settings-toggle').click()
+    page.locator('.row-menu summary').click()
+    page.locator('.archive-revise-form button').click()
+    page.locator('#change-acknowledged').check()
+    # Server-rendered values are visible before app.js fills the line items.
+    requested, release = hold_editor_script(page, monkeypatch)
+    try:
+        with page.expect_navigation(wait_until='commit'):
+            page.locator('#change-confirm-button').evaluate('button => button.click()')
+        assert page.locator('#order-reference').input_value() == 'PO-123'
+        assert requested.wait(5)
+        description = page.locator('#invoice-form [name=description]')
+        assert description.input_value() == ''
+        description.focus()
+        page.keyboard.type('Premature edit')
+        assert description.input_value() == ''
+        generate = page.locator('#generate-btn')
+        generate.focus()
+        assert not generate.evaluate('button => document.activeElement === button')
+    finally:
+        release.set()
+    page.wait_for_load_state('domcontentloaded')
+    expect(description).to_have_value(FORM['description'])
+    description.fill('Corrected service')
+    assert submit_invoice(page) == 200
+    current = json.loads((m.OUTPUT_DIR / SOURCE).with_suffix('.json').read_bytes())
+    assert current['items'][0]['description'] == 'Corrected service'
+    assert current['_archive']['revision_id']
+
+
 def test_windows_harness_waits_for_export_despite_hidden_settings_success(browser):
     from scripts.windows_ui_test import wait_for_invoice_result
 
@@ -1403,18 +1457,8 @@ def test_windows_harness_waits_for_editor_handlers_before_opening_archive(live_p
 
     seed_archive(1)
     m.CONFIG_FILE.write_text(json.dumps({'seen_announcements': [m.ANNOUNCEMENT['id']]}))
-    requested, release = threading.Event(), threading.Event()
-    send_static = m.app.send_static_file
-
-    def delayed_script(filename):
-        if filename == 'app.js':
-            requested.set()
-            if not release.wait(10):
-                raise TimeoutError('Test did not release editor script')
-        return send_static(filename)
-
-    monkeypatch.setattr(m.app, 'send_static_file', delayed_script)
     page, base = live_page
+    requested, release = hold_editor_script(page, monkeypatch)
     timer = None
     try:
         page.goto(base, wait_until='commit')
