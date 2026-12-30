@@ -1073,6 +1073,7 @@ const customerActions = window.EditorCustomers.create({
     confirmSwitch: confirmCustomerSwitch,
     refresh: () => updateCustomerActions(),
     clear: clearCustomer,
+    schedulePreview,
     apply(index, sameCustomer) {
       fillCustomer(index);
       refreshCustomerInvoice(sameCustomer);

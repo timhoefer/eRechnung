@@ -141,12 +141,20 @@ window.EditorCustomers = (() => {
           selection.replaceCustomers(data.customers);
           // A manual deadline or tax change belongs to the invoice. Preserve
           // it without repopulating the deleted customer on the next export.
-          const current = buyerSnapshot(document.getElementById("invoice-form"));
+          const form = document.getElementById("invoice-form");
+          const current = buyerSnapshot(form);
           if (snapshot.buyer === current.buyer) {
             view.clear({keepDue: snapshot.due !== current.due, keepTreatment: snapshot.treatment !== current.treatment});
           } else {
-            // Keep later buyer edits as an unlinked draft.
+            // Export also saves new customers by name. Keep later edits, but
+            // require an explicit name before the deleted record can reappear.
             selection.setIdentity("");
+            const buyer = form.querySelector('[name="buyer_name"]');
+            if (buyer.value.trim().toLowerCase() === name.trim().toLowerCase()) {
+              buyer.value = "";
+              view.clearNameError(form);
+              view.schedulePreview();
+            }
           }
           window.EditorAutosave.showPendingChange("customer", false);
           window.EditorNotifications.success(data.message);

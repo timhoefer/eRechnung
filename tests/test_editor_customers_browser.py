@@ -3,6 +3,7 @@
 import pytest
 from test_browser_workflows import browser as browser
 from test_browser_workflows import live_page as live_page
+from test_browser_workflows import submit_invoice
 from test_editor_state_browser import saved_clients as saved_clients
 from test_issuer_profiles import client as client
 
@@ -65,10 +66,24 @@ def test_deletion_detaches_customer_without_erasing_later_edits(saved_clients, e
         expect(contact).to_have_value("")
         expect(term).to_have_value("14")
         expect(page.locator("#cust-save-btn")).to_be_disabled()
+    elif edit == "contact":
+        expect(contact).to_have_value("New contact")
+        expect(term).to_have_value("37")
+        expect(name).to_have_value("")
+        expect(page.locator("#cust-save-btn")).to_be_disabled()
+        assert name.evaluate("el => el.validity.valueMissing")
+        page.locator("#generate-btn").click()
+        expect(name).to_be_focused()
+        assert app.load_customers() == [second]
+        name.fill("New studio")
+        assert submit_invoice(page) == 200
+        assert {c["name"]: c["contact"] for c in app.load_customers()} == {
+            second["name"]: second["contact"], "New studio": "New contact",
+        }
     else:
-        expect(name).to_have_value("New studio" if edit == "name" else first["name"])
-        expect(contact).to_have_value("New contact" if edit == "contact" else first["contact"])
-        expect(term).to_have_value("37" if edit == "contact" else "14")
+        expect(name).to_have_value("New studio")
+        expect(contact).to_have_value(first["contact"])
+        expect(term).to_have_value("14")
         expect(page.locator("#cust-save-btn")).to_be_enabled()
 
 
