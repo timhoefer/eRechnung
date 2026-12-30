@@ -1,7 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
+const {startEditor} = require("./editor_fixture.js");
 const vm = require("node:vm");
 
 function loadApp(navigation) {
@@ -41,15 +40,7 @@ function loadApp(navigation) {
     setTimeout: () => 1,
     clearTimeout() {},
   });
-  for (const name of ["editor_dialogs.js", "editor_dropdowns.js", "editor_notifications.js", "editor_autosave.js"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "../static", name), "utf8"), context);
-  }
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);
-  for (const script of ["editor_drafts.js", "preview_layout.js", "preview_drawer.js", "invoice_preview.js"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/", script), "utf8"), context);
-  }
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8"), context);
-  context.preview = vm.runInContext("invoicePreview", context);
+  startEditor(context);
   return { app: context, elements };
 }
 
