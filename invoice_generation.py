@@ -11,6 +11,7 @@ from document_validation import DocumentValidation
 from invoice_archive import ArchiveError
 from invoice_core import xrechnung_missing
 from invoice_identity import InvoiceIdentity
+from invoice_validation import valid_seller_email
 from zugferd import build_pdf, build_xml, render_html_pdf
 
 logger = logging.getLogger("erechnung")
@@ -87,6 +88,11 @@ def check_requirements(data: dict, identity: InvoiceIdentity) -> None:
     if reference_error := identity.reference_error():
         field, key = reference_error
         raise InvalidInvoice(key, field)
+    # Revisions and adjustments for a retired issuer have read-only details.
+    # A legacy contact cannot be corrected in either of those editors.
+    editable = not identity.is_revision and data["seller"].get("_deleted") is not True
+    if editable and not valid_seller_email(data["seller"].get("email", "")):
+        raise InvalidInvoice("input_seller_email_invalid", "email")
     if invoice["profile"] == "xrechnung":
         missing = xrechnung_missing(data["seller"], data["buyer"])
         if missing:

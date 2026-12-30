@@ -4,17 +4,32 @@
 window.EditorCustomers = (() => {
   "use strict";
 
+  // Keep the clicked row through reordering. A list replacement must still
+  // contain exactly one copy of that record before we apply it.
+  function resolve(target) {
+    if (!target) return -1;
+    const list = window.CUSTOMERS || [];
+    const index = list.indexOf(target);
+    if (index >= 0) return index;
+    const matches = list.filter(c => target._selection ? c._selection === target._selection :
+      c.name === target.name && JSON.stringify(c) === JSON.stringify(target));
+    return matches.length === 1 ? list.indexOf(matches[0]) : -1;
+  }
+
   function choices(input, choose) {
     const query = input.value.trim().toLowerCase();
     const matches = (window.CUSTOMERS || []).filter(c => !query || (c.name || "").toLowerCase().includes(query));
     // A response can replace or reorder the list while the menu is open.
     const options = matches.map(c => ({
-      label: c.name, detail: [c.city, c.vat_id].filter(Boolean).join(" · "),
+      label: c.name,
+      detail: (c._selection
+        ? [c.city, c.postcode, c.country, c.address_line, c.contact, c.reference, c.vat_id, c.email]
+        : [c.city, c.vat_id]).filter(Boolean).join(" · "),
     }));
     return {
       options,
       choose(index) {
-        const current = (window.CUSTOMERS || []).findIndex(c => c.name === options[index]?.label);
+        const current = resolve(matches[index]);
         if (current >= 0) return choose(current);
       },
     };
@@ -73,9 +88,9 @@ window.EditorCustomers = (() => {
         if (changedSince(form, original)) return;
         if (isNew) view.clear({focus: true});
         else {
-          const current = window.CUSTOMERS.findIndex(c => c.name === target.name);
+          const current = resolve(target);
           if (current < 0) return;
-          view.apply(current, selection.name.toLowerCase() === target.name.toLowerCase());
+          view.apply(current, selection.saved() === window.CUSTOMERS[current]);
         }
         window.EditorAutosave.showPendingChange("customer", false);
         switched = true;
@@ -89,6 +104,7 @@ window.EditorCustomers = (() => {
       const body = window.EditorAutosave.customerFields(form);
       return run(async () => {
         body.append("prev_name", selection.name);
+        if (selection.revision) body.append("_customer_revision", selection.revision);
         const response = await request(button.getAttribute("formaction"), {
           method: "POST", body, headers: {"X-Requested-With": "fetch"},
         });
@@ -99,7 +115,7 @@ window.EditorCustomers = (() => {
         }
         window.EditorAutosave.showPendingChange("customer", false);
         selection.replaceCustomers(data.customers);
-        selection.setIdentity((body.get("buyer_name") || "").trim());
+        selection.setIdentity((body.get("buyer_name") || "").trim(), data.selection);
         view.clearNameError(form);
         window.EditorNotifications.success(data.message);
       });
@@ -109,7 +125,8 @@ window.EditorCustomers = (() => {
       if (pending) return;
       const record = selection.saved();
       if (!record) return;
-      deletion = {name: record.name, snapshot: buyerSnapshot(document.getElementById("invoice-form"))};
+      deletion = {name: record.name, revision: selection.revision,
+        snapshot: buyerSnapshot(document.getElementById("invoice-form"))};
       if (window.ChangeConfirmation) return document.getElementById("cust-delete-confirm").click();
       const message = document.getElementById("cust-del-message");
       if (message) message.textContent = message.dataset.template.replace("{name}", record.name);
@@ -124,15 +141,16 @@ window.EditorCustomers = (() => {
 
     async function remove(button) {
       if (pending || !deletion) return;
-      const {name, snapshot} = deletion;
+      const {name, revision, snapshot} = deletion;
       button.disabled = true;
       try {
         await run(async () => {
           // A preceding save may have renamed the record since the click.
-          if (selection.saved()?.name !== name) return;
+          if (selection.saved()?.name !== name || selection.revision !== revision) return;
           const body = new FormData();
           body.append("data_scope", window.ISSUER_SCOPE);
           body.append("buyer_name", name);
+          if (selection.revision) body.append("_customer_revision", selection.revision);
           const response = await request(button.dataset.url, {
             method: "POST", body, headers: {"X-Requested-With": "fetch"},
           });

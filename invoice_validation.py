@@ -19,6 +19,17 @@ MAX_INPUT_NUMBER = Decimal("1e12")
 MIN_INPUT_NUMBER = Decimal("1e-12")
 
 
+def valid_seller_email(value: str | None) -> bool:
+    """Match the optional, single-address HTML email control, including local domains."""
+    if not value:
+        return True
+    local, _, domain = value.partition("@")
+    return bool(re.fullmatch(r"[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+", local)) and all(
+        re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+        for label in domain.split(".")
+    )
+
+
 def normalize_number(value) -> str:
     """Match InvoiceCalc's decimal/comma and German thousands notation."""
     text = str(value or "").strip()

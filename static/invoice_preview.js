@@ -1,7 +1,7 @@
 /* One controller owns the editor's preview frame. Navigation and form
    submission are handled by the editor and can suspend rendering. */
 window.InvoicePreview = {
-  create({isArchiveOpen, isPaused, skipResume, onRendered, announce}) {
+  create({isArchiveOpen, isPaused, announce}) {
     const frame = document.getElementById("preview-frame");
     const head = document.getElementById("preview-label");
     const hint = document.getElementById("preview-pages-hint");
@@ -98,7 +98,6 @@ window.InvoicePreview = {
         if (!response.ok) throw response;
         const html = await response.text();
         if (ctrl.signal.aborted || isArchiveOpen()) return;
-        onRendered();
         displayed = {key, revision: response.headers?.get("X-Preview-Revision")};
         current = true;
         setHead(window.MSG_LIVE_PREVIEW);
@@ -139,8 +138,8 @@ window.InvoicePreview = {
     // Navigation can be silently cancelled. Resume only the preview on the
     // next interaction, never the submitted POST.
     for (const type of ["pointerdown", "keydown", "focus"]) {
-      window.addEventListener(type, event => {
-        if (resumeOnInteraction && !skipResume(event)) update(true);
+      window.addEventListener(type, () => {
+        if (resumeOnInteraction) update(true);
       });
     }
 

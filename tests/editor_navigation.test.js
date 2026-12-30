@@ -13,7 +13,10 @@ function setup() {
     ISSUER_ID: "first", MSG_NAVIGATION_CHANGED: "changed",
     location: {assign: url => events.push(url)},
   };
-  const document = {getElementById: id => id === "issuer-select" ? select : null};
+  const document = {
+    getElementById: id => id === "issuer-select" ? select : null,
+    querySelector: () => null,
+  };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../static/editor_navigation.js"), "utf8"), {window, document});
   const state = {invoice: "old", seller: "before", busy: false, draft: null};
   const navigation = window.EditorNavigation.create({

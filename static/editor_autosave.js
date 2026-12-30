@@ -18,7 +18,7 @@ window.EditorAutosave = (() => {
       tail = tail.then(write);
       return tail;
     }
-    return {cancel, schedule, enqueue, pending: () => tail};
+    return {cancel, schedule, enqueue, pending: () => tail, scheduled: () => timer !== undefined};
   }
 
   function showPendingChange(kind, pending) {
@@ -58,6 +58,13 @@ window.EditorAutosave = (() => {
       if (seller.deleting() || conflict) return Promise.resolve(false);
       const form = document.getElementById("settings-form");
       if (!form || !window.SELLER_AUTOSAVE_URL) return Promise.resolve(true);
+      // FormData bypasses native validation on autosave, export and navigation.
+      // An empty contact is allowed here. XRechnung checks it at export.
+      const email = form.querySelector('[name="email"]');
+      if (email?.validity?.typeMismatch) {
+        if (interactive) seller.reportInvalid(email);
+        return Promise.resolve(false);
+      }
       // Capture the edit now, but take the revision from the previous completed
       // save (or a logo update) when this write actually starts.
       const body = new FormData(form);
@@ -121,6 +128,7 @@ window.EditorAutosave = (() => {
     const writes = queue();
 
     function save() {
+      writes.cancel();
       // Keep new customers as drafts until explicitly saved. A pause while
       // typing must never create a partial customer record.
       if (customer.busy() || !customer.selected()) return writes.pending();
@@ -134,6 +142,7 @@ window.EditorAutosave = (() => {
         const previous = customer.selected();
         if (!previous) return;
         body.append("prev_name", previous);
+        if (customer.revision()) body.append("_customer_revision", customer.revision());
         try {
           const response = await request(window.CUSTOMER_AUTOSAVE_URL, {method: "POST", body}, false);
           showPendingChange("customer", response.status === 428);
@@ -144,7 +153,7 @@ window.EditorAutosave = (() => {
             window.EditorNotifications.error(data.message);
             return;
           }
-          if (data.name) customer.saved(data, previous);
+          if (data.name) customer.saved(data);
         } catch (error) {
           if (error.name !== "AbortError") window.EditorNotifications.error();
         } finally {
@@ -157,7 +166,10 @@ window.EditorAutosave = (() => {
       customer.refresh();
       if (!customer.busy()) writes.schedule(save);
     }
-    return {save, schedule, cancel: writes.cancel, pending: writes.pending};
+    function flushScheduled() {
+      if (writes.scheduled()) save();
+    }
+    return {save, schedule, cancel: writes.cancel, pending: writes.pending, flushScheduled};
   }
 
   function create(options) {
