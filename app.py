@@ -1689,9 +1689,11 @@ def _reviewed_design(form, *, exporting: bool) -> dict:
     raise invoice_design.DesignError("export_design_conflict" if exporting else "design_conflict", 409)
 
 
-def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=None, seller_override=None):
+def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=None, seller_override=None,
+              exporting: bool = False):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
-    # Only previews tolerate unfinished input. Export uses the validated snapshot.
+    # Both export and the embedded-XML preview use validated inputs. Only
+    # export restores the form and highlights errors in individual fields.
     if inputs is None:
         items = parse_items(form)
         header, _ = read_invoice_header(form, _invoice_identity(form))
@@ -1713,7 +1715,7 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
     }
     # The designer supplies its validated draft, export its checked snapshot.
     # Ordinary previews read the current settings and compare the editor token.
-    design = design_override if design_override is not None else _reviewed_design(form, exporting=inputs is not None)
+    design = design_override if design_override is not None else _reviewed_design(form, exporting=exporting)
     if design != invoice_design.DEFAULT:
         inv["design"] = design
     buyer = buyer_from_form(form)
@@ -1728,8 +1730,8 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
         prepaid, due_amount = payment_amounts(grand_total, inv["prepaid"])
     except ArithmeticError:
         # Valid individual inputs may exceed the supported range in aggregate.
-        if inputs is not None:
-            raise  # Export restores the submitted form and highlights the field.
+        if exporting:
+            raise
         abort(Response(translate(get_ui_lang(request))["input_number_range"], status=422, mimetype="text/plain"))
     totals = {
         "line_total": line_total,
@@ -2385,7 +2387,7 @@ def generate():
         return index(submitted_form=request.form, form_errors=errors), 422
     try:
         data, html, totals = _assemble(request.form, inputs=inputs, seller_override=verified_seller,
-                                       design_override=verified_design)
+                                       design_override=verified_design, exporting=True)
     except ArithmeticError:
         return _invalid_invoice(invoice_generation.InvalidInvoice("input_number_range", "unit_price"))
 
