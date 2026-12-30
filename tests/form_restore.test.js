@@ -2384,7 +2384,7 @@ test("a queued customer edit uses the confirmed name and its own snapshot of buy
 });
 
 test("a missing editor dependency leaves the language draft available on reload", () => {
-  for (const missing of ["InvoiceCalc", "InvoiceItems", "EditorAutosave", "EditorExport", "EditorNavigation", "EditorCustomers", "EditorAccounts"]) {
+  for (const missing of ["InvoiceCalc", "InvoiceItems", "EditorAutosave", "EditorExport", "EditorNavigation", "EditorCustomers", "EditorAccounts", "EditorFormat"]) {
     const key = "erechnung:lang:legacy:default";
     const draft = JSON.stringify({buyer_name: ["Studio Nord"]});
     const storage = new Map([[key, draft], [key + ":target", "#draft-once"]]);
