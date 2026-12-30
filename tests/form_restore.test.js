@@ -24,7 +24,7 @@ function loadApp(beforeStart) {
     InvoiceCalc: require("../static/calc.js"),
     InvoiceItems: require("../static/invoice_items.js"),
   });
-  for (const name of ["editor_dialogs.js", "editor_dropdowns.js", "editor_notifications.js", "editor_autosave.js"]) {
+  for (const name of ["editor_dialogs.js", "editor_customers.js", "editor_dropdowns.js", "editor_notifications.js", "editor_autosave.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../static", name), "utf8"), context);
   }
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);
@@ -1361,10 +1361,9 @@ test("invoice export waits for master data, blocks on failure and prevents doubl
   assert.equal(exports, 2);
 });
 
-function customerExport() {
-  const app = loadApp();
+function customerExport(app = loadApp()) {
   const timers = new Set();
-  app.updateCustomerActions = () => {};
+  if (!app.document.getElementById("invoice-form")) app.updateCustomerActions = () => {};
   app.setTimeout = fn => { timers.add(fn); return fn; };
   app.clearTimeout = id => timers.delete(id);
   app.autosave.seller.save = async () => true;
@@ -1422,17 +1421,38 @@ test("choosing a different saved customer while exporting requires a new click e
   assert.deepEqual(notices, ["changed"]);
 });
 
-for (const flag of ["customerSavePending", "customerDeletionPending", "customerSwitchPending"]) {
-  test(`invoice export cannot race a customer action: ${flag}`, async () => {
-    const {app, submissions, submit} = customerExport();
-    vm.runInContext(flag + " = true", app);
+// Start a real action, pausing just its initial wait on the autosave queue.
+// Other callers can still observe the original queue, including export.
+function holdCustomerAction(editor, action) {
+  const {app, fields, click, save} = editor;
+  const original = app.autosave.customer.pending;
+  let release;
+  app.autosave.customer.pending = () => new Promise(resolve => { release = resolve; });
+  fields.buyer_city.value = "Hamburg";
+  app.changeFetch = async () => { throw Object.assign(new Error("Cancelled"), {name: "AbortError"}); };
+  const running = action === "save" ? save() : action === "delete" ? click("cust-delete-btn") : app.chooseCust(1);
+  app.autosave.customer.pending = original;
+  assert.equal(app.customerActionPending(), true);
+  return async () => {
+    release();
+    await running;
+    assert.equal(app.customerActionPending(), false);
+  };
+}
+
+for (const action of ["save", "delete", "switch"]) {
+  test(`invoice export cannot race a customer action: ${action}`, async () => {
+    const editor = customerSwitchForm();
+    const {app} = editor;
+    const {submissions, submit} = customerExport(app);
+    const finishFirst = holdCustomerAction(editor, action);
     await submit();
     assert.deepEqual(submissions, []);
-    vm.runInContext(flag + " = false", app);
+    await finishFirst();
     let finish;
     app.autosave.seller.save = () => new Promise(resolve => { finish = resolve; });
     const pending = submit();
-    vm.runInContext(flag + " = true", app);
+    const finishSecond = holdCustomerAction(editor, action);
     const notices = [];
     app.window.EditorNotifications.error = message => notices.push(message);
     app.window.MSG_EXPORT_CHANGED = "changed";
@@ -1440,6 +1460,7 @@ for (const flag of ["customerSavePending", "customerDeletionPending", "customerS
     await pending;
     assert.deepEqual(submissions, []);
     assert.deepEqual(notices, ["changed"]);
+    await finishSecond();
   });
 }
 
@@ -1636,21 +1657,27 @@ async function holdCustomerWrite(app) {
 }
 
 test('a queued customer autosave cannot recreate a customer during deletion', async () => {
-  const {app} = customerSwitchForm();
+  const {app, click} = customerSwitchForm();
   const finish = await holdCustomerWrite(app);
-  vm.runInContext('customerDeletionPending = true', app);
+  const deleting = click('cust-delete-btn');
+  assert.equal(app.customerActionPending(), true);
+  let release;
+  app.changeFetch = () => new Promise(resolve => { release = resolve; });
   await finish();
   let requests = 0;
   app.changeFetch = async () => { requests++; return {status: 428}; };
   await app.autosave.customer.save();
   assert.equal(requests, 0);
+  release({ok: true, json: async () => ({ok: true, customers: []})});
+  await deleting;
+  assert.equal(app.selectedSavedCustomer(), null);
 });
 
 test('customer autosave leaves an overwrite pending without showing a dialog', async () => {
   const app = loadApp();
   app.window.CUSTOMER_AUTOSAVE_URL = '/customers/autosave';
   app.window.CUSTOMERS = [{name: 'Existing customer'}];
-  vm.runInContext('lastSavedCustomerName = "Existing customer"', app);
+  app.setCustomerIdentity("Existing customer");
   const name = {name: 'buyer_name', value: 'Renamed customer'};
   const notice = {hidden: true};
   app.document.getElementById = id => id === 'invoice-form' ? {
@@ -1792,13 +1819,16 @@ test('customer autosave reports a write failure and keeps the selected record an
   assert.equal(fields.buyer_city.value, 'Hamburg');
 });
 
-for (const flag of ['customerSavePending', 'customerDeletionPending', 'customerSwitchPending']) {
-  test(`language switch cannot interrupt ${flag}`, async () => {
-    const {app} = customerSwitchForm();
-    app.window.location = {assign() { throw new Error('must not navigate during customer action'); }};
-    app.flushSellerSaves = async () => { throw new Error('must not begin navigation'); };
-    vm.runInContext(`${flag} = true`, app);
+for (const action of ['save', 'delete', 'switch']) {
+  test(`language switch cannot interrupt customer ${action}`, async () => {
+    const editor = customerSwitchForm();
+    const {app} = editor;
+    let flushed = false;
+    app.flushSellerSaves = async () => { flushed = true; return false; };
+    const finish = holdCustomerAction(editor, action);
     await app.switchLanguage('/lang/en');
+    assert.equal(flushed, false);
+    await finish();
   });
 }
 
@@ -1932,7 +1962,7 @@ test('saving after new customer creates another record instead of renaming the p
     assert.equal(url, '/customers/save');
     assert.equal(body.get('prev_name'), '');
     assert.equal(body.get('buyer_name'), 'New customer');
-    return {status: 200, json: async () => ({ok: true, customers: [...app.window.CUSTOMERS,
+    return {ok: true, status: 200, json: async () => ({ok: true, customers: [...app.window.CUSTOMERS,
       {name: 'New customer', city: 'Hamburg', country: 'DE', payment_term_days: '14'}]})};
   };
   await save();
@@ -1949,7 +1979,7 @@ test('a newly saved customer is protected when edited again', async () => {
   await app.chooseCust(null);
   fields.buyer_name.value = 'New customer';
   fields.buyer_city.value = 'Hamburg';
-  app.changeFetch = async () => ({status: 200, json: async () => ({ok: true, customers: [
+  app.changeFetch = async () => ({ok: true, status: 200, json: async () => ({ok: true, customers: [
     ...app.window.CUSTOMERS, {name: 'New customer', city: 'Hamburg'},
   ]})});
   await save();
@@ -1976,7 +2006,7 @@ test('editing a new name during its first save keeps the submitted customer iden
   const saving = save();
   await Promise.resolve();
   fields.buyer_name.value = 'Renamed customer';
-  finish({json: async () => ({ok: true, customers: [...app.window.CUSTOMERS, {name: 'New customer'}]})});
+  finish({ok: true, json: async () => ({ok: true, customers: [...app.window.CUSTOMERS, {name: 'New customer'}]})});
   await saving;
   assert.equal(vm.runInContext('lastSavedCustomerName', app), 'New customer');
   assert.equal(fields.buyer_name.value, 'Renamed customer');
@@ -2039,7 +2069,7 @@ test('new customer cannot interrupt an explicit customer save', async () => {
   await app.chooseCust(null);
   assert.equal(fields.buyer_name.value, 'A');
   assert.equal(prompts.length, 0);
-  finish({json: async () => ({ok: true, customers: [{name: 'A', city: 'Hamburg'}]})});
+  finish({ok: true, json: async () => ({ok: true, customers: [{name: 'A', city: 'Hamburg'}]})});
   await saving;
   assert.equal(buttons['cust-new-btn'].disabled, false);
 });
@@ -2077,6 +2107,68 @@ test('new customer cannot be deleted and needs a name before saving', async () =
   assert.equal(buttons['cust-delete-btn'].disabled, true);
   app.changeFetch = () => { throw new Error('an unsaved customer must not be deleted'); };
   await click('cust-delete-btn');
+});
+
+test("an open customer menu cannot select a different record after deletion", async () => {
+  const {app, click, fields} = customerSwitchForm();
+  const next = app.window.CUSTOMERS[1];
+  app.changeFetch = async () => ({ok: true, json: async () => ({ok: true, customers: [next]})});
+  const removing = click("cust-delete-btn");
+  const menu = app.customerChoices({value: ""});
+  assert.equal(menu.options[0].label, "A");
+  await removing;
+  await menu.choose(0);
+  assert.equal(fields.buyer_name.value, "");
+  assert.equal(app.selectedSavedCustomer(), null);
+  await menu.choose(1);
+  assert.equal(fields.buyer_name.value, "B");
+});
+
+test("customer selection leaves a new name typed while waiting for autosave intact", async () => {
+  const {app, fields, prompts} = customerSwitchForm();
+  const finish = await holdCustomerWrite(app);
+  const switching = app.chooseCust(1);
+  fields.buyer_name.value = "After the click";
+  await finish();
+  await switching;
+  assert.equal(fields.buyer_name.value, "After the click");
+  assert.equal(app.selectedSavedCustomer().name, "A");
+  assert.equal(prompts.length, 0);
+  assert.equal(app.customerActionPending(), false);
+});
+
+test("a customer renamed during autosave cannot be deleted under the stale name", async () => {
+  const {app, click, fields} = customerSwitchForm();
+  let finish;
+  const calls = [];
+  fields.buyer_name.value = "Renamed";
+  app.changeFetch = url => {
+    calls.push(url);
+    return new Promise(resolve => { finish = resolve; });
+  };
+  const saving = app.autosave.customer.save();
+  await Promise.resolve();
+  const removing = click("cust-delete-btn");
+  finish({status: 200, json: async () => ({name: "Renamed", customer: {name: "Renamed", city: "Berlin"}})});
+  await saving;
+  await removing;
+  assert.deepEqual(calls, ["/customers/autosave"]);
+  assert.equal(app.selectedSavedCustomer().name, "Renamed");
+  assert.equal(fields.buyer_name.value, "Renamed");
+  assert.equal(app.customerActionPending(), false);
+});
+
+test("a failed manual customer response never replaces the list or leaves a pending action", async () => {
+  const {app, save, fields, buttons} = customerSwitchForm();
+  const errors = [];
+  app.window.EditorNotifications.error = message => errors.push(message);
+  fields.buyer_city.value = "New city";
+  app.changeFetch = async () => ({ok: false, json: async () => ({ok: true, message: "Failed", customers: []})});
+  await save();
+  assert.equal(app.selectedSavedCustomer().city, "Berlin");
+  assert.equal(fields.buyer_city.value, "New city");
+  assert.equal(buttons["cust-save-btn"].disabled, false);
+  assert.deepEqual(errors, ["Failed"]);
 });
 
 test('deleting targets the selected record, and cancelling leaves customers and fields intact', async () => {
@@ -2324,7 +2416,7 @@ test("a queued customer edit uses the confirmed name and its own snapshot of buy
 });
 
 test("a missing editor dependency leaves the language draft available on reload", () => {
-  for (const missing of ["InvoiceCalc", "InvoiceItems", "EditorAutosave"]) {
+  for (const missing of ["InvoiceCalc", "InvoiceItems", "EditorAutosave", "EditorCustomers"]) {
     const key = "erechnung:lang:legacy:default";
     const draft = JSON.stringify({buyer_name: ["Studio Nord"]});
     const storage = new Map([[key, draft], [key + ":target", "#draft-once"]]);

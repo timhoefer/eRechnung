@@ -41,7 +41,7 @@ function loadApp(navigation) {
     setTimeout: () => 1,
     clearTimeout() {},
   });
-  for (const name of ["editor_dialogs.js", "editor_dropdowns.js", "editor_notifications.js", "editor_autosave.js"]) {
+  for (const name of ["editor_dialogs.js", "editor_customers.js", "editor_dropdowns.js", "editor_notifications.js", "editor_autosave.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../static", name), "utf8"), context);
   }
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);

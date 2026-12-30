@@ -1,6 +1,7 @@
 // Restoring a language handoff consumes it. Fail before reading it if the
 // modules needed to restore and edit the invoice did not load.
-if (typeof InvoiceCalc === "undefined" || typeof InvoiceItems === "undefined" || !window.EditorAutosave) {
+if (typeof InvoiceCalc === "undefined" || typeof InvoiceItems === "undefined"
+    || !window.EditorAutosave || !window.EditorCustomers) {
   throw new Error("Missing invoice editor module");
 }
 
@@ -753,23 +754,21 @@ function chooseComboItem(input, it) {
 }
 
 // ---- Kunden-Combobox ----------------------------------------------------
+function replaceCustomers(customers) {
+  if (!customers) return;
+  window.CUSTOMERS = customers;
+  editorMenus.closeCustomers();
+  refreshSavedItems();
+}
 function customerChoices(input) {
-  const q = input.value.trim().toLowerCase();
-  const pool = (window.CUSTOMERS || []).map((c, i) => ({c, i}))
-    .filter(({c}) => !q || (c.name || "").toLowerCase().includes(q));
-  return {
-    options: pool.map(({c}) => ({
-      label: c.name, detail: [c.city, c.vat_id].filter(Boolean).join(" · "),
-    })),
-    choose: i => chooseCust(pool[i].i),
-  };
+  return window.EditorCustomers.choices(input, chooseCust);
 }
 function selectedSavedCustomer() {
   return (window.CUSTOMERS || []).find(c =>
     c.name.toLowerCase() === lastSavedCustomerName.toLowerCase()) || null;
 }
 function customerActionPending() {
-  return customerSavePending || customerSwitchPending || customerDeletionPending;
+  return customerActions.pending;
 }
 function updateCustomerActions() {
   const form = document.getElementById("invoice-form");
@@ -808,53 +807,34 @@ function customerHasUnsavedChanges(includeName = false) {
 function confirmCustomerSwitch() {
   return window.EditorDialogs.confirm("customer-switch-dialog", "discard");
 }
-async function chooseCust(idx) {
-  if (customerActionPending()) return;
-  const isNew = idx === null;
-  const target = isNew ? null : (window.CUSTOMERS || [])[idx];
-  if (!isNew && !target) return;
+function chooseCust(idx) {
   editorMenus.closeCustomers();
-  customerSwitchPending = true;
-  updateCustomerActions();
-  let switched = false;
-  try {
-    autosave.customer.cancel();
-    // Finish in-flight saves and suppress queued ones before comparing fields.
-    await autosave.customer.pending();
-    if (window.ChangeConfirmation || isNew) {
-      if (customerHasUnsavedChanges(isNew) && !(await confirmCustomerSwitch())) return;
-    }
-    const sameCustomer = !isNew && target.name.toLowerCase() === lastSavedCustomerName.toLowerCase();
-    if (isNew) {
-      const form = document.getElementById("invoice-form");
-      form.querySelectorAll('[name^="buyer_"]').forEach(el => {
-        if (el.getAttribute?.("aria-invalid") === "true") clearInvoiceInputError(el);
-        el.value = "";
-        el.setCustomValidity("");
-      });
-      form.querySelector('[name="buyer_country"]').value = "DE";
-      form.querySelector('[name="buyer_payment_term_days"]').value = "14";
-      setCustomerIdentity("");
-      updateStateField();
-      applyCustomerTerm(14);
-      form.querySelector('[name="buyer_name"]').focus();
-      editorMenus.closeCustomers();
-    } else {
-      const index = window.CUSTOMERS.findIndex(c => c.name === target.name);
-      if (index < 0) return;
-      fillCustomer(index);
-    }
-    window.EditorAutosave.showPendingChange("customer", false);
-    autoSelectTreatment(sameCustomer || !!window.CORRECTION_SOURCE || !!window.REVISION_TICKET);
-    refreshSavedItems();
-    recalc();
-    schedulePreview();
-    switched = true;
-  } finally {
-    customerSwitchPending = false;
-    updateCustomerActions();
-    if (!switched) autosave.customer.schedule();
-  }
+  return customerActions.choose(idx);
+}
+
+function clearCustomer({focus, keepDue, keepTreatment}) {
+  const form = document.getElementById("invoice-form");
+  form.querySelectorAll('[name^="buyer_"]').forEach(el => {
+    if (el.getAttribute?.("aria-invalid") === "true") clearInvoiceInputError(el);
+    el.value = "";
+    el.setCustomValidity("");
+  });
+  form.querySelector('[name="buyer_country"]').value = "DE";
+  form.querySelector('[name="buyer_payment_term_days"]').value = "14";
+  setCustomerIdentity("");
+  updateStateField();
+  if (!keepDue) applyCustomerTerm(14);
+  if (focus) form.querySelector('[name="buyer_name"]').focus();
+  editorMenus.closeCustomers();
+  refreshCustomerInvoice(false, keepTreatment);
+}
+
+function refreshCustomerInvoice(sameCustomer, keepTreatment = false) {
+  if (keepTreatment) showNote();
+  else autoSelectTreatment(sameCustomer || !!window.CORRECTION_SOURCE || !!window.REVISION_TICKET);
+  refreshSavedItems();
+  recalc();
+  schedulePreview();
 }
 // ---- Bezugs-Combobox (Storno/Korrektur) ----------------------------------
 function referenceChoices(input) {
@@ -996,11 +976,7 @@ async function saveCustomerItems() {
   }
   // Käuferdaten mitsenden, falls der Kunde neu angelegt werden muss.
   form.querySelectorAll('[name^="buyer_"]').forEach((el) => fd.append(el.name, el.value));
-  autosave.customer.cancel();
-  customerSavePending = true;
-  updateCustomerActions();
-  try {
-    await autosave.customer.pending();
+  return customerActions.run(async () => {
     fd.append("prev_name", lastSavedCustomerName);
     const response = await changeFetch(window.CUSTOMER_ITEMS_SAVE_URL, { method: "POST", body: fd });
     const data = await response.json();
@@ -1015,17 +991,13 @@ async function saveCustomerItems() {
       window.EditorNotifications.error(data.message);
       return;
     }
-    window.CUSTOMERS = data.customers;
+    replaceCustomers(data.customers);
     setCustomerIdentity(data.name);
-    refreshSavedItems();
     if (status) status.textContent = (window.MSG_ITEMS_SAVED || "") + " (" + data.items.length + ")";
-  } catch (error) {
+  }, error => {
     if (status && error.name !== "AbortError") status.textContent = window.MSG_ACTION_FAILED;
     changeError(error);
-  } finally {
-    customerSavePending = false;
-    updateCustomerActions();
-  }
+  });
 }
 
 let settingsOpen = false;
@@ -1056,11 +1028,6 @@ function changeError(error) {
   if (error.name !== "AbortError") window.EditorNotifications.error();
 }
 let issuerDeletionPending = false;
-let customerSavePending = false;
-let customerDeletionPending = false;
-let customerToDelete = "";
-let customerSwitchPending = false;
-
 const autosave = window.EditorAutosave.create({
   request: (...args) => changeFetch(...args),
   seller: {
@@ -1087,6 +1054,38 @@ const autosave = window.EditorAutosave.create({
         || list.find(c => c.name.toLowerCase() === data.name.toLowerCase());
       if (saved) Object.assign(saved, data.customer);
       else list.push(data.customer);
+    },
+  },
+});
+
+const customerActions = window.EditorCustomers.create({
+  queue: autosave.customer,
+  request: (...args) => changeFetch(...args),
+  onError: changeError,
+  selection: {
+    get name() { return lastSavedCustomerName; },
+    setIdentity: setCustomerIdentity,
+    saved: selectedSavedCustomer,
+    replaceCustomers,
+    changed: customerHasUnsavedChanges,
+  },
+  view: {
+    confirmSwitch: confirmCustomerSwitch,
+    refresh: () => updateCustomerActions(),
+    clear: clearCustomer,
+    apply(index, sameCustomer) {
+      fillCustomer(index);
+      refreshCustomerInvoice(sameCustomer);
+    },
+    showErrors: showCustomerInputErrors,
+    clearNameError(form) {
+      const name = form.querySelector('[name="buyer_name"]');
+      if (name.getAttribute?.("aria-invalid") !== "true" || name.value.trim() !== lastSavedCustomerName) return;
+      const status = document.getElementById("items-status");
+      if (status && status.textContent === document.getElementById("invoice-input-error-buyer_name-0")?.textContent) {
+        status.textContent = "";
+      }
+      clearInvoiceInputError(name);
     },
   },
 });
@@ -1188,114 +1187,14 @@ document.addEventListener("click", (e) => {
     language.searchParams.set("next", next.pathname + next.search);
     return switchLanguage(language.href);
   }
-  if (e.target.closest("#cust-new-btn")) {
-    chooseCust(null);
-    return;
-  }
-  // "Kunde speichern" ohne Seiten-Reload: Scrollposition bleibt, Bestätigung als
-  // Toast; die Combobox-Datenbasis (window.CUSTOMERS) wird aus der Antwort erneuert.
+  if (e.target.closest("#cust-new-btn")) return chooseCust(null);
   if (e.target.id === "cust-save-btn") {
     e.preventDefault();
-    if (customerActionPending() || e.target.disabled) return;
-    autosave.customer.cancel();
-    const form = document.getElementById("invoice-form");
-    const btn = e.target;
-    customerSavePending = true;
-    updateCustomerActions();
-    const body = window.EditorAutosave.customerFields(form);
-    return autosave.customer.pending().then(() => {
-      body.append("prev_name", lastSavedCustomerName);
-      return changeFetch(btn.getAttribute("formaction"), {
-        method: "POST", body, headers: { "X-Requested-With": "fetch" },
-      });
-    })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.ok) {
-          window.EditorAutosave.showPendingChange("customer", false);
-          if (d.customers) window.CUSTOMERS = d.customers;
-          setCustomerIdentity((body.get("buyer_name") || "").trim());
-          const name = form.querySelector('[name="buyer_name"]');
-          if (name.getAttribute?.("aria-invalid") === "true" && name.value.trim() === lastSavedCustomerName) {
-            const status = document.getElementById("items-status");
-            if (status && status.textContent === document.getElementById("invoice-input-error-buyer_name-0")?.textContent) {
-              status.textContent = "";
-            }
-            clearInvoiceInputError(name);
-          }
-          window.EditorNotifications.success(d.message);
-        } else if (!showCustomerInputErrors(d, body)) {
-          window.EditorNotifications.error(d.message);
-        }
-      })
-      .catch(changeError)
-      .finally(() => {
-        customerSavePending = false;
-        updateCustomerActions();
-      });
+    return customerActions.save(e.target);
   }
-  if (e.target.id === "cust-delete-btn") {
-    if (customerActionPending()) return;
-    const saved = selectedSavedCustomer();
-    if (!saved) return;
-    customerToDelete = saved.name;
-    if (window.ChangeConfirmation) {
-      return document.getElementById("cust-delete-confirm").click();
-    }
-    const m = document.getElementById("cust-delete-modal");
-    const message = document.getElementById("cust-del-message");
-    if (message) message.textContent = message.dataset.template.replace("{name}", customerToDelete);
-    if (m) m.hidden = false;
-    return;
-  }
-  if (e.target.id === "cust-delete-cancel" || e.target.id === "cust-delete-modal") {
-    const m = document.getElementById("cust-delete-modal");
-    if (m) m.hidden = true;
-    customerToDelete = "";
-    return;
-  }
-  // Kunde löschen ohne Reload: fetch -> Toast, Felder leeren, Liste aktualisieren.
-  if (e.target.id === "cust-delete-confirm") {
-    if (customerActionPending() || !customerToDelete) return;
-    customerDeletionPending = true;
-    updateCustomerActions();
-    autosave.customer.cancel();
-    const form = document.getElementById("invoice-form");
-    const fd = new FormData();
-    fd.append("data_scope", window.ISSUER_SCOPE);
-    fd.append("buyer_name", customerToDelete);
-    e.target.disabled = true;
-    return autosave.customer.pending().then(() => changeFetch(e.target.dataset.url, {
-      method: "POST", body: fd, headers: { "X-Requested-With": "fetch" },
-    }))
-      .then((r) => r.json())
-      .then((d) => {
-        const m = document.getElementById("cust-delete-modal");
-        if (m) m.hidden = true;
-        if (d.ok) {
-          if (d.customers) window.CUSTOMERS = d.customers;
-          form.querySelectorAll('[name^="buyer_"]').forEach((el) => { el.value = ""; });
-          const cc = form.querySelector('[name="buyer_country"]'); if (cc) cc.value = "DE";
-          const term = form.querySelector('[name="buyer_payment_term_days"]'); if (term) term.value = "14";
-          setCustomerIdentity("");
-          window.EditorAutosave.showPendingChange("customer", false);
-          updateStateField();
-          applyCustomerTerm(14);
-          autoSelectTreatment();
-          recalc();
-          refreshSavedItems();
-          window.EditorNotifications.success(d.message);
-          schedulePreview();
-        } else { window.EditorNotifications.error(d.message); }
-      })
-      .catch(changeError)
-      .finally(() => {
-        customerDeletionPending = false;
-        customerToDelete = "";
-        e.target.disabled = false;
-        updateCustomerActions();
-      });
-  }
+  if (e.target.id === "cust-delete-btn") return customerActions.promptDelete();
+  if (e.target.id === "cust-delete-cancel" || e.target.id === "cust-delete-modal") return customerActions.cancelDelete();
+  if (e.target.id === "cust-delete-confirm") return customerActions.remove(e.target);
   // Erststart: Datenordner per nativem Dialog wählen.
   if (e.target.id === "onboard-browse") {
     browseDataDir(e.target, document.getElementById("onboard-dir-input"));
