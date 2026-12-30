@@ -58,6 +58,8 @@ def test_unknown_profile_gets_actionable_visible_feedback(client, live_page, leg
     assert page.locator("#profile").input_value() == legacy
     assert trigger.get_attribute("aria-invalid") == "true"
     assert trigger.get_attribute("aria-describedby") == "format-error"
+    assert page.locator("#generate-btn").inner_text() == app.translate("de")["check"]
+    assert page.locator(".preview-note").inner_text() == ""
     assert error.is_visible()
     assert list(app.OUTPUT_DIR.glob("*.pdf")) == [app.OUTPUT_DIR / SOURCE]
     with page.expect_navigation():
@@ -70,6 +72,9 @@ def test_unknown_profile_gets_actionable_visible_feedback(client, live_page, leg
     assert page.locator("#profile").input_value() == legacy
     page.locator(f'#format-menu [data-profile="{choice}"]').click()
     assert error.is_hidden() and trigger.get_attribute("aria-invalid") is None
+    assert trigger.get_attribute("aria-describedby") is None
+    note = "app_sub_xr" if choice == "xrechnung" else "app_sub"
+    assert page.locator(".preview-note").inner_text() == app.translate("en")[note]
     assert submit_invoice(page) == 200
     exported = json.loads((app.OUTPUT_DIR / f"Invoice_{number}.json").read_bytes())
     assert exported["invoice"]["profile"] == choice

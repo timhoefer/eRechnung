@@ -1,6 +1,7 @@
 // Restoring a language handoff consumes it. Fail before reading it if the
 // modules needed to restore and edit the invoice did not load.
-if (typeof InvoiceCalc === "undefined" || typeof InvoiceItems === "undefined" || !window.EditorAutosave) {
+if (typeof InvoiceCalc === "undefined" || typeof InvoiceItems === "undefined"
+    || !window.EditorAutosave || !window.EditorFormat) {
   throw new Error("Missing invoice editor module");
 }
 
@@ -249,61 +250,6 @@ function autoSelectTreatment(keepCompatible = false) {
   // Immer aktualisieren – auch wenn die Behandlung gleich bleibt, kann sich
   // die Mismatch-Warnung durch ein geändertes Kundenland ändern.
   showNote();
-}
-
-
-function currentProfile() {
-  const el = document.getElementById("profile");
-  return el ? el.value : "en16931";
-}
-// Format-Tabs, Hinweis, Pflichtfelder und Labels an das gewählte Format anpassen.
-function applyProfile() {
-  const profile = currentProfile();
-  const xr = profile === "xrechnung";
-  const known = xr || profile === "en16931";
-  // Titel-Schalter beschriften (ggf. nach Wiederherstellung).
-  const trigger = document.getElementById("format-trigger");
-  const error = document.getElementById("format-error");
-  if (!trigger || !error) return;
-  error.hidden = known;
-  trigger.querySelector(".fmt-name").textContent = known ? (xr ? "XRechnung" : "ZUGFeRD") : error.dataset.prompt;
-  if (known) {
-    trigger.removeAttribute("aria-invalid");
-    trigger.removeAttribute("aria-describedby");
-  } else {
-    trigger.setAttribute("aria-invalid", "true");
-    trigger.setAttribute("aria-describedby", error.id);
-  }
-  const hint = document.getElementById("profile-hint");
-  if (hint) hint.hidden = !xr;
-  // Pflichtfelder (native required) + Markierung
-  document.querySelectorAll("[data-xr-required]").forEach((inp) => {
-    inp.required = xr;
-    const m = inp.closest("label") && inp.closest("label").querySelector(".req-mark");
-    if (m) m.hidden = !xr;
-  });
-  // Nur Markierung (kein native required – z. B. Stammdaten)
-  document.querySelectorAll("[data-xr-mark]").forEach((inp) => {
-    const m = inp.closest("label") && inp.closest("label").querySelector(".req-mark");
-    if (m) m.hidden = !xr;
-  });
-  // Label-Texte umschalten (z. B. Kundenreferenz <-> Leitweg-ID)
-  document.querySelectorAll(".lbl[data-xr]").forEach((s) => {
-    s.textContent = xr ? s.dataset.xr : s.dataset.zug;
-  });
-  // Erzeugen-Button beschriften
-  const gen = document.getElementById("generate-btn");
-  if (gen && gen.dataset.xr) gen.textContent = known ? (xr ? gen.dataset.xr : gen.dataset.zug) : gen.dataset.check;
-  // Hinweis unter der Vorschau: XRechnung = XML + PDF (kein eingebettetes XML).
-  const note = document.querySelector(".preview-note");
-  if (note && note.dataset.xr) note.textContent = known ? (xr ? note.dataset.xr : note.dataset.zug) : "";
-}
-
-function chooseFormat(profile) {
-  const el = document.getElementById("profile");
-  if (el) el.value = profile;
-  applyProfile();
-  schedulePreview();
 }
 
 // Hinweis, wenn USt-IdNr. UND Steuernummer gesetzt sind (Steuernummer dann optional).
@@ -1159,8 +1105,16 @@ document.addEventListener("change", (e) => {
     if (e.target.closest("#settings-form")) { autosave.seller.schedule(); validateMasterData(); }
   }
 });
+const editorFormat = window.EditorFormat.create(profile => {
+  // A format switch invalidates only server errors specific to the old profile.
+  document.querySelectorAll("[data-error-profile]").forEach(input => {
+    if (input.dataset.errorProfile !== profile) clearInvoiceInputError(input);
+  });
+  schedulePreview();
+});
 const editorMenus = window.EditorDropdowns.connect({
-  itemChoices, customerChoices, referenceChoices, unitChoices, currentProfile, chooseFormat,
+  itemChoices, customerChoices, referenceChoices, unitChoices,
+  currentProfile: editorFormat.current, chooseFormat: editorFormat.choose,
 });
 document.addEventListener("change", (e) => {
   if (e.target.form?.id !== "invoice-form" && e.target.form?.id !== "settings-form") return;
@@ -1807,7 +1761,7 @@ document.addEventListener("click", (e) => {
 });
 
 showNote();
-applyProfile();
+editorFormat.apply();
 updateTaxnrHint();
 validateMasterData();
 toggleRefFields();
@@ -2412,6 +2366,7 @@ function invoiceErrorControls(input) {
   return picker ? [picker, input] : [input];
 }
 function clearInvoiceInputError(input) {
+  input.removeAttribute("data-error-profile");
   for (const control of invoiceErrorControls(input)) {
     const ids = (control.getAttribute("aria-describedby") || "").split(/\s+/);
     const retained = ids.filter(id => id && !id.startsWith("invoice-input-error-"));
@@ -2432,7 +2387,7 @@ function clearInvoiceInputErrors(scope) {
 function showInvoiceInputErrors(errors, focus = true) {
   let first = null;
   errors.forEach((error) => {
-    // applyProfile displays the error at the visible control for the hidden field.
+    // editorFormat displays the error at the visible control for the hidden field.
     if (error.field === "profile") {
       first ||= document.getElementById("format-trigger");
       return;
@@ -2441,6 +2396,7 @@ function showInvoiceInputErrors(errors, focus = true) {
     const label = input && input.closest("label");
     if (!input || !label) return;
     clearInvoiceInputError(input);
+    if (error.profile) input.dataset.errorProfile = error.profile;
     const details = input.closest("details");
     if (details) details.open = true;
     const extra = input.closest(".extra-row");

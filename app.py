@@ -2259,7 +2259,8 @@ def _invalid_invoice(error: invoice_generation.InvalidInvoice):
         fields = {"xr_seller_phone": "phone", "xr_seller_email": "email",
                   "xr_buyer_email": "buyer_email", "xr_buyer_ref": "buyer_reference"}
         message += " " + ", ".join(ui[k] for k in error.missing)
-        errors = [{"field": fields[k], "index": 0, "message": ui["input_required"]} for k in error.missing]
+        errors = [{"field": fields[k], "index": 0, "message": ui["input_required"], "profile": "xrechnung"}
+                  for k in error.missing]
     elif error.field:
         errors = [{"field": error.field, "index": 0, "message": message}]
     flash(message, "err")
