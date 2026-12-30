@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import validation_status
-from invoice_core import safe_name
+from invoice_core import invoice_sequence, safe_name
 from invoice_design import design_for_comparison
 from invoice_identity import REFERENCE_TYPES
 from issuer_store import issuer_scope, seller_revision, valid_seller
@@ -281,9 +281,9 @@ def _remember_number(seller_file: Path, number: str, expected_revision: str) -> 
     seller = _read_seller(seller_file, expected_revision)
     previous = seller.get("last_invoice_number", "")
     # A free-form number or delayed invoice must not displace the YYYY-NNN counter.
-    old = re.fullmatch(r"(\d{4})-(\d+)", previous or "")
-    new = re.fullmatch(r"(\d{4})-(\d+)", number)
-    if old and (not new or tuple(map(int, old.groups())) >= tuple(map(int, new.groups()))):
+    old = invoice_sequence(previous)
+    new = invoice_sequence(number)
+    if old and (not new or old >= new):
         return
     if number == previous:
         return
@@ -422,6 +422,22 @@ def with_history_numbers(output: Path, numbers: Iterable[str]) -> set[str]:
             if number and number not in known and safe_name(number) == number:
                 used.add(number)
     return used
+
+
+def orphan_numbers(output: Path, active_stems: set[str]) -> Iterable[str]:
+    """Reserve sidecar-only numbers, without re-reading every visible invoice."""
+    for path in output.glob("*"):
+        if path.suffix.lower() != ".json" or path.is_symlink() or is_sync_conflict(path):
+            continue
+        try:
+            if path.stem in active_stems and (path.suffix == ".json" or lower_suffix_alias(path)):
+                continue
+            invoice = _read(path).get("invoice")
+            number = invoice.get("number") if isinstance(invoice, dict) else None
+            if isinstance(number, str) and number.strip():
+                yield number.strip()
+        except (OSError, ValueError, ArchiveError, RecursionError):
+            continue  # Publication separately performs the strict inventory check.
 
 
 def archived_numbers(output: Path, *, strict: bool = False) -> set[str]:
@@ -627,6 +643,12 @@ def _restored_versions(output: Path, hashes: dict[str, str]) -> dict[str, tuple[
         raise ArchiveError("changed_archive", "Restored archive files unavailable.") from exc
 
 
+def _check_published_files(output: Path, checksums: dict[str, str]) -> None:
+    for name, checksum in checksums.items():
+        if not _matches(output / name, checksum):
+            raise ArchiveError("changed_archive", f"Archive publication conflict: {name}.")
+
+
 def _finish_journal(output: Path, manifest: dict, *, restored: dict[str, tuple[int, ...]] | None = None) -> None:
     """Commit first, then remove only unchanged files owned by this transaction.
 
@@ -643,8 +665,18 @@ def _finish_journal(output: Path, manifest: dict, *, restored: dict[str, tuple[i
     pending.rename(completed)
     _sync_dir(output)
 
-    # A sync during the rename is too late to leave the transaction pending.
-    # Retain this completed journal and its independent copies for recovery.
+    # Ordinary publication is repeatable while all journal copies still exist.
+    # Restore the pending name exclusively so the next attempt can repair it.
+    if manifest.get("type") not in ("deletion", "revision"):
+        try:
+            _check_published_files(output, manifest["sha256"])
+        except (ArchiveError, OSError):
+            if os.path.samestat(original, completed.lstat()):
+                _rename_exclusive(completed, pending)
+                _sync_dir(output)
+            raise
+
+    # For rollback of a deletion, retain a changed completed journal for recovery.
     if restored is not None and _restored_versions(output, manifest["sha256"]) != restored:
         raise ArchiveError("changed_archive", "Restored archive files changed during commit.")
 
@@ -1014,15 +1046,15 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, expecte
             _check_output_scope(output, expected_output_scope)
             _link_or_copy_checked(pending / name, target, checksums[name], publishing=True)
             _sync_dir(output)
-    # Keep a recoverable journal until the complete file set is confirmed.
+
     # A missing target must never advance the counter or consume the last copy.
     check_journal()
-    for name, checksum in checksums.items():
-        if not _matches(output / name, checksum):
-            raise ArchiveError("changed_archive", f"Archive publication conflict: {name}.")
+    _check_published_files(output, checksums)
     recheck_owners(allow_own=True)
     _remember_number(seller_file, number, revision)
     recheck_owners(allow_own=True)
+    # A sync can replace or remove our files while the counter is written.
+    _check_published_files(output, checksums)
     _finish_journal(output, manifest)
 
 

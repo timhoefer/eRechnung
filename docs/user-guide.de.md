@@ -337,7 +337,10 @@ Bei einer XRechnung kannst du die unveränderte XML einzeln herunterladen,
 auch wenn du im PDF Anmerkungen ergänzt hast. Für den ZIP-Download und das
 gemeinsame Löschen prüft die App, ob PDF und XML zu derselben Rechnung gehören.
 Fehlt dieser Nachweis oder wurde eine Datei verändert, stoppt die App den
-Vorgang. Prüfe dann die Dateien im Archivordner.
+Vorgang. Prüfe dann die Dateien im Archivordner. Bei älteren XRechnungen
+ohne gespeicherten Dateinachweis zeigt die App nur das geprüfte XML an
+und stellt auch im ZIP ausschließlich diese Datei bereit. Die PDF bleibt
+im Archivordner erhalten.
 
 Eine Korrektur lässt sich auch im Editor beginnen: Wähle die Belegart und die
 Originalrechnung im Bezugsfeld. Eine bekannte Nummer lädt Kunde, Positionen,

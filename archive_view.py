@@ -108,6 +108,7 @@ def _metadata(entry: ArchiveEntry) -> dict:
         "validation": None,
         "profile_kind": profile_kind,
         "validation_file": checked_file.name,
+        "unverified_view": check_xml and summary is not None and "_archive" not in summary,
         "issuer_id": identity,
         "issuer_label": profile["label"],
         "issuer_deleted": profile["deleted"],

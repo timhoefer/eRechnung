@@ -173,6 +173,11 @@ def read_bundle(document: Path, issuer: str) -> dict[str, bytes]:
     if not data or data["invoice"].get("profile") != "xrechnung":
         raise ArchiveError("revision_conflict", "Invalid XRechnung metadata.",
                            filename=document.with_suffix(".json").name)
+    if "_archive" not in data:
+        # Only the XML can be verified without a legacy PDF receipt. Never
+        # bundle an unverified same-name PDF with a different buyer's XML.
+        return invoice_documents.verified_documents(document.with_suffix(".xml"), data, issuer,
+                                                    include_view_copy=False)
     return invoice_documents.verified_documents(document, data, issuer)
 
 

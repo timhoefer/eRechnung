@@ -19,8 +19,9 @@ alten Stand für aktuell halten und unterschiedliche Änderungen speichern.
   gleichzeitige Nutzung auf mehreren Geräten.
 
 Diese Tests verwenden temporäre, fiktive Daten. Sie testen keinen Dropbox- oder
-iCloud-Client. Auch zwei eigenständige App-Prozesse mit demselben lokalen Ordner
-haben derzeit keine gemeinsame Transaktionssperre.
+iCloud-Client. Zwei App-Prozesse mit demselben lokalen Datenordner koordinieren ihre
+Schreibzugriffe über eine gemeinsame Dateisperre. Die Sperre kann getrennte,
+noch nicht synchronisierte Ordner auf zwei Geräten nicht koordinieren.
 
 ## Noch auf zwei echten Macs zu prüfen
 

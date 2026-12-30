@@ -20,3 +20,7 @@ def allow_fixture_data_directories(monkeypatch):
     # Route fixtures supply their own tmp_path folders; migration tests must be
     # able to switch between them. The app's initial BASE is already temporary.
     monkeypatch.setattr(app, 'TEST_MODE', False)
+    # The full validation page can query PyPI independently of the editor.
+    # Tests that exercise the lookup install their own deterministic response.
+    monkeypatch.setattr(app, "_fetch_drafthorse_version", lambda: {})
+    monkeypatch.setattr(app, "_deps_cache", None)

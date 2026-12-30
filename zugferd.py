@@ -7,6 +7,7 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any, cast
 
+from i18n import t as translate
 from invoice_identity import is_prepayment_related
 from seller_legal import legal_information
 
@@ -547,6 +548,13 @@ def build_xml(data) -> bytes:
     prepaid, due_amount = payment_amounts(grand_total, inv.get("prepaid"))
     if prepaid > 0:
         ms.prepaid_total = prepaid
+        if reference := inv.get("prepaid_ref"):
+            # Preserve the free-text reference without treating it as the
+            # document being corrected or changing the payment reference.
+            label = translate(lang)["prepaid_ref"]
+            payment_note = IncludedNote()
+            payment_note.content = f"{label}: {reference}"
+            doc.header.notes.add(payment_note)
     ms.due_amount = due_amount
 
     return doc.serialize(schema="FACTUR-X_EN16931")

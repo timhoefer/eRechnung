@@ -172,20 +172,25 @@ def needs_recovery(directory: Path) -> bool:
         return False
 
 
+def has_archive_data(base: Path, *extra_markers: Path) -> bool:
+    """Check durable archive entries, including dangling links."""
+    for marker in (*extra_markers, base / "seller.json", base / "issuers",
+                   base / "exports", *(base / name for name in SHARED_FILES)):
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            continue
+        return True
+    return False
+
+
 def initialize_default_archive(base: Path, config_file: Path) -> None:
     """Create output only on first use, including a source checkout with code in base."""
     # The process lock file persists across restarts. Older installations may
     # have only a profile or shared files and no lock or explicit folder setting.
-    markers = (base / DATA_LOCK_NAME, config_file, base / "seller.json",
-               base / "issuers", base / "exports", *(base / name for name in SHARED_FILES))
     try:
-        if issuer_store.is_issuer_subfolder(base.resolve(strict=True)):
-            return
-        for marker in markers:
-            try:
-                marker.lstat()  # A dangling link is not evidence of a fresh install.
-            except FileNotFoundError:
-                continue
+        if (issuer_store.is_issuer_subfolder(base.resolve(strict=True))
+                or has_archive_data(base, base / DATA_LOCK_NAME, config_file)):
             return
         # mkdir is atomic across simultaneous first starts. Only leave the
         # persistent lock once it succeeds, so a failed mkdir can be retried.

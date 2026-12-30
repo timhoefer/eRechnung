@@ -312,7 +312,9 @@ You can download the unchanged XRechnung XML separately even if you have
 annotated the PDF. Before downloading a ZIP or deleting both files together,
 the app checks that the PDF and XML belong to the same invoice. If the app
 cannot establish this or a file has changed, it stops the operation. Check
-the files in the archive folder.
+the files in the archive folder. For older XRechnungen without stored
+file checksums, the app displays only the verified XML and includes only
+that file in the ZIP. The PDF stays in the archive folder.
 
 You can also start a correction in the editor: select the document type and the
 original invoice in the reference field. A known number loads the customer, items,

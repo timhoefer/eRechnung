@@ -445,7 +445,8 @@ def test_receipt_must_not_link_to_replacement(client, fast_generation, monkeypat
             assert save(client, editor, **changes).status_code == 200
     # Reused files skip validation status, but still save reviewed customer data.
     if operation == "commit":
-        module, hook = invoice_archive, "_remember_number"
+        # A replacement before the journal is closed now stops publication.
+        module, hook = invoice_archive, "_finish_journal"
     elif operation in {"issue", "revise"}:
         module, hook = app.document_validation, "remember_validation"
     else:

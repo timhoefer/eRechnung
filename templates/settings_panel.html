@@ -140,7 +140,8 @@
     <thead><tr><th class="archive-selection-cell"><span class="sr-only">{{ t.archive_select }}</span></th><th>{{ t.invoice }}</th><th>{{ t.customer }}</th><th class="arch-status">{{ t.archive_validation_heading }}</th><th>{{ t.created }}</th><th></th></tr></thead>
     <tbody>
       {% for a in archive %}
-      <tr class="arch-row" tabindex="0" aria-label="{{ a.number or a.filename }}{% if archive_all %}, {{ a.issuer_label }}{% endif %}{% if a.buyer %}, {{ a.buyer }}{% endif %}" data-view-url="{{ url_for('view', filename=a.filename, **a.action) }}" data-preview-url="{{ url_for('archive_preview', filename=a.filename, **a.action) }}" data-preview-type="{{ 'xml' if a.filename.lower().endswith('.xml') else 'pdf' }}">
+      {% set view_file = a.validation_file if a.unverified_view else a.filename %}
+      <tr class="arch-row" tabindex="0" aria-label="{{ a.number or a.filename }}{% if archive_all %}, {{ a.issuer_label }}{% endif %}{% if a.buyer %}, {{ a.buyer }}{% endif %}" data-view-url="{{ url_for('view', filename=view_file, **a.action) }}" data-preview-url="{{ url_for('archive_preview', filename=view_file, **a.action) }}" data-preview-type="{{ 'xml' if view_file.lower().endswith('.xml') else 'pdf' }}">
         <td class="archive-selection-cell"><input type="checkbox" name="entry" form="archive-selection" value="{{ [a.issuer_id, a.filename, a.action.archive_revision]|tojson|forceescape }}" data-archive-entry data-quarter="{{ a.year }}-Q{{ a.quarter }}" aria-label="{{ t.archive_select_invoice }} {{ a.number or a.filename }} · {{ a.issuer_label }}" {% if not a.can_export %}disabled title="{{ t.archive_no_csv }}"{% endif %}></td>
         {# Primär die Rechnungsnummer (der Dateiname ist Implementierungsdetail —
            bei XRechnung ist das PDF ohnehin nur Sichtexemplar); ohne Sidecar
@@ -153,6 +154,7 @@
           <div class="arch-line">
             <span class="arch-name">{{ a.buyer or "" }}</span>
             {% if a.document_conflict %}<span class="hint">{{ t.archive_document_conflict }}</span>
+            {% elif a.unverified_view %}<span class="hint">{{ t.archive_xml_only }}</span>
             {% elif a.data_error %}<span class="hint">{{ t.archive_data_error }}</span>{% endif %}
             {% if a.amount is not none %}<span class="arch-amt">{{ a.currency }} {{ a.amount|money(lang) }}</span>{% endif %}
           </div>
@@ -178,9 +180,9 @@
         <td class="arch-date" title="{{ t['archive_date_' ~ a.created_source].format(date=a.created_time) }}">{{ a.created or t.archive_date_unknown }}{% if a.created_source == 'invoice' %} *{% endif %}</td>
         <td class="r arch-actions">
           {% if is_desktop %}
-          <button type="button" class="secondary small reveal-btn" data-url="{{ url_for('reveal', filename=a.filename, **a.action) }}">{{ t.reveal_finder }}</button>
+          <button type="button" class="secondary small reveal-btn" data-url="{{ url_for('reveal', filename=view_file, **a.action) }}">{{ t.reveal_finder }}</button>
           {% else %}
-          <a href="{{ url_for('download', filename=a.filename, **a.action) }}" class="abtn">{{ t.act_download }}</a>
+          <a href="{{ url_for('download', filename=view_file, **a.action) }}" class="abtn">{{ t.act_download }}</a>
           {% endif %}
           <details class="row-menu">
             <summary role="button" aria-haspopup="menu" aria-label="{{ t.act_more }}" title="{{ t.act_more }}">⋯</summary>
@@ -189,7 +191,7 @@
                 <input type="hidden" name="filename" value="{{ a.validation_file }}">
                 <button type="submit" role="menuitem" {% if a.validation_file.endswith('.xml') %}title="{{ t.check_xml_title }}"{% endif %}>{{ t.archive_recheck if a.validation else t.check }}</button>
               </form>
-              <a href="{{ url_for('view', filename=a.filename, **a.action) }}" target="_blank" role="menuitem">{{ t.act_view }}</a>
+              <a href="{{ url_for('view', filename=view_file, **a.action) }}" target="_blank" role="menuitem">{{ t.act_view }}</a>
               {% if a.has_draft and not a.issuer_deleted %}<a data-load-invoice href="{{ url_for('index', from=a.filename, **a.action) }}" role="menuitem">{{ t.act_edit }}</a>{% endif %}
               {% if a.can_revise %}
               <form method="post" action="{{ url_for('archive_revise', **a.action) }}" class="archive-revise-form">

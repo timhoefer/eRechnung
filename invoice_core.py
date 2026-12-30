@@ -19,6 +19,11 @@ from seller_legal import company_fields, legal_information
 from zugferd import TAX_TREATMENTS, _dec, compute_totals, fmt_money, loc, payment_amounts
 
 
+def css_string(value: str) -> str:
+    """Escape dynamic text in a quoted CSS string inside a style element."""
+    return re.sub(r"""[\\'"&<>\x00-\x1f\x7f]""", lambda m: f"\\{ord(m[0]):x} ", str(value))
+
+
 def price_filter(value, lang="de"):
     amount = _dec(value)
     # Decimal.normalize() rounds to the active context. Trim only insignificant
@@ -177,7 +182,7 @@ def _clean(line: str) -> str:
     return line.strip(" ,")
 
 
-def format_buyer_address(buyer: dict, lang: str) -> list[str]:
+def format_buyer_address(buyer: dict, lang: str, seller_country: str = "DE") -> list[str]:
     """Adresszeilen des Kunden landesüblich anordnen (rein für die PDF-Optik).
 
     Das XML bleibt unberührt – dort sind alle Adressteile strukturiert.
@@ -206,7 +211,7 @@ def format_buyer_address(buyer: dict, lang: str) -> list[str]:
         if cleaned:
             lines.append(cleaned)
 
-    if country != "DE":
+    if country != seller_country.upper():
         lines.append(loc(COUNTRY_NAME.get(country, {"de": country, "en": country}), lang))
 
     return lines
@@ -221,13 +226,24 @@ def format_seller_country(seller: dict, buyer: dict, lang: str) -> str:
     return loc(COUNTRY_NAME.get(seller_country, {"de": seller_country, "en": seller_country}), lang)
 
 
+def invoice_sequence(number: str) -> tuple[int, Decimal] | None:
+    """Compare even oversized legacy counters without converting long strings to int."""
+    match = re.fullmatch(r"(\d{4})-(\d+)", number or "")
+    return (int(match[1]), Decimal(match[2])) if match else None
+
+
 def suggest_invoice_number(seller: dict, used_numbers=()) -> str:
     year = date.today().year
     highest = 0
+    # Leave room for the longer of the two localized sidecar filenames.
+    limit = 10 ** (255 - len(f"Rechnung_{year}-.json")) - 1
     for number in [seller.get("last_invoice_number", ""), *used_numbers]:
-        match = re.fullmatch(r"(\d{4})-(\d+)", number or "")
-        if match and int(match.group(1)) == year:
-            highest = max(highest, int(match.group(2)))
+        sequence = invoice_sequence(number)
+        if sequence and sequence[0] == year:
+            # Warn instead of generating an unusable filename or starting over.
+            if sequence[1] >= limit:
+                return ""
+            highest = max(highest, int(sequence[1]))
     return f"{year}-{highest + 1:03d}"
 
 
@@ -492,7 +508,7 @@ def render_invoice_preview(seller, buyer, inv, items, mode=""):
         company=_company_layout(seller, inv_lang, design, quantity_bank_mm, long_iban_mm),
         bank=bank,
         buyer=buyer,
-        buyer_address_lines=format_buyer_address(buyer, inv_lang),
+        buyer_address_lines=format_buyer_address(buyer, inv_lang, seller.get("country") or "DE"),
         inv=inv,
         items=computed,
         unit_labels=unit_labels,
@@ -515,4 +531,4 @@ _templates = Environment(
     loader=FileSystemLoader(str(Path(__file__).resolve().parent / "templates")),
     autoescape=select_autoescape(["html"]),
 )
-_templates.filters.update(price=price_filter, money=money_filter, datefmt=datefmt_filter, qtyfmt=qtyfmt_filter)
+_templates.filters.update(css_string=css_string, price=price_filter, money=money_filter, datefmt=datefmt_filter, qtyfmt=qtyfmt_filter)

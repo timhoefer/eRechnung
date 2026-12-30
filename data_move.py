@@ -17,7 +17,7 @@ import validation_status
 from invoice_archive import copy_new_file, has_alternate_invoice, number_from_stem, recover_archive
 from move_conflicts import BundleCheck
 
-FileStamp = tuple[int, int, int, int]
+FileStamp = tuple[int, int, int, int, int]
 DirectoryIds = dict[Path, tuple[int, int]]
 
 
@@ -87,7 +87,7 @@ def _file_stamp(directory: Path, relative: Path) -> FileStamp:
     info = (directory / relative).lstat()
     if not stat.S_ISREG(info.st_mode):
         raise OSError("Not a regular archive file")
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def _history_files(root: Path, history: Path, history_dirs: set[Path]) -> Iterable[Path]:
@@ -127,7 +127,7 @@ def _issuer_data_files(directory: Path, *, history_dirs: set[Path]) -> list[Path
     for profile in profiles:
         paths = [profile / "seller.json"]
         out = profile / "output"
-        if profile != directory and paths[0].is_file() and (out.is_symlink() or not out.is_dir()):
+        if paths[0].is_file() and (out.is_symlink() or not out.is_dir()):
             raise OSError("Missing issuer archive")
         if out.is_dir() and not out.is_symlink():
             if (out / ".archive-pending").exists():
@@ -188,7 +188,11 @@ def may_reconnect(current: Path, target: Path, config: dict | None) -> bool:
     # the interrupted move can be reopened while its inventory is incomplete.
     if not _may_be_participant(target, current) and not _may_be_participant(target, Path(pending["source"])):
         return True
-    return Inventory.scan(target).fingerprint() == pending.get("fingerprint")
+    inventory = Inventory.scan(target)
+    expected = pending.get("fingerprint")
+    # Earlier markers included Finder metadata. Accept an exact old marker too.
+    return (inventory.fingerprint() == expected
+            or _fingerprint(inventory.hashes, inventory.histories) == expected)
 
 
 @dataclass(frozen=True)
@@ -206,7 +210,10 @@ class Inventory:
         return cls(root, hashes, histories)
 
     def fingerprint(self) -> str:
-        return _fingerprint(self.hashes, self.histories)
+        # Finder may create .DS_Store when a user locates a recovery folder.
+        # Keep copying and checking files during the move; only the reconnect
+        # identity ignores this non-document metadata.
+        return _fingerprint({p: h for p, h in self.hashes.items() if p.name != ".DS_Store"}, self.histories)
 
     def verified_files(self) -> dict[Path, FileStamp]:
         histories: set[Path] = set()
@@ -314,9 +321,14 @@ class VerifiedMove:
             return False
 
     def target_intact(self) -> bool:
-        # Relocating pending validation results can evict disposable receipts.
-        return (self.target.unchanged(self.target_stamps, ignore_receipts=True)
-                and _same_directories(self.target_ids))
+        # Metadata alone cannot prove content on filesystems with coarse timestamps.
+        try:
+            return (self.target.unchanged(self.target_stamps, ignore_receipts=True)
+                    and _same_directories(self.target_ids)
+                    and all(data_directory.file_hash(self.target.root / p) == expected
+                            for p, expected in self.target.hashes.items() if not validation_status.is_receipt(p)))
+        except OSError:
+            return False
 
     def cleanup(self) -> bool:
         """False means verification failed before removing any originals."""
@@ -335,7 +347,9 @@ class VerifiedMove:
         try:
             for path, stamp in sources.items():
                 if (_file_stamp(self.source.root, path) != stamp
-                        or _file_stamp(self.target.root, path) != targets[path]):
+                        or _file_stamp(self.target.root, path) != targets[path]
+                        or data_directory.file_hash(self.target.root / path) != self.source.hashes[path]
+                        or data_directory.file_hash(self.source.root / path) != self.source.hashes[path]):
                     return True
                 (self.source.root / path).unlink()
             (self.source.root / "output").rmdir()  # Only removes a now-empty directory.
@@ -355,6 +369,11 @@ def prepare(old: Path, target: Path, *, check_editor: Callable[[Path], None]) ->
     if _same_move_root(old, target):
         return None
 
+    seller = target / "seller.json"
+    if seller.is_file() and not (target / "output").is_dir():
+        if (old / "seller.json").is_file() and seller.samefile(old / "seller.json"):
+            raise MoveError("data_dir_err_write")
+        raise MoveError("issuer_move_conflict")
     existing_histories: set[Path] = set()
     existing = set(_files(target, history_dirs=existing_histories))
     source = Inventory.scan(old)
