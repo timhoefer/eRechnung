@@ -161,11 +161,14 @@
 <div class="callout" role="alert">{{ t.recover_gone }}</div>
 {% elif master_conflict and not pending_review %}<div class="callout" id="export-conflict" role="alert">{{ t.export_master_conflict }}</div>{% endif %}
 <div class="callout" id="export-design-conflict" role="alert" {% if not design_error %}hidden{% endif %}>{{ t[design_error or 'export_design_conflict'] }}</div>
+<div class="callout" id="editor-load-error" role="alert" hidden>{{ t.editor_load_error }}</div>
 {% set details_chevron -%}
   <span class="details-chevron" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></span>
 {%- endset %}
 <details class="card" id="master-data" {% if not seller.name or master_conflict or request.args.get('edit_issuer') == '1' %}open{% endif %}>
   <summary>
+    {# Keep native profile submission available when JavaScript is disabled. #}
+    <script>document.getElementById("master-data").setAttribute("inert", "");</script>
     <span class="summary-text"><strong>{{ t.master }}</strong>{% if issuers|length == 1 %} &mdash; {{ t.master_hint }}{% endif %}</span>
     {% if issuers|length > 1 and not issuer_deleted and not revision_mode %}
     <span class="issuer-choice">
@@ -701,6 +704,7 @@
 <script src="{{ url_for('static', filename='editor_dialogs.js') }}?v={{ asset_version('editor_dialogs.js') }}"></script>
 <script src="{{ url_for('static', filename='editor_dropdowns.js') }}?v={{ asset_version('editor_dropdowns.js') }}"></script>
 <script src="{{ url_for('static', filename='editor_notifications.js') }}?v={{ asset_version('editor_notifications.js') }}"></script>
+<script src="{{ url_for('static', filename='editor_autosave.js') }}?v={{ asset_version('editor_autosave.js') }}"></script>
 <script src="{{ url_for('static', filename='invoice_draft.js') }}?v={{ asset_version('invoice_draft.js') }}"></script>
 {% include "_change_confirmation.html" %}
 <script src="{{ url_for('static', filename='calc.js') }}?v={{ asset_version('calc.js') }}"></script>
@@ -710,6 +714,13 @@
 <script src="{{ url_for('static', filename='preview_drawer.js') }}?v={{ asset_version('preview_drawer.js') }}"></script>
 <script src="{{ url_for('static', filename='invoice_preview.js') }}?v={{ asset_version('invoice_preview.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}?v={{ asset_version('app.js') }}"></script>
+<script>
+  // The synchronous editor scripts unlock the form only after restoring the draft.
+  // If a script failed to load, leave export locked and prevent untracked edits.
+  if (document.getElementById("invoice-form").hasAttribute("inert")) {
+    document.getElementById("editor-load-error").hidden = false;
+  }
+</script>
 {% include "_whats_new.html" %}
 <script src="{{ url_for('static', filename='invoice_designer.js') }}?v={{ asset_version('invoice_designer.js') }}"></script>
 </body>

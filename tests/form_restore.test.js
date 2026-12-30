@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function loadApp() {
+function loadApp(beforeStart) {
   const document = {
     listeners: {},
     querySelector: () => null,
@@ -24,14 +24,16 @@ function loadApp() {
     InvoiceCalc: require("../static/calc.js"),
     InvoiceItems: require("../static/invoice_items.js"),
   });
-  for (const name of ["editor_dialogs.js", "editor_dropdowns.js", "editor_notifications.js"]) {
+  for (const name of ["editor_dialogs.js", "editor_dropdowns.js", "editor_notifications.js", "editor_autosave.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../static", name), "utf8"), context);
   }
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);
   for (const script of ["preview_layout.js", "preview_drawer.js", "invoice_preview.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/", script), "utf8"), context);
   }
+  beforeStart?.(context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8"), context);
+  context.autosave = vm.runInContext("autosave", context);
   return context;
 }
 
@@ -252,7 +254,7 @@ test("revision restoration cannot change its number, type, reference or permissi
   assert.deepEqual(Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.value])), {
     number: "2026-011", doc_type: "380", ref_number: "", ref_date: "", revision_ticket: "signed-ticket", buyer_address_line: "New"});
   app.fetch = () => { throw new Error("must not save archived issuer details"); };
-  assert.equal(await app.autosaveSeller(), true);
+  assert.equal(await app.autosave.seller.save(), true);
 });
 
 for (const kind of ["381", "384"]) {
@@ -348,7 +350,7 @@ test("cancelling a profile switch keeps its issuer and invoice fields", async ()
   const invoice = {querySelectorAll: () => [buyer]};
   app.document.getElementById = (id) => id === "issuer-select" ? select : id === "invoice-form" ? invoice : null;
   app.confirmIssuerSwitch = async () => false;
-  app.autosaveSeller = () => { throw new Error("cancelled switch must not save or navigate"); };
+  app.autosave.seller.save = () => { throw new Error("cancelled switch must not save or navigate"); };
   await app.switchIssuer({id: "issuer-switch-form", submit() { throw new Error("must stay on current form"); }});
   assert.equal(select.value, "default");
   assert.equal(buyer.value, "Existing customer");
@@ -361,7 +363,7 @@ test("profile navigation waits for saved master data and stops on save failure",
   const select = {value: "company"};
   app.document.getElementById = (id) => id === "issuer-select" ? select : null;
   let finishSave;
-  app.autosaveSeller = () => new Promise((resolve) => { finishSave = resolve; });
+  app.autosave.seller.save = () => new Promise((resolve) => { finishSave = resolve; });
   let navigated = false;
   const form = {id: "issuer-switch-form", submit() { navigated = true; }};
   const pending = app.switchIssuer(form);
@@ -386,7 +388,7 @@ for (const outcome of ["success", "failure", "error"]) {
     const select = {value: "company", disabled: false};
     app.document.getElementById = (id) => id === "issuer-select" ? select : null;
     let finishSave, failSave, saves = 0;
-    app.autosaveSeller = () => {
+    app.autosave.seller.save = () => {
       saves++;
       return new Promise((resolve, reject) => { finishSave = resolve; failSave = reject; });
     };
@@ -423,7 +425,7 @@ test("cancelling a pending profile confirmation restores the enabled current sel
   app.document.getElementById = (id) => id === "issuer-select" ? select : id === "invoice-form" ? invoice : null;
   let confirm;
   app.confirmIssuerSwitch = () => new Promise((resolve) => { confirm = resolve; });
-  app.autosaveSeller = () => { throw new Error("cancelled switch must not save"); };
+  app.autosave.seller.save = () => { throw new Error("cancelled switch must not save"); };
   const form = {id: "issuer-switch-form", submit() { throw new Error("must stay on current form"); }};
   const pending = app.switchIssuer(form);
   select.value = "other-company";
@@ -441,7 +443,7 @@ test("adding the second issuer works while the profile selector is absent", asyn
   app.clearTimeout = () => {};
   app.window.ISSUER_ID = "default";
   let finishSave;
-  app.autosaveSeller = () => new Promise((resolve) => { finishSave = resolve; });
+  app.autosave.seller.save = () => new Promise((resolve) => { finishSave = resolve; });
   let submitted = false;
   const pending = app.switchIssuer({id: "issuer-create-form", submit() { submitted = true; }});
   assert.equal(submitted, false);
@@ -455,7 +457,7 @@ test("adding a profile also asks before discarding a filled invoice", async () =
   const buyer = {value: "Existing customer"};
   app.document.getElementById = (id) => id === "invoice-form" ? {querySelectorAll: () => [buyer]} : null;
   app.confirmIssuerSwitch = async () => false;
-  app.autosaveSeller = () => { throw new Error("cancelled creation must not save or navigate"); };
+  app.autosave.seller.save = () => { throw new Error("cancelled creation must not save or navigate"); };
   await app.switchIssuer({id: "issuer-create-form", submit() { throw new Error("must not create a profile"); }});
   assert.equal(buyer.value, "Existing customer");
 });
@@ -468,7 +470,7 @@ test("deleting an issuer drains pending saves and suppresses later autosaves", a
   app.document.getElementById = (id) => id === "issuer-delete-confirm" ? button : null;
   let finishSave;
   app.delayedSave = new Promise((resolve) => { finishSave = resolve; });
-  vm.runInContext("pendingSellerSave = delayedSave", app);
+  app.autosave.seller.pending = () => app.delayedSave;
   let requests = 0;
   app.fetch = async () => {
     requests++;
@@ -479,12 +481,12 @@ test("deleting an issuer drains pending saves and suppresses later autosaves", a
   const deletion = app.deleteIssuer({action: "/issuers/delete"});
   assert.equal(requests, 0);
   assert.equal(button.disabled, true);
-  assert.equal(await app.autosaveSeller(), false);
+  assert.equal(await app.autosave.seller.save(), false);
   finishSave(true);
   assert.equal(await deletion, true);
   assert.equal(requests, 1);
   assert.equal(destination, "/?issuer=other");
-  assert.equal(await app.autosaveSeller(), false);
+  assert.equal(await app.autosave.seller.save(), false);
 });
 
 test("refused deletion keeps the page and resumes autosaving", async () => {
@@ -499,7 +501,7 @@ test("refused deletion keeps the page and resumes autosaving", async () => {
   app.window.location = {assign() { throw new Error("must not leave the current invoice"); }};
   let message, resumed = false;
   app.window.EditorNotifications.error = (text) => { message = text; };
-  app.scheduleSellerSave = () => { resumed = true; };
+  app.autosave.seller.schedule = () => { resumed = true; };
   assert.equal(await app.deleteIssuer({action: "/issuers/delete"}), false);
   assert.equal(message, "Could not save");
   assert.equal(button.disabled, false);
@@ -971,7 +973,7 @@ test('language click waits for master confirmation and edits made during approva
     if (!interactive) return Promise.resolve({status: 428});
     return new Promise(resolve => requests.push({body: options.body, resolve}));
   }};
-  assert.equal(await app.autosaveSeller(), false);
+  assert.equal(await app.autosave.seller.save(), false);
   const switching = click();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(prevented(), true);
@@ -1019,9 +1021,9 @@ test("queued master edits use the previous save's revision without losing the ne
   const {app, revision, fields} = masterForm();
   const requests = [];
   app.fetch = (url, options) => new Promise((resolve) => requests.push({body: options.body, resolve}));
-  const first = app.autosaveSeller();
+  const first = app.autosave.seller.save();
   fields.name = "Second edit";
-  const second = app.autosaveSeller();
+  const second = app.autosave.seller.save();
   await Promise.resolve();
   assert.equal(requests.length, 1);
   assert.equal(requests[0].body.get("seller_revision"), "initial");
@@ -1057,7 +1059,7 @@ for (const action of ["switch", "export"]) {
         : Promise.all(app.document.listeners.submit.map((handler) => handler({target: form, preventDefault() {}})));
       await Promise.resolve();
       fields.name = "Changed while waiting";
-      if (queued) app.autosaveSeller();
+      if (queued) app.autosave.seller.save();
       requests[0].resolve({ok: true, headers: {get: () => "after-first"}});
       // Drain microtasks, keeping every later network response pending.
       await new Promise((resolve) => setImmediate(resolve));
@@ -1091,8 +1093,8 @@ test("a master-data conflict preserves local fields and stops queued saves and p
     requests++;
     return {status: 409, ok: false, json: async () => ({message: "Changed elsewhere"})};
   };
-  const first = app.autosaveSeller();
-  const queued = app.autosaveSeller();
+  const first = app.autosave.seller.save();
+  const queued = app.autosave.seller.save();
   assert.equal(await first, false);
   assert.equal(await queued, false);
   assert.equal(requests, 1);
@@ -1129,7 +1131,7 @@ test("retired issuer details are never autosaved and restored drafts cannot repl
   app.window.ISSUER_RETIRED = true;
   app.window.CORRECTION_SOURCE = "original.pdf";
   app.fetch = () => { throw new Error("retired master data must stay unchanged"); };
-  assert.equal(await app.autosaveSeller(), true);
+  assert.equal(await app.autosave.seller.save(), true);
   const fields = {doc_type: {value: "381"}, ref_number: {value: "2026-011"}, ref_date: {value: "2026-10-01"}, correction_source: {value: "original.pdf"}};
   const form = {querySelectorAll: () => [], querySelector: (selector) => fields[selector.match(/name="([^"]+)"/)[1]]};
   app.restoreForm(form, {doc_type: ["380"], ref_number: ["Wrong"], ref_date: ["2000-01-01"], correction_source: ["other.pdf"]});
@@ -1237,7 +1239,7 @@ test("invoice export waits for master data, blocks on failure and prevents doubl
   const app = loadApp();
   app.clearTimeout = () => {};
   let finishSave, saves = 0, exports = 0;
-  app.autosaveSeller = () => { saves++; return new Promise((resolve) => { finishSave = resolve; }); };
+  app.autosave.seller.save = () => { saves++; return new Promise((resolve) => { finishSave = resolve; }); };
   const form = {id: "invoice-form", matches: () => false, addEventListener() {}, querySelector: () => null,
     reportValidity: () => true, submit() { exports++; }};
   const button = {disabled: false, hasAttribute: () => false};
@@ -1276,13 +1278,13 @@ function customerExport() {
   app.updateCustomerActions = () => {};
   app.setTimeout = fn => { timers.add(fn); return fn; };
   app.clearTimeout = id => timers.delete(id);
-  app.autosaveSeller = async () => true;
+  app.autosave.seller.save = async () => true;
   app.invoiceFieldValues = () => [app.customerName];
   app.customerName = "Sample";
   const submissions = [];
   const form = {
     id: "invoice-form", matches: () => false, addEventListener() {}, querySelector: () => null,
-    reportValidity: () => true, submit: () => submissions.push(timers.has(app.autosaveCustomer)),
+    reportValidity: () => true, submit: () => submissions.push(timers.has(app.autosave.customer.save)),
   };
   const submit = () => Promise.all(app.document.listeners.submit.map(handler =>
     handler({target: form, preventDefault() {}})));
@@ -1291,19 +1293,19 @@ function customerExport() {
 
 test("the verified invoice POST takes over the pending customer edit only on handoff", async () => {
   const {app, form, timers, submissions, submit} = customerExport();
-  app.scheduleCustomerSave();
-  assert.ok(timers.has(app.autosaveCustomer));
+  app.autosave.customer.schedule();
+  assert.ok(timers.has(app.autosave.customer.save));
   form.reportValidity = () => false;
   await submit();
   assert.deepEqual(submissions, []);
-  assert.ok(timers.has(app.autosaveCustomer));
+  assert.ok(timers.has(app.autosave.customer.save));
   form.reportValidity = () => true;
-  app.scheduleSellerSave();
+  app.autosave.seller.schedule();
   await submit();
   assert.deepEqual(submissions, [false]);
   // A stopped navigation need not report an abort. A fresh edit must still save.
-  app.scheduleCustomerSave();
-  assert.ok(timers.has(app.autosaveCustomer));
+  app.autosave.customer.schedule();
+  assert.ok(timers.has(app.autosave.customer.save));
 });
 
 test("choosing a different saved customer while exporting requires a new click even with identical fields", async () => {
@@ -1316,7 +1318,7 @@ test("choosing a different saved customer while exporting requires a new click e
   fields.buyer_name.value = "B"; // A renamed to B is not the same as selecting B.
   const visible = JSON.stringify(app.invoiceFieldValues());
   let release;
-  app.autosaveSeller = () => new Promise(resolve => { release = resolve; });
+  app.autosave.seller.save = () => new Promise(resolve => { release = resolve; });
   const notices = [];
   app.window.EditorNotifications.error = message => notices.push(message);
   app.window.MSG_EXPORT_CHANGED = "changed";
@@ -1339,7 +1341,7 @@ for (const flag of ["customerSavePending", "customerDeletionPending", "customerS
     assert.deepEqual(submissions, []);
     vm.runInContext(flag + " = false", app);
     let finish;
-    app.autosaveSeller = () => new Promise(resolve => { finish = resolve; });
+    app.autosave.seller.save = () => new Promise(resolve => { finish = resolve; });
     const pending = submit();
     vm.runInContext(flag + " = true", app);
     const notices = [];
@@ -1358,11 +1360,11 @@ test("export drains a second customer write and rechecks edits to the seller", a
   let name = "First";
   app.snapshotForm = () => ({name});
   const saves = [];
-  app.autosaveSeller = async () => { saves.push(name); return true; };
+  app.autosave.seller.save = async () => { saves.push(name); return true; };
   const enqueue = () => {
     let end;
     app.saving = new Promise(resolve => { end = resolve; });
-    vm.runInContext("pendingCustomerSave = saving", app);
+    app.autosave.customer.pending = () => app.saving;
     return end;
   };
   const first = enqueue();
@@ -1373,39 +1375,39 @@ test("export drains a second customer write and rechecks edits to the seller", a
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(submissions, []);
   name = "Second";
-  app.scheduleSellerSave();
+  app.autosave.seller.schedule();
   second();
   await pending;
   assert.deepEqual(saves, ["First", "Second"]);
   assert.deepEqual(submissions, [false]);
-  assert.ok(!timers.has(app.autosaveSeller));
+  assert.equal(timers.size, 0);
 });
 
 for (const changed of [false, true]) {
   test(`export waits for a customer save started during seller save, edited=${changed}`, async () => {
     const {app, timers, submissions, submit} = customerExport();
     let finishSeller, finishCustomer;
-    app.autosaveSeller = () => new Promise(resolve => { finishSeller = resolve; });
+    app.autosave.seller.save = () => new Promise(resolve => { finishSeller = resolve; });
     const attempt = submit();
     app.saving = new Promise(resolve => { finishCustomer = resolve; });
-    vm.runInContext("pendingCustomerSave = saving", app);
+    app.autosave.customer.pending = () => app.saving;
     finishSeller(true);
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(submissions, []);
-    app.scheduleSellerSave(); // an edit reverted before the customer write finishes
+    app.autosave.seller.schedule(); // an edit reverted before the customer write finishes
     const notices = [];
     app.window.EditorNotifications.error = message => notices.push(message);
     app.window.MSG_EXPORT_CHANGED = "changed";
     if (changed) {
       app.customerName = "Another customer";
-      app.scheduleCustomerSave();
+      app.autosave.customer.schedule();
     }
     finishCustomer();
     await attempt;
     assert.deepEqual(notices, changed ? ["changed"] : []);
     assert.deepEqual(submissions, changed ? [] : [false]);
-    assert.equal(timers.has(app.autosaveCustomer), changed);
-    assert.equal(timers.has(app.autosaveSeller), changed);
+    assert.equal(timers.has(app.autosave.customer.save), changed);
+    assert.equal(timers.size, changed ? 2 : 0);
   });
 }
 
@@ -1418,7 +1420,7 @@ test("reactivation from the archive or dialog respects draft cancellation and pe
   let finishSave;
   let saveStarted;
   const saving = new Promise((resolve) => { saveStarted = resolve; });
-  app.autosaveSeller = () => new Promise((resolve) => { finishSave = resolve; saveStarted(); });
+  app.autosave.seller.save = () => new Promise((resolve) => { finishSave = resolve; saveStarted(); });
   const form = {id: "", matches: (selector) => selector === ".issuer-restore-form", submit() { submissions++; }};
   const event = {target: form, preventDefault() {}};
   const submit = () => Promise.all(app.document.listeners.submit.map((handler) => handler(event)));
@@ -1522,25 +1524,37 @@ test("restoring line discounts preserves percent/amount and row alignment", () =
   for (const key of Object.keys(data)) assert.deepEqual(fields[key].map(el => el.value), data[key]);
 });
 
+// Keep a real first write in flight so the next snapshot must wait behind it.
+// Count calls outside the request handler, including errors caught by the UI.
+async function holdCustomerWrite(app) {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let calls = 0;
+  app.changeFetch = async () => {
+    calls++;
+    await gate;
+    return {status: 428};
+  };
+  const first = app.autosave.customer.save();
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  const queued = app.autosave.customer.save();
+  return async () => {
+    release();
+    await Promise.all([first, queued]);
+    assert.equal(calls, 1);
+  };
+}
+
 test('a queued customer autosave cannot recreate a customer during deletion', async () => {
-  const app = loadApp();
-  app.window.CUSTOMER_AUTOSAVE_URL = '/customers/autosave';
-  app.window.CUSTOMERS = [{name: 'Existing customer'}];
-  vm.runInContext('lastSavedCustomerName = "Existing customer"', app);
-  const name = {name: 'buyer_name', value: 'Existing customer'};
-  app.document.getElementById = id => id === 'invoice-form' ? {
-    querySelector: () => name, querySelectorAll: () => [name],
-  } : null;
-  app.FormData = class { append() {} };
-  let finishPrevious;
-  app.previousSave = new Promise(resolve => { finishPrevious = resolve; });
-  vm.runInContext('pendingCustomerSave = previousSave', app);
-  app.changeFetch = () => { throw new Error('must not save queued data during deletion'); };
-  const queued = app.autosaveCustomer();
+  const {app} = customerSwitchForm();
+  const finish = await holdCustomerWrite(app);
   vm.runInContext('customerDeletionPending = true', app);
-  finishPrevious();
-  await queued;
-  await app.autosaveCustomer();
+  await finish();
+  let requests = 0;
+  app.changeFetch = async () => { requests++; return {status: 428}; };
+  await app.autosave.customer.save();
+  assert.equal(requests, 0);
 });
 
 test('customer autosave leaves an overwrite pending without showing a dialog', async () => {
@@ -1558,7 +1572,7 @@ test('customer autosave leaves an overwrite pending without showing a dialog', a
     assert.equal(interactive, false);
     return {status: 428, json: async () => ({ok: false})};
   };
-  await app.autosaveCustomer();
+  await app.autosave.customer.save();
   assert.equal(notice.hidden, false);
 });
 
@@ -1669,7 +1683,7 @@ for (const action of ['save', 'autosave']) {
         if (changed) fields.buyer_name.value = 'New name';
         return {status: 409, json: async () => ({ok: false, form_errors: errors})};
       };
-      await (action === 'save' ? save() : app.autosaveCustomer());
+      await (action === 'save' ? save() : app.autosave.customer.save());
       assert.deepEqual(shown, changed ? [] : [{value: errors, focus: action === 'save'}]);
       assert.equal(app.selectedSavedCustomer().name, 'A');
       assert.equal(fields.buyer_name.value, changed ? 'New name' : 'B');
@@ -1683,7 +1697,7 @@ test('customer autosave reports a write failure and keeps the selected record an
   const errors = [];
   app.window.EditorNotifications.error = message => errors.push(message);
   app.changeFetch = async () => ({status: 503, json: async () => ({ok: false, message: 'Disk full'})});
-  await app.autosaveCustomer();
+  await app.autosave.customer.save();
   assert.deepEqual(errors, ['Disk full']);
   assert.equal(app.selectedSavedCustomer().city, 'Berlin');
   assert.equal(fields.buyer_city.value, 'Hamburg');
@@ -1703,8 +1717,8 @@ for (const autosaved of [false, true]) {
   test(`cancelling customer switch preserves edits ${autosaved ? 'after' : 'before'} autosave`, async () => {
     const {app, fields, prompts} = customerSwitchForm();
     fields.buyer_city.value = 'Hamburg';
-    if (autosaved) await app.autosaveCustomer();
-    else app.scheduleCustomerSave();
+    if (autosaved) await app.autosave.customer.save();
+    else app.autosave.customer.schedule();
     await app.chooseCust(1);
     assert.equal(fields.buyer_name.value, 'A');
     assert.equal(fields.buyer_city.value, 'Hamburg');
@@ -1716,7 +1730,7 @@ for (const autosaved of [false, true]) {
 test('discarding customer edits switches only after a warning and leaves saved data intact', async () => {
   const {app, fields, notice, prompts, answers} = customerSwitchForm();
   fields.buyer_city.value = 'Hamburg';
-  await app.autosaveCustomer();
+  await app.autosave.customer.save();
   answers.push('discard');
   await app.chooseCust(1);
   assert.equal(fields.buyer_name.value, 'B');
@@ -1742,7 +1756,7 @@ test('switch waits for in-flight save and uses the saved data when returning', a
   fields.buyer_city.value = 'Hamburg';
   let finish;
   app.changeFetch = () => new Promise(resolve => { finish = resolve; });
-  const saving = app.autosaveCustomer();
+  const saving = app.autosave.customer.save();
   await Promise.resolve();
   const switching = app.chooseCust(1);
   assert.equal(fields.buyer_name.value, 'A');
@@ -1758,15 +1772,10 @@ test('switch waits for in-flight save and uses the saved data when returning', a
 test('customer switch suppresses queued autosaves of discarded fields', async () => {
   const {app, fields, answers} = customerSwitchForm();
   fields.buyer_city.value = 'Hamburg';
-  let finish;
-  app.previous = new Promise(resolve => { finish = resolve; });
-  vm.runInContext('pendingCustomerSave = previous', app);
-  app.changeFetch = () => { throw new Error('must not save discarded fields'); };
-  const queued = app.autosaveCustomer();
+  const finish = await holdCustomerWrite(app);
   answers.push('discard');
   const switching = app.chooseCust(1);
-  finish();
-  await queued;
+  await finish();
   await switching;
   assert.equal(fields.buyer_name.value, 'B');
   assert.equal(app.window.CUSTOMERS[0].city, 'Berlin');
@@ -1794,7 +1803,7 @@ test('new customer clears recipient details and restores defaults without changi
   app.schedulePreview = () => { previewUpdated = true; };
   notice.hidden = false;
   fields.buyer_vat_id.validationMessage = 'Old validation error';
-  app.scheduleCustomerSave();
+  app.autosave.customer.schedule();
   app.changeFetch = () => { throw new Error('starting a customer must not save or delete anything'); };
   await app.chooseCust(null);
   for (const [name, field] of Object.entries(fields)) {
@@ -1822,7 +1831,7 @@ test('saving after new customer creates another record instead of renaming the p
   app.changeFetch = () => { requests++; throw new Error('typing must not create a partial customer'); };
   for (const [field, value] of [['buyer_name', 'New'], ['buyer_name', 'New customer'], ['buyer_city', 'Hamburg']]) {
     fields[field].value = value;
-    app.scheduleCustomerSave();
+    app.autosave.customer.schedule();
     await app.debounce();
   }
   assert.equal(requests, 0);
@@ -1863,7 +1872,7 @@ test('a newly saved customer is protected when edited again', async () => {
     assert.equal(interactive, false);
     return {status: 428, json: async () => ({ok: false})};
   };
-  await app.autosaveCustomer();
+  await app.autosave.customer.save();
   assert.equal(requests, 1);
   assert.equal(notice.hidden, false);
   assert.equal(app.window.CUSTOMERS.at(-1).city, 'Hamburg');
@@ -1907,7 +1916,7 @@ test('new customer waits for an in-flight save and cannot inherit its identity',
   delete app.window.ChangeConfirmation;
   let finish;
   app.changeFetch = () => new Promise(resolve => { finish = resolve; });
-  const saving = app.autosaveCustomer();
+  const saving = app.autosave.customer.save();
   await Promise.resolve();
   const resetting = app.chooseCust(null);
   assert.equal(fields.buyer_name.value, 'A');
@@ -1921,15 +1930,10 @@ test('new customer waits for an in-flight save and cannot inherit its identity',
 test('new customer suppresses queued saves of discarded changes', async () => {
   const {app, fields, answers} = customerSwitchForm();
   fields.buyer_city.value = 'Hamburg';
-  let finish;
-  app.previous = new Promise(resolve => { finish = resolve; });
-  vm.runInContext('pendingCustomerSave = previous', app);
-  app.changeFetch = () => { throw new Error('must not save discarded fields'); };
-  const queued = app.autosaveCustomer();
+  const finish = await holdCustomerWrite(app);
   answers.push('discard');
   const resetting = app.chooseCust(null);
-  finish();
-  await queued;
+  await finish();
   await resetting;
   assert.equal(fields.buyer_name.value, '');
   assert.equal(app.window.CUSTOMERS[0].city, 'Berlin');
@@ -2114,3 +2118,135 @@ for (const mode of ['customer', 'template', 'correction', 'revision']) {
     });
   }
 }
+
+for (const edit of ["none", "save", "fail"]) {
+  test("archive waits for late seller changes while draining customer writes: " + edit, async () => {
+    const {app, fields, revision} = masterForm();
+    app.invoiceHasContent = () => false;
+    app.setTimeout = () => 1;
+    app.clearTimeout = () => {};
+    let release;
+    const customer = new Promise(resolve => { release = resolve; });
+    app.autosave.customer.pending = () => customer;
+    const events = [];
+    app.changeFetch = async (url, {body}, interactive) => {
+      events.push([body.get("name"), interactive]);
+      return {ok: edit !== "fail", headers: {get: () => "saved"}};
+    };
+    const loading = app.loadArchiveInvoice(() => events.push("navigate"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, []);
+    if (edit !== "none") {
+      fields.name = "Late edit";
+      app.autosave.seller.schedule();
+    }
+    release();
+    await loading;
+    const expected = edit === "none" ? [] : [["Late edit", true]];
+    if (edit !== "fail") expected.push("navigate");
+    assert.deepEqual(events, expected);
+    assert.equal(revision.value, edit === "save" ? "saved" : "initial");
+  });
+}
+
+test("a missing seller revision blocks navigation without losing the revision for a retry", async () => {
+  const {app, revision} = masterForm();
+  const revisions = [];
+  app.fetch = async (url, {body}) => {
+    revisions.push(body.get("seller_revision"));
+    return {ok: true, headers: {get: () => revisions.length === 1 ? null : "saved"}};
+  };
+  assert.equal(await app.flushSellerSaves(), false);
+  assert.equal(revision.value, "initial");
+  assert.equal(await app.flushSellerSaves(), true);
+  assert.deepEqual(revisions, ["initial", "initial"]);
+  assert.equal(revision.value, "saved");
+});
+
+test("customer write errors preserve the draft and leave the queue usable", async () => {
+  const {app, fields} = customerSwitchForm();
+  fields.buyer_city.value = "Hamburg";
+  let errors = 0;
+  app.window.EditorNotifications.error = () => { errors++; };
+  app.changeFetch = () => { throw new TypeError("Connection failed"); };
+  await app.autosave.customer.save();
+  app.changeFetch = async () => ({status: 200, json: async () => { throw new SyntaxError(); }});
+  await app.autosave.customer.save();
+  assert.equal(errors, 2);
+  assert.equal(app.selectedSavedCustomer().city, "Berlin");
+  assert.equal(fields.buyer_city.value, "Hamburg");
+  app.changeFetch = async () => ({status: 200, json: async () => ({name: "A", customer: {city: "Hamburg"}})});
+  await app.autosave.customer.save();
+  assert.equal(app.selectedSavedCustomer().city, "Hamburg");
+  assert.equal(errors, 2);
+});
+
+test("opening the archive flushes a seller edit still waiting on its timer", async () => {
+  const {app, revision} = masterForm();
+  app.invoiceHasContent = () => false;
+  const timers = new Set();
+  app.setTimeout = fn => { timers.add(fn); return fn; };
+  app.clearTimeout = fn => timers.delete(fn);
+  app.fetch = async () => ({ok: true, headers: {get: () => "confirmed"}});
+  app.autosave.seller.schedule();
+  assert.equal(timers.size, 1);
+  let onNavigate;
+  await app.loadArchiveInvoice(() => { onNavigate = revision.value; });
+  assert.equal(onNavigate, "confirmed");
+  assert.equal(timers.size, 0);
+});
+
+test("even with editable settings, an archived revision or retired issuer cannot write master data", async () => {
+  for (const flag of ["REVISION_TICKET", "ISSUER_RETIRED"]) {
+    const {app, revision} = masterForm();
+    app.window[flag] = flag === "REVISION_TICKET" ? "ticket" : true;
+    let requests = 0;
+    app.fetch = async () => { requests++; return {ok: true, headers: {get: () => "unexpected"}}; };
+    assert.equal(await app.flushSellerSaves(), true);
+    assert.equal(requests, 0);
+    assert.equal(revision.value, "initial");
+  }
+});
+
+test("a queued customer edit uses the confirmed name and its own snapshot of buyer fields", async () => {
+  const {app, fields} = customerSwitchForm();
+  app.window.ISSUER_SCOPE = "original-folder";
+  const requests = [];
+  app.changeFetch = async (url, {body}, interactive) => {
+    requests.push({url, fields: Object.fromEntries(body), interactive});
+    const name = body.get("buyer_name");
+    return {status: 200, json: async () => ({name, customer: {name, city: body.get("buyer_city")}})};
+  };
+  fields.buyer_name.value = "Studio";
+  const first = app.autosave.customer.save();
+  fields.buyer_city.value = "Hamburg";
+  const second = app.autosave.customer.save();
+  fields.buyer_city.value = "Bonn";
+  await Promise.all([first, second]);
+  const buyer = Object.fromEntries(Object.entries(fields).map(([name, field]) => [name, field.value]));
+  const expected = (prev_name, buyer_city) => ({
+    url: "/customers/autosave", interactive: false,
+    fields: {...buyer, buyer_city, prev_name, data_scope: "original-folder"},
+  });
+  assert.deepEqual(requests, [expected("A", "Berlin"), expected("Studio", "Hamburg")]);
+  assert.equal(app.selectedSavedCustomer().city, "Hamburg");
+  assert.equal(fields.buyer_city.value, "Bonn");
+  assert.equal(app.window.CUSTOMERS.length, 2);
+});
+
+test("a missing editor dependency leaves the language draft available on reload", () => {
+  for (const missing of ["InvoiceCalc", "InvoiceItems", "EditorAutosave"]) {
+    const key = "erechnung:lang:legacy:default";
+    const draft = JSON.stringify({buyer_name: ["Studio Nord"]});
+    const storage = new Map([[key, draft], [key + ":target", "#draft-once"]]);
+    assert.throws(() => loadApp(context => {
+      delete context[missing];
+      delete context.window[missing];
+      context.window.location = {hash: "#draft-once", pathname: "/", search: ""};
+      context.window.history = {replaceState() {}};
+      context.sessionStorage = {getItem: k => storage.get(k) ?? null, removeItem: k => storage.delete(k)};
+    }), /Missing invoice editor module/);
+    assert.equal(storage.get(key), draft);
+    assert.equal(storage.get(key + ":target"), "#draft-once");
+  }
+});
