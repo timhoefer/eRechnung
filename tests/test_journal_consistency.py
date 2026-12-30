@@ -140,7 +140,7 @@ def test_consistent_invoice_date_range_is_inclusive(invoice, start, end, count):
 
 def test_excluded_invoice_is_rechecked_before_date_range_export(invoice, monkeypatch):
     client, document, data = invoice
-    original = m.verify_csv_source
+    original = invoice_journal.verify_csv_source
 
     def move_into_range_after_check(*args):
         snapshots = original(*args)
@@ -149,7 +149,7 @@ def test_excluded_invoice_is_rechecked_before_date_range_export(invoice, monkeyp
         document.with_suffix(".json").write_text(json.dumps(data))
         return snapshots
 
-    monkeypatch.setattr(m, "verify_csv_source", move_into_range_after_check)
+    monkeypatch.setattr(invoice_journal, "verify_csv_source", move_into_range_after_check)
     response = client.get("/export/csv?from=2026-07-01&to=2026-09-30",
                           headers={"X-Requested-With": "fetch"})
     assert response.status_code == 409 and "während" in response.json["message"]
@@ -308,13 +308,13 @@ def test_xrechnung_uses_xml_even_when_pdf_is_unchanged(invoice, kind, tmp_path):
 @pytest.mark.parametrize("changed", ["document", "sidecar"])
 def test_change_during_export_prevents_desktop_file_creation(invoice, monkeypatch, changed):
     client, document, _ = invoice
-    original = m.verify_csv_source
+    original = invoice_journal.verify_csv_source
     def replace_after_check(*args):
         snapshots = original(*args)
         target = document if changed == "document" else document.with_suffix(".json")
         target.write_bytes(target.read_bytes() + b" ")
         return snapshots
-    monkeypatch.setattr(m, "verify_csv_source", replace_after_check)
+    monkeypatch.setattr(invoice_journal, "verify_csv_source", replace_after_check)
     monkeypatch.setitem(m.app.config, "DESKTOP", True)
     monkeypatch.setattr(m, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setattr(m, "reveal_in_finder", lambda path: pytest.fail("No CSV may be revealed"))

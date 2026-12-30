@@ -1,6 +1,7 @@
 """Übersetzungen für UI und Rechnungs-PDF (Deutsch / Englisch)."""
 
 import re
+import unicodedata
 
 from designer_i18n import STRINGS as DESIGN_STRINGS
 
@@ -1237,3 +1238,11 @@ def localize_rule(msg: str, lang: str) -> str:
     if not translated:
         return msg
     return f"[{code}] {translated}" + (f" {count}" if count else "")
+
+
+def text_sort_key(name: str) -> str:
+    """Sortierschlüssel ohne Umlaute/Akzente (Ä→a, é→e …) für saubere A–Z-Reihung."""
+
+    s = name.lower().replace("ß", "ss")
+    s = unicodedata.normalize("NFKD", s)
+    return "".join(c for c in s if not unicodedata.combining(c))

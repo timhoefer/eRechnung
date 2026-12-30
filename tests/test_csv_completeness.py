@@ -11,6 +11,7 @@ from test_issuer_profiles import fast_generation as fast_generation
 
 import app as m
 import invoice_archive
+import invoice_journal
 from zugferd import extract_xml_from_pdf
 
 pytestmark = pytest.mark.usefixtures("fast_generation")
@@ -198,7 +199,7 @@ def test_standalone_xml_cannot_replace_missing_zugferd_pdf(client, legacy):
     {"from": "20260101"}, {"to": "2026-W01-1"}, {"from": ["2026-01-01", "2026-01-02"]},
 ])
 def test_invalid_ranges_rejected_before_inventory(client, monkeypatch, filters):
-    monkeypatch.setattr(m, "archive_documents", lambda _: pytest.fail("archive should not be read"))
+    monkeypatch.setattr(invoice_archive, "archive_documents", lambda _: pytest.fail("archive should not be read"))
     result = csv(client, **filters)
     assert result.status_code == 400 and result.json["message"] and "Content-Disposition" not in result.headers
 
@@ -239,7 +240,7 @@ def sync(bundle):
 
 
 def sync_after_read(monkeypatch, trigger, change):
-    verify = m.verify_csv_source
+    verify = invoice_journal.verify_csv_source
     checked = []
 
     def after_read(document, *args):
@@ -249,7 +250,7 @@ def sync_after_read(monkeypatch, trigger, change):
             change()
         return result
 
-    monkeypatch.setattr(m, "verify_csv_source", after_read)
+    monkeypatch.setattr(invoice_journal, "verify_csv_source", after_read)
     return checked
 
 

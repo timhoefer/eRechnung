@@ -86,6 +86,11 @@ def issuer_profiles(root: Path) -> list[dict]:
     return profiles
 
 
+def archive_profiles(profiles: list[dict], issuer: str | None) -> dict[str, dict]:
+    """Available archives in scope, including retired issuers. None selects all."""
+    return {p["id"]: p for p in profiles if p["available"] and (issuer is None or issuer == p["id"])}
+
+
 def default_issuer(root: Path, profiles: list[dict]) -> str:
     try:
         preference = json.loads((root / "issuer_preferences.json").read_text(encoding="utf-8"))
