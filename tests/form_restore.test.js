@@ -24,7 +24,13 @@ function loadApp() {
     InvoiceCalc: require("../static/calc.js"),
     InvoiceItems: require("../static/invoice_items.js"),
   });
+  for (const name of ["editor_dialogs.js", "editor_dropdowns.js", "editor_notifications.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../static", name), "utf8"), context);
+  }
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);
+  for (const script of ["preview_layout.js", "preview_drawer.js", "invoice_preview.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/", script), "utf8"), context);
+  }
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8"), context);
   return context;
 }
@@ -492,7 +498,7 @@ test("refused deletion keeps the page and resumes autosaving", async () => {
   app.fetch = async () => ({ok: false, json: async () => ({ok: false, message: "Could not save"})});
   app.window.location = {assign() { throw new Error("must not leave the current invoice"); }};
   let message, resumed = false;
-  app.flashError = (text) => { message = text; };
+  app.window.EditorNotifications.error = (text) => { message = text; };
   app.scheduleSellerSave = () => { resumed = true; };
   assert.equal(await app.deleteIssuer({action: "/issuers/delete"}), false);
   assert.equal(message, "Could not save");
@@ -530,7 +536,7 @@ test("failed default save restores the action without showing success", async ()
   app.FormData = class { append() {} };
   app.fetch = async () => ({ok: false, json: async () => ({ok: false})});
   let error = false;
-  app.flashError = () => { error = true; };
+  app.window.EditorNotifications.error = () => { error = true; };
   const button = {disabled: false, textContent: "Set as default", dataset: {url: "/issuers/default", savedLabel: "Default issuer"}};
   assert.equal(await app.setDefaultIssuer(button), false);
   assert.equal(button.disabled, false);
@@ -542,7 +548,7 @@ test("archive reveal reports an interrupted invoice and allows retry", async () 
   const app = loadApp();
   const button = {disabled: false, dataset: {url: "/reveal/invoice.pdf?issuer=studio"}};
   const errors = [];
-  app.flashError = (message) => errors.push(message);
+  app.window.EditorNotifications.error = (message) => errors.push(message);
   let finish;
   let calls = 0;
   app.fetch = (url, options) => {
@@ -595,7 +601,7 @@ function settingsView() {
   app.document.getElementById = (id) => elements[id] || null;
   app.window.SETTINGS_PANEL_URL = "/settings/panel?issuer=current";
   app.window.scrollTo = () => {};
-  app.checkMiniPages = app.restoreLivePreview = app.flashError = () => {};
+  app.window.EditorNotifications.error = () => {};
   return {app, pane, content, button};
 }
 
@@ -692,7 +698,6 @@ test("archive controls block overlapping switches until the chosen issuer is loa
   app.URL = URL;
   app.URLSearchParams = URLSearchParams;
   app.window.location = {href: "http://localhost/"};
-  app.showNoPreview = () => {};
   const issuer = {value: "other", options: [{value: "current", defaultSelected: true}, {value: "other"}]};
   const sort = {value: "created", options: [{value: "created", defaultSelected: true}, {value: "number"}]};
   const form = {action: "/settings/panel", querySelectorAll: () => [issuer, sort]};
@@ -727,7 +732,6 @@ test("sorting the in-place archive restores the latest selection after a success
   app.URL = URL;
   app.URLSearchParams = URLSearchParams;
   app.window.location = {href: "http://localhost/"};
-  app.showNoPreview = () => {};
   const sort = {name: "sort", value: "number", options: [{value: "created", defaultSelected: true}, {value: "number"}]};
   const form = {action: "/settings/panel", querySelectorAll: () => [sort]};
   app.FormData = class { constructor() { return new URLSearchParams({issuer: "all", year: "2026", sort: sort.value}); } };
@@ -755,7 +759,7 @@ test("data folder conflicts are shown without reloading the archive or changing 
   app.window.ISSUER_SCOPE = "old";
   app.FormData = class {};
   let message;
-  app.flashError = (text) => { message = text; };
+  app.window.EditorNotifications.error = (text) => { message = text; };
   app.fetch = async (url, options) => {
     assert.equal(url.href, "http://localhost/data-dir?issuer=current");
     assert.equal(options.headers["X-Requested-With"], "fetch");
@@ -778,7 +782,7 @@ test("moving data updates language draft storage without resetting the invoice",
   app.document.querySelector = selector => selector === '#invoice-form [name="output_scope"]' ? output : null;
   app.document.querySelectorAll = selector => selector === 'input[name="data_scope"]' ? scopes : [];
   app.FormData = class extends Map { constructor() { super(); } };
-  app.flashOk = () => {};
+  app.window.EditorNotifications.success = () => {};
   app.fetch = async (url, options) => {
     assert.equal(app.editorActionPending(), true);
     assert.equal(options.headers["X-Data-Scope"], "old");
@@ -805,7 +809,7 @@ test("saving the current directory cannot refresh the invoice's archive identity
   const output = {value: "original"};
   app.document.querySelector = selector => selector === '#invoice-form [name="output_scope"]' ? output : null;
   app.FormData = class extends Map { constructor() { super(); } };
-  app.flashOk = () => {};
+  app.window.EditorNotifications.success = () => {};
   app.fetch = async () => ({
     ok: true, json: async () => ({ok: true, issuer_scope: "same-folder", output_scope: "replacement"}),
   });
@@ -825,7 +829,7 @@ function masterForm() {
   app.document.getElementById = (id) => elements[id] || null;
   app.window.SELLER_AUTOSAVE_URL = "/settings/autosave?issuer=default";
   app.FormData = class extends Map { constructor() { super([["name", fields.name], ["seller_revision", revision.value]]); } };
-  app.updatePreview = app.flashError = () => {};
+  app.updatePreview = app.window.EditorNotifications.error = () => {};
   return {app, revision, fields, notice, details};
 }
 
@@ -1314,7 +1318,7 @@ test("choosing a different saved customer while exporting requires a new click e
   let release;
   app.autosaveSeller = () => new Promise(resolve => { release = resolve; });
   const notices = [];
-  app.flashError = message => notices.push(message);
+  app.window.EditorNotifications.error = message => notices.push(message);
   app.window.MSG_EXPORT_CHANGED = "changed";
   const submit = Promise.all(app.document.listeners.submit.map(handler =>
     handler({target: form, preventDefault() {}})));
@@ -1339,7 +1343,7 @@ for (const flag of ["customerSavePending", "customerDeletionPending", "customerS
     const pending = submit();
     vm.runInContext(flag + " = true", app);
     const notices = [];
-    app.flashError = message => notices.push(message);
+    app.window.EditorNotifications.error = message => notices.push(message);
     app.window.MSG_EXPORT_CHANGED = "changed";
     finish(true);
     await pending;
@@ -1390,7 +1394,7 @@ for (const changed of [false, true]) {
     assert.deepEqual(submissions, []);
     app.scheduleSellerSave(); // an edit reverted before the customer write finishes
     const notices = [];
-    app.flashError = message => notices.push(message);
+    app.window.EditorNotifications.error = message => notices.push(message);
     app.window.MSG_EXPORT_CHANGED = "changed";
     if (changed) {
       app.customerName = "Another customer";
@@ -1610,7 +1614,7 @@ function customerSwitchForm() {
     'refreshSavedItems', 'recalc', 'schedulePreview']) app[fn] = () => {};
   app.fillCustomer(0);
   app.changeFetch = async () => ({status: 428, json: async () => ({ok: false})});
-  app.flashOk = () => {};
+  app.window.EditorNotifications.success = () => {};
   const click = id => Promise.all(app.document.listeners.click.map(handler => handler({
     target: buttons[id] || {id, closest: () => null}, preventDefault() {},
   })));
@@ -1646,7 +1650,7 @@ for (const isNew of [false, true]) {
       submitted = true;
       return {json: async () => ({ok: false})};
     };
-    app.flashError = () => {};
+    app.window.EditorNotifications.error = () => {};
     await save();
     assert.equal(submitted, true);
   });
@@ -1660,7 +1664,7 @@ for (const action of ['save', 'autosave']) {
       const errors = [{field: 'buyer_name', index: 0, message: 'Name already used'}];
       const shown = [];
       app.showInvoiceInputErrors = (value, focus) => shown.push({value, focus});
-      app.flashError = () => { throw new Error('Field errors must not use a toast'); };
+      app.window.EditorNotifications.error = () => { throw new Error('Field errors must not use a toast'); };
       app.changeFetch = async () => {
         if (changed) fields.buyer_name.value = 'New name';
         return {status: 409, json: async () => ({ok: false, form_errors: errors})};
@@ -1677,7 +1681,7 @@ test('customer autosave reports a write failure and keeps the selected record an
   const {app, fields} = customerSwitchForm();
   fields.buyer_city.value = 'Hamburg';
   const errors = [];
-  app.flashError = message => errors.push(message);
+  app.window.EditorNotifications.error = message => errors.push(message);
   app.changeFetch = async () => ({status: 503, json: async () => ({ok: false, message: 'Disk full'})});
   await app.autosaveCustomer();
   assert.deepEqual(errors, ['Disk full']);

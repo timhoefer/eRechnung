@@ -833,8 +833,11 @@ input[type="file"] { border: 1px dashed var(--line); padding: 14px; width: 100%;
 /* Vorschau-Drawer in Originalgröße (A4 100%) */
 .drawer-backdrop {
   position: fixed; inset: 0; background: var(--scrim);
-  display: flex; justify-content: flex-end; z-index: 60;
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  padding: 0; border: 0; margin: 0; overflow: hidden;
 }
+.drawer-backdrop[open] { display: flex; justify-content: flex-end; }
+.drawer-backdrop::backdrop { background: transparent; }
 .drawer {
   width: min(900px, 92vw); height: 100%; background: var(--overlay-bg);
   display: flex; flex-direction: column;

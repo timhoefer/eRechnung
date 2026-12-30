@@ -596,13 +596,23 @@ def test_short_window_fits_archive_pdf_but_keeps_xml_full_width(live_page):
     frame = page.locator('#preview-frame')
     wrap = page.locator('.preview-frame-wrap')
     # Check the viewer's geometry independently of native PDF plugin support.
-    page.evaluate("showInvoicePreview('about:blank', 'Example', 'pdf')")
+    def select_document(kind):
+        page.locator('#settings-pane').evaluate("""(pane, kind) => {
+            const row = document.createElement('div');
+            row.className = 'arch-row';
+            row.dataset.previewUrl = 'about:blank?' + kind;
+            row.dataset.previewType = kind;
+            pane.append(row);
+            row.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+        }""", kind)
+
+    select_document('pdf')
     expect(frame).to_be_in_viewport(ratio=0.995)
     sheet, area = frame.bounding_box(), wrap.bounding_box()
     assert sheet['width'] < area['width']
     assert abs(sheet['height'] - sheet['width'] * 297 / 210) < 1
     assert abs(2 * (sheet['x'] - area['x']) + sheet['width'] - area['width']) < 1
-    page.evaluate("showInvoicePreview('about:blank', 'Example', 'xml')")
+    select_document('xml')
     assert frame.bounding_box()['width'] == wrap.bounding_box()['width']
 
 

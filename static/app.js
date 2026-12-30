@@ -293,40 +293,9 @@ function applyProfile() {
   if (note && note.dataset.xr) note.textContent = known ? (xr ? note.dataset.xr : note.dataset.zug) : "";
 }
 
-// Format-Dropdown im Titel (gestylt wie die Combobox).
-function positionFormatMenu() {
-  const t = document.getElementById("format-trigger");
-  const m = document.getElementById("format-menu");
-  if (!t || !m) return;
-  const r = t.getBoundingClientRect();
-  m.style.left = r.left + "px";
-  m.style.top = r.bottom + 6 + "px";
-  // Breite an den Inhalt anpassen (sprachunabhängig), min. Triggerbreite.
-  // Die Obergrenze (max-width) kommt aus dem CSS (vw), damit nichts abschneidet.
-  m.style.width = "max-content";
-  m.style.minWidth = r.width + "px";
-}
-function openFormatMenu() {
-  const m = document.getElementById("format-menu");
-  const t = document.getElementById("format-trigger");
-  if (!m || !t) return;
-  positionFormatMenu();
-  m.querySelectorAll(".combo-opt").forEach((o) =>
-    o.classList.toggle("active", o.dataset.profile === currentProfile())
-  );
-  m.hidden = false;
-  t.setAttribute("aria-expanded", "true");
-}
-function closeFormatMenu() {
-  const m = document.getElementById("format-menu");
-  const t = document.getElementById("format-trigger");
-  if (m) m.hidden = true;
-  if (t) t.setAttribute("aria-expanded", "false");
-}
 function chooseFormat(profile) {
   const el = document.getElementById("profile");
   if (el) el.value = profile;
-  closeFormatMenu();
   applyProfile();
   schedulePreview();
 }
@@ -412,10 +381,7 @@ function toggleRefFields(typeChanged = false) {
     // Drop a stale suggestion on restore, but never refill a deliberately blank draft date.
     if (typeChanged || sel.value === "381") fillRefDate(refNo);
   }
-  if (referenceDropdown.input) {
-    if (show && refNo && refNo === document.activeElement) openRefMenu(refNo);
-    else closeRefMenu();
-  }
+  editorMenus.refreshReference(show ? refNo : null);
   const due = document.querySelector('#invoice-form [name="due_date"]');
   if (due) {
     due.disabled = sel.value === "381";
@@ -821,124 +787,18 @@ function savedItemsPool() {
   return pool;
 }
 
-// ---- Eigene Positions-Combobox (gestyltes Dropdown statt <datalist>) -------
-// Shared mechanics only: each dropdown keeps its contents and selection behavior.
-class ComboDropdown {
-  constructor(minWidth, menuClass = "") {
-    this.minWidth = minWidth;
-    this.menuClass = menuClass;
-    this.menu = null;
-    this.input = null;
-    this.trigger = null;
-    this.index = -1;
-  }
-  get isOpen() { return !!this.menu && !this.menu.hidden; }
-  open(input, options, choose, trigger = input, index = -1) {
-    if (!this.menu) {
-      this.menu = document.createElement("div");
-      this.menu.className = "combo-menu";
-      if (this.menuClass) this.menu.classList.add(this.menuClass);
-      this.menu.hidden = true;
-      document.body.appendChild(this.menu);
-    }
-    this.input = input;
-    this.trigger = trigger;
-    this.index = index;
-    this.options = options;
-    this.choose = choose;
-    this.menu.innerHTML = "";
-    options.forEach(({label, detail}, i) => {
-      const opt = document.createElement("div");
-      opt.className = "combo-opt";
-      opt.dataset.index = i;
-      const text = document.createElement("span");
-      text.className = "combo-opt-desc";
-      text.textContent = label || "";
-      opt.appendChild(text);
-      if (detail) {
-        const sub = document.createElement("span");
-        sub.className = "combo-opt-price";
-        sub.textContent = detail;
-        opt.appendChild(sub);
-      }
-      if (i === index) opt.classList.add("active");
-      opt.addEventListener("mousedown", ev => {
-        ev.preventDefault(); // Keep focus on the input/trigger.
-        choose(i);
-      });
-      this.menu.appendChild(opt);
-    });
-    this.menu.hidden = !options.length;
-    if (trigger) trigger.setAttribute("aria-expanded", String(!!options.length));
-    if (options.length) this.position(true);
-  }
-  close() {
-    if (this.menu) this.menu.hidden = true;
-    if (this.trigger) this.trigger.setAttribute("aria-expanded", "false");
-    this.input = this.trigger = null;
-    this.index = -1;
-  }
-  position(revealActive = false) {
-    if (!this.isOpen || !this.trigger) return;
-    const r = this.trigger.getBoundingClientRect();
-    const {clientWidth, clientHeight} = document.documentElement;
-    const gap = 3, margin = 4;
-    const width = Math.min(Math.max(r.width, this.minWidth), clientWidth - 2 * margin);
-    const style = this.menu.style;
-    style.width = width + "px";
-    style.left = Math.max(margin, Math.min(r.left, clientWidth - width - margin)) + "px";
-
-    // Measure at the final width. Prefer opening below when the menu fits.
-    const above = r.top - gap - margin;
-    const below = clientHeight - r.bottom - gap - margin;
-    style.setProperty("--menu-space", Math.max(0, above, below) + "px");
-    const height = this.menu.getBoundingClientRect().height;
-    const upwards = height > below && above > below;
-    style.top = (upwards ? r.top - gap - height : r.bottom + gap) + "px";
-    // Resizing can reflow labels or shrink the list. Never fight manual scrolling.
-    if (revealActive) this.menu.querySelector(".active")?.scrollIntoView({block: "nearest"});
-  }
-  highlight(delta) {
-    if (!this.isOpen) return;
-    const opts = this.menu.querySelectorAll(".combo-opt");
-    if (!opts.length) return;
-    this.index = (this.index + delta + opts.length) % opts.length;
-    opts.forEach((opt, i) => opt.classList.toggle("active", i === this.index));
-    opts[this.index].scrollIntoView({block: "nearest"});
-  }
-  keydown(event, open, select = false) {
-    const activate = event.key === "Enter" || (select && event.key === " ");
-    if (!this.isOpen) {
-      if (event.key === "ArrowDown" || (select && activate)) {
-        open();
-        event.preventDefault();
-      }
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      this.highlight(event.key === "ArrowDown" ? 1 : -1);
-      event.preventDefault();
-    } else if (activate) {
-      if (this.index >= 0 && this.options[this.index]) {
-        this.choose(this.index);
-        event.preventDefault();
-      } else if (select) event.preventDefault();
-    } else if (event.key === "Escape" || event.key === "Tab") this.close();
-  }
-}
-const itemDropdown = new ComboDropdown(220);
-const customerDropdown = new ComboDropdown(240);
-const referenceDropdown = new ComboDropdown(240, "reference-menu");
-const unitDropdown = new ComboDropdown(140);
-
-function closeComboMenu() { itemDropdown.close(); }
+// ---- Positions-Combobox --------------------------------------------------
 // Wird bei Kundenwechsel / nach dem Speichern aufgerufen.
-function refreshSavedItems() { closeComboMenu(); }
-function openComboMenu(input) {
+function refreshSavedItems() { editorMenus.closeItems(); }
+function itemChoices(input) {
   const q = input.value.trim().toLowerCase();
   const pool = savedItemsPool().filter(
     it => !q || (it.description || "").toLowerCase().includes(q)
   );
-  itemDropdown.open(input, pool.map(it => ({label: it.description, detail: it.unit_price})),
-    i => chooseComboItem(input, pool[i]));
+  return {
+    options: pool.map(it => ({label: it.description, detail: it.unit_price})),
+    choose: i => chooseComboItem(input, pool[i]),
+  };
 }
 
 function chooseComboItem(input, it) {
@@ -956,20 +816,22 @@ function chooseComboItem(input, it) {
   }
   syncUnitDisplay(u);
   if (it.unit_price) row.querySelector(".price").value = it.unit_price;
-  closeComboMenu();
+  editorMenus.closeItems();
   recalc();
   schedulePreview();
 }
 
 // ---- Kunden-Combobox ----------------------------------------------------
-function closeCustMenu() { customerDropdown.close(); }
-function openCustMenu(input) {
+function customerChoices(input) {
   const q = input.value.trim().toLowerCase();
   const pool = (window.CUSTOMERS || []).map((c, i) => ({c, i}))
     .filter(({c}) => !q || (c.name || "").toLowerCase().includes(q));
-  customerDropdown.open(input, pool.map(({c}) => ({
-    label: c.name, detail: [c.city, c.vat_id].filter(Boolean).join(" · "),
-  })), i => chooseCust(pool[i].i));
+  return {
+    options: pool.map(({c}) => ({
+      label: c.name, detail: [c.city, c.vat_id].filter(Boolean).join(" · "),
+    })),
+    choose: i => chooseCust(pool[i].i),
+  };
 }
 function selectedSavedCustomer() {
   return (window.CUSTOMERS || []).find(c =>
@@ -1013,19 +875,14 @@ function customerHasUnsavedChanges(includeName = false) {
   });
 }
 function confirmCustomerSwitch() {
-  const dialog = document.getElementById("customer-switch-dialog");
-  return new Promise(resolve => {
-    dialog.returnValue = "cancel";
-    dialog.addEventListener("close", () => resolve(dialog.returnValue === "discard"), {once: true});
-    dialog.showModal();
-  });
+  return window.EditorDialogs.confirm("customer-switch-dialog", "discard");
 }
 async function chooseCust(idx) {
   if (customerActionPending()) return;
   const isNew = idx === null;
   const target = isNew ? null : (window.CUSTOMERS || [])[idx];
   if (!isNew && !target) return;
-  closeCustMenu();
+  editorMenus.closeCustomers();
   customerSwitchPending = true;
   updateCustomerActions();
   let switched = false;
@@ -1050,7 +907,7 @@ async function chooseCust(idx) {
       updateStateField();
       applyCustomerTerm(14);
       form.querySelector('[name="buyer_name"]').focus();
-      closeCustMenu();
+      editorMenus.closeCustomers();
     } else {
       const index = window.CUSTOMERS.findIndex(c => c.name === target.name);
       if (index < 0) return;
@@ -1069,16 +926,17 @@ async function chooseCust(idx) {
   }
 }
 // ---- Bezugs-Combobox (Storno/Korrektur) ----------------------------------
-function closeRefMenu() { referenceDropdown.close(); }
-function openRefMenu(input) {
+function referenceChoices(input) {
   if (input.readOnly) return;
   const q = input.value.trim().toLowerCase();
   const kind = document.getElementById("doc_type")?.value;
   const pool = Array.from(referencesByNumber.values()).filter(
     r => canReference(r, kind) && (!q || (r.number || "").toLowerCase().includes(q))
   );
-  referenceDropdown.open(input, pool.map(r => ({label: r.number, detail: r.date})),
-    i => chooseRef(pool[i]));
+  return {
+    options: pool.map(r => ({label: r.number, detail: r.date})),
+    choose: i => chooseRef(pool[i], input),
+  };
 }
 let referenceLoadPending = false;
 let dataDirectoryPending = false;
@@ -1102,12 +960,8 @@ async function loadArchiveInvoice(navigate, loadingReference = false) {
   referenceLoadPending = true;
   try {
     if (invoiceHasContent(loadingReference)) {
-      const dialog = document.getElementById(loadingReference ? "reference-load-dialog" : "archive-load-dialog");
-      const accepted = await new Promise(resolve => {
-        dialog.returnValue = "cancel";
-        dialog.addEventListener("close", () => resolve(dialog.returnValue === "load"), {once: true});
-        dialog.showModal();
-      });
+      const id = loadingReference ? "reference-load-dialog" : "archive-load-dialog";
+      const accepted = await window.EditorDialogs.confirm(id, "load");
       if (!accepted) return;
     }
     // Opening an archive record must not rewrite untouched issuer data.
@@ -1122,23 +976,22 @@ async function loadArchiveInvoice(navigate, loadingReference = false) {
     referenceLoadPending = false;
   }
 }
-function chooseRef(r) {
+function chooseRef(r, input) {
   const kind = document.getElementById("doc_type")?.value;
   if (r[kind] && !window.CORRECTION_SOURCE && !window.REVISION_TICKET) {
-    closeRefMenu();
+    editorMenus.closeReferences();
     return loadReference(r);
   }
-  if (referenceDropdown.input) {
-    referenceDropdown.input.value = r.number || "";
-    fillRefDate(referenceDropdown.input, true);
+  if (input) {
+    input.value = r.number || "";
+    fillRefDate(input, true);
     schedulePreview();
   }
-  closeRefMenu();
+  editorMenus.closeReferences();
   return loadReference(r);
 }
 // ---- Eigenes Einheiten-Dropdown -----------------------------------------
 // The native select remains the value holder for forms and exports.
-function closeUnitMenu() { unitDropdown.close(); }
 
 // A valid archived code (e.g. KGM) may be absent from the editor's short list.
 // Keep it in this row so FormData never shifts subsequent units to earlier rows.
@@ -1180,16 +1033,19 @@ function syncUnitDisplay(select) {
 function syncAllUnitDisplays(scope) {
   (scope || document).querySelectorAll(".unitsel select.unit").forEach(syncUnitDisplay);
 }
-function openUnitMenu(select) {
-  const btn = select.parentElement.querySelector(".unitsel-btn");
+function unitChoices(select) {
   const options = [...select.options].filter(o => !o.hidden);
-  unitDropdown.open(select, options.map(o => ({label: o.text})),
-    i => chooseUnit(select, options[i].index), btn, options.indexOf(select.selectedOptions[0]));
+  return {
+    options: options.map(o => ({label: o.text})),
+    choose: i => chooseUnit(select, options[i].index),
+    trigger: select.parentElement.querySelector(".unitsel-btn"),
+    index: options.indexOf(select.selectedOptions[0]),
+  };
 }
 function chooseUnit(select, i) {
   select.selectedIndex = i;
   syncUnitDisplay(select);
-  closeUnitMenu();
+  editorMenus.closeUnits();
   select.dispatchEvent(new Event("change", { bubbles: true })); // löst Vorschau-Update aus
 }
 async function saveCustomerItems() {
@@ -1208,7 +1064,7 @@ async function saveCustomerItems() {
   // Positionen zeilenweise (ausgerichtet, leere Beschreibungen filtert der Server).
   for (const row of form.querySelectorAll("#items .item")) {
     const item = readCustomerItem(row);
-    if (!item) return flashError(window.MSG_ACTION_FAILED);
+    if (!item) return window.EditorNotifications.error(window.MSG_ACTION_FAILED);
     for (const [field, value] of Object.entries(item)) fd.append(field, value);
   }
   // Käuferdaten mitsenden, falls der Kunde neu angelegt werden muss.
@@ -1229,7 +1085,7 @@ async function saveCustomerItems() {
         current.getAll(field)[index] === fd.getAll(field)[index]);
       if (errors.length) showInvoiceInputErrors(errors);
       if (status) status.textContent = data.message || window.MSG_ACTION_FAILED;
-      flashError(data.message);
+      window.EditorNotifications.error(data.message);
       return;
     }
     window.CUSTOMERS = data.customers;
@@ -1245,273 +1101,32 @@ async function saveCustomerItems() {
   }
 }
 
-let previewTimer;
-let settingsOpen = false; // true, solange das Einstellungen-Panel offen ist
-// Vorschau-Anfragen: laufende abbrechen (neueste gewinnt, Server rendert Veraltetes
-// nicht zu Ende) + identische Eingaben nicht erneut rendern.
-let _previewAbort = null;
-let _lastMini = null;
-let _miniCurrent = false;
-let _resumeOnInteraction = false;
+let settingsOpen = false;
 let languageHandoff = false;
-let _drawerAbort = null;
-let _drawerPages = null;
-const A4_W = 794; // 210 mm bei 96 dpi – logische Breite der Mini-Vorschau
-const A4_H = 1123; // 297 mm bei 96 dpi – A4-Höhe (eine Seite)
-function fitPreviewColumn(col, wrap) {
-  // Das gestapelte Layout nutzt wie bisher die volle Formularbreite.
-  const style = getComputedStyle(col);
-  if (style.position !== "sticky") return Infinity;
+const invoicePreview = window.InvoicePreview.create({
+  isArchiveOpen: () => settingsOpen,
+  isPaused: () => invoiceSubmitState === "saving" || languageSwitchPending,
+  // Let an intentional submit supersede a pending redirect before any new fetch.
+  skipResume: event => languageHandoff && (event.target?.closest?.("#generate-btn") ||
+    (event.key === "Enter" && event.target?.form?.id === "invoice-form")),
+  onRendered() { languageHandoff = false; },
+  announce: window.EditorNotifications.announce,
+});
 
-  // Vom ursprünglichen Layout-Start aus messen. Die Sticky-Position ändert
-  // sich beim Scrollen, die Größe des Blatts soll dabei konstant bleiben.
-  const layout = col.parentElement;
-  const controls = col.getBoundingClientRect().height - wrap.getBoundingClientRect().height;
-  const room = document.documentElement.clientHeight - layout.offsetTop - 2 * parseFloat(style.marginTop);
-  const height = Math.max(120, room - controls);
-  const borders = col.clientWidth - wrap.clientWidth;
-  const width = Math.floor(height * A4_W / A4_H) + borders + "px";
-  if (layout.style.getPropertyValue("--preview-width") !== width) {
-    layout.style.setProperty("--preview-width", width);
-  }
-  return height;
-}
-
-function scaleMiniPreview() {
-  const frame = document.getElementById("preview-frame");
-  const inner = frame && frame.parentElement;
-  const wrap = inner && inner.parentElement;
-  if (!frame || !inner || !wrap) return;
-  const available = previewColEl ? fitPreviewColumn(previewColEl, wrap) : Infinity;
-  const wrapW = wrap.clientWidth;
-  if (wrapW <= 0) return;
-  const pageWidth = Math.min(wrapW, available * A4_W / A4_H);
-  const scale = pageWidth / A4_W;
-  const height = A4_H * scale;
-  // Archiv-PDFs selbst auf die Blattbreite einpassen lassen. Nur die
-  // HTML-Vorschau skalieren, für XML die volle Spaltenbreite nutzen.
-  const type = frame.dataset.previewType;
-  const width = type === "xml" ? wrapW : pageWidth;
-  frame.style.width = (type ? width : A4_W) + "px";
-  frame.style.height = (type ? height : A4_H) + "px";
-  frame.style.transform = type ? "none" : "scale(" + scale + ")";
-  inner.style.width = width + "px";
-  inner.style.height = height + "px";
-}
-function cancelLivePreview() {
-  if (previewTimer !== undefined) clearTimeout(previewTimer);
-  _previewAbort?.abort();
-}
-function previewPaused() {
-  return invoiceSubmitState === "saving" || languageSwitchPending;
-}
-function miniPreviewData(form) {
-  const data = new URLSearchParams(new FormData(form));
-  data.append("_full", "mini");
-  return data;
-}
-function reuseMiniPreview(key) {
-  if (key !== _lastMini?.key) return false;
-  _miniCurrent = true;
-  setPreviewHead(window.MSG_LIVE_PREVIEW);
-  checkMiniPages();
-  return true;
-}
-function previewHandedOff() {
-  if (settingsOpen) return;
-  // Blurring a field on submit may have queued the already displayed draft.
-  // Conversely, saving a design during autosave can change the key without input.
-  const form = document.getElementById("invoice-form");
-  if (form && _lastMini && reuseMiniPreview(miniPreviewData(form).toString())) return;
-  // Even a browser with the Navigation API can silently cancel the request.
-  // Resume only its preview on the next interaction, never the submitted POST.
-  _miniCurrent = false;
-  setMiniHint("");
-  _resumeOnInteraction = true;
-  if (document.getElementById("preview-label")?.textContent === window.MSG_LIVE_PREVIEW) {
-    setPreviewHead(window.MSG_PREVIEW_PAUSED);
-  }
-}
-for (const type of ["pointerdown", "keydown", "focus"]) {
-  window.addEventListener(type, event => {
-    // Let an intentional submit supersede the pending redirect before any new fetch.
-    if (languageHandoff && (event.target?.closest?.("#generate-btn") ||
-        (event.key === "Enter" && event.target?.form?.id === "invoice-form"))) return;
-    if (_resumeOnInteraction) updatePreview(true);
-  });
-}
-// force=true erzwingt ein Rendern trotz unveränderter Eingabe (z. B. nachdem sich
-// die Stammdaten geändert haben – die stecken nicht im invoice-form-FormData).
-function updatePreview(force) {
-  if (settingsOpen || previewPaused()) return;
-  _resumeOnInteraction = false;
-  const form = document.getElementById("invoice-form");
-  const frame = document.getElementById("preview-frame");
-  if (!form || !frame || !window.PREVIEW_URL) return;
-  const data = miniPreviewData(form);
-  // Cancel B even if we can reuse the displayed A for a quick A → B → A edit.
-  cancelLivePreview();
-  const key = data.toString();
-  if (!force && reuseMiniPreview(key)) return;
-  if (force) _lastMini = null; // the issuer can change outside the form
-  _miniCurrent = false;
-  const ctrl = new AbortController();
-  _previewAbort = ctrl;
-  fetch(window.PREVIEW_URL, { method: "POST", body: data, signal: ctrl.signal })
-    .then(async (r) => {
-      if (!r.ok) throw r;
-      const html = await r.text();
-      // Stale-Guard wie im Drawer: war die Antwort schon gepuffert, ist abort() ein
-      // No-op – ohne den Check könnte eine überholte Antwort die neuere überschreiben.
-      if (ctrl.signal.aborted || settingsOpen) return;
-      languageHandoff = false;
-      _lastMini = {key, revision: r.headers?.get("X-Preview-Revision")};
-      _miniCurrent = true;
-      setPreviewHead(window.MSG_LIVE_PREVIEW);
-      frame.srcdoc = html;
-    })
-    .catch(() => {
-      if (ctrl.signal.aborted || settingsOpen) return;
-      _miniCurrent = false;
-      setMiniHint("");
-      const message = frame.srcdoc ? window.MSG_PREVIEW_STALE : window.MSG_NO_PREVIEW;
-      setPreviewHead(message);
-      announce(message);
-    });
-  // Der ausgeklappte Drawer zeigt das echte PDF und wird NICHT live aktualisiert
-  // (PDF-Rendern ist zu langsam für jede Eingabe) -> nur beim Öffnen, s. openPreviewDrawer.
-}
-function setMiniHint(message) {
-  const hint = document.getElementById("preview-pages-hint");
-  if (!hint) return;
-  hint.textContent = message ? " " + message : "";
-  hint.hidden = !message;
-}
-// HTML overflow only suggests checking the PDF. Either response may arrive
-// first, so match their content revisions even when fonts finish loading late.
-function checkMiniPages() {
-  const frame = document.getElementById("preview-frame");
-  if (!frame) return;
-  const measure = () => {
-    if (settingsOpen || frame.dataset.previewType || !_miniCurrent) {
-      setMiniHint("");
-      return;
-    }
-    if (_drawerPages && _drawerPages.revision === _lastMini?.revision) {
-      const pages = _drawerPages.pages;
-      setMiniHint(pages > 1 ? window.MSG_PREVIEW_MULTIPAGE.replace("{pages}", pages) : "");
-      return;
-    }
-    try {
-      const doc = frame.contentDocument;
-      const b = doc && doc.body;
-      if (!b) return;
-      // Eine PDF-Seite fasst nur den Inhaltsbereich (Blatthöhe minus oberer/unterer
-      // Rand) – nicht die volle Blatthöhe. Daher die Inhalt-Unterkante gegen
-      // (clientHeight − paddingBottom) prüfen; sonst gelten Rechnungen, die nur in den
-      // unteren Rand ragen (= im PDF schon Seite 2), fälschlich als einseitig.
-      // scrollHeight taugt nicht: overflow:hidden + fixe Höhe deckeln es bei clientHeight.
-      const pb = parseFloat(doc.defaultView.getComputedStyle(b).paddingBottom) || 0;
-      const last = b.lastElementChild;
-      const contentBottom = last ? last.offsetTop + last.offsetHeight : b.scrollHeight;
-      const overflow = contentBottom > b.clientHeight - pb + 4;
-      setMiniHint(overflow ? window.MSG_PREVIEW_OVERFLOW : "");
-    } catch (e) {}
-  };
-  measure();
-  // #R6: nach dem Laden der Schriften IM iframe erneut messen – vorher kann der Text
-  // noch umfließen und die Überlauf-Messung verfälschen.
-  try {
-    const doc = frame.contentDocument;
-    if (doc && doc.fonts && doc.fonts.ready) doc.fonts.ready.then(measure).catch(() => {});
-  } catch (e) {}
-}
-// Ausgeklappte Ansicht: echtes (visuelles) PDF mit korrekten Seitenumbrüchen.
-function updateDrawerPreview() {
-  const drawer = document.getElementById("preview-drawer");
-  const frame = document.getElementById("drawer-frame");
-  const form = document.getElementById("invoice-form");
-  if (!drawer || drawer.hidden || !frame || !form || !window.PREVIEW_PDF_URL) return;
-  const data = new URLSearchParams(new FormData(form));
-  // #R4: laufende Drawer-Anfrage abbrechen, sonst kann eine langsamere ältere Antwort
-  // nach einer neueren landen und ein veraltetes PDF zeigen.
-  if (_drawerAbort) _drawerAbort.abort();
-  const ctrl = new AbortController();
-  _drawerAbort = ctrl;
-  fetch(window.PREVIEW_PDF_URL, { method: "POST", body: data, signal: ctrl.signal })
-    .then(async (r) => {
-      if (!r.ok) throw r;
-      const blob = await r.blob();
-      if (ctrl.signal.aborted || drawer.hidden) return; // überholt oder inzwischen zu
-      if (frame._objUrl) URL.revokeObjectURL(frame._objUrl);
-      frame._objUrl = URL.createObjectURL(blob);
-      frame.removeAttribute("srcdoc");
-      frame.src = frame._objUrl;
-      const revision = r.headers.get("X-Preview-Revision");
-      const pages = Number(r.headers.get("X-Preview-Pages"));
-      if (revision && Number.isSafeInteger(pages) && pages > 0) {
-        _drawerPages = {revision, pages};
-        checkMiniPages();
-      }
-    })
-    .catch((err) => {
-      if (ctrl.signal.aborted || drawer.hidden || err?.name === "AbortError") return;
-      frame.removeAttribute("src");
-      frame.srcdoc =
-        "<!doctype html><meta charset='utf-8'><body style='font:14px sans-serif;padding:40px;color:#888'>" +
-        (window.MSG_NO_PREVIEW || "") + "</body>";
-    });
-}
 function schedulePreview(force) {
-  cancelLivePreview(); // invalidate immediately, also during the debounce
-  _miniCurrent = false;
-  setMiniHint("");
-  if (force) _lastMini = null;
-  if (previewPaused()) return;
-  // 250 ms: spürbar schneller als 350; überholte Anfragen werden ohnehin abgebrochen.
-  previewTimer = setTimeout(() => updatePreview(force), 250);
+  invoicePreview.schedule(force);
 }
 
-function openPreviewDrawer() {
-  const drawer = document.getElementById("preview-drawer");
-  if (!drawer) return;
-  drawer.hidden = false;
-  document.body.classList.add("drawer-open");
-  const frame = document.getElementById("drawer-frame");
-  if (frame && settingsOpen && lastPreviewUrl) {
-    if (_drawerAbort) _drawerAbort.abort();
-    frame.removeAttribute("srcdoc");
-    frame.src = lastPreviewUrl;
-    return;
-  }
-  if (frame) {
-    frame.removeAttribute("src");
-    frame.srcdoc =
-      "<!doctype html><meta charset='utf-8'><body style='font:14px sans-serif;padding:40px;color:#888'>" +
-      (window.MSG_PREVIEW_LOADING || "") + "</body>";
-  }
-  updateDrawerPreview();
-}
-function closePreviewDrawer() {
-  const drawer = document.getElementById("preview-drawer");
-  if (!drawer) return;
-  drawer.hidden = true;
-  document.body.classList.remove("drawer-open");
-  if (_drawerAbort) { _drawerAbort.abort(); _drawerAbort = null; } // laufenden PDF-Fetch stoppen
-  // Blob-URL des PDFs freigeben (sonst bleibt es bis zum nächsten Öffnen im Speicher).
-  const frame = document.getElementById("drawer-frame");
-  if (frame && frame._objUrl) {
-    frame.removeAttribute("src");
-    URL.revokeObjectURL(frame._objUrl);
-    frame._objUrl = null;
-  }
+// Also used by the designer after saving a template.
+function updatePreview(force) {
+  invoicePreview.update(force);
 }
 
 function changeFetch(url, options, interactive = true) {
   return window.ChangeConfirmation ? window.ChangeConfirmation.fetch(url, options, interactive) : fetch(url, options);
 }
 function changeError(error) {
-  if (error.name !== "AbortError") flashError();
+  if (error.name !== "AbortError") window.EditorNotifications.error();
 }
 function showPendingChange(kind, pending) {
   const notice = document.getElementById(kind + "-change-pending");
@@ -1528,7 +1143,7 @@ function showSellerConflict(message) {
   const details = document.getElementById("master-data");
   if (details) details.open = true;
   if (notice) notice.scrollIntoView({block: "center"});
-  if (message) flashError(message);
+  if (message) window.EditorNotifications.error(message);
 }
 function autosaveSeller(interactive = false) {
   if (window.ISSUER_RETIRED || window.REVISION_TICKET) return Promise.resolve(true);
@@ -1564,8 +1179,7 @@ function autosaveSeller(interactive = false) {
         if (!r.ok) throw new Error("save failed");
         const savedRevision = r.headers.get("X-Seller-Revision");
         if (savedRevision !== revision.value) {
-          _lastMini = null;
-          _miniCurrent = false;
+          invoicePreview.invalidate();
         }
         revision.value = savedRevision;
         updatePreview(true);
@@ -1658,7 +1272,7 @@ function autosaveCustomer() {
     .then(async (r) => {
       showPendingChange("customer", r.status === 428);
       const data = await r.json();
-      if (r.status >= 400 && r.status !== 428 && !data.form_errors?.length) flashError(data.message);
+      if (r.status >= 400 && r.status !== 428 && !data.form_errors?.length) window.EditorNotifications.error(data.message);
       return data;
     })
     .then((d) => {
@@ -1717,15 +1331,13 @@ document.addEventListener("input", (e) => {
   }
   if (e.target.name && e.target.name.startsWith("buyer_")) scheduleCustomerSave();
   if (e.target.name === "ref_date") document.querySelector("[name='_auto_ref_number']").value = "";
-  if (e.target.classList.contains("ref-name")) { fillRefDate(e.target); openRefMenu(e.target); }
-  if (e.target.matches('#items [name="description"]')) openComboMenu(e.target);
-  if (e.target.classList.contains("cust-name")) openCustMenu(e.target);
+  if (e.target.classList.contains("ref-name")) fillRefDate(e.target);
 });
 document.addEventListener("change", (e) => {
   if (e.target.name === "ref_number" || e.target.id === "doc_type") {
     const input = document.querySelector('[name="ref_number"]');
     const reference = referencesByNumber.get(input?.value.trim());
-    if (reference) { closeRefMenu(); loadReference(reference); }
+    if (reference) { editorMenus.closeReferences(); loadReference(reference); }
   }
   // Bankkonto über das Custom-Menü gewählt (chooseUnit feuert "change") -> Vorschau.
   if (e.target.id === "bank-account-select") schedulePreview();
@@ -1737,64 +1349,9 @@ document.addEventListener("change", (e) => {
     if (e.target.closest("#settings-form")) { scheduleSellerSave(); validateMasterData(); }
   }
 });
-document.addEventListener("focusin", (e) => {
-  if (e.target.matches('#items [name="description"]')) openComboMenu(e.target);
-  if (e.target.classList.contains("cust-name")) openCustMenu(e.target);
-  if (e.target.classList.contains("ref-name")) openRefMenu(e.target);
+const editorMenus = window.EditorDropdowns.connect({
+  itemChoices, customerChoices, referenceChoices, unitChoices, currentProfile, chooseFormat,
 });
-document.addEventListener("keydown", (e) => {
-  if (e.target.matches('#items [name="description"]'))
-    itemDropdown.keydown(e, () => openComboMenu(e.target));
-  if (e.target.classList?.contains("cust-name"))
-    customerDropdown.keydown(e, () => openCustMenu(e.target));
-  if (e.target.classList?.contains("ref-name"))
-    referenceDropdown.keydown(e, () => openRefMenu(e.target));
-  if (e.target.closest(".unitsel-btn")) {
-    const select = e.target.closest(".unitsel").querySelector("select.unit");
-    if (select) unitDropdown.keydown(e, () => openUnitMenu(select), true);
-  }
-});
-document.addEventListener("mousedown", (e) => {
-  const inMenu = e.target.closest(".combo-menu");
-  const combo = e.target.closest(".combo");
-  if (!combo && !inMenu) closeComboMenu();
-  if (!e.target.closest(".unitsel") && !inMenu) closeUnitMenu();
-  const inCustCombo = combo && combo.querySelector(".cust-name");
-  if (!inCustCombo && !inMenu) closeCustMenu();
-  const inRefCombo = combo && combo.querySelector(".ref-name");
-  if (!inRefCombo && !inMenu) closeRefMenu();
-  if (!e.target.closest("#format-trigger") && !e.target.closest("#format-menu")) closeFormatMenu();
-});
-// Tastaturbedienung des Format-Menüs (ZUGFeRD/XRechnung) im Titel.
-document.addEventListener("keydown", (e) => {
-  const trigger = document.getElementById("format-trigger");
-  if (!trigger || e.target !== trigger) return;
-  const m = document.getElementById("format-menu");
-  if (!m || m.hidden) {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") { openFormatMenu(); e.preventDefault(); }
-    return; // Enter/Leertaste öffnen über die native Button-Aktivierung (Klick-Handler)
-  }
-  const opts = [...m.querySelectorAll(".combo-opt")];
-  let i = opts.findIndex((o) => o.classList.contains("active"));
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-    i = (i + (e.key === "ArrowDown" ? 1 : -1) + opts.length) % opts.length;
-    opts.forEach((o, j) => o.classList.toggle("active", j === i));
-    e.preventDefault();
-  } else if (e.key === "Enter" || e.key === " ") {
-    if (opts[i]) chooseFormat(opts[i].dataset.profile);
-    e.preventDefault(); // verhindert, dass die native Button-Aktivierung das Menü gleich wieder togglet
-  } else if (e.key === "Escape") {
-    closeFormatMenu();
-  }
-});
-function repositionMenus(event) {
-  const revealActive = event.type === "resize";
-  [itemDropdown, customerDropdown, referenceDropdown, unitDropdown].forEach(menu => menu.position(revealActive));
-  const fm = document.getElementById("format-menu");
-  if (fm && !fm.hidden) positionFormatMenu();
-}
-window.addEventListener("scroll", repositionMenus, true);
-window.addEventListener("resize", repositionMenus);
 document.addEventListener("change", (e) => {
   if (e.target.form?.id !== "invoice-form" && e.target.form?.id !== "settings-form") return;
   if (e.target.id === "tax_treatment") showNote();
@@ -1820,17 +1377,6 @@ document.addEventListener("click", (e) => {
     next.searchParams.set("draft_scope", window.ISSUER_SCOPE);
     language.searchParams.set("next", next.pathname + next.search);
     return switchLanguage(language.href);
-  }
-  if (e.target.closest("#format-trigger")) {
-    const m = document.getElementById("format-menu");
-    if (m && m.hidden) openFormatMenu();
-    else closeFormatMenu();
-    return;
-  }
-  const fmtOpt = e.target.closest("#format-menu .combo-opt");
-  if (fmtOpt) {
-    chooseFormat(fmtOpt.dataset.profile);
-    return;
   }
   if (e.target.closest("#cust-new-btn")) {
     chooseCust(null);
@@ -1867,9 +1413,9 @@ document.addEventListener("click", (e) => {
             }
             clearInvoiceInputError(name);
           }
-          flashOk(d.message);
+          window.EditorNotifications.success(d.message);
         } else if (!showCustomerInputErrors(d, body)) {
-          flashError(d.message);
+          window.EditorNotifications.error(d.message);
         }
       })
       .catch(changeError)
@@ -1928,9 +1474,9 @@ document.addEventListener("click", (e) => {
           autoSelectTreatment();
           recalc();
           refreshSavedItems();
-          flashOk(d.message);
+          window.EditorNotifications.success(d.message);
           schedulePreview();
-        } else { flashError(d.message); }
+        } else { window.EditorNotifications.error(d.message); }
       })
       .catch(changeError)
       .finally(() => {
@@ -1962,39 +1508,6 @@ document.addEventListener("click", (e) => {
     if (block) { block.remove(); scheduleSellerSave(); syncBankSelector(); } // entfernen + speichern
     return;
   }
-  const unitTrigger = e.target.closest(".unitsel-btn, .unitsel .combo-caret");
-  if (unitTrigger) {
-    const sel = unitTrigger.closest(".unitsel").querySelector("select.unit");
-    if (sel) {
-      if (unitDropdown.input === sel && unitDropdown.menu && !unitDropdown.menu.hidden) closeUnitMenu();
-      else openUnitMenu(sel);
-    }
-    return;
-  }
-  const caret = e.target.closest(".combo-caret");
-  if (caret) {
-    const input = caret.parentElement.querySelector(".combo-input");
-    if (input && input.classList.contains("cust-name")) {
-      if (customerDropdown.input === input && customerDropdown.menu && !customerDropdown.menu.hidden) closeCustMenu();
-      else {
-        input.focus();
-        openCustMenu(input);
-      }
-    } else if (input && input.classList.contains("ref-name")) {
-      if (referenceDropdown.input === input && referenceDropdown.menu && !referenceDropdown.menu.hidden) closeRefMenu();
-      else {
-        input.focus();
-        openRefMenu(input);
-      }
-    } else if (input) {
-      if (itemDropdown.input === input && itemDropdown.menu && !itemDropdown.menu.hidden) closeComboMenu();
-      else {
-        input.focus();
-        openComboMenu(input);
-      }
-    }
-    return;
-  }
   if (e.target.closest("#add-row")) {
     addRow();
     schedulePreview();
@@ -2024,8 +1537,8 @@ document.addEventListener("click", (e) => {
       row.remove();
       recalc();
       schedulePreview();
-      announce(window.MSG_ITEM_DELETED || "");
-      flashUndo(window.MSG_ITEM_DELETED, () => {
+      window.EditorNotifications.announce(window.MSG_ITEM_DELETED || "");
+      window.EditorNotifications.undo(window.MSG_ITEM_DELETED, () => {
         // Falls #items zwischenzeitlich umgebaut wurde (z. B. Kunde geladen),
         // sind parent/nextSibling evtl. veraltet -> robust wieder einsetzen.
         const container = parent && parent.isConnected ? parent : document.getElementById("items");
@@ -2095,7 +1608,7 @@ async function reviewInterruptedExport(form, button) {
     const response = await changeFetch(form.action, {method: "POST", body});
     const result = await response.json();
     if (!response.ok || !result.ok) {
-      flashError(result.message);
+      window.EditorNotifications.error(result.message);
       return;
     }
     refreshArchiveReferences(result);
@@ -2142,7 +1655,7 @@ document.addEventListener("submit", async (e) => {
   invoiceSubmitState = "saving";
   // WebKit can reject a preview fetch as a network error during navigation.
   // Stop it before flushing saves, including the refresh triggered by autosave.
-  cancelLivePreview();
+  invoicePreview.cancel();
   // WebKit can also reject autosave while the previous language redirect is pending.
   if (languageHandoff) {
     languageHandoff = false;
@@ -2158,7 +1671,7 @@ document.addEventListener("submit", async (e) => {
     const invoice = snapshot();
     if (!(await flushSellerSaves({waitForCustomer: true}))) return;
     if (sellerConflict || issuerDeletionPending || customerActionPending() || invoice !== snapshot()) {
-      flashError(window.MSG_EXPORT_CHANGED);
+      window.EditorNotifications.error(window.MSG_EXPORT_CHANGED);
       return;
     }
     if (!form.reportValidity()) return;
@@ -2177,7 +1690,7 @@ document.addEventListener("submit", async (e) => {
     clearTimeout(customerSaveTimer);
     form.submit();
     invoiceSubmitState = "submitted";
-    previewHandedOff();
+    invoicePreview.handOff();
   } finally {
     if (invoiceSubmitState === "saving") {
       invoiceSubmitState = "idle";
@@ -2190,11 +1703,7 @@ document.addEventListener("input", (e) => {
   if (e.target.name === "buyer_vat_id") e.target.setCustomValidity("");
 });
 
-// Server-Flashes (nach Redirects, z. B. Generate-Fehler) als Toasts zeigen –
-// es gibt keine Banner mehr. Mehrere Meldungen nacheinander (gestaffelt).
-(window.FLASHES || []).forEach(([cat, msg], i) => {
-  setTimeout(() => (cat === "err" ? flashError(msg) : flashOk(msg)), i * 4200);
-});
+window.EditorNotifications.showFlashes(window.FLASHES || []);
 
 // "Stammdaten speichern" ohne Seiten-Reload: Scrollposition bleibt, Toast statt
 // Banner; danach Vorschau auffrischen (Stammdaten fließen ins PDF ein).
@@ -2217,7 +1726,7 @@ if (settingsFormEl) {
   settingsFormEl.addEventListener("submit", (e) => {
     e.preventDefault();
     clearTimeout(sellerSaveTimer);
-    autosaveSeller(true).then((ok) => { if (ok) flashOk(window.MSG_MASTER_SAVED); });
+    autosaveSeller(true).then((ok) => { if (ok) window.EditorNotifications.success(window.MSG_MASTER_SAVED); });
   });
 }
 
@@ -2244,7 +1753,7 @@ async function setDefaultIssuer(button) {
     return true;
   } catch {
     button.disabled = false;
-    flashError();
+    window.EditorNotifications.error();
     return false;
   }
 }
@@ -2285,7 +1794,7 @@ async function deleteIssuer(form) {
     const data = await response.json();
     if (!response.ok || !data.ok) {
       document.getElementById("issuer-delete-dialog").close();
-      flashError(data.message);
+      window.EditorNotifications.error(data.message);
       return false;
     }
     window.location.assign(data.next_url);
@@ -2335,12 +1844,7 @@ function invoiceHasContent(loadingReference = false) {
   });
 }
 function confirmIssuerSwitch() {
-  const dialog = document.getElementById("issuer-switch-dialog");
-  return new Promise((resolve) => {
-    dialog.returnValue = "";
-    dialog.addEventListener("close", () => resolve(dialog.returnValue === "switch"), {once: true});
-    dialog.showModal();
-  });
+  return window.EditorDialogs.confirm("issuer-switch-dialog", "switch");
 }
 let issuerSwitchPending = false;
 async function switchIssuer(form) {
@@ -2419,7 +1923,7 @@ document.addEventListener("submit", async (event) => {
 async function switchLanguage(url) {
   if (editorActionPending() || customerActionPending()) return;
   languageSwitchPending = true;
-  cancelLivePreview();
+  invoicePreview.cancel();
   let navigating = false;
   try {
     // Existing master-data edits are only saved after explicit confirmation.
@@ -2445,7 +1949,7 @@ async function switchLanguage(url) {
     window.location.assign(url + target);
     languageHandoff = true;
     navigating = true;
-    previewHandedOff();
+    invoicePreview.handOff();
   } catch (error) {
     changeError(error);
   } finally {
@@ -2527,38 +2031,10 @@ updateCustomerActions();
 // ohne dass das sichtbare Trigger-Label folgte -> einmal nachziehen.
 syncUnitDisplay(document.getElementById("bank-account-select"));
 
-const previewFrameEl = document.getElementById("preview-frame");
-if (previewFrameEl) previewFrameEl.addEventListener("load", function () { scaleMiniPreview(); checkMiniPages(); });
-window.addEventListener("resize", scaleMiniPreview);
-// Zeilenumbrüche in Titeln, Buttons und Hinweis können den Platz für A4
-// ändern. Änderungen erst im nächsten Frame anwenden (WebKit-Resize-Schleife).
-const previewColEl = previewFrameEl && previewFrameEl.closest(".preview-col");
-if (previewColEl && window.ResizeObserver) {
-  const previewSizeObserver = new ResizeObserver(() => requestAnimationFrame(scaleMiniPreview));
-  previewSizeObserver.observe(document.querySelector("header"));
-  for (const element of previewColEl.querySelectorAll(".preview-head, .preview-actions, .preview-note")) {
-    previewSizeObserver.observe(element);
-  }
-}
-// Nach dem Laden der Schriften erneut skalieren (Layout kann sich noch verschieben).
-if (document.fonts && document.fonts.ready) document.fonts.ready.then(scaleMiniPreview);
-
-const previewExpandBtn = document.getElementById("preview-expand");
-if (previewExpandBtn) previewExpandBtn.addEventListener("click", openPreviewDrawer);
-const drawerCloseBtn = document.getElementById("drawer-close");
-if (drawerCloseBtn) drawerCloseBtn.addEventListener("click", closePreviewDrawer);
-const previewDrawer = document.getElementById("preview-drawer");
-if (previewDrawer)
-  previewDrawer.addEventListener("click", (e) => {
-    if (e.target === previewDrawer) closePreviewDrawer();
-  });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    const d = document.getElementById("preview-drawer");
-    if (d && !d.hidden) closePreviewDrawer();
     const m = document.getElementById("cust-delete-modal");
     if (m && !m.hidden) m.hidden = true;
-    closeFormatMenu();
     closeRowMenus();
   }
 });
@@ -2587,16 +2063,7 @@ recalc();
 updatePreview();
 
 // === Einstellungen-/Archiv-Panel (In-Place auf der Startseite) ==============
-let lastPreviewUrl = null;
 
-// Screenreader-Ansage (Live-Region).
-function announce(msg) {
-  const el = document.getElementById("a11y-live");
-  if (el && msg) el.textContent = msg;
-}
-
-// Kurz sichtbare Fehlermeldung (macht still scheiternde AJAX-Aktionen sichtbar).
-let _toastTimer;
 function normalizeBankNumber(value) {
   return value.replace(/\s+/g, "").toUpperCase();
 }
@@ -2657,7 +2124,7 @@ function browseDataDir(btn, input) {
   fetch(window.DATA_DIR_BROWSE_URL, { method: "POST" })
     .then((r) => r.json())
     .then((d) => { if (d.ok && d.path && input) input.value = d.path; })
-    .catch(() => flashError())
+    .catch(() => window.EditorNotifications.error())
     .finally(() => { btn.disabled = false; });
 }
 
@@ -2689,125 +2156,6 @@ function syncBankSelector() {
   // requires a fresh choice instead of silently switching payment accounts.
   const current = accts.find(a => a.key === prev) || accts.find(a => a.box === source);
   restoreBankSelection(sel, current?.key || prev || accts[0]?.key);
-}
-
-// Toast-Element (einmalig) anlegen oder wiederverwenden – Basis für beide Toasts.
-function makeToast(id, className, role) {
-  let el = document.getElementById(id);
-  if (!el) {
-    el = document.createElement("div");
-    el.id = id;
-    el.className = className;
-    el.setAttribute("role", role);
-    document.body.appendChild(el);
-  }
-  return el;
-}
-
-function flashError(msg) {
-  const el = makeToast("toast", "toast", "alert");
-  el.className = "toast"; // ggf. Erfolgs-Stil vom letzten flashOk zurücksetzen
-  el.textContent = msg || window.MSG_ACTION_FAILED || "Fehler";
-  el.hidden = false;
-  clearTimeout(_toastTimer);
-  _toastTimer = setTimeout(() => { el.hidden = true; }, 4000);
-}
-
-// Erfolgs-Toast (grün) – gleiche Mechanik wie flashError, andere Optik.
-function flashOk(msg) {
-  const el = makeToast("toast", "toast", "status");
-  el.className = "toast toast-ok";
-  el.textContent = msg || "";
-  el.hidden = false;
-  clearTimeout(_toastTimer);
-  _toastTimer = setTimeout(() => { el.hidden = true; }, 4000);
-}
-
-// Toast mit „Rückgängig"-Aktion (z. B. nach dem Löschen einer Position).
-let _undoTimer;
-function flashUndo(msg, onUndo) {
-  const el = makeToast("undo-toast", "toast toast-undo", "status");
-  el.textContent = "";
-  const span = document.createElement("span");
-  span.textContent = msg || "";
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "toast-undo-btn";
-  btn.textContent = window.MSG_UNDO || "Rückgängig";
-  el.append(span, btn);
-  el.hidden = false;
-  const dismiss = () => { el.hidden = true; };
-  clearTimeout(_undoTimer);
-  _undoTimer = setTimeout(dismiss, 6000);
-  btn.onclick = () => { clearTimeout(_undoTimer); dismiss(); if (onUndo) onUndo(); };
-}
-
-function setPreviewHead(label) {
-  const head = document.getElementById("preview-label");
-  if (head && label) head.textContent = label;
-}
-
-// Original-PDF direkt laden: Layout, Seitenumbrüche und Daten bleiben erhalten.
-// Beim Zeilenwechsel verwirft der Browser die vorherige iframe-Navigation.
-function showInvoicePreview(url, label, type = "pdf") {
-  const frame = document.getElementById("preview-frame");
-  if (!frame) return;
-  frame.dataset.previewType = type;
-  frame.removeAttribute("srcdoc");
-  frame.src = url + (type === "pdf" ? "#toolbar=0&navpanes=0&view=FitH" : "");
-  scaleMiniPreview();
-  checkMiniPages();
-  setPreviewHead(label);
-}
-
-// Eine Archiv-Zeile in der Vorschau zeigen (für Hover UND Fokus).
-function previewRow(row) {
-  const key = row.dataset.previewUrl || row.dataset.viewUrl;
-  if (!key || key === lastPreviewUrl) return;
-  lastPreviewUrl = key;
-  const fileCell = row.querySelector(".arch-id");
-  const label = fileCell ? fileCell.textContent.trim() : "";
-  if (row.dataset.previewUrl) showInvoicePreview(row.dataset.previewUrl, label, row.dataset.previewType);
-  else showNoPreview(label);
-}
-
-function clearArchivePreview() {
-  const drawer = document.getElementById("drawer-frame");
-  if (lastPreviewUrl && drawer?.getAttribute("src") === lastPreviewUrl) {
-    closePreviewDrawer();
-    drawer.removeAttribute("src");
-  }
-  lastPreviewUrl = null;
-  showNoPreview(window.MSG_LIVE_PREVIEW);
-}
-
-// Platzhalter, falls ein Archiv-Eintrag keine Vorschau-URL enthält.
-function showNoPreview(label) {
-  const frame = document.getElementById("preview-frame");
-  if (!frame) return;
-  delete frame.dataset.previewType;
-  const msg = (window.MSG_NO_PREVIEW || "Keine Vorschau vorhanden").replace(/[<>&]/g, "");
-  frame.removeAttribute("src");
-  frame.srcdoc =
-    '<!doctype html><meta charset="utf-8">' +
-    '<body style="margin:0;height:100vh;display:flex;align-items:center;' +
-    'justify-content:center;font:14px -apple-system,BlinkMacSystemFont,sans-serif;' +
-    'color:#9aa0a6;background:#fff">' + msg + "</body>";
-  scaleMiniPreview();
-  setPreviewHead(label);
-}
-
-// Zurück in die Live-HTML-Vorschau.
-function restoreLivePreview() {
-  const frame = document.getElementById("preview-frame");
-  if (frame) {
-    frame.removeAttribute("src");
-    delete frame.dataset.previewType;
-    frame.srcdoc = "";
-  }
-  setPreviewHead(window.MSG_LIVE_PREVIEW);
-  scaleMiniPreview();
-  schedulePreview(true); // Stammdaten könnten sich geändert haben -> Dedup umgehen
 }
 
 // Replacing the archive panel also replaces its dependency card. Reuse an
@@ -2847,7 +2195,7 @@ async function loadSettingsPanel(url = settingsPanelUrl || window.SETTINGS_PANEL
     loadDepsAsync();
     return true;
   } catch (error) {
-    if (loadId === settingsPanelLoadId) flashError();
+    if (loadId === settingsPanelLoadId) window.EditorNotifications.error();
     return false;
   } finally {
     if (loadId === settingsPanelLoadId) pane.ariaBusy = "false";
@@ -2869,7 +2217,7 @@ async function switchArchive(form) {
   });
   try {
     if (await loadSettingsPanel(url.toString(), undefined, keepSelection)) {
-      clearArchivePreview();
+      invoicePreview.clearArchive();
     }
   } finally {
     selects.forEach(select => { select.disabled = false; });
@@ -2920,12 +2268,12 @@ async function saveDataDirectory(form) {
       headers: {"X-Requested-With": "fetch", "X-Data-Scope": window.ISSUER_SCOPE},
     });
     const data = await response.json();
-    if (!response.ok || !data.ok) { flashError(data.message); return; }
+    if (!response.ok || !data.ok) { window.EditorNotifications.error(data.message); return; }
     // Saving the current path must not rebind a draft to a replaced archive.
     if (data.issuer_scope !== window.ISSUER_SCOPE) {
       if (!data.issuer_scope || (output && !data.output_scope) ||
           (window.REVISION_TICKET && !data.revision_ticket) ||
-          (window.CORRECTION_SOURCE && !data.correction_revision)) { flashError(); return; }
+          (window.CORRECTION_SOURCE && !data.correction_revision)) { window.EditorNotifications.error(); return; }
       if (window.REVISION_TICKET) moveRevisionTicket(data.revision_ticket);
       // Changing only the value leaves an outstanding review checkbox unchecked.
       if (window.CORRECTION_SOURCE) correction.value = data.correction_revision;
@@ -2940,9 +2288,9 @@ async function saveDataDirectory(form) {
         field.value = data.issuer_scope;
       });
     }
-    flashOk(data.message);
+    window.EditorNotifications.success(data.message);
   } catch (error) {
-    flashError();
+    window.EditorNotifications.error();
     return;
   } finally {
     dataDirectoryPending = false;
@@ -2956,8 +2304,7 @@ function openSettings(initialSelection = null) {
   const btn = document.getElementById("settings-toggle");
   if (!pane || !content) return;
   settingsOpen = true;
-  if (_previewAbort) _previewAbort.abort();
-  checkMiniPages();
+  invoicePreview.enterArchive();
   // Switch immediately, even when a large or synced archive is slow to read.
   // Never expose the previous panel's actions while fresh data is loading.
   pane.innerHTML = document.getElementById("settings-loading").innerHTML;
@@ -2976,7 +2323,7 @@ function openSettings(initialSelection = null) {
   return loading.then((loaded) => {
     if (!settingsOpen || loadId !== settingsPanelLoadId) return;
     if (!loaded) { closeSettings(); return; }
-    announce(window.MSG_SETTINGS_OPENED);
+    window.EditorNotifications.announce(window.MSG_SETTINGS_OPENED);
   });
 }
 
@@ -2986,7 +2333,6 @@ function closeSettings() {
   const btn = document.getElementById("settings-toggle");
   settingsOpen = false;
   ++settingsPanelLoadId; // Ignore responses from requests made before closing.
-  lastPreviewUrl = null;
   if (pane) {
     pane.hidden = true;
     pane.ariaBusy = "false";
@@ -2998,8 +2344,8 @@ function closeSettings() {
     btn.setAttribute("aria-expanded", "false");
     btn.focus(); // Fokus zurück auf den Auslöser
   }
-  announce(window.MSG_SETTINGS_CLOSED);
-  restoreLivePreview();
+  window.EditorNotifications.announce(window.MSG_SETTINGS_CLOSED);
+  invoicePreview.restoreLive();
 }
 
 async function revealArchiveFile(button) {
@@ -3008,9 +2354,9 @@ async function revealArchiveFile(button) {
   try {
     const response = await fetch(button.dataset.url, { method: "POST" });
     const data = await response.json();
-    if (!response.ok || !data.ok) flashError(data.message);
+    if (!response.ok || !data.ok) window.EditorNotifications.error(data.message);
   } catch (_) {
-    flashError();
+    window.EditorNotifications.error();
   } finally {
     button.disabled = false;
   }
@@ -3028,11 +2374,11 @@ async function revealArchiveFile(button) {
   // Archiv-Zeile in der Vorschau zeigen – bei Hover UND bei Tastaturfokus.
   pane.addEventListener("mouseover", (e) => {
     const row = e.target.closest(".arch-row");
-    if (row) previewRow(row);
+    if (row) invoicePreview.showRow(row);
   });
   pane.addEventListener("focusin", (e) => {
     const row = e.target.closest(".arch-row");
-    if (row) previewRow(row);
+    if (row) invoicePreview.showRow(row);
   });
   // Enter/Leertaste auf einer fokussierten Zeile öffnet das PDF.
   pane.addEventListener("keydown", (e) => {
@@ -3050,7 +2396,7 @@ async function revealArchiveFile(button) {
       e.preventDefault();
       loadSettingsPanel(pageLink.href, undefined, true).then(loaded => {
         if (loaded) {
-          clearArchivePreview();
+          invoicePreview.clearArchive();
           pane.querySelector(".archive-card")?.scrollIntoView({block: "start"});
         }
       });
@@ -3116,8 +2462,8 @@ async function revealArchiveFile(button) {
           if (response.ok) {
             // A different invoice may have gained focus during the request.
             const row = del.closest(".arch-row");
-            if (row?.dataset.previewUrl === lastPreviewUrl) clearArchivePreview();
             if (row) {
+              invoicePreview.clearArchive(row);
               window.ArchiveSelection?.removeEntry(row);
               row.remove();
             }
@@ -3125,7 +2471,7 @@ async function revealArchiveFile(button) {
             return;
           }
           const data = await response.json().catch(() => ({}));
-          flashError(data.message);
+          window.EditorNotifications.error(data.message);
         })
         .catch(changeError)
         .finally(() => { del.disabled = false; });

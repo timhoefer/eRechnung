@@ -65,6 +65,9 @@ def test_unknown_profile_gets_actionable_visible_feedback(client, live_page, leg
     assert trigger.inner_text() == app.translate("en")["fmt_choose"]
     assert error.inner_text() == app.translate("en")["fmt_unknown"]
     trigger.click()
+    trigger.press("ArrowUp" if choice == "xrechnung" else "ArrowDown")
+    assert page.locator("#format-menu .active").get_attribute("data-profile") == choice
+    assert page.locator("#profile").input_value() == legacy
     page.locator(f'#format-menu [data-profile="{choice}"]').click()
     assert error.is_hidden() and trigger.get_attribute("aria-invalid") is None
     assert submit_invoice(page) == 200
