@@ -21,6 +21,31 @@ def preview_lines(client, fields):
     return [(row[0].text.strip(), row[-1].text_content().strip()) for row in rows]
 
 
+@pytest.mark.parametrize("blank", ["", " ", "\ufeff", "\u0085", "\u001c \ufeff\u00a0\u0085\ufeff"])
+def test_blank_description_never_contributes_to_the_invoice(client, blank):
+    fields = dict(FORM, description=["Design", blank], quantity=["1", "1"],
+                  unit=["HUR", "HUR"], unit_price=["100", "50"])
+    assert preview_lines(client, fields) == [("Design", "EUR 100.00")]
+    assert client.post("/preview", data=fields).status_code == 422
+    saved = client.post("/customers/items/save", data=fields)
+    assert saved.status_code == 422
+    for errors in (saved.json["errors"], preserved(export_invoice(client, data=fields), fields)):
+        assert any(e["field"] == "description" and e["index"] == 1 for e in errors)
+    assert not app.CUSTOMERS_FILE.exists()
+    assert not list(app.OUTPUT_DIR.iterdir())
+
+
+def test_meaningful_description_preserves_internal_unicode(client):
+    description = "Prüfung\ufeff – Lieferung"
+    fields = dict(FORM, description=f" {description} ")
+    assert preview_lines(client, fields) == [(description, "EUR 100.00")]
+    assert export_invoice(client, data=fields).status_code == 200
+    pdf, = app.OUTPUT_DIR.glob("*.pdf")
+    xml = etree.fromstring(PdfReader(pdf).attachments["factur-x.xml"][0])
+    assert xml.findtext(".//{*}SpecifiedTradeProduct/{*}Name") == description
+    assert json.loads(pdf.with_suffix(".json").read_bytes())["items"][0]["description"] == description
+
+
 def test_empty_middle_row_keeps_lump_sum_and_discount_together(client, fast_generation):
     fields = dict(FORM, description=[" Design ", "", "Package"], unit=["HUR", "C62", "LS"],
                   quantity=["1,5", "1", "7"], unit_price=["12,40", "0", "125,50"],
