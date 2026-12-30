@@ -107,6 +107,8 @@ def test_uppercase_sidecar_still_reserves_number(client, fast_generation):
 
 
 def test_no_stale_cancellation_after_sync(client, monkeypatch):
+    import invoice_generation
+
     # Exercise the real PDF generator, XML validator and invoice revision flow.
     pdf = issue(client)
     original = {p: p.read_bytes() for p in (pdf, pdf.with_suffix(".json"))}
@@ -114,7 +116,7 @@ def test_no_stale_cancellation_after_sync(client, monkeypatch):
     revised = {p: p.read_bytes() for p in original}
     for path, data in original.items():
         path.write_bytes(data)
-    render = app.build_pdf
+    render = invoice_generation.build_pdf
 
     def sync_after_render(markup, xml):
         result = render(markup, xml)
@@ -122,7 +124,7 @@ def test_no_stale_cancellation_after_sync(client, monkeypatch):
             path.write_bytes(raw)
         return result
 
-    monkeypatch.setattr(app, "build_pdf", sync_after_render)
+    monkeypatch.setattr(invoice_generation, "build_pdf", sync_after_render)
     form = dict(FORM, number=f"{YEAR}-012", doc_type="381", correction_source=SOURCE)
     response = export_invoice(client, data=form)
     assert response.status_code == 409

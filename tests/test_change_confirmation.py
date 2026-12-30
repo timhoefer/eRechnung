@@ -9,10 +9,13 @@ from confirmation_helpers import BUYER, add_other, invoice_fields, snapshot
 from confirmation_helpers import client as client
 from helpers import editor_client
 from lxml import html
+from test_invoice_inputs import preserved
 from werkzeug.datastructures import MultiDict
 
 import app as m
 import change_confirmation as confirmations
+import invoice_archive
+import invoice_generation
 
 
 @pytest.fixture(autouse=True)
@@ -31,7 +34,7 @@ def change_case(kind):
         # A PDF/XML pair needs a receipt linking both files to the same invoice.
         data = {"seller": m.load_seller(), "buyer": BUYER, "items": [],
                 "invoice": {"number": "1", "profile": "xrechnung"}}
-        m.archive_invoice(data, b"example PDF", b"<invoice/>", m.OUTPUT_DIR, m.SELLER_FILE)
+        invoice_archive.archive_invoice(data, b"example PDF", b"<invoice/>", m.OUTPUT_DIR, m.SELLER_FILE)
         (m.OUTPUT_DIR / 'Rechnung_1.csv').write_text('original')
         return '/archive/delete', {'filename': 'Rechnung_1.pdf'}
     if kind == 'issuer':
@@ -207,6 +210,23 @@ def test_fallback_cancel_never_redirects_to_untrusted_target(client, back):
     assert response.status_code == 303
     assert response.headers['Location'] == '/'
     assert post(client, path, fields, change['token']).status_code == 428
+
+
+def test_generate_checks_profile_before_customer_review_and_builds_xml_only_after_approval(client, monkeypatch):
+    fields = invoice_fields(client)
+    fields.update(profile=['xrechnung'], buyer_city=['Hamburg'], buyer_reference=[''])
+    form = MultiDict((k, v) for k, values in fields.items() for v in values)
+    before = snapshot()
+
+    def unexpected_xml(data):
+        pytest.fail("XML generation must wait for customer approval")
+
+    monkeypatch.setattr(invoice_generation, 'build_xml', unexpected_xml)
+    errors = preserved(post(client, '/generate', form), fields)
+    assert [error['field'] for error in errors] == ['buyer_reference']
+    form['buyer_reference'] = 'ORDER-1'
+    assert post(client, '/generate', form).status_code == 428
+    assert snapshot() == before
 
 
 def test_generate_cannot_silently_overwrite_existing_customer(client):

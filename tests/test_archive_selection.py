@@ -202,7 +202,7 @@ def test_all_filter_cannot_be_used_as_write_identity(archive, endpoint):
 def test_checking_a_row_keeps_all_filter_but_validates_exact_issuer(archive, monkeypatch):
     client, folders = archive
     seen = []
-    monkeypatch.setattr(m, "extract_xml_from_pdf", lambda raw: seen.append(raw))
+    monkeypatch.setattr(m.document_validation, "extract_xml_from_pdf", lambda raw: seen.append(raw))
     page = html.fromstring(client.get("/settings/panel?issuer=all&year=all&sort=number").data)
     form = next(f for f in page.xpath('//form[@class="check-file-form"]') if COMPANY in f.action)
     response = client.post(form.action, data=dict(form.form_values()))

@@ -7,6 +7,7 @@ from lxml import etree, html
 from test_xml import make_data
 
 import app as appmod
+import invoice_generation
 import zugferd
 from zugferd import extract_xml_from_pdf, fmt_money
 
@@ -16,7 +17,7 @@ def client(tmp_path, monkeypatch):
     configure_test_store(monkeypatch, tmp_path)
     appmod.save_seller(make_data()["seller"])
     # Keep the route matrix fast; the integration suite covers real PDF output.
-    monkeypatch.setattr(appmod, "build_pdf", lambda markup, xml: pdf_with_xml(xml))
+    monkeypatch.setattr(invoice_generation, "build_pdf", lambda markup, xml: pdf_with_xml(xml))
     monkeypatch.setattr(zugferd, "_run_schematron", lambda path, xml: ([], []))
     return appmod.app.test_client()
 

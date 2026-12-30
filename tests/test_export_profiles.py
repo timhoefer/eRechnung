@@ -10,6 +10,7 @@ from test_issuer_profiles import client as client
 from test_xml import make_data
 
 import app
+import invoice_generation
 import validation_status
 import zugferd
 
@@ -23,12 +24,12 @@ NBSP = "\u00a0".encode()
 @pytest.mark.parametrize("lang", ["de", "en"])
 def test_export_rejects_valid_xml_for_another_profile(client, monkeypatch, requested, actual, label, lang):
     client.set_cookie("lang", lang)
-    original = app.build_xml
+    original = invoice_generation.build_xml
 
     def wrong_profile(data):
         return original({**data, "invoice": {**data["invoice"], "profile": actual}})
 
-    monkeypatch.setattr(app, "build_xml", wrong_profile)
+    monkeypatch.setattr(invoice_generation, "build_xml", wrong_profile)
     seller = app.SELLER_FILE.read_bytes()
     fields = dict(FORM, profile=requested, note="Keep this draft")
     response = export_invoice(client, data=fields)
@@ -47,13 +48,13 @@ def test_export_rejects_valid_xml_for_another_profile(client, monkeypatch, reque
     ("xrechnung", "XRechnung", zugferd.PROFILE_GUIDELINES["xrechnung"].encode() + NBSP),
 ])
 def test_export_rejects_wrong_guideline(client, monkeypatch, profile, label, replacement):
-    build_xml = app.build_xml
+    build_xml = invoice_generation.build_xml
     guideline = zugferd.PROFILE_GUIDELINES[profile].encode()
 
     def unsupported(data):
         return build_xml(data).replace(guideline, replacement, 1)
 
-    monkeypatch.setattr(app, "build_xml", unsupported)
+    monkeypatch.setattr(invoice_generation, "build_xml", unsupported)
     fields = dict(FORM, profile=profile, note="Keep this draft")
     response = export_invoice(client, data=fields)
     preserved(response, fields)
@@ -71,7 +72,7 @@ def test_profile_requires_the_actual_guideline_id(profile, original, replacement
     data = make_data()
     data["buyer"]["reference"] = "TEST"
     data["invoice"]["profile"] = profile
-    xml = app.build_xml(data)
+    xml = zugferd.build_xml(data)
     assert original in xml
     changed = xml.replace(original, replacement, 1)
     # Generic rules alone do not ensure BT-24 matches the chosen profile.
@@ -148,7 +149,7 @@ def test_xrechnung_prepayment_notice_does_not_mask_missing_seller_phone(client, 
     def missing_phone(data):
         return zugferd.build_xml({**data, "seller": {**data["seller"], "phone": ""}})
 
-    monkeypatch.setattr(app, "build_xml", missing_phone)
+    monkeypatch.setattr(invoice_generation, "build_xml", missing_phone)
     client.set_cookie("lang", language)
     fields = dict(FORM, profile="xrechnung", doc_type="386")
     response = export_invoice(client, data=fields)
@@ -162,13 +163,13 @@ def test_comment_inside_guideline_does_not_change_profile_or_skip_br_de():
     data = make_data()
     data["buyer"]["reference"] = "TEST"
     data["invoice"]["profile"] = "xrechnung"
-    xml = app.build_xml(data).replace(b"xrechnung_3.0", b"xrech<!--note-->nung_3.0", 1)
+    xml = zugferd.build_xml(data).replace(b"xrechnung_3.0", b"xrech<!--note-->nung_3.0", 1)
     checked = app.document_validation.check_xml(xml, expected_profile="xrechnung")
     assert checked.sch["xrechnung"] and checked.ok
 
 
 def test_comment_inside_en_guideline_survives_pdf_export_and_recheck(client, monkeypatch):
-    build_xml = app.build_xml
+    build_xml = invoice_generation.build_xml
     xml = b""
 
     def commented(data):
@@ -176,16 +177,16 @@ def test_comment_inside_en_guideline_survives_pdf_export_and_recheck(client, mon
         xml = build_xml(data).replace(b"en16931:2017", b"en16<!--note-->931:2017", 1)
         return xml
 
-    monkeypatch.setattr(app, "build_xml", commented)
+    monkeypatch.setattr(invoice_generation, "build_xml", commented)
     assert export_invoice(client, data=dict(FORM, profile="en16931")).status_code == 200
     document, = app.OUTPUT_DIR.glob("*.pdf")
     assert b"en16<!--note-->931:2017" in xml
-    assert app.extract_xml_from_pdf(document.read_bytes()) == xml
+    assert zugferd.extract_xml_from_pdf(document.read_bytes()) == xml
     metadata = PdfReader(document).trailer["/Root"]["/Metadata"].get_data()
     assert b"<fx:ConformanceLevel>EN 16931</fx:ConformanceLevel>" in metadata
     response = client.post("/validate", data={"filename": document.name})
     assert html.fromstring(response.data).xpath('//div[contains(@class, "validation-result ok")]')
-    assert validation_status.read(document, app.validation_ruleset(), "en16931")["state"] == "valid"
+    assert validation_status.read(document, zugferd.validation_ruleset(), "en16931")["state"] == "valid"
 
 
 @pytest.mark.parametrize("profile,suffix,label", [
@@ -195,26 +196,26 @@ def test_comment_inside_en_guideline_survives_pdf_export_and_recheck(client, mon
 def test_archive_rejects_trailing_nbsp_in_guideline(client, profile, suffix, label):
     assert export_invoice(client, data=dict(FORM, profile=profile)).status_code == 200
     document, = app.OUTPUT_DIR.glob("*" + suffix)
-    xml = document.read_bytes() if suffix == ".xml" else app.extract_xml_from_pdf(document.read_bytes())
+    xml = document.read_bytes() if suffix == ".xml" else zugferd.extract_xml_from_pdf(document.read_bytes())
     guideline = zugferd.PROFILE_GUIDELINES[profile].encode()
     changed = xml.replace(guideline, guideline + NBSP, 1)
     document.write_bytes(changed if suffix == ".xml" else pdf_with_xml(changed))
 
     response = client.post("/validate", data={"filename": document.name})
     assert app.translate("de")["validation_profile_mismatch"].format(profile=label) in response.text
-    assert validation_status.read(document, app.validation_ruleset(), profile)["state"] == "invalid"
+    assert validation_status.read(document, zugferd.validation_ruleset(), profile)["state"] == "invalid"
 
 
 @pytest.mark.parametrize("profile,suffix", [("en16931", ".pdf"), ("xrechnung", ".xml")])
 def test_export_and_recheck_agree_on_requested_profile(client, profile, suffix):
     assert export_invoice(client, data=dict(FORM, profile=profile)).status_code == 200
     document, = app.OUTPUT_DIR.glob("*" + suffix)
-    assert validation_status.read(document, app.validation_ruleset(), profile)["state"] == "valid"
+    assert validation_status.read(document, zugferd.validation_ruleset(), profile)["state"] == "valid"
 
     response = client.post("/validate", data={"filename": document.name})
     assert response.status_code == 200
     assert html.fromstring(response.data).xpath('//div[contains(@class, "validation-result ok")]')
-    assert validation_status.read(document, app.validation_ruleset(), profile)["state"] == "valid"
+    assert validation_status.read(document, zugferd.validation_ruleset(), profile)["state"] == "valid"
 
 
 @pytest.mark.parametrize("revision", [4, 5])
@@ -223,10 +224,10 @@ def test_receipt_from_earlier_validation_requires_revalidation(client, monkeypat
         previous.setattr(zugferd, "_VALIDATION_REVISION", revision)
         assert export_invoice(client, data=dict(FORM, profile="xrechnung")).status_code == 200
         xml, = app.OUTPUT_DIR.glob("*.xml")
-        assert validation_status.read(xml, app.validation_ruleset(), "xrechnung")["state"] == "valid"
+        assert validation_status.read(xml, zugferd.validation_ruleset(), "xrechnung")["state"] == "valid"
 
     before = xml.read_bytes()
-    assert validation_status.read(xml, app.validation_ruleset(), "xrechnung")["state"] == "rules_changed"
+    assert validation_status.read(xml, zugferd.validation_ruleset(), "xrechnung")["state"] == "rules_changed"
     assert client.post("/validate", data={"filename": xml.name}).status_code == 200
-    assert validation_status.read(xml, app.validation_ruleset(), "xrechnung")["state"] == "valid"
+    assert validation_status.read(xml, zugferd.validation_ruleset(), "xrechnung")["state"] == "valid"
     assert xml.read_bytes() == before

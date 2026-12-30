@@ -16,8 +16,8 @@ import zugferd
 
 @pytest.fixture
 def validator(monkeypatch):
-    monkeypatch.setattr(m, "validation_ruleset", lambda: "rules-1")
-    monkeypatch.setattr(m, "extract_xml_from_pdf", lambda raw: b"<invoice/>")
+    monkeypatch.setattr(m.document_validation, "validation_ruleset", lambda: "rules-1")
+    monkeypatch.setattr(m.document_validation, "extract_xml_from_pdf", lambda raw: b"<invoice/>")
     monkeypatch.setattr(m.document_validation, "validate_xml_bytes", lambda raw: (True, []))
     monkeypatch.setattr(m.document_validation, "validate_schematron", lambda raw: {
         "available": True, "ok": True, "errors": [], "warnings": [], "error": None,
@@ -60,7 +60,7 @@ def test_rules_and_file_changes_need_recheck(archive, validator, monkeypatch):
     assert status.read(path, "rules-1")["state"] == "file_changed"
     client.post("/settings/panel", data={"filename": FILE})
     assert status.read(path, "rules-1")["state"] == "valid"
-    monkeypatch.setattr(m, "validation_ruleset", lambda: "rules-2")
+    monkeypatch.setattr(m.document_validation, "validation_ruleset", lambda: "rules-2")
     assert status.read(path, "rules-2")["state"] == "rules_changed"
     client.post("/settings/panel", data={"filename": FILE})
     assert status.read(path, "rules-2")["state"] == "valid"
@@ -92,7 +92,7 @@ def test_change_during_validation_never_records_success(archive, validator, monk
         if change == "file":
             path.write_bytes(b"external change")
         else:
-            monkeypatch.setattr(m, "validation_ruleset", lambda: "rules-2")
+            monkeypatch.setattr(m.document_validation, "validation_ruleset", lambda: "rules-2")
         return True, []
     monkeypatch.setattr(m.document_validation, "validate_xml_bytes", validate)
     client.post("/settings/panel", data={"filename": FILE})

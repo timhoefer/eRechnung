@@ -444,10 +444,12 @@ def test_receipt_must_not_link_to_replacement(client, fast_generation, monkeypat
         if operation == "revision_retry":
             assert save(client, editor, **changes).status_code == 200
     # Reused files skip validation status, but still save reviewed customer data.
-    hook = "_remember_validation" if operation in {"issue", "revise"} else "_save_reviewed_customer"
-    module = app
     if operation == "commit":
         module, hook = invoice_archive, "_remember_number"
+    elif operation in {"issue", "revise"}:
+        module, hook = app.document_validation, "remember_validation"
+    else:
+        module, hook = app, "_save_reviewed_customer"
     original = getattr(module, hook)
 
     def replace_before_result(*args, **kwargs):
