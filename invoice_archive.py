@@ -156,8 +156,15 @@ def matches_issuer_identity(data: dict, issuer: str) -> bool:
 def _stem_in_use(directory: Path, stem: str) -> bool:
     for suffix in _INVOICE_SUFFIXES:
         path = directory / (stem + suffix)
-        if path.exists() or path.is_symlink():
-            return True
+        try:
+            if path.exists() or path.is_symlink():
+                return True
+        except OSError as exc:
+            # The translated stem can be one byte longer. Its .json may
+            # not fit even though .pdf, .xml and .csv still reserve the number.
+            if (exc.errno != errno.ENAMETOOLONG and getattr(exc, "winerror", None) != 206
+                    or len(os.fsencode(path.name)) <= 255):
+                raise
     return False
 
 
@@ -459,9 +466,11 @@ def _matches(path: Path, checksum: str) -> bool:
     return not path.is_symlink() and path.is_file() and digest(path.read_bytes()) == checksum
 
 
-def archive_bundle_names(stem: str) -> set[str]:
-    return {stem + suffix for suffix in _INVOICE_SUFFIXES} | {
-        "." + stem + suffix + ".validation" for suffix in (".pdf", ".xml")}
+def archive_bundle_names(stem: str, *, include_validation: bool = True) -> set[str]:
+    names = {stem + suffix for suffix in _INVOICE_SUFFIXES}
+    if include_validation:
+        names.update(validation_status.receipt_path(Path(stem + suffix)).name for suffix in (".pdf", ".xml"))
+    return names
 
 
 def _rename_exclusive(source: Path, target: Path) -> None:
@@ -603,6 +612,14 @@ def _deletion_entry(name: str) -> str:
     return digest(os.fsencode(name)) + ".displaced"
 
 
+def _revision_entry(name: str, suffix: str) -> str:
+    # Keep every usable legacy name, including a .publish that fits even
+    # when .displaced would not. Never stat an overlong component on retry.
+    if len(os.fsencode(name + suffix)) > 255:
+        name = digest(os.fsencode(name))
+    return name + suffix
+
+
 def _move_to_journal(target: Path, displaced: Path, checksum: str) -> None:
     """Take the exact file out of circulation before authorizing its removal."""
     if not _matches(target, checksum):
@@ -663,7 +680,11 @@ def _finish_journal(output: Path, manifest: dict, *, restored: dict[str, tuple[i
             _remove_known(completed, {manifest["source"]: digest(b"")})
         else:
             if manifest.get("type") == "revision":
-                _remove_known(completed, {name + ".displaced": h for name, h in manifest["previous"].items()})
+                displaced = {_revision_entry(n, ".displaced"): h for n, h in manifest["previous"].items()}
+                # Sync may already have supplied the new target before the
+                # pending publication copy was needed on restart.
+                copies = {_revision_entry(n, ".publish"): h for n, h in manifest["sha256"].items()}
+                _remove_known(completed, displaced | copies)
             _remove_known(completed, manifest["sha256"])
         _remove_known(completed, {"manifest.json": digest(canonical(manifest))})
         completed.rmdir()
@@ -807,12 +828,13 @@ def recover_archive(output: Path, seller_file: Path, *, expected_issuer: str = "
                      expected_output_scope=expected_output_scope)
 
 
-def _number_inventory(output: Path) -> dict[str, tuple[int, ...]]:
+def _number_inventory(output: Path, *, include_csv: bool = False) -> dict[str, tuple[int, ...]]:
     """Compare potential number owners without reading every sidecar twice."""
     inventory: dict[str, tuple[int, ...]] = {}
+    suffixes = _INVOICE_SUFFIXES if include_csv else (".json", ".pdf", ".xml")
     with os.scandir(output) as files:
         for entry in files:
-            if entry.name.lower().endswith((".json", ".pdf", ".xml")):
+            if entry.name.lower().endswith(suffixes):
                 info = entry.stat(follow_symlinks=False)
                 inventory[entry.name] = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
     return inventory

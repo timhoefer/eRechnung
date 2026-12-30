@@ -15,7 +15,12 @@ _unsaved: dict[Path, dict] = {}
 
 def receipt_path(document: Path) -> Path:
     # No .json suffix: the invoice-number scan treats those as invoice sidecars.
-    return document.with_name(f".{document.name}.validation")
+    name = f".{document.name}.validation"
+    if len(os.fsencode(name)) > 255:
+        # A document can fit even when the extra cache suffix does not.
+        key = hashlib.sha256(os.fsencode(document.name)).hexdigest()
+        name = f".sha256-{key}{document.suffix}.validation"
+    return document.with_name(name)
 
 
 def is_receipt(path: Path) -> bool:

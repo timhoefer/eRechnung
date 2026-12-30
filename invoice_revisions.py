@@ -21,6 +21,7 @@ from invoice_archive import (
     _read,
     _remove_known,
     _rename_exclusive,
+    _revision_entry,
     _stage_with_backup,
     _sync_dir,
     _write,
@@ -136,8 +137,15 @@ def _linked_record(outputs: list[Path], source: str, current: dict, issuer: str,
     sidecar = stem + ".json"
     previous, checksum = _read_sidecar(locate(sidecar))
     expected = receipt_hashes(previous, record["source"], issuer)
+    # A desktop single-invoice CSV belongs to the saved version, never to
+    # the document receipt. Even read-only history must verify its contents.
+    hashes = record.get("sha256")
+    bundle = {**expected, sidecar: checksum}
+    csv = stem + ".csv"
+    if isinstance(hashes, dict) and csv in hashes:
+        bundle[csv] = digest(locate(csv).read_bytes())
     if (previous["invoice"]["number"] != number or archive_created_at(previous) != created
-            or record.get("sha256") != {**expected, sidecar: checksum}):
+            or hashes != bundle):
         _fail()
     if stale_checksum is not None:
         if checksum != stale_checksum:
@@ -163,7 +171,7 @@ def _history_inventory(outputs: list[Path], source: str, number: str) -> dict:
             _fail()
         for path in directory.iterdir():
             if path.is_dir() or path.is_symlink() or path.is_junction():
-                inventory[output, path.name] = _number_inventory(_history(output, source, path.name))
+                inventory[output, path.name] = _number_inventory(_history(output, source, path.name), include_csv=True)
     return inventory
 
 
@@ -229,9 +237,8 @@ def capture_bundle(output: Path, source: str, issuer: str, *, for_deletion: bool
     data: dict = {}
     captured: dict[str, str] = {}
     source_bytes = None
-    for name in sorted(archive_bundle_names(stem)):
-        if not for_deletion and name.endswith(".validation"):
-            continue  # Validation receipts may be refreshed during editing.
+    # Validation receipts may be refreshed during editing.
+    for name in sorted(archive_bundle_names(stem, include_validation=for_deletion)):
         path = output / name
         if path.is_symlink() or (path.exists() and not path.is_file()):
             _fail()
@@ -295,8 +302,8 @@ def source_for_grant(output: Path, grant: dict) -> dict:
     _verify_files(directory, {name: h for name, h in grant["sha256"].items() if name != sidecar})
     # New sibling files arriving while editing also invalidate the approval.
     if directory == output:
-        actual = {n for n in archive_bundle_names(stem) if not n.endswith(".validation")
-                  and ((output / n).exists() or (output / n).is_symlink())}
+        actual = {n for n in archive_bundle_names(stem, include_validation=False)
+                  if (output / n).exists() or (output / n).is_symlink()}
         if actual != set(grant["sha256"]):
             _fail()
     return original
@@ -314,7 +321,7 @@ def _check_owner(output: Path, stem: str, number: str, *, missing_sidecar: bool 
 
 def _displace(target: Path, checksum: str) -> None:
     """Capture the exact file we remove. Never replace a concurrent arrival."""
-    displaced = target.parent / ".archive-pending" / (target.name + ".displaced")
+    displaced = target.parent / ".archive-pending" / _revision_entry(target.name, ".displaced")
     if target.exists() or target.is_symlink():
         # Sync may have restored the original during a crash. Only retire
         # our verified scratch duplicate, never overwrite a new arrival.
@@ -354,7 +361,8 @@ def recover_revision(output: Path, manifest: dict, *, expected_issuer: str) -> N
     history = _history(output, source, version)
     old, new = manifest.get("previous"), manifest.get("sha256")
     if (not isinstance(old, dict) or not isinstance(new, dict)
-            or not set(old) <= archive_bundle_names(stem) or not {stem + ".json", source} <= set(old)
+            or not set(old) <= archive_bundle_names(stem, include_validation=False)
+            or not {stem + ".json", source} <= set(old)
             or set(new) not in ({stem + ".json", stem + ".pdf"},
                                 {stem + ".json", stem + ".pdf", stem + ".xml"})):
         _fail()
@@ -380,7 +388,7 @@ def recover_revision(output: Path, manifest: dict, *, expected_issuer: str) -> N
     missing_sidecar = False
     for name in old.keys() | new.keys():
         path = output / name
-        displaced = pending / (name + ".displaced")
+        displaced = pending / _revision_entry(name, ".displaced")
         if path.is_symlink() or displaced.is_symlink():
             _fail()
         if displaced.exists() and (name not in old or not _matches(displaced, old[name])):
@@ -396,7 +404,7 @@ def recover_revision(output: Path, manifest: dict, *, expected_issuer: str) -> N
 
     def other_files() -> dict[str, tuple[int, ...]]:
         # Our own targets change during publication and are verified by hash.
-        inventory = _number_inventory(output)
+        inventory = _number_inventory(output, include_csv=True)
         for name in old.keys() | new.keys():
             inventory.pop(name, None)
         return inventory
@@ -413,6 +421,12 @@ def recover_revision(output: Path, manifest: dict, *, expected_issuer: str) -> N
         # During a format switch the old XML is displaced only after the PDF.
         xml = stem + ".xml"
         check_xml_sibling(output, stem, current, expected=xml in new or (not complete and xml in old))
+        # A stale CSV lives only in the backup after a revision. Never
+        # displace a different CSV that arrived during publication.
+        csv = output / (stem + ".csv")
+        if (csv.exists() or csv.is_symlink()) and (
+                complete or csv.name not in old or not _matches(csv, old[csv.name])):
+            _fail()
         if before != current:
             _check_owner(output, stem, number, missing_sidecar=missing)
             if current != other_files():
@@ -436,7 +450,7 @@ def recover_revision(output: Path, manifest: dict, *, expected_issuer: str) -> N
             continue
         if target.exists() and (name not in old or not _matches(target, old[name])):
             _fail()
-        temporary = pending / (name + ".publish")
+        temporary = pending / _revision_entry(name, ".publish")
         if temporary.is_symlink() or (temporary.exists() and not temporary.is_file()):
             _fail()
         if temporary.exists():
@@ -461,7 +475,7 @@ def recover_revision(output: Path, manifest: dict, *, expected_issuer: str) -> N
                 try:
                     recheck_owner()
                 except (OSError, ArchiveError):
-                    displaced = pending / (name + ".displaced")
+                    displaced = pending / _revision_entry(name, ".displaced")
                     if _matches(displaced, old[name]) and not target.exists() and not target.is_symlink():
                         _rename_exclusive(displaced, target)
                         _sync_dir(output)
@@ -527,9 +541,12 @@ def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file
                   "number": data["invoice"]["number"], "sha256": hashes,
                   "declaration": "not_sent_or_booked"}
         with _stage_with_backup(output) as (stage, written, backed_up):
-            for name in hashes:
-                _write(stage / "previous" / name, (output / name).read_bytes())
-                backed_up[name] = hashes[name]
+            for name, checksum in hashes.items():
+                raw = (output / name).read_bytes()
+                if digest(raw) != checksum:
+                    _fail()  # Never commit a journal with an unusable backup.
+                _write(stage / "previous" / name, raw)
+                backed_up[name] = checksum
             _write(stage / "previous" / "version.json", canonical(record))
             backed_up["version.json"] = digest(canonical(record))
             _sync_dir(stage / "previous")
