@@ -959,12 +959,15 @@ function selectedSavedCustomer() {
   return (window.CUSTOMERS || []).find(c =>
     c.name.toLowerCase() === lastSavedCustomerName.toLowerCase()) || null;
 }
+function customerActionPending() {
+  return customerSavePending || customerSwitchPending || customerDeletionPending;
+}
 function updateCustomerActions() {
   const form = document.getElementById("invoice-form");
   if (!form) return;
   const name = form.querySelector('[name="buyer_name"]')?.value.trim();
   const changed = customerHasUnsavedChanges(true);
-  const busy = customerSavePending || customerSwitchPending || customerDeletionPending;
+  const busy = customerActionPending();
   const save = document.getElementById("cust-save-btn");
   const remove = document.getElementById("cust-delete-btn");
   const create = document.getElementById("cust-new-btn");
@@ -1002,7 +1005,7 @@ function confirmCustomerSwitch() {
   });
 }
 async function chooseCust(idx) {
-  if (customerSwitchPending || customerDeletionPending || customerSavePending) return;
+  if (customerActionPending()) return;
   const isNew = idx === null;
   const target = isNew ? null : (window.CUSTOMERS || [])[idx];
   if (!isNew && !target) return;
@@ -1079,7 +1082,7 @@ function loadReference(r) {
   return loadArchiveInvoice(() => window.location.assign(destination), true);
 }
 async function loadArchiveInvoice(navigate, loadingReference = false) {
-  if (editorActionPending() || customerSavePending || customerSwitchPending || customerDeletionPending) return;
+  if (editorActionPending() || customerActionPending()) return;
   referenceLoadPending = true;
   try {
     if (invoiceHasContent(loadingReference)) {
@@ -1174,7 +1177,7 @@ function chooseUnit(select, i) {
   select.dispatchEvent(new Event("change", { bubbles: true })); // löst Vorschau-Update aus
 }
 async function saveCustomerItems() {
-  if (customerSwitchPending || customerSavePending || customerDeletionPending) return;
+  if (customerActionPending()) return;
   const review = document.getElementById("review-items");
   if (review && !review.reportValidity()) return;
   const form = document.getElementById("invoice-form");
@@ -1570,7 +1573,7 @@ function scheduleSellerSave() {
   sellerSaveTimer = setTimeout(autosaveSeller, 700);
 }
 
-async function flushSellerSaves() {
+async function flushSellerSaves({waitForCustomer = false} = {}) {
   const form = document.getElementById("settings-form");
   const state = () => {
     const fields = form ? snapshotForm(form) : {};
@@ -1585,6 +1588,15 @@ async function flushSellerSaves() {
     const saving = autosaveSeller(true);
     const queued = pendingSellerSave;
     if (!(await saving)) return false;
+    if (waitForCustomer) {
+      // Customer writes can start while the seller request is still in flight.
+      // Recheck the seller snapshot after both queues have settled.
+      let customer;
+      do {
+        customer = pendingCustomerSave;
+        await customer;
+      } while (customer !== pendingCustomerSave);
+    }
     if (queued === pendingSellerSave && before === state()) return true;
   }
 }
@@ -1613,7 +1625,7 @@ function customerFields(form) {
   return fields;
 }
 function autosaveCustomer() {
-  if (customerDeletionPending || customerSwitchPending || customerSavePending) return pendingCustomerSave;
+  if (customerActionPending()) return pendingCustomerSave;
   // Keep a new customer as a draft until the user explicitly saves it. Otherwise
   // the first typing pause creates a partial record and later input looks like
   // an overwrite of an existing customer, requiring change confirmation.
@@ -1625,7 +1637,7 @@ function autosaveCustomer() {
   const fd = customerFields(form);
   fd.append("prev_name", lastSavedCustomerName);
   pendingCustomerSave = pendingCustomerSave.then(() => {
-    if (customerDeletionPending || customerSwitchPending || customerSavePending) return null;
+    if (customerActionPending()) return null;
     return changeFetch(window.CUSTOMER_AUTOSAVE_URL, { method: "POST", body: fd }, false)
     .then(async (r) => {
       showPendingChange("customer", r.status === 428);
@@ -1654,7 +1666,7 @@ function autosaveCustomer() {
 }
 function scheduleCustomerSave() {
   updateCustomerActions();
-  if (customerDeletionPending || customerSwitchPending || customerSavePending) return;
+  if (customerActionPending()) return;
   clearTimeout(customerSaveTimer);
   customerSaveTimer = setTimeout(autosaveCustomer, 700);
 }
@@ -1811,7 +1823,7 @@ document.addEventListener("click", (e) => {
   // Toast; die Combobox-Datenbasis (window.CUSTOMERS) wird aus der Antwort erneuert.
   if (e.target.id === "cust-save-btn") {
     e.preventDefault();
-    if (customerSwitchPending || customerSavePending || customerDeletionPending || e.target.disabled) return;
+    if (customerActionPending() || e.target.disabled) return;
     clearTimeout(customerSaveTimer);
     const form = document.getElementById("invoice-form");
     const btn = e.target;
@@ -1850,7 +1862,7 @@ document.addEventListener("click", (e) => {
       });
   }
   if (e.target.id === "cust-delete-btn") {
-    if (customerSwitchPending || customerSavePending || customerDeletionPending) return;
+    if (customerActionPending()) return;
     const saved = selectedSavedCustomer();
     if (!saved) return;
     customerToDelete = saved.name;
@@ -1871,7 +1883,7 @@ document.addEventListener("click", (e) => {
   }
   // Kunde löschen ohne Reload: fetch -> Toast, Felder leeren, Liste aktualisieren.
   if (e.target.id === "cust-delete-confirm") {
-    if (customerDeletionPending || customerSavePending || customerSwitchPending || !customerToDelete) return;
+    if (customerActionPending() || !customerToDelete) return;
     customerDeletionPending = true;
     updateCustomerActions();
     clearTimeout(customerSaveTimer);
@@ -2097,7 +2109,7 @@ document.addEventListener("submit", async (e) => {
   }
   if (e.submitter && e.submitter.hasAttribute("formaction")) return; // nur der Erzeugen-Button
   e.preventDefault();
-  if (invoiceSubmitState !== "idle" || editorActionPending()) return;
+  if (invoiceSubmitState !== "idle" || editorActionPending() || customerActionPending()) return;
   if (sellerConflict) { showSellerConflict(); return; }
   const treatment = document.querySelector("#tax_treatment");
   const vat = form.querySelector('[name="buyer_vat_id"]');
@@ -2121,9 +2133,11 @@ document.addEventListener("submit", async (e) => {
   clearTimeout(sellerSaveTimer);
   try {
     // The editor stays usable while saving. A changed invoice needs a new click.
-    const invoice = JSON.stringify(invoiceFieldValues({forExport: true}));
-    if (!(await flushSellerSaves())) return;
-    if (sellerConflict || issuerDeletionPending || invoice !== JSON.stringify(invoiceFieldValues({forExport: true}))) {
+    // A rename and a switch to an existing customer can look identical.
+    const snapshot = () => JSON.stringify([lastSavedCustomerName, invoiceFieldValues({forExport: true})]);
+    const invoice = snapshot();
+    if (!(await flushSellerSaves({waitForCustomer: true}))) return;
+    if (sellerConflict || issuerDeletionPending || customerActionPending() || invoice !== snapshot()) {
       flashError(window.MSG_EXPORT_CHANGED);
       return;
     }
@@ -2136,6 +2150,11 @@ document.addEventListener("submit", async (e) => {
     try { window.InvoiceDraft.clear(languageDraftKey()); }
     catch { /* Export uses the form itself, even without browser storage. */ }
     form.addEventListener("formdata", appendInactiveDraft, {once: true});
+    // Both snapshots are now final. /generate reviews the customer itself.
+    // Cancel only existing timers. A stopped navigation can leave this page
+    // editable without notifying us, so later input must still schedule saves.
+    clearTimeout(sellerSaveTimer);
+    clearTimeout(customerSaveTimer);
     form.submit();
     invoiceSubmitState = "submitted";
     previewHandedOff();
@@ -2378,7 +2397,7 @@ document.addEventListener("submit", async (event) => {
 });
 
 async function switchLanguage(url) {
-  if (editorActionPending() || customerSavePending || customerDeletionPending || customerSwitchPending) return;
+  if (editorActionPending() || customerActionPending()) return;
   languageSwitchPending = true;
   cancelLivePreview();
   let navigating = false;

@@ -1266,6 +1266,145 @@ test("invoice export waits for master data, blocks on failure and prevents doubl
   assert.equal(exports, 2);
 });
 
+function customerExport() {
+  const app = loadApp();
+  const timers = new Set();
+  app.updateCustomerActions = () => {};
+  app.setTimeout = fn => { timers.add(fn); return fn; };
+  app.clearTimeout = id => timers.delete(id);
+  app.autosaveSeller = async () => true;
+  app.invoiceFieldValues = () => [app.customerName];
+  app.customerName = "Sample";
+  const submissions = [];
+  const form = {
+    id: "invoice-form", matches: () => false, addEventListener() {}, querySelector: () => null,
+    reportValidity: () => true, submit: () => submissions.push(timers.has(app.autosaveCustomer)),
+  };
+  const submit = () => Promise.all(app.document.listeners.submit.map(handler =>
+    handler({target: form, preventDefault() {}})));
+  return {app, form, timers, submissions, submit};
+}
+
+test("the verified invoice POST takes over the pending customer edit only on handoff", async () => {
+  const {app, form, timers, submissions, submit} = customerExport();
+  app.scheduleCustomerSave();
+  assert.ok(timers.has(app.autosaveCustomer));
+  form.reportValidity = () => false;
+  await submit();
+  assert.deepEqual(submissions, []);
+  assert.ok(timers.has(app.autosaveCustomer));
+  form.reportValidity = () => true;
+  app.scheduleSellerSave();
+  await submit();
+  assert.deepEqual(submissions, [false]);
+  // A stopped navigation need not report an abort. A fresh edit must still save.
+  app.scheduleCustomerSave();
+  assert.ok(timers.has(app.autosaveCustomer));
+});
+
+test("choosing a different saved customer while exporting requires a new click even with identical fields", async () => {
+  const {app, fields} = customerSwitchForm();
+  const form = app.document.getElementById("invoice-form");
+  let exported = false;
+  Object.assign(form, {id: "invoice-form", matches: () => false, reportValidity: () => true,
+    addEventListener() {}, submit() { exported = true; }});
+  app.window.CUSTOMERS[1].city = fields.buyer_city.value;
+  fields.buyer_name.value = "B"; // A renamed to B is not the same as selecting B.
+  const visible = JSON.stringify(app.invoiceFieldValues());
+  let release;
+  app.autosaveSeller = () => new Promise(resolve => { release = resolve; });
+  const notices = [];
+  app.flashError = message => notices.push(message);
+  app.window.MSG_EXPORT_CHANGED = "changed";
+  const submit = Promise.all(app.document.listeners.submit.map(handler =>
+    handler({target: form, preventDefault() {}})));
+  await app.chooseCust(1);
+  assert.equal(app.selectedSavedCustomer().name, "B");
+  assert.equal(JSON.stringify(app.invoiceFieldValues()), visible);
+  release(true);
+  await submit;
+  assert.equal(exported, false);
+  assert.deepEqual(notices, ["changed"]);
+});
+
+for (const flag of ["customerSavePending", "customerDeletionPending", "customerSwitchPending"]) {
+  test(`invoice export cannot race a customer action: ${flag}`, async () => {
+    const {app, submissions, submit} = customerExport();
+    vm.runInContext(flag + " = true", app);
+    await submit();
+    assert.deepEqual(submissions, []);
+    vm.runInContext(flag + " = false", app);
+    let finish;
+    app.autosaveSeller = () => new Promise(resolve => { finish = resolve; });
+    const pending = submit();
+    vm.runInContext(flag + " = true", app);
+    const notices = [];
+    app.flashError = message => notices.push(message);
+    app.window.MSG_EXPORT_CHANGED = "changed";
+    finish(true);
+    await pending;
+    assert.deepEqual(submissions, []);
+    assert.deepEqual(notices, ["changed"]);
+  });
+}
+
+test("export drains a second customer write and rechecks edits to the seller", async () => {
+  const {app, submissions, timers, submit} = customerExport();
+  app.document.getElementById = id => id === "settings-form" ? {querySelector: () => null} : null;
+  let name = "First";
+  app.snapshotForm = () => ({name});
+  const saves = [];
+  app.autosaveSeller = async () => { saves.push(name); return true; };
+  const enqueue = () => {
+    let end;
+    app.saving = new Promise(resolve => { end = resolve; });
+    vm.runInContext("pendingCustomerSave = saving", app);
+    return end;
+  };
+  const first = enqueue();
+  const pending = submit();
+  await new Promise(resolve => setImmediate(resolve));
+  const second = enqueue();
+  first();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(submissions, []);
+  name = "Second";
+  app.scheduleSellerSave();
+  second();
+  await pending;
+  assert.deepEqual(saves, ["First", "Second"]);
+  assert.deepEqual(submissions, [false]);
+  assert.ok(!timers.has(app.autosaveSeller));
+});
+
+for (const changed of [false, true]) {
+  test(`export waits for a customer save started during seller save, edited=${changed}`, async () => {
+    const {app, timers, submissions, submit} = customerExport();
+    let finishSeller, finishCustomer;
+    app.autosaveSeller = () => new Promise(resolve => { finishSeller = resolve; });
+    const attempt = submit();
+    app.saving = new Promise(resolve => { finishCustomer = resolve; });
+    vm.runInContext("pendingCustomerSave = saving", app);
+    finishSeller(true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(submissions, []);
+    app.scheduleSellerSave(); // an edit reverted before the customer write finishes
+    const notices = [];
+    app.flashError = message => notices.push(message);
+    app.window.MSG_EXPORT_CHANGED = "changed";
+    if (changed) {
+      app.customerName = "Another customer";
+      app.scheduleCustomerSave();
+    }
+    finishCustomer();
+    await attempt;
+    assert.deepEqual(notices, changed ? ["changed"] : []);
+    assert.deepEqual(submissions, changed ? [] : [false]);
+    assert.equal(timers.has(app.autosaveCustomer), changed);
+    assert.equal(timers.has(app.autosaveSeller), changed);
+  });
+}
+
 test("reactivation from the archive or dialog respects draft cancellation and pending master saves", async () => {
   const app = loadApp();
   app.clearTimeout = () => {};
