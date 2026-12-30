@@ -21,7 +21,7 @@ window.EditorNavigation = (() => {
   }
 
   function create({busy, hasContent, snapshot, sellerSnapshot, flush,
-                   saveDraft, settings, preview, handOff, onError}) {
+                   saveDraft, settings, preview, handOff, onDeparture, onError}) {
     let active = null;
 
     // Consent only applies to the invoice the user saw. The form remains
@@ -63,6 +63,10 @@ window.EditorNavigation = (() => {
         if (select) select.disabled = false;
         if (switching) select.value = target;
         form.submit();
+        // This modal lives outside the locked editor. Once the browser
+        // has accepted the POST, a second click must not create another issuer.
+        dialog?.close();
+        onDeparture?.();
       } finally {
         dialog?.removeEventListener("close", cancel);
         if (select) {
@@ -95,6 +99,7 @@ window.EditorNavigation = (() => {
           if (!unchanged(invoice, seller)) return;
         }
         window.location.assign(destination);
+        onDeparture?.();
       } catch (error) {
         onError(error);
       } finally {

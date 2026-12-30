@@ -199,3 +199,145 @@ def test_closing_profile_dialog_cancels_creation_even_if_reopened(client, live_p
     expect(issuer.locator("option")).to_have_count(2)
     expect(issuer).to_have_value("default")
     expect(issuer.locator(f'option[value="{other}"]')).to_have_count(1)
+
+
+def _hold_navigation(page, other, exporting):
+    from urllib.parse import parse_qs, urlsplit
+
+    def target(url):
+        if exporting:
+            return urlsplit(url).path == "/generate"
+        return urlsplit(url).path == "/" and parse_qs(urlsplit(url).query).get("issuer") == [other]
+
+    held = []
+    page.route(target, lambda route: held.append(route))
+    with page.expect_request(lambda request: target(request.url)):
+        if exporting:
+            page.locator("#generate-btn").click(no_wait_after=True)
+        else:
+            page.locator("#issuer-select").select_option(other, no_wait_after=True)
+    return held
+
+
+@pytest.mark.parametrize("exporting", [False, True])
+def test_final_navigation_ignores_keystrokes_after_form_was_sent(client, live_page, fast_generation, exporting):
+    import json
+
+    other, _ = add_issuer(client)
+    page = open_editor(live_page, "/?issuer=default")
+    if exporting:
+        fill_invoice(page)
+    number = page.locator("#invoice-number")
+    number.scroll_into_view_if_needed()
+    box = number.bounding_box()
+    events = []
+    page.on("console", lambda message: events.append(message.text))
+    number.evaluate("n => n.addEventListener('input', () => console.log(n.value))")
+    held = _hold_navigation(page, other, exporting)
+    # WebKit defers locator reads until navigation commits. Interact with
+    # the coordinates of the old form and observe input events instead.
+    page.mouse.click(box["x"] + 10, box["y"] + 5)
+    page.keyboard.press("ControlOrMeta+a")
+    page.keyboard.type("8765")
+    with page.expect_navigation():
+        held[0].continue_()
+    assert "8765" not in events
+    assert len(held) == 1
+    if exporting:
+        archived, = app.OUTPUT_DIR.glob("*.json")
+        assert json.loads(archived.read_bytes())["invoice"]["number"] == FORM["number"]
+    else:
+        assert page.locator("#issuer-select").input_value() == other
+        number.fill("8765")
+        assert number.input_value() == "8765"
+
+
+@pytest.mark.parametrize("exporting", [False, True])
+@pytest.mark.parametrize("native", [False, True])
+def test_late_edits_after_timeout_keep_the_open_invoice(client, live_page, fast_generation, exporting, native):
+    from playwright.sync_api import expect
+
+    other, _ = add_issuer(client)
+    page, _ = live_page
+    if not native:
+        page.add_init_script("Object.defineProperty(window, 'navigation', {value: undefined})")
+    page = open_editor(live_page, "/?issuer=default")
+    if exporting:
+        fill_invoice(page)
+    number = page.locator("#invoice-number")
+    number.scroll_into_view_if_needed()
+    box = number.bounding_box()
+    page.locator("#form-content").evaluate("""el => {
+        new MutationObserver(() => {
+            if (!el.inert) console.log("editor resumed");
+        }).observe(el, {attributes: true, attributeFilter: ["inert"]});
+    }""")
+    with page.expect_event("console", predicate=lambda event: event.text == "editor resumed", timeout=4000):
+        held = _hold_navigation(page, other, exporting)
+    with page.expect_event("requestfailed", predicate=lambda req: req.is_navigation_request(), timeout=3500):
+        page.mouse.click(box["x"] + 10, box["y"] + 5)
+        page.keyboard.press("ControlOrMeta+a")
+        page.keyboard.type("8765")
+    expect(number).to_have_value("8765", timeout=2500)
+    assert len(held) == 1
+    if exporting:
+        # No abort signal means no permission to resubmit the same POST.
+        if not native:
+            expect(page.locator("#generate-btn")).to_be_disabled()
+        expect(page.locator("#toast")).to_have_text(app.translate("de")["export_interrupted"])
+        with page.expect_navigation():
+            page.locator(".langswitch a:not(.active)").click()
+        expect(number).to_have_value("8765")
+        expect(page.locator("#generate-btn")).to_be_enabled()
+        assert len(held) == 1
+    else:
+        expect(page.locator("#issuer-select")).to_have_value("default")
+        page.locator("#issuer-select").select_option(other)
+        expect(page.locator("#issuer-switch-dialog")).to_be_visible(timeout=2500)
+
+
+def test_double_click_on_create_profile_sends_only_one_post(client, live_page):
+    add_issuer(client)
+    page = open_editor(live_page, "/?issuer=default&edit_issuer=1")
+    page.locator("#issuer-add-button").click()
+    page.locator("#issuer-create-dialog [name=profile_label]").fill("Studio West")
+    button = page.locator("#issuer-create-form [type=submit]")
+    box = button.bounding_box()
+    held = []
+    page.route("**/issuers/create*", lambda route: held.append(route))
+    with page.expect_request("**/issuers/create*"):
+        button.click(no_wait_after=True)
+    page.mouse.click(box["x"] + 5, box["y"] + 5)
+    with page.expect_navigation():
+        held[0].continue_()
+    assert len(held) == 1
+    assert page.locator("#issuer-select option").count() == 3
+
+
+def test_slow_export_survives_focus_and_selection_but_stops_on_button_activation(client, live_page, fast_generation):
+    other, _ = add_issuer(client)
+    page = open_editor(live_page, "/?issuer=default")
+    fill_invoice(page)
+    page.locator("#form-content").evaluate("""el => {
+        new MutationObserver(() => {
+            if (el.inert) return;
+            const number = document.getElementById("invoice-number");
+            number.focus();
+            number.click();
+            number.dispatchEvent(new KeyboardEvent("keydown", {key: "Tab", bubbles: true}));
+            number.dispatchEvent(new PointerEvent("pointerdown", {button: 2, bubbles: true}));
+            console.log("before action");
+            document.getElementById("add-row").click();
+            console.log("after action");
+        }).observe(el, {attributes: true, attributeFilter: ["inert"]});
+        const stop = window.stop.bind(window);
+        window.stop = () => { console.log("stopped"); stop(); };
+    }""")
+    events = []
+    page.on("console", lambda message: events.append(message.text))
+    with page.expect_event("console", predicate=lambda event: event.text == "after action", timeout=5000):
+        held = _hold_navigation(page, other, True)
+    assert [s for s in events if s in {"before action", "stopped", "after action"}] == [
+        "before action", "stopped", "after action",
+    ]
+    assert len(held) == 1
