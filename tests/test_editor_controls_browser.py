@@ -22,6 +22,8 @@ def test_reused_menu_tracks_only_the_current_row(live_page):
     second = rows.last.locator("[name=description]")
     first.focus()
     expect(first).to_have_attribute("aria-expanded", "true")
+    first.press("ArrowUp")
+    expect(page.locator(".combo-menu:visible .combo-opt:last-child.active")).to_have_count(1)
     # A direct focus change does not dispatch mousedown or Tab.
     second.focus()
     expect(first).to_have_attribute("aria-expanded", "false")
@@ -43,6 +45,11 @@ def test_format_menu_commits_only_the_chosen_profile(live_page):
     trigger = page.locator("#format-trigger")
     profile = page.locator("#profile")
     trigger.press("ArrowDown")
+    trigger.press("Tab")
+    expect(trigger).not_to_be_focused()
+    expect(trigger).to_have_attribute("aria-expanded", "false")
+    expect(profile).to_have_value("en16931")
+    trigger.press("ArrowDown")
     trigger.press("ArrowDown")
     expect(page.locator("#format-menu .active")).to_contain_text("XRechnung")
     trigger.press("Escape")
@@ -61,15 +68,18 @@ def test_format_menu_commits_only_the_chosen_profile(live_page):
 
 def test_confirmation_is_consumed_once_and_escape_resets_it(live_page):
     page = open_editor(live_page)
-    page.evaluate("() => { window.firstAnswer = confirmCustomerSwitch(); }")
     # The close event is queued. A second request in the same turn must not
     # consume the first dialog's affirmative result.
-    assert page.evaluate("""() => {
+    page.evaluate("""() => {
+        const first = confirmCustomerSwitch();
         document.querySelector('#customer-switch-dialog [value=discard]').click();
-        return Promise.all([window.firstAnswer, confirmCustomerSwitch()]);
-    }""") == [True, False]
-    page.evaluate("() => { window.nextAnswer = confirmCustomerSwitch(); }")
+        Promise.all([first, confirmCustomerSwitch()]).then(answers => { window.answers = answers; });
+    }""")
+    page.wait_for_function("() => Array.isArray(window.answers)")
+    assert page.evaluate("window.answers") == [True, False]
+    page.evaluate("() => { confirmCustomerSwitch().then(answer => { window.nextAnswer = answer; }); }")
     page.locator("#customer-switch-dialog").press("Escape")
+    page.wait_for_function("() => typeof window.nextAnswer === 'boolean'")
     assert page.evaluate("window.nextAnswer") is False
 
 

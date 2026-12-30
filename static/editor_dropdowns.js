@@ -1,6 +1,12 @@
 // Own the menu DOM, focus and keyboard state. The editor supplies current
 // options and selection callbacks for each opening, including cloned rows.
 window.EditorDropdowns = (() => {
+  function nextIndex(index, delta, count) {
+    // When no entry is active, start at the first (down) or last (up).
+    if (index < 0) return delta > 0 ? 0 : count - 1;
+    return (index + delta + count) % count;
+  }
+
   class ComboDropdown {
     constructor(build, minWidth, menuClass = "") {
       this.build = build;
@@ -89,7 +95,7 @@ window.EditorDropdowns = (() => {
       if (!this.isOpen) return;
       const opts = this.menu.querySelectorAll(".combo-opt");
       if (!opts.length) return;
-      this.index = (this.index + delta + opts.length) % opts.length;
+      this.index = nextIndex(this.index, delta, opts.length);
       opts.forEach((opt, i) => opt.classList.toggle("active", i === this.index));
       opts[this.index].scrollIntoView({block: "nearest"});
     }
@@ -154,12 +160,13 @@ window.EditorDropdowns = (() => {
     trigger.addEventListener("click", () => menu.hidden ? open() : close());
     menu.addEventListener("click", e => choose(e.target.closest(".combo-opt")));
     trigger.addEventListener("keydown", e => {
+      if (e.key === "Tab") return close(); // allow normal focus navigation
       const arrow = e.key === "ArrowDown" || e.key === "ArrowUp";
       const index = options.findIndex(o => o.classList.contains("active"));
       if (arrow) {
         if (menu.hidden) open();
         else {
-          const next = (index + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+          const next = nextIndex(index, e.key === "ArrowDown" ? 1 : -1, options.length);
           options.forEach((o, i) => o.classList.toggle("active", i === next));
         }
         e.preventDefault();
