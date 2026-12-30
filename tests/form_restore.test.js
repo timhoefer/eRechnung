@@ -1,42 +1,7 @@
-// Load the real browser script with a minimal DOM; no copied application logic.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
-
-function loadApp(beforeStart) {
-  const document = {
-    listeners: {},
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    getElementById: () => null,
-    addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
-  };
-  const context = vm.createContext({
-    document,
-    window: {
-      crypto: {randomUUID: () => "one-time"},
-      listeners: {},
-      addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
-    },
-    sessionStorage: { getItem: () => null, removeItem() {} },
-    InvoiceCalc: require("../static/calc.js"),
-    InvoiceItems: require("../static/invoice_items.js"),
-  });
-  for (const name of ["editor_dialogs.js", "editor_dropdowns.js", "editor_notifications.js", "editor_autosave.js"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "../static", name), "utf8"), context);
-  }
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);
-  for (const script of ["editor_drafts.js", "editor_navigation.js", "preview_layout.js", "preview_drawer.js", "invoice_preview.js"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/", script), "utf8"), context);
-  }
-  beforeStart?.(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8"), context);
-  context.autosave = vm.runInContext("autosave", context);
-  context.editorNavigation = vm.runInContext("editorNavigation", context);
-  return context;
-}
+const {loadApp} = require("./editor_fixture.js");
 
 function bankSelect(values) {
   const label = { textContent: "" };
@@ -2327,7 +2292,7 @@ test("a queued customer edit uses the confirmed name and its own snapshot of buy
 });
 
 test("a missing editor dependency leaves the language draft available on reload", () => {
-  for (const missing of ["InvoiceCalc", "InvoiceItems", "EditorAutosave", "EditorNavigation"]) {
+  for (const missing of ["InvoiceCalc", "InvoiceItems", "EditorAutosave", "EditorExport", "EditorNavigation"]) {
     const key = "erechnung:lang:legacy:default";
     const draft = JSON.stringify({buyer_name: ["Studio Nord"]});
     const storage = new Map([[key, draft], [key + ":target", "#draft-once"]]);

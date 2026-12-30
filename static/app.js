@@ -1,6 +1,7 @@
 // Restoring a language handoff consumes it. Fail before reading it if the
 // modules needed to restore and edit the invoice did not load.
-if (typeof InvoiceCalc === "undefined" || typeof InvoiceItems === "undefined" || !window.EditorAutosave || !window.EditorNavigation) {
+if (typeof InvoiceCalc === "undefined" || typeof InvoiceItems === "undefined"
+    || !window.EditorAutosave || !window.EditorExport || !window.EditorNavigation) {
   throw new Error("Missing invoice editor module");
 }
 
@@ -870,13 +871,15 @@ function referenceChoices(input) {
   };
 }
 let dataDirectoryPending = false;
-function blockingWritePending() {
-  // A submitted POST still blocks a second export, but stopped navigation
-  // must leave other actions available.
-  return dataDirectoryPending || issuerDeletionPending || invoiceSubmitState === "saving";
+// These actions all drain the same save queue. Two concurrent drains would
+// keep seeing each other's writes and enqueue new saves indefinitely.
+function navigationPending() {
+  return dataDirectoryPending || issuerDeletionPending || editorNavigation.pending;
 }
 function editorActionPending() {
-  return blockingWritePending() || editorNavigation.pending;
+  // A submitted POST still blocks a second export. Navigation must remain
+  // possible if the browser silently stopped the POST.
+  return navigationPending() || invoiceExport.saving;
 }
 function loadReference(r) {
   const kind = document.getElementById("doc_type")?.value;
@@ -1013,7 +1016,7 @@ let settingsOpen = false;
 let languageHandoff = false;
 const invoicePreview = window.InvoicePreview.create({
   isArchiveOpen: () => settingsOpen,
-  isPaused: () => invoiceSubmitState === "saving" || editorNavigation.switchingLanguage,
+  isPaused: () => invoiceExport.saving || editorNavigation.switchingLanguage,
   // Let an intentional submit supersede a pending redirect before any new fetch.
   skipResume: event => languageHandoff && (event.target?.closest?.("#generate-btn") ||
     (event.key === "Enter" && event.target?.form?.id === "invoice-form")),
@@ -1347,19 +1350,29 @@ document.addEventListener("click", (e) => {
   }
 });
 
-// Export only after the current master data was saved and checked for conflicts.
-let invoiceSubmitState = "idle";
-function resetInvoiceSubmission() {
-  if (invoiceSubmitState !== "submitted") return;
-  invoiceSubmitState = "idle";
-  const button = document.getElementById("generate-btn");
-  if (button) button.disabled = false;
-}
+const invoiceExport = window.EditorExport.connect({
+  autosave,
+  preview: invoicePreview,
+  navigationPending,
+  customerPending: customerActionPending,
+  // A rename and a switch to an existing customer can look identical.
+  snapshot: () => JSON.stringify([lastSavedCustomerName, invoiceFieldValues({forExport: true})]),
+  flush: () => flushSellerSaves({waitForCustomer: true}),
+  stopLanguageRedirect() {
+    // WebKit can reject autosave while a previous redirect is pending.
+    if (!languageHandoff) return;
+    languageHandoff = false;
+    window.stop();
+  },
+  onRecovered: refreshArchiveReferences,
+  onError: changeError,
+});
+
 window.addEventListener("pageshow", (event) => {
   // Back navigation may restore the disabled button and JS state from bfcache.
   if (!event.persisted) return;
   languageHandoff = false;
-  resetInvoiceSubmission();
+  invoiceExport.resetSubmission();
   updatePreview(true);
 });
 let lastNavigationSignal = null;
@@ -1372,121 +1385,12 @@ window.navigation?.addEventListener("navigate", (event) => {
     // The POST was interrupted even if another navigation has already taken over.
     // Unlock the form without replaying it. Only the preview follows the latest navigation.
     if (lastNavigationSignal === event.signal) languageHandoff = false;
-    if (exporting) resetInvoiceSubmission();
+    if (exporting) invoiceExport.resetSubmission();
     // Stop also cancels fetches started in this handler. Wait until the next frame.
     requestAnimationFrame(() => {
-      if (lastNavigationSignal === event.signal && invoiceSubmitState === "idle") updatePreview(true);
+      if (lastNavigationSignal === event.signal && invoiceExport.idle) updatePreview(true);
     });
   }, {once: true});
-});
-// Keep both forms in place. A pending export can prevent autosave, so a
-// full-page confirmation could discard unsubmitted seller and invoice edits.
-async function reviewInterruptedExport(form, button) {
-  if (invoiceSubmitState !== "idle" || editorActionPending()) return;
-  // The pending document lives on disk. Send only the editor context,
-  // independent of the number of items in the current draft.
-  const body = new URLSearchParams({_review_pending: "1"});
-  for (const name of ["issuer", "data_scope", "output_scope", "correction_source", "doc_type",
-                      "correction_revision", "revision_ticket"]) {
-    const field = form.elements.namedItem(name);
-    if (field) body.set(name, field.value);
-  }
-  button.disabled = true;
-  invoiceSubmitState = "saving";
-  try {
-    autosave.seller.cancel();
-    await autosave.seller.pending();
-    const response = await changeFetch(form.action, {method: "POST", body});
-    const result = await response.json();
-    if (!response.ok || !result.ok) {
-      window.EditorNotifications.error(result.message);
-      return;
-    }
-    refreshArchiveReferences(result);
-    const recovery = document.getElementById("export-recovery");
-    recovery.hidden = true;
-    document.getElementById("export-recovered")?.remove();
-    const notice = document.createElement("div");
-    notice.className = "callout";
-    recovery.after(notice);
-    notice.id = "export-recovered";
-    notice.setAttribute("role", "status");
-    notice.textContent = result.message;
-  } catch (error) {
-    changeError(error);
-  } finally {
-    invoiceSubmitState = "idle";
-    button.disabled = false;
-    updatePreview(true);
-  }
-}
-document.addEventListener("submit", async (e) => {
-  const form = e.target;
-  if (form.id !== "invoice-form") return;
-  if (e.submitter?.name === "_review_pending" && window.ChangeConfirmation) {
-    e.preventDefault();
-    await reviewInterruptedExport(form, e.submitter);
-    return;
-  }
-  if (e.submitter && e.submitter.hasAttribute("formaction")) return; // nur der Erzeugen-Button
-  e.preventDefault();
-  if (invoiceSubmitState !== "idle" || editorActionPending() || customerActionPending()) return;
-  if (autosave.seller.conflict) { autosave.seller.showConflict(); return; }
-  const treatment = document.querySelector("#tax_treatment");
-  const vat = form.querySelector('[name="buyer_vat_id"]');
-  if (treatment && (treatment.value === "eu_reverse" || treatment.value === "non_eu") && vat && !vat.value.trim()) {
-    vat.setCustomValidity(window.MSG_NEED_BUYER_VAT || "VAT ID required");
-    // A quick focus change can cancel WebKit's deferred validation scroll.
-    const field = vat.closest("label") || vat;
-    field.scrollIntoView({block: "nearest", inline: "nearest"});
-    vat.reportValidity();
-    vat.focus();
-    return;
-  }
-  invoiceSubmitState = "saving";
-  // WebKit can reject a preview fetch as a network error during navigation.
-  // Stop it before flushing saves, including the refresh triggered by autosave.
-  invoicePreview.cancel();
-  // WebKit can also reject autosave while the previous language redirect is pending.
-  if (languageHandoff) {
-    languageHandoff = false;
-    window.stop();
-  }
-  const button = e.submitter;
-  if (button) button.disabled = true;
-  try {
-    // The editor stays usable while saving. A changed invoice needs a new click.
-    // A rename and a switch to an existing customer can look identical.
-    const snapshot = () => JSON.stringify([lastSavedCustomerName, invoiceFieldValues({forExport: true})]);
-    const invoice = snapshot();
-    if (!(await flushSellerSaves({waitForCustomer: true}))) return;
-    if (autosave.seller.conflict || issuerDeletionPending || customerActionPending() || invoice !== snapshot()) {
-      window.EditorNotifications.error(window.MSG_EXPORT_CHANGED);
-      return;
-    }
-    if (!form.reportValidity()) return;
-    const revision = document.getElementById("settings-form")?.querySelector('[name="seller_revision"]');
-    const expected = form.querySelector('[name="seller_revision"]');
-    if (revision && expected) expected.value = revision.value;
-    window.EditorDrafts.prepareExport(form);
-    // Both snapshots are now final. /generate reviews the customer itself.
-    // Cancel only existing timers. A stopped navigation can leave this page
-    // editable without notifying us, so later input must still schedule saves.
-    autosave.seller.cancel();
-    autosave.customer.cancel();
-    form.submit();
-    invoiceSubmitState = "submitted";
-    invoicePreview.handOff();
-  } finally {
-    if (invoiceSubmitState === "saving") {
-      invoiceSubmitState = "idle";
-      if (button) button.disabled = false;
-      updatePreview(true);
-    }
-  }
-});
-document.addEventListener("input", (e) => {
-  if (e.target.name === "buyer_vat_id") e.target.setCustomValidity("");
 });
 
 window.EditorNotifications.showFlashes(window.FLASHES || []);
@@ -1630,7 +1534,7 @@ function invoiceHasContent(loadingReference = false) {
   });
 }
 const editorNavigation = window.EditorNavigation.create({
-  busy: () => blockingWritePending() || customerActionPending(),
+  busy: () => dataDirectoryPending || issuerDeletionPending || invoiceExport.saving || customerActionPending(),
   hasContent: reference => invoiceHasContent(reference),
   sellerSnapshot,
   snapshot: () => JSON.stringify([lastSavedCustomerName, invoiceFieldValues()]),
