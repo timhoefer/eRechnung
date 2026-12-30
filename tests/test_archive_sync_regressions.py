@@ -18,6 +18,7 @@ from test_issuer_profiles import fast_generation as fast_generation
 from test_review_regressions import seed_archive
 
 import app
+import archive_management
 import invoice_revisions
 
 
@@ -213,7 +214,7 @@ def test_warm_list_read_count(client, monkeypatch, count):
         reads = 0
         assert client.get("/").status_code == 200
         assert reads == count - 2048
-        assert len(app._summary_cache) == 2048
+        assert len(archive_management._summary_cache) == 2048
 
 
 @pytest.mark.parametrize("quantity", ["2", "2,", "+2"])
@@ -228,25 +229,25 @@ def test_legacy_template_quantity(client, live_page, quantity):
 def test_combined_archive_uses_hits_before_evicting_another_issuers_rows(client, monkeypatch):
     _, directory = second_issuer(client)
     limit = 4
-    monkeypatch.setattr(app, "_SUMMARY_LIMIT", limit)
-    monkeypatch.setattr(app, "_summary_cache", OrderedDict())
+    monkeypatch.setattr(archive_management, "_SUMMARY_LIMIT", limit)
+    monkeypatch.setattr(archive_management, "_summary_cache", OrderedDict())
     seed_archive(limit)
     with monkeypatch.context() as patch:
         patch.setattr(app, "OUTPUT_DIR", directory / "output")
         seed_archive(limit)
-    read = app._archive_summary
+    read = archive_management._archive_summary
     reads = []
 
     def counted(path, key):
         reads.append(path)
         return read(path, key)
 
-    monkeypatch.setattr(app, "_archive_summary", counted)
+    monkeypatch.setattr(archive_management, "_archive_summary", counted)
     for expected in [2 * limit, limit, limit]:
         reads.clear()
         assert client.get("/settings/panel?issuer=all&year=all").status_code == 200
         assert len(reads) == expected
-        assert len(app._summary_cache) == limit
+        assert len(archive_management._summary_cache) == limit
 
 
 def test_archive_preview_is_cleared_only_after_confirmed_deletion(client, live_page):

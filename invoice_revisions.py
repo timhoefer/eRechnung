@@ -35,6 +35,7 @@ from invoice_archive import (
     comparison_fingerprint,
     data_lock,
     digest,
+    document_hashes,
     has_alternate_invoice,
     invoice_stems,
     matches_issuer_identity,
@@ -242,7 +243,7 @@ def capture_bundle(output: Path, source: str, issuer: str, *, for_deletion: bool
                 captured[name] = digest(source_bytes)
             else:
                 captured[name] = digest(path.read_bytes())
-    documents = {n: h for n, h in captured.items() if n.endswith((".pdf", ".xml"))}
+    documents = document_hashes(captured)
     if source_bytes is None or not belongs_to_issuer(data, issuer):
         _fail()
     if for_deletion and "_archive" not in data:
@@ -346,7 +347,7 @@ def _check_revision_history(output: Path, source: str, original: dict, staged: d
             _fail()
 
 
-def recover_revision(output: Path, manifest: dict) -> None:
+def recover_revision(output: Path, manifest: dict, *, expected_issuer: str) -> None:
     pending = output / ".archive-pending"
     source, version = manifest.get("source", ""), manifest.get("id", "")
     stem = _stem(source)
@@ -371,10 +372,9 @@ def recover_revision(output: Path, manifest: dict) -> None:
             or not isinstance(invoice, dict) or invoice.get("number") != number):
         _fail()
     original = _read(previous / (stem + ".json"))
-    issuer = original.get("issuer_id", "default")
-    receipt_hashes(original, source, issuer)
-    receipt_hashes(staged, stem + ".pdf", issuer)
-    if staged["_archive"].get("revision_id") != version:
+    if (receipt_hashes(original, source, expected_issuer) != document_hashes(old)
+            or receipt_hashes(staged, stem + ".pdf", expected_issuer) != document_hashes(new)
+            or staged["_archive"].get("revision_id") != version):
         _fail()
     # Complete preflight before changing anything, including after a crash.
     missing_sidecar = False
@@ -486,7 +486,8 @@ def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file
                    grant: dict, lock_directory: Path | None = None, *, expected_output_scope: str | None = None,
                    reuse_only: bool = False) -> dict:
     with data_lock(lock_directory or seller_file.parent):
-        recover_archive(output, seller_file)
+        recover_archive(output, seller_file, expected_issuer=data.get("issuer_id", "default"),
+                        expected_output_scope=expected_output_scope)
         if _read(seller_file).get("_deleted"):
             _fail()
         original = source_for_grant(output, grant)
@@ -546,7 +547,8 @@ def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file
             _check_output_scope(output, expected_output_scope)
             stage.rename(output / ".archive-pending")
             _sync_dir(output)
-        recover_archive(output, seller_file)
+        recover_archive(output, seller_file, expected_issuer=sidecar["issuer_id"],
+                        expected_output_scope=expected_output_scope)
         return {"reused": False, "filename": stem + ".pdf",
                 "archive_revision": published_revision(output, stem, sidecar["issuer_id"], payloads)}
 

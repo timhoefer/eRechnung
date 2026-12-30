@@ -81,6 +81,11 @@ def test_recovery_between_exclusive_moves(client, fast_generation, monkeypatch, 
         target.write_bytes(old)  # Sync restored the original before recovery.
     assert not archive.archive_documents(output)
     with archive.data_lock(app.DATA_DIR):
+        before = files(output)
+        with pytest.raises(archive.ArchiveError) as error:
+            archive.recover_archive(output, app.SELLER_FILE, expected_issuer="b" * 32)
+        assert error.value.code == "revision_conflict"
+        assert files(output) == before
         archive.recover_archive(output, app.SELLER_FILE)
     current, _ = revisions.snapshot(output, SOURCE, "default")
     assert current["items"][0]["description"] == "Revised"
