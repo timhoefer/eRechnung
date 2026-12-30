@@ -1,6 +1,6 @@
 // Restoring a language handoff consumes it. Fail before reading it if the
 // modules needed to restore and edit the invoice did not load.
-if (typeof InvoiceCalc === "undefined" || typeof InvoiceItems === "undefined" || !window.EditorAutosave) {
+if (typeof InvoiceCalc === "undefined" || typeof InvoiceItems === "undefined" || !window.EditorAutosave || !window.EditorNavigation) {
   throw new Error("Missing invoice editor module");
 }
 
@@ -869,39 +869,20 @@ function referenceChoices(input) {
     choose: i => chooseRef(pool[i], input),
   };
 }
-let referenceLoadPending = false;
 let dataDirectoryPending = false;
-// These actions all drain the same save queue. Two concurrent drains would
-// keep seeing each other's writes and enqueue new saves indefinitely.
+function blockingWritePending() {
+  // A submitted POST still blocks a second export, but stopped navigation
+  // must leave other actions available.
+  return dataDirectoryPending || issuerDeletionPending || invoiceSubmitState === "saving";
+}
 function editorActionPending() {
-  // Once handed to the browser a POST no longer drains the save queue.
-  // A stopped navigation need not report an error to the old page, so keep
-  // navigation available while still preventing any second export.
-  return dataDirectoryPending || referenceLoadPending || issuerDeletionPending || issuerSwitchPending || languageSwitchPending ||
-    invoiceSubmitState === "saving";
+  return blockingWritePending() || editorNavigation.pending;
 }
 function loadReference(r) {
   const kind = document.getElementById("doc_type")?.value;
   const destination = r && r[kind];
   if (!destination || window.CORRECTION_SOURCE || window.REVISION_TICKET) return;
-  return loadArchiveInvoice(() => window.location.assign(destination), true);
-}
-async function loadArchiveInvoice(navigate, loadingReference = false) {
-  if (editorActionPending() || customerActionPending()) return;
-  referenceLoadPending = true;
-  try {
-    if (invoiceHasContent(loadingReference)) {
-      const id = loadingReference ? "reference-load-dialog" : "archive-load-dialog";
-      const accepted = await window.EditorDialogs.confirm(id, "load");
-      if (!accepted) return;
-    }
-    if (!await flushSellerSaves({onlyIfEdited: !loadingReference, waitForCustomer: true})) return;
-    await navigate();
-  } catch (error) {
-    changeError(error);
-  } finally {
-    referenceLoadPending = false;
-  }
+  return editorNavigation.loadArchiveInvoice(destination, true);
 }
 function chooseRef(r, input) {
   const kind = document.getElementById("doc_type")?.value;
@@ -1032,7 +1013,7 @@ let settingsOpen = false;
 let languageHandoff = false;
 const invoicePreview = window.InvoicePreview.create({
   isArchiveOpen: () => settingsOpen,
-  isPaused: () => invoiceSubmitState === "saving" || languageSwitchPending,
+  isPaused: () => invoiceSubmitState === "saving" || editorNavigation.switchingLanguage,
   // Let an intentional submit supersede a pending redirect before any new fetch.
   skipResume: event => languageHandoff && (event.target?.closest?.("#generate-btn") ||
     (event.key === "Enter" && event.target?.form?.id === "invoice-form")),
@@ -1091,14 +1072,14 @@ const autosave = window.EditorAutosave.create({
   },
 });
 
-function flushSellerSaves(options) {
+function sellerSnapshot() {
   const form = document.getElementById("settings-form");
-  const state = () => {
-    if (!form) return "";
-    // Seller writes and export must still work if the tab handoff is unavailable.
-    return JSON.stringify([...new FormData(form)].filter(([name]) => name !== "seller_revision"));
-  };
-  return autosave.flush(state, options);
+  if (!form) return "";
+  // A successful save updates the revision without changing the visible edits.
+  return JSON.stringify([...new FormData(form)].filter(([name]) => name !== "seller_revision"));
+}
+function flushSellerSaves(options) {
+  return autosave.flush(sellerSnapshot, options);
 }
 
 function showCustomerInputErrors(data, body, focus = true) {
@@ -1180,13 +1161,13 @@ document.addEventListener("click", (e) => {
   const langLink = e.target.closest(".langswitch a");
   if (langLink) {
     e.preventDefault();
-    if (!window.ISSUER_SCOPE) return switchLanguage(langLink.href);
+    if (!window.ISSUER_SCOPE) return editorNavigation.switchLanguage(langLink.href);
     // Bind the redirect to the live editor, including a verified folder move.
     const language = new URL(langLink.href);
     const next = new URL(window.FORM_URL, language);
     next.searchParams.set("draft_scope", window.ISSUER_SCOPE);
     language.searchParams.set("next", next.pathname + next.search);
-    return switchLanguage(language.href);
+    return editorNavigation.switchLanguage(language.href);
   }
   if (e.target.closest("#cust-new-btn")) {
     chooseCust(null);
@@ -1384,9 +1365,9 @@ window.addEventListener("pageshow", (event) => {
 let lastNavigationSignal = null;
 window.navigation?.addEventListener("navigate", (event) => {
   lastNavigationSignal = event.signal;
-  if (!languageSwitchPending) languageHandoff = false;
+  if (!editorNavigation.switchingLanguage) languageHandoff = false;
   const exporting = event.sourceElement?.id === "invoice-form" && event.formData;
-  if (!languageSwitchPending && !exporting) return;
+  if (!editorNavigation.switchingLanguage && !exporting) return;
   event.signal.addEventListener("abort", () => {
     // The POST was interrupted even if another navigation has already taken over.
     // Unlock the form without replaying it. Only the preview follows the latest navigation.
@@ -1587,7 +1568,7 @@ if (issuerDeleteDialog) {
 
 async function deleteIssuer(form) {
   const button = document.getElementById("issuer-delete-confirm");
-  if (!button || issuerDeletionPending) return false;
+  if (!button || editorActionPending()) return false;
   issuerDeletionPending = true;
   button.disabled = true;
   autosave.seller.cancel();
@@ -1648,37 +1629,22 @@ function invoiceHasContent(loadingReference = false) {
     return name !== initialInvoiceFields[i][0] || value !== initialInvoiceFields[i][1];
   });
 }
-function confirmIssuerSwitch() {
-  return window.EditorDialogs.confirm("issuer-switch-dialog", "switch");
-}
-let issuerSwitchPending = false;
-async function switchIssuer(form) {
-  const select = document.getElementById("issuer-select");
-  const target = select && select.value;
-  // Also reset ignored changes so the selector always names the loaded form.
-  if (select) select.value = window.ISSUER_ID;
-  if (editorActionPending()) return;
-  if (form.id === "issuer-switch-form" && target === window.ISSUER_ID) return;
-  issuerSwitchPending = true;
-  if (select) select.disabled = true;
-  let submitted = false;
-  try {
-    if (invoiceHasContent() && !(await confirmIssuerSwitch())) return;
-    if (await flushSellerSaves()) {
-      // Native form submission omits disabled controls, including this select.
-      if (select) select.disabled = false;
-      if (form.id === "issuer-switch-form") select.value = target;
-      form.submit();
-      submitted = true;
-    }
-  } finally {
-    if (select) {
-      select.disabled = false;
-      if (!submitted) select.value = window.ISSUER_ID;
-    }
-    issuerSwitchPending = false;
-  }
-}
+const editorNavigation = window.EditorNavigation.create({
+  busy: () => blockingWritePending() || customerActionPending(),
+  hasContent: reference => invoiceHasContent(reference),
+  sellerSnapshot,
+  snapshot: () => JSON.stringify([lastSavedCustomerName, invoiceFieldValues()]),
+  flush: options => flushSellerSaves(options),
+  saveDraft: () => saveNavigationDraft(),
+  settings: () => ({open: settingsOpen, url: settingsPanelUrl}),
+  preview: invoicePreview,
+  handOff() {
+    languageHandoff = true;
+    invoicePreview.handOff();
+  },
+  onError: changeError,
+});
+
 for (const id of ["issuer-switch-form", "issuer-create-form"]) {
   const form = document.getElementById(id);
   if (!form) continue;
@@ -1690,7 +1656,7 @@ for (const id of ["issuer-switch-form", "issuer-create-form"]) {
     e.preventDefault();
     const editIssuer = form.querySelector('[name="edit_issuer"]');
     if (editIssuer) editIssuer.value = document.getElementById("master-data").open ? "1" : "0";
-    switchIssuer(form);
+    return editorNavigation.switchIssuer(form).catch(changeError);
   });
 }
 
@@ -1698,7 +1664,6 @@ function saveNavigationDraft() {
   return window.EditorDrafts.save(document.getElementById("invoice-form"), lastSavedCustomerName);
 }
 
-let languageSwitchPending = false;
 document.addEventListener("submit", async (event) => {
   if (!event.target.matches?.(".archive-revise-form")) return;
   event.preventDefault();
@@ -1706,61 +1671,23 @@ document.addEventListener("submit", async (event) => {
   if (button?.disabled) return;
   if (button) button.disabled = true;
   try {
-    await loadArchiveInvoice(async () => {
+    await editorNavigation.loadArchiveInvoice(async () => {
       const response = await changeFetch(event.target.action, {method: "POST", body: new FormData(event.target)}, true);
       const data = await response.json();
       if (!response.ok || !data.url) throw new Error(data.message || window.MSG_ACTION_FAILED);
-      window.location.assign(data.url);
+      return data.url;
     });
   } finally {
     if (button) button.disabled = false;
   }
 });
 
-async function switchLanguage(url) {
-  if (editorActionPending() || customerActionPending()) return;
-  languageSwitchPending = true;
-  invoicePreview.cancel();
-  let navigating = false;
-  try {
-    // Existing master-data edits are only saved after explicit confirmation.
-    // Cancelling or a failed save leaves the current form open with all edits.
-    if (!(await flushSellerSaves())) return;
-    const target = saveNavigationDraft();
-    if (settingsOpen) {
-      const pane = document.getElementById("settings-pane");
-      const archiveForm = pane.querySelector("#archive-issuer-form");
-      const panelUrl = new URL(archiveForm?.action || settingsPanelUrl || window.SETTINGS_PANEL_URL, window.location.href);
-      if (archiveForm) {
-        panelUrl.search = new URLSearchParams(new FormData(archiveForm)).toString();
-        // Loading locks the filters at the currently visible archive values.
-        // FormData omits disabled controls; retain them for language restoration.
-        for (const select of archiveForm.querySelectorAll("select:disabled")) {
-          panelUrl.searchParams.set(select.name, select.value);
-        }
-      }
-      sessionStorage.setItem(window.EditorDrafts.key() + ":settings", JSON.stringify({
-        url: panelUrl.href, selection: window.ArchiveSelection?.capture(pane),
-      }));
-    }
-    window.location.assign(url + target);
-    languageHandoff = true;
-    navigating = true;
-    invoicePreview.handOff();
-  } catch (error) {
-    changeError(error);
-  } finally {
-    languageSwitchPending = false;
-    if (!navigating) updatePreview(true);
-  }
-}
-
 // Restoration from either the creation dialog or archive keeps the same identity.
 // Like any issuer switch, it waits for saves and asks before discarding a draft.
 document.addEventListener("submit", (event) => {
   if (!event.target.matches(".issuer-restore-form")) return;
   event.preventDefault();
-  return switchIssuer(event.target);
+  return editorNavigation.switchIssuer(event.target).catch(changeError);
 });
 
 // Build bank options and record the clean state before applying any source.
@@ -2172,7 +2099,7 @@ async function revealArchiveFile(button) {
       if (link && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         menu?.querySelector("summary")?.focus();
-        loadArchiveInvoice(() => window.location.assign(link.href));
+        editorNavigation.loadArchiveInvoice(link.href);
         return;
       }
     }
