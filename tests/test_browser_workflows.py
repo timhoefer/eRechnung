@@ -1100,8 +1100,12 @@ def test_designer_line_positions_save_for_each_block_and_fonts_offer_two_choices
             expect(line_alignment).to_be_hidden()
             page.locator('#design-details-line-width').select_option('50')
             expect(line_alignment).to_be_visible()
+            # The previous full-width preview also reports the default "left".
+            # Wait for the new width before checking alignment changes.
+            expect(preview.locator('body')).to_have_attribute('data-design-details-line-width', '50')
             for alignment in ('left', 'center', 'right'):
                 page.locator('#design-details-line-align').select_option(alignment)
+                expect(page.locator('#design-preview-status')).to_be_empty()
                 expect(preview.locator('body')).to_have_attribute('data-design-details-line-align', alignment)
             page.locator('#design-details-line-width').select_option('100')
             expect(line_alignment).to_be_hidden()

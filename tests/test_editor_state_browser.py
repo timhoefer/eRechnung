@@ -239,6 +239,58 @@ def test_autosave_after_customer_deletion_keeps_draft(client, live_page, field, 
     assert not app.load_customers()
 
 
+def test_export_rechecks_edits_after_customer_autosave(client, live_page):
+    from playwright.sync_api import expect
+
+    assert export_invoice(client, data=FORM).status_code == 200
+    page = open_editor(live_page, f"/?from={SOURCE}")
+    assert page.locator("[name=_customer_identity]").input_value() == FORM["buyer_name"]
+    # Hold the real response until the seller save has completed. Re-entering
+    # the current address schedules a save without requesting a confirmation.
+    page.evaluate("""() => {
+        const fetch = window.fetch;
+        const gate = new Promise(resolve => { window.releaseCustomer = resolve; });
+        window.fetch = async (...args) => {
+            const response = await fetch(...args);
+            if (args[0] === window.CUSTOMER_AUTOSAVE_URL) await gate;
+            return response;
+        };
+    }""")
+    with page.expect_response("**/customers/autosave*") as response:
+        page.locator("[name=buyer_city]").dispatch_event("input")
+    assert response.value.status == 200
+    generate = page.locator("#generate-btn")
+    with page.expect_response("**/settings/autosave*"):
+        generate.click()
+    page.evaluate("() => pendingSellerSave")
+    expect(generate).to_be_disabled()
+    page.locator("[name=description]").first.fill("Changed while saving")
+    page.evaluate("() => window.releaseCustomer()")
+    expect(generate).to_be_enabled()
+    assert list(app.OUTPUT_DIR.glob("*.pdf")) == [app.OUTPUT_DIR / SOURCE]
+    assert submit_invoice(page) == 200
+    new_pdf, = set(app.OUTPUT_DIR.glob("*.pdf")) - {app.OUTPUT_DIR / SOURCE}
+    invoice = json.loads(new_pdf.with_suffix(".json").read_bytes())
+    assert invoice["items"][0]["description"] == "Changed while saving"
+
+
+def test_stopped_export_without_abort_signal_still_saves_new_customer_edits(client, live_page):
+    from playwright.sync_api import expect
+
+    assert export_invoice(client, data=FORM).status_code == 200
+    page, _ = live_page
+    page.add_init_script("Object.defineProperty(window, 'navigation', {value: undefined})")
+    open_editor(live_page, f"/?from={SOURCE}")
+    page.route("**/generate*", lambda route: route.abort("aborted"))
+    with page.expect_event("requestfailed", predicate=lambda req: "/generate" in req.url):
+        page.locator("#generate-btn").click()
+    with page.expect_response("**/customers/autosave*") as response:
+        page.locator("[name=buyer_city]").fill("Köln")
+    assert response.value.status == 428
+    expect(page.locator("#customer-change-pending")).to_be_visible()
+    assert list(app.OUTPUT_DIR.glob("*.pdf")) == [app.OUTPUT_DIR / SOURCE]
+
+
 def test_archive_template_without_saved_customer_remains_an_editable_draft(client, live_page):
     assert export_invoice(client, data=FORM).status_code == 200
     confirmed_post(client, "/customers/delete", data={"buyer_name": FORM["buyer_name"]})
