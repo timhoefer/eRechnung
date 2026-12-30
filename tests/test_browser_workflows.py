@@ -1,7 +1,8 @@
 """Real DOM/navigation regressions; only fictional data in pytest's isolated store.
 
-CI installs Chromium. Locally, ERECHNUNG_BROWSER_CHANNEL=chrome can use Chrome.
-ERECHNUNG_BROWSER_ENGINE=webkit exercises the macOS browser engine.
+CI runs the full suite with Chromium and all browser cases with WebKit on macOS.
+Locally, ERECHNUNG_BROWSER_CHANNEL=chrome can use Chrome, or run
+ERECHNUNG_BROWSER_ENGINE=webkit python -m pytest -m browser for WebKit.
 Set ERECHNUNG_REQUIRE_BROWSER=1 to require these checks instead of skipping when
 Playwright or its browser is unavailable.
 """

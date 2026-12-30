@@ -7,6 +7,12 @@ import pytest
 os.environ['ERECHNUNG_TEST_MODE'] = '1'
 
 
+def pytest_itemcollected(item):
+    # Include browser cases in mixed API/UI modules in the WebKit CI job.
+    if "browser" in getattr(item, "fixturenames", ()):
+        item.add_marker("browser")
+
+
 @pytest.fixture(autouse=True)
 def allow_fixture_data_directories(monkeypatch):
     import app

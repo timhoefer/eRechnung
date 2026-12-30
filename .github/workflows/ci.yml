@@ -34,7 +34,31 @@ jobs:
         env:
           ERECHNUNG_REQUIRE_INTEGRATION: "1"
           ERECHNUNG_REQUIRE_BROWSER: "1"
+          ERECHNUNG_BROWSER_ENGINE: chromium
         run: pytest -q
+
+  webkit:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install PDF libraries and WebKit
+        run: |
+          brew install pango
+          python -m pip install -r requirements.txt -r requirements-dev.txt -r requirements-browser.txt pypdf==6.12.2
+          python -m playwright install webkit
+      - name: Run browser tests with WebKit
+        env:
+          DYLD_FALLBACK_LIBRARY_PATH: /opt/homebrew/lib
+          ERECHNUNG_TEST_MODE: "1"
+          ERECHNUNG_BROWSER_ENGINE: webkit
+          ERECHNUNG_REQUIRE_BROWSER: "1"
+          ERECHNUNG_REQUIRE_INTEGRATION: "1"
+        run: python -m pytest -q -rs -m browser
 
   lint:
     runs-on: ubuntu-latest
@@ -69,8 +93,9 @@ jobs:
         with:
           node-version: "20"
       - name: Syntax-Check
-        run: node --check static/invoice_designer.js && node --check static/designer_pages.js && node --check static/calc.js && node --check static/app.js && node --check static/change_confirmation.js && node --check static/archive_selection.js
-      - name: JS-Tests (Rechenlogik und Formularwiederherstellung)
+        run: |
+          for file in static/*.js; do node --check "$file"; done
+      - name: JavaScript-Tests
         run: node --test tests/*.test.js
 
   macos-build:

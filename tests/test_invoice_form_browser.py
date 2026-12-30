@@ -136,13 +136,14 @@ def test_country_change_updates_totals_and_clears_previous_vat_error(live_page, 
 def test_missing_vat_is_visible_before_focus_can_move_again(live_page, width, height):
     page = open_editor(live_page)
     fill_invoice(page)
-    page.set_viewport_size({'width': width, 'height': height})
     page.locator('#buyer_country').select_option('AT')
-    page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+    page.set_viewport_size({'width': width, 'height': height})
     vat = page.locator('[name=buyer_vat_id]')
-    assert vat.evaluate('el => el.getBoundingClientRect().bottom < 0')
-    # Check within the same event turn. Moving focus can cancel WebKit's deferred scroll.
+    # Set up and check both positions within the same event turn. Moving focus
+    # or resizing between calls can trigger WebKit's own deferred scroll.
     assert vat.evaluate("""el => {
+        window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'});
+        if (el.getBoundingClientRect().bottom >= 0) throw new Error("VAT field already visible");
         document.getElementById('generate-btn').click();
         const rect = el.closest('label').getBoundingClientRect();
         return document.activeElement === el && el.validity.customError
