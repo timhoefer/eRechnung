@@ -33,6 +33,7 @@ from flask import (
     url_for,
 )
 from itsdangerous import BadSignature, URLSafeTimedSerializer
+from packaging.version import Version
 
 import archive_management
 import archive_recovery
@@ -104,11 +105,13 @@ from whats_new import ANNOUNCEMENT
 from zugferd import (
     TAX_TREATMENTS,
     build_pdf,
-    build_xml,
     loc,
     payment_amounts,
     render_html_pdf,
     render_html_pdf_with_pages,
+)
+from zugferd import (
+    build_xml as build_xml,
 )
 
 logger = logging.getLogger("erechnung")
@@ -305,6 +308,11 @@ def set_data_dir(raw: str) -> tuple[bool, str]:
                 return False, error
             if _config_state.pending_move == CONFIG_FILE:
                 return False, "data_dir_move_incomplete"
+            # A first-time connection must not initialize a partial sync as
+            # an empty archive. The lock we just created is not user data.
+            if (has_request_context() and request.form.get("origin") == "onboarding"
+                    and not (target / "output").is_dir() and data_directory.has_archive_data(target)):
+                return False, "data_dir_unavailable"
             data_move.recover_profiles(DATA_DIR, target)
             return _set_data_dir(target)
     except data_move.MoveError as exc:
@@ -762,16 +770,19 @@ def _check_editor_scope():
 @app.teardown_request
 def _unlock_data_changes(error=None):
     lock = g.pop("archive_lock", None)
-    if lock is not None:
-        lock.__exit__(None, None, None)
-    if g.pop("data_locked", False):
-        DATA_LOCK.release()
+    try:
+        if lock is not None:
+            lock.__exit__(None, None, None)
+    finally:
+        if g.pop("data_locked", False):
+            DATA_LOCK.release()
 
 
 def _write_json(path: Path, data) -> None:
     # Readers always see the complete old or new file, even during autosave.
-    if path == CUSTOMERS_FILE:
-        _check_customer_folder()
+    guarded = has_request_context() and "write_scope" in g and path in (CUSTOMERS_FILE, seller_file())
+    if guarded:
+        _check_editor_folder(path)
     name = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
@@ -780,8 +791,8 @@ def _write_json(path: Path, data) -> None:
             json.dump(data, f, indent=2, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
-        if path == CUSTOMERS_FILE:
-            _check_customer_folder()
+        if guarded:
+            _check_editor_folder(path)
         os.replace(name, path)
     finally:
         if name and os.path.exists(name):
@@ -896,6 +907,9 @@ def _select_issuer():
         g.archive_all = True
         issuer = default_issuer()
     _bind_issuer_paths(issuer)
+    if issuer != "default" and "write_scope" in g and request.endpoint in {"settings", "settings_autosave"}:
+        # A secondary profile can be replaced without replacing the root.
+        g.output_scope = _profile_output_scope()
     if request.endpoint == "index":
         g.output_scope = _profile_output_scope()
     if (request.endpoint == "data_dir_set" and issuer != "default"
@@ -1563,16 +1577,23 @@ def prepare_customer_update(buyer: dict, previous_name: str = "", *, existing: l
     return customers
 
 
-def _check_customer_folder() -> None:
-    """Check the editor's original folder again before publishing a customer file."""
-    if (has_request_context() and "write_scope" in g
-            and issuer_store.issuer_scope(CUSTOMERS_FILE.parent) != g.write_scope):
-        raise EditorFolderChanged("Customer data folder changed during save")
+def _check_editor_folder(path: Path | None = None) -> None:
+    """Check the editor's original folder again before publishing master data."""
+    if not has_request_context() or "write_scope" not in g:
+        return
+    try:
+        if issuer_store.issuer_scope(CUSTOMERS_FILE.parent) != g.write_scope:
+            raise EditorFolderChanged("Data folder changed during save")
+        if path == seller_file() and current_issuer() != "default" and "output_scope" in g:
+            if not g.output_scope or _profile_output_scope() != g.output_scope:
+                raise EditorFolderChanged("Issuer folder changed during save")
+    except issuer_store.ScopeUnavailable as exc:
+        raise EditorFolderChanged("Data folder unavailable during save") from exc
 
 
 def _save_reviewed_customer(buyer: dict, previous: str, before: list[dict]) -> bool:
     """Reapply only the approved edit to the latest file, preserving unrelated sync changes."""
-    _check_customer_folder()
+    _check_editor_folder()
     latest = load_customers()
     names = {previous.lower(), buyer["name"].lower()} - {""}
 
@@ -1707,9 +1728,11 @@ def _reviewed_design(form, *, exporting: bool) -> dict:
     raise invoice_design.DesignError("export_design_conflict" if exporting else "design_conflict", 409)
 
 
-def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=None, seller_override=None):
+def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=None, seller_override=None,
+              exporting: bool = False):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
-    # Only previews tolerate unfinished input. Export uses the validated snapshot.
+    # Both export and the embedded-XML preview use validated inputs. Only
+    # export restores the form and highlights errors in individual fields.
     if inputs is None:
         items = parse_items(form)
         header, _ = read_invoice_header(form, _invoice_identity(form))
@@ -1731,7 +1754,7 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
     }
     # The designer supplies its validated draft, export its checked snapshot.
     # Ordinary previews read the current settings and compare the editor token.
-    design = design_override if design_override is not None else _reviewed_design(form, exporting=inputs is not None)
+    design = design_override if design_override is not None else _reviewed_design(form, exporting=exporting)
     if design != invoice_design.DEFAULT:
         inv["design"] = design
     buyer = buyer_from_form(form)
@@ -1746,8 +1769,8 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
         prepaid, due_amount = payment_amounts(grand_total, inv["prepaid"])
     except ArithmeticError:
         # Valid individual inputs may exceed the supported range in aggregate.
-        if inputs is not None:
-            raise  # Export restores the submitted form and highlights the field.
+        if exporting:
+            raise
         abort(Response(translate(get_ui_lang(request))["input_number_range"], status=422, mimetype="text/plain"))
     totals = {
         "line_total": line_total,
@@ -1774,8 +1797,10 @@ def archive_records(issuer: str | None = None) -> archive_management.ArchiveRows
 def used_invoice_numbers() -> list[str]:
     """Reserve pending exports too, even though they are hidden from archive_records."""
     pending = pending_invoice_number(output_dir())
-    numbers = {number for document, data in archive_records()
+    rows = archive_records()
+    numbers = {number for document, data in rows
                if (number := invoice_documents.record_number(data) or legacy_document_number(document))}
+    numbers.update(invoice_archive.orphan_numbers(output_dir(), {p.stem for p, _ in rows}))
     if pending:
         numbers.add(pending)
     return sorted(with_history_numbers(output_dir(), numbers))
@@ -1842,8 +1867,11 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
     numbers = used_invoice_numbers() if archive_ready else []
     profiles = issuer_profiles(include_deleted=True)
     today = date.today()
+    next_number = suggest_invoice_number(seller, numbers) if archive_ready else ""
+    if archive_ready and not next_number:
+        flash(translate(get_ui_lang(request))["invalid_number_sequence"], "err")
     defaults: dict[str, str | bool] = {
-        "number": suggest_invoice_number(seller, numbers) if archive_ready else "",
+        "number": next_number,
         "issue_date": today.isoformat(),
         "due_date": (today + timedelta(days=DEFAULT_TERM_DAYS)).isoformat(),
     }
@@ -2192,20 +2220,17 @@ def preview():
     """Volles ZUGFeRD-PDF (mit eingebettetem XML) inline – wird NICHT archiviert.
     Genutzt vom Build-Selbsttest (desktop.py _selftest), der das eingebettete XML
     extrahiert und validiert; daher kein toter Code."""
-    data, html, _ = _assemble(request.form)
-    if not data["items"]:
-        msg = translate(get_ui_lang(request))["need_item"]
-        return Response(
-            f"<!doctype html><meta charset='utf-8'>"
-            f"<body style='font:15px sans-serif;padding:40px;color:#b91c1c'>{msg}</body>",
-            status=400,
-            mimetype="text/html",
-        )
-    if data["invoice"]["currency"] is None:
-        return Response(translate(get_ui_lang(request))["input_currency_invalid"], status=422, mimetype="text/plain")
-    if any(item["unit_price"] is None for item in data["items"]):
-        return Response(translate(get_ui_lang(request))["input_number_invalid"], status=422, mimetype="text/plain")
-    xml = build_xml(data)
+    inputs = validate_invoice_inputs(request.form, identity=_invoice_identity(request.form))
+    ui = translate(get_ui_lang(request))
+    if inputs.errors:
+        return Response(ui[inputs.errors[0]["key"]], status=422, mimetype="text/plain")
+    if not inputs.items:
+        return Response(ui["need_item"], status=400, mimetype="text/plain")
+    data, html, _ = _assemble(request.form, inputs=inputs)
+    try:
+        xml = invoice_generation.invoice_xml(data)
+    except invoice_generation.InvalidInvoice:
+        return Response(ui["input_xml_invalid"], status=422, mimetype="text/plain")
     pdf = build_pdf(html, xml)
     return Response(
         pdf,
@@ -2402,7 +2427,7 @@ def generate():
         return index(submitted_form=request.form, form_errors=errors), 422
     try:
         data, html, totals = _assemble(request.form, inputs=inputs, seller_override=verified_seller,
-                                       design_override=verified_design)
+                                       design_override=verified_design, exporting=True)
     except ArithmeticError:
         return _invalid_invoice(invoice_generation.InvalidInvoice("input_number_range", "unit_price"))
 
@@ -2697,20 +2722,11 @@ def _serve(filename, inline):
 
 
 def _version_gt(a: str, b: str) -> bool:
-    """Ist Version a neuer als b? Tolerant ggü. Formaten wie '2025.2.0'."""
-
-    def parts(v: str) -> list[int]:
-        out = []
-        for chunk in str(v).split("."):
-            digits = "".join(c for c in chunk if c.isdigit())
-            out.append(int(digits) if digits else 0)
-        return out
-
-    pa, pb = parts(a), parts(b)
-    n = max(len(pa), len(pb))
-    pa += [0] * (n - len(pa))
-    pb += [0] * (n - len(pb))
-    return pa > pb
+    """Compare releases and prereleases, including 1.7.0-rc.2 and 2025.2.0."""
+    try:
+        return Version(a) > Version(b)
+    except (ValueError, TypeError):
+        return False
 
 
 _deps_lock = threading.Lock()
@@ -3053,8 +3069,9 @@ def data_dir_set():
     flash(message, "ok" if ok else "err")
     # Beim Erststart kommt die Auswahl aus dem Willkommens-Dialog -> zurück aufs
     # Formular (nicht in die Einstellungen).
-    dest = "index" if request.form.get("origin") == "onboarding" else "validate"
-    return redirect(url_for(dest))
+    if request.form.get("origin") == "onboarding":
+        return redirect(url_for("index", issuer=None))
+    return redirect(url_for("validate"))
 
 
 @app.route("/data-dir/browse", methods=["POST"])

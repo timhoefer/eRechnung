@@ -233,18 +233,31 @@ def test_browser_and_server_accept_the_same_numeric_notation():
         assert result == (float(parsed) if parsed is not None else None), repr(value)
 
 
-@pytest.mark.parametrize("endpoint", ["/preview-html", "/preview", "/preview-pdf", "/designs/preview"])
-def test_preview_rejects_totals_outside_numeric_range_without_writing(client, endpoint):
+@pytest.mark.parametrize("endpoint", ["/preview-html", "/preview", "/preview-pdf", "/designs/preview", "/generate"])
+def test_totals_outside_numeric_range_never_publish_or_lose_the_draft(client, endpoint):
     fields = dict(FORM, description=["Design"] * 85, quantity=["1e12"] * 85,
                   unit_price=["1e12"] * 85, unit=["C62"] * 85)
     if endpoint == "/designs/preview":
         fields.update(design_scope=appmod.issuer_scope(), design=json.dumps(appmod.invoice_design.BUNDLED["standard"]))
     before = appmod.SELLER_FILE.read_bytes()
     assert not validate_invoice_inputs(MultiDict(fields)).errors
-    response = client.post(endpoint, data=fields)
-    assert response.status_code in {400, 422}
+    message = appmod.translate("de")["input_number_range"]
+    if endpoint == "/generate":
+        errors = preserved(export_invoice(client, data=fields), fields)
+        assert any(e["field"] == "unit_price" and e["message"] == message for e in errors)
+    else:
+        response = client.post(endpoint, data=fields)
+        assert response.status_code in {400, 422}
+        if endpoint == "/preview":
+            assert response.status_code == 422 and response.text == message
     assert not list(appmod.OUTPUT_DIR.iterdir())
     assert appmod.SELLER_FILE.read_bytes() == before
+
+
+def test_embedded_xml_preview_reports_a_stale_design_as_a_preview_conflict(client):
+    response = client.post("/preview", data=dict(FORM, design_revision="outdated"))
+    assert response.status_code == 409
+    assert response.json == {"error": appmod.translate("de")["design_conflict"]}
 
 
 def test_invalid_price_does_not_hide_a_concurrent_issuer_change(client):

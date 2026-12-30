@@ -89,6 +89,15 @@ def verify_csv_inventory(root: Path, available: set[str], documents: Iterable[tu
             pending = output / ".archive-pending"
             if pending.is_symlink() or (pending.exists() and any(pending.iterdir())):
                 raise JournalConflict(identity, "pending")
+            # A surviving revision history is evidence of a missing active
+            # invoice, never a substitute for one in the journal.
+            history = output / ".versions"
+            if history.is_symlink() or history.is_junction():
+                raise JournalConflict(history.name, "unreadable")
+            if history.exists():
+                for stem in history.iterdir():
+                    if number_from_stem(stem.name) and (identity, stem.name) not in known:
+                        raise JournalConflict(stem.name, "unreadable")
             for path in output.iterdir():
                 if path.suffix.lower() not in {".pdf", ".xml", ".json"} or is_sync_conflict(path):
                     continue

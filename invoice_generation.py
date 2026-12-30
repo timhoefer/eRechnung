@@ -113,17 +113,21 @@ def _check_reused_document(path: Path, issuer: str, revision: str, generated_xml
     return checked
 
 
-def export_invoice(data: dict, html: str, target: ArchiveTarget, *, reuse_only: bool) -> ExportReceipt:
-    """Publish only after customer review, while the caller still holds the write lock."""
+def invoice_xml(data: dict) -> bytes:
+    """Build the same XML for preview and export, with a localized input error."""
     from lxml.etree import XMLSyntaxError
 
-    profile = data["invoice"]["profile"]
     try:
-        xml = build_xml(data)
+        return build_xml(data)
     except (ValueError, XMLSyntaxError) as exc:
         # Keep library diagnostics and personal data out of the editor error.
         raise InvalidInvoice("input_xml_invalid") from exc
 
+
+def export_invoice(data: dict, html: str, target: ArchiveTarget, *, reuse_only: bool) -> ExportReceipt:
+    """Publish only after customer review, while the caller still holds the write lock."""
+    profile = data["invoice"]["profile"]
+    xml = invoice_xml(data)
     ruleset = document_validation.validation_ruleset()
     checked = document_validation.check_xml(xml, expected_profile=profile)
     if not checked.ok:
