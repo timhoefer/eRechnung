@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from helpers import confirmed_post, export_invoice
-from lxml import html
+from lxml import etree, html
 from test_browser_workflows import browser as browser
 from test_browser_workflows import fill_invoice, open_editor, submit_invoice
 from test_browser_workflows import live_page as live_page
@@ -19,6 +19,7 @@ from test_issuer_profiles import fast_generation as fast_generation
 import app
 import invoice_generation
 import invoice_revisions
+from zugferd import extract_xml_from_pdf
 
 
 def _duplicates():
@@ -127,6 +128,133 @@ def test_reselecting_customer_keeps_due_override_until_customer_changes(saved_cl
     expect(due).to_have_value("2032-11-25")
     choose(second)
     expect(due).to_have_value(original)
+
+
+@pytest.mark.parametrize("edit,deadline", [
+    ("automatic", "2027-03-15"), ("manual_before", "2027-03-28"),
+    ("manual_after", "2027-03-28"), ("issue_date", "2027-03-16"),
+    ("blank_term", "2027-03-16"), ("language_retry", "2027-03-15"),
+    ("different_customer", "2027-03-15"), ("typing", "2027-03-28"),
+])
+def test_discarding_customer_term_restores_only_automatic_deadlines(saved_clients, edit, deadline):
+    from playwright.sync_api import expect
+
+    page, (first, second), choose = saved_clients
+    issue = page.locator("[name=issue_date]")
+    due = page.locator("[name=due_date]")
+    term = page.locator("[name=buyer_payment_term_days]")
+    issue.fill("2027-03-01")
+    if edit in {"manual_before", "typing"}:
+        due.fill(deadline)
+    if edit == "typing":
+        term.fill("")
+        term.press_sequentially("140")
+        expect(due).to_have_value("2027-07-19")
+    else:
+        term.fill("37")
+        expect(due).to_have_value("2027-04-07")
+    if edit == "manual_after":
+        due.fill(deadline)
+    if edit == "blank_term":
+        term.fill("")
+    if edit in {"issue_date", "blank_term"}:
+        issue.fill("2027-03-02")
+    if edit == "language_retry":
+        with page.expect_navigation():
+            page.locator(".langswitch a:not(.active)").click()
+        price = page.locator("[name=unit_price]")
+        price.fill("invalid")
+        assert submit_invoice(page) == 422
+        price.fill("100")
+    previous = due.input_value()
+    previous_term = term.input_value()
+    choose(first)
+    page.locator("#customer-switch-dialog [value=cancel]").click()
+    expect(term).to_have_value(previous_term)
+    expect(due).to_have_value(previous)
+    choose(second if edit == "different_customer" else first)
+    page.locator("#customer-switch-dialog [value=discard]").click()
+    expect(term).to_have_value("14")
+    expect(due).to_have_value(deadline)
+    assert submit_invoice(page) == 200
+    pdf, = app.OUTPUT_DIR.glob("*.pdf")
+    xml = etree.fromstring(extract_xml_from_pdf(pdf.read_bytes()))
+    assert xml.findtext(".//{*}DueDateDateTime/{*}DateTimeString") == deadline.replace("-", "")
+    assert app.load_customers() == [first, second]
+
+
+@pytest.mark.parametrize("during_save", [False, True])
+def test_customer_term_save_replaces_the_original_deadline(saved_clients, during_save):
+    from playwright.sync_api import expect
+
+    page, (first, _), choose = saved_clients
+    page.locator("[name=issue_date]").fill("2027-03-01")
+    term = page.locator("[name=buyer_payment_term_days]")
+    due = page.locator("[name=due_date]")
+    term.fill("37")
+    page.locator("#cust-save-btn").click()
+    held = []
+    confirm = page.locator("#change-confirm-button")
+    expect(confirm).to_be_visible()
+    page.route("**/customers/save*", lambda route: held.append(route), times=1)
+    with page.expect_request("**/customers/save*"):
+        confirm.click()
+    expect(page.locator("#cust-new-btn")).to_be_disabled()
+    if during_save:
+        term.fill("0")
+    held.pop().continue_()
+    expect(page.locator("#cust-new-btn")).to_be_enabled()
+    if not during_save:
+        term.fill("0")
+    choose(first)
+    page.locator("#customer-switch-dialog [value=discard]").click()
+    expect(term).to_have_value("37")
+    expect(due).to_have_value("2027-04-07")
+    due.fill("")
+    term.fill("3")
+    choose(first)
+    page.locator("#customer-switch-dialog [value=discard]").click()
+    expect(due).to_have_value("")
+
+
+@pytest.mark.parametrize("revision", [False, True])
+@pytest.mark.parametrize("switch", ["existing", "new", "deleted"])
+def test_discarding_term_on_buyer_change_preserves_archived_deadline(client, live_page, revision, switch):
+    from playwright.sync_api import expect
+
+    fields = dict(FORM, buyer_payment_term_days="14", due_date="2027-12-10", buyer_name="First Studio")
+    other = app.buyer_from_form(dict(FORM, buyer_name="Other Studio", buyer_payment_term_days="30"))
+    assert export_invoice(client, data=fields).status_code == 200
+    app.save_customers([other] if switch == "deleted" else [*app.load_customers(), other])
+    if revision:
+        page = open_editor(live_page)
+        page.locator("#settings-toggle").click()
+        page.locator(".row-menu summary").click()
+        page.locator(".archive-revise-form button").click()
+        page.locator("#change-acknowledged").check()
+        with page.expect_navigation():
+            page.locator("#change-confirm-button").click()
+        assert "revision_ticket=" in page.url
+    else:
+        page = open_editor(live_page, f"/?correction_source={SOURCE}&doc_type=384")
+    due = page.locator("[name=due_date]")
+    term = page.locator("[name=buyer_payment_term_days]")
+    expect(due).to_have_value(fields["due_date"])
+    term.fill("37")
+    expect(due).not_to_have_value(fields["due_date"])
+    if switch == "new":
+        page.locator("#cust-new-btn").click()
+    else:
+        page.locator("[name=buyer_name]").fill(other["name"])
+        page.locator(".combo-menu:visible .combo-opt").get_by_text(other["name"], exact=True).click()
+    page.locator("#customer-switch-dialog [value=discard]").click()
+    expect(term).to_have_value("14" if switch == "new" else "30")
+    expect(due).to_have_value(fields["due_date"])
+    if switch != "new" and not revision:
+        assert submit_invoice(page) == 200
+        pdf, = set(app.OUTPUT_DIR.glob("*.pdf")) - {app.OUTPUT_DIR / SOURCE}
+        xml = etree.fromstring(extract_xml_from_pdf(pdf.read_bytes()))
+        assert xml.findtext(".//{*}DueDateDateTime/{*}DateTimeString") == "20271210"
 
 
 @pytest.mark.parametrize("endpoint", ["/settings", "/settings/autosave"])
