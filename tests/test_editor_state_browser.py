@@ -346,7 +346,7 @@ def test_export_rechecks_edits_after_customer_autosave(client, live_page):
     generate = page.locator("#generate-btn")
     with page.expect_response("**/settings/autosave*"):
         generate.click()
-    page.evaluate("() => pendingSellerSave")
+    page.evaluate("() => autosave.seller.pending()")
     expect(generate).to_be_disabled()
     page.locator("[name=description]").first.fill("Changed while saving")
     page.evaluate("() => window.releaseCustomer()")

@@ -1,3 +1,9 @@
+// Restoring a language handoff consumes it. Fail before reading it if the
+// modules needed to restore and edit the invoice did not load.
+if (typeof InvoiceCalc === "undefined" || typeof InvoiceItems === "undefined" || !window.EditorAutosave) {
+  throw new Error("Missing invoice editor module");
+}
+
 function fmt(n) {
   const locale = window.UI_LANG === "en" ? "en-US" : "de-DE";
   // BigInt totals are cents. Converting to Number can lose the last cent.
@@ -854,7 +860,7 @@ function updateCustomerActions() {
   if (save) save.disabled = busy || !name || !changed;
   if (remove) remove.disabled = busy || !selectedSavedCustomer();
   if (create) create.disabled = busy;
-  if (!changed) showPendingChange("customer", false);
+  if (!changed) window.EditorAutosave.showPendingChange("customer", false);
 }
 function customerHasUnsavedChanges(includeName = false) {
   const form = document.getElementById("invoice-form");
@@ -887,9 +893,9 @@ async function chooseCust(idx) {
   updateCustomerActions();
   let switched = false;
   try {
-    clearTimeout(customerSaveTimer);
+    autosave.customer.cancel();
     // Finish in-flight saves and suppress queued ones before comparing fields.
-    await pendingCustomerSave;
+    await autosave.customer.pending();
     if (window.ChangeConfirmation || isNew) {
       if (customerHasUnsavedChanges(isNew) && !(await confirmCustomerSwitch())) return;
     }
@@ -913,7 +919,7 @@ async function chooseCust(idx) {
       if (index < 0) return;
       fillCustomer(index);
     }
-    showPendingChange("customer", false);
+    window.EditorAutosave.showPendingChange("customer", false);
     autoSelectTreatment(sameCustomer || !!window.CORRECTION_SOURCE || !!window.REVISION_TICKET);
     refreshSavedItems();
     recalc();
@@ -922,7 +928,7 @@ async function chooseCust(idx) {
   } finally {
     customerSwitchPending = false;
     updateCustomerActions();
-    if (!switched) scheduleCustomerSave();
+    if (!switched) autosave.customer.schedule();
   }
 }
 // ---- Bezugs-Combobox (Storno/Korrektur) ----------------------------------
@@ -964,11 +970,7 @@ async function loadArchiveInvoice(navigate, loadingReference = false) {
       const accepted = await window.EditorDialogs.confirm(id, "load");
       if (!accepted) return;
     }
-    // Opening an archive record must not rewrite untouched issuer data.
-    // Drain queued writes and include edits still waiting for the debounce.
-    const saved = loadingReference || sellerSaveTimer !== undefined ? flushSellerSaves() : pendingSellerSave;
-    if (!await saved || sellerConflict) return;
-    await pendingCustomerSave;
+    if (!await flushSellerSaves({onlyIfEdited: !loadingReference, waitForCustomer: true})) return;
     await navigate();
   } catch (error) {
     changeError(error);
@@ -1069,11 +1071,11 @@ async function saveCustomerItems() {
   }
   // Käuferdaten mitsenden, falls der Kunde neu angelegt werden muss.
   form.querySelectorAll('[name^="buyer_"]').forEach((el) => fd.append(el.name, el.value));
-  clearTimeout(customerSaveTimer);
+  autosave.customer.cancel();
   customerSavePending = true;
   updateCustomerActions();
   try {
-    await pendingCustomerSave;
+    await autosave.customer.pending();
     fd.append("prev_name", lastSavedCustomerName);
     const response = await changeFetch(window.CUSTOMER_ITEMS_SAVE_URL, { method: "POST", body: fd });
     const data = await response.json();
@@ -1128,115 +1130,52 @@ function changeFetch(url, options, interactive = true) {
 function changeError(error) {
   if (error.name !== "AbortError") window.EditorNotifications.error();
 }
-function showPendingChange(kind, pending) {
-  const notice = document.getElementById(kind + "-change-pending");
-  if (notice) notice.hidden = !pending;
-}
-let sellerSaveTimer;
-let pendingSellerSave = Promise.resolve(true);
 let issuerDeletionPending = false;
-let sellerConflict = false;
-function showSellerConflict(message) {
-  sellerConflict = true;
-  const notice = document.getElementById("master-conflict");
-  if (notice) notice.hidden = false;
-  const details = document.getElementById("master-data");
-  if (details) details.open = true;
-  if (notice) notice.scrollIntoView({block: "center"});
-  if (message) window.EditorNotifications.error(message);
-}
-function autosaveSeller(interactive = false) {
-  if (window.ISSUER_RETIRED || window.REVISION_TICKET) return Promise.resolve(true);
-  if (issuerDeletionPending || sellerConflict) return Promise.resolve(false);
-  const form = document.getElementById("settings-form");
-  if (!form || !window.SELLER_AUTOSAVE_URL) return Promise.resolve(true);
-  // Nach dem Speichern Vorschau auffrischen (Stammdaten fließen ins PDF ein, stehen
-  // aber nicht im invoice-form -> force, sonst greift die Dedup-Sperre).
-  const body = new FormData(form);
-  pendingSellerSave = pendingSellerSave.then(() => {
-    if (sellerConflict) return false;
-    const revision = form.querySelector('[name="seller_revision"]');
-    // Queued edits use the revision returned by the previous completed save.
-    body.set("seller_revision", revision.value);
-    return changeFetch(window.SELLER_AUTOSAVE_URL, { method: "POST", body }, interactive)
-      .then(async (r) => {
-        showPendingChange("master", r.status === 428);
-        if (r.status === 428) return false;
-        if (r.status === 409) {
-          const data = await r.json();
-          // A pending export only blocks saves until it has been reviewed.
-          // Preserve the actual profile revision for the next save attempt.
-          const recovery = document.getElementById("export-recovery");
-          if (data.pending_export && recovery) {
-            recovery.querySelector("p").textContent = data.message;
-            recovery.hidden = false;
-            if (interactive) recovery.scrollIntoView({block: "center"});
-            return false;
-          }
-          showSellerConflict(data.message);
-          return false;
-        }
-        if (!r.ok) throw new Error("save failed");
-        const savedRevision = r.headers.get("X-Seller-Revision");
-        if (savedRevision !== revision.value) {
-          invoicePreview.invalidate();
-        }
-        revision.value = savedRevision;
-        updatePreview(true);
-        const select = document.getElementById("issuer-select");
-        const label = body.get("profile_label") || body.get("name");
-        const option = select && [...select.options].find((o) => o.value === window.ISSUER_ID);
-        if (option && label) option.textContent = label;
-        return true;
-      })
-      .catch((error) => {
-        if (error.name === "AbortError") showPendingChange("master", true);
-        changeError(error);
-        return false;
-      });
-  });
-  return pendingSellerSave;
-}
-function scheduleSellerSave() {
-  if (issuerDeletionPending || sellerConflict) return;
-  clearTimeout(sellerSaveTimer);
-  sellerSaveTimer = setTimeout(autosaveSeller, 700);
-}
+let customerSavePending = false;
+let customerDeletionPending = false;
+let customerToDelete = "";
+let customerSwitchPending = false;
 
-async function flushSellerSaves({waitForCustomer = false} = {}) {
+const autosave = window.EditorAutosave.create({
+  request: (...args) => changeFetch(...args),
+  seller: {
+    deleting: () => issuerDeletionPending,
+    saved(changed, label) {
+      // Master data is absent from the invoice form's preview key.
+      if (changed) invoicePreview.invalidate();
+      updatePreview(true);
+      const select = document.getElementById("issuer-select");
+      const option = select && [...select.options].find(o => o.value === window.ISSUER_ID);
+      if (option && label) option.textContent = label;
+    },
+  },
+  customer: {
+    busy: customerActionPending,
+    selected: () => selectedSavedCustomer() && lastSavedCustomerName,
+    showErrors: (data, body) => showCustomerInputErrors(data, body, false),
+    refresh: () => updateCustomerActions(),
+    saved(data, previous) {
+      setCustomerIdentity(data.name);
+      if (!data.customer) return;
+      const list = window.CUSTOMERS || (window.CUSTOMERS = []);
+      const saved = list.find(c => c.name.toLowerCase() === previous.toLowerCase())
+        || list.find(c => c.name.toLowerCase() === data.name.toLowerCase());
+      if (saved) Object.assign(saved, data.customer);
+      else list.push(data.customer);
+    },
+  },
+});
+
+function flushSellerSaves(options) {
   const form = document.getElementById("settings-form");
   const state = () => {
     const fields = form ? snapshotForm(form) : {};
     delete fields.seller_revision;
     return JSON.stringify(fields);
   };
-  // Edits remain possible while saving. Drain queued writes and capture edits
-  // still waiting for their debounce before allowing navigation or export.
-  for (;;) {
-    clearTimeout(sellerSaveTimer);
-    const before = state();
-    const saving = autosaveSeller(true);
-    const queued = pendingSellerSave;
-    if (!(await saving)) return false;
-    if (waitForCustomer) {
-      // Customer writes can start while the seller request is still in flight.
-      // Recheck the seller snapshot after both queues have settled.
-      let customer;
-      do {
-        customer = pendingCustomerSave;
-        await customer;
-      } while (customer !== pendingCustomerSave);
-    }
-    if (queued === pendingSellerSave && before === state()) return true;
-  }
+  return autosave.flush(state, options);
 }
 
-let customerSaveTimer;
-let customerSavePending = false;
-let customerDeletionPending = false;
-let customerToDelete = "";
-let customerSwitchPending = false;
-let pendingCustomerSave = Promise.resolve();
 function showCustomerInputErrors(data, body, focus = true) {
   if (!data?.form_errors?.length) return false;
   const input = document.querySelector('[name="buyer_name"]');
@@ -1247,63 +1186,9 @@ function showCustomerInputErrors(data, body, focus = true) {
   }
   return true;
 }
-function customerFields(form) {
-  // There is no reason to include the (potentially very long) invoice here.
-  const fields = new FormData();
-  fields.append("data_scope", window.ISSUER_SCOPE);
-  form.querySelectorAll('[name^="buyer_"]').forEach(el => fields.append(el.name, el.value));
-  return fields;
-}
-function autosaveCustomer() {
-  if (customerActionPending()) return pendingCustomerSave;
-  // Keep a new customer as a draft until the user explicitly saves it. Otherwise
-  // the first typing pause creates a partial record and later input looks like
-  // an overwrite of an existing customer, requiring change confirmation.
-  if (!selectedSavedCustomer()) return;
-  const form = document.getElementById("invoice-form");
-  if (!form || !window.CUSTOMER_AUTOSAVE_URL) return;
-  const nameEl = form.querySelector('[name="buyer_name"]');
-  if (!nameEl || !nameEl.value.trim()) return;
-  const fd = customerFields(form);
-  fd.append("prev_name", lastSavedCustomerName);
-  pendingCustomerSave = pendingCustomerSave.then(() => {
-    if (customerActionPending()) return null;
-    return changeFetch(window.CUSTOMER_AUTOSAVE_URL, { method: "POST", body: fd }, false)
-    .then(async (r) => {
-      showPendingChange("customer", r.status === 428);
-      const data = await r.json();
-      if (r.status >= 400 && r.status !== 428 && !data.form_errors?.length) window.EditorNotifications.error(data.message);
-      return data;
-    })
-    .then((d) => {
-      if (showCustomerInputErrors(d, fd, false)) return;
-      if (d && d.name) {
-        setCustomerIdentity(d.name);
-        if (d.customer) {
-          const list = window.CUSTOMERS || (window.CUSTOMERS = []);
-          const oldName = fd.get("prev_name") || d.name;
-          const saved = list.find(c => c.name.toLowerCase() === oldName.toLowerCase())
-            || list.find(c => c.name.toLowerCase() === d.name.toLowerCase());
-          if (saved) Object.assign(saved, d.customer);
-          else list.push(d.customer);
-        }
-      }
-    })
-    .catch(() => {})
-    .finally(updateCustomerActions);
-  });
-  return pendingCustomerSave;
-}
-function scheduleCustomerSave() {
-  updateCustomerActions();
-  if (customerActionPending()) return;
-  clearTimeout(customerSaveTimer);
-  customerSaveTimer = setTimeout(autosaveCustomer, 700);
-}
-
 document.addEventListener("input", (e) => {
   if (e.target.closest("#settings-form")) {
-    scheduleSellerSave();
+    autosave.seller.schedule();
     if (e.target.name === "vat_id" || e.target.name === "tax_number") updateTaxnrHint();
     // Bank-/Kontofelder ändern -> Auswähler live nachziehen.
     if (["iban", "bic", "bank_name", "account_name", "account_number", "bank_kind", "routing", "swift"].includes(e.target.name)
@@ -1329,7 +1214,7 @@ document.addEventListener("input", (e) => {
     const qu = e.target.closest(".qtyunit");
     if (qu) syncUnitDisplay(qu.querySelector(".unit")); // Plural/Singular nachziehen
   }
-  if (e.target.name && e.target.name.startsWith("buyer_")) scheduleCustomerSave();
+  if (e.target.name && e.target.name.startsWith("buyer_")) autosave.customer.schedule();
   if (e.target.name === "ref_date") document.querySelector("[name='_auto_ref_number']").value = "";
   if (e.target.classList.contains("ref-name")) fillRefDate(e.target);
 });
@@ -1346,7 +1231,7 @@ document.addEventListener("change", (e) => {
     const head = e.target.closest(".acct-head");
     if (head) head.dataset.kind = e.target.value === "intl" ? "intl" : "iban";
     syncBankSelector();
-    if (e.target.closest("#settings-form")) { scheduleSellerSave(); validateMasterData(); }
+    if (e.target.closest("#settings-form")) { autosave.seller.schedule(); validateMasterData(); }
   }
 });
 const editorMenus = window.EditorDropdowns.connect({
@@ -1387,13 +1272,13 @@ document.addEventListener("click", (e) => {
   if (e.target.id === "cust-save-btn") {
     e.preventDefault();
     if (customerActionPending() || e.target.disabled) return;
-    clearTimeout(customerSaveTimer);
+    autosave.customer.cancel();
     const form = document.getElementById("invoice-form");
     const btn = e.target;
     customerSavePending = true;
     updateCustomerActions();
-    const body = customerFields(form);
-    return pendingCustomerSave.then(() => {
+    const body = window.EditorAutosave.customerFields(form);
+    return autosave.customer.pending().then(() => {
       body.append("prev_name", lastSavedCustomerName);
       return changeFetch(btn.getAttribute("formaction"), {
         method: "POST", body, headers: { "X-Requested-With": "fetch" },
@@ -1402,7 +1287,7 @@ document.addEventListener("click", (e) => {
       .then((r) => r.json())
       .then((d) => {
         if (d.ok) {
-          showPendingChange("customer", false);
+          window.EditorAutosave.showPendingChange("customer", false);
           if (d.customers) window.CUSTOMERS = d.customers;
           setCustomerIdentity((body.get("buyer_name") || "").trim());
           const name = form.querySelector('[name="buyer_name"]');
@@ -1449,13 +1334,13 @@ document.addEventListener("click", (e) => {
     if (customerActionPending() || !customerToDelete) return;
     customerDeletionPending = true;
     updateCustomerActions();
-    clearTimeout(customerSaveTimer);
+    autosave.customer.cancel();
     const form = document.getElementById("invoice-form");
     const fd = new FormData();
     fd.append("data_scope", window.ISSUER_SCOPE);
     fd.append("buyer_name", customerToDelete);
     e.target.disabled = true;
-    return pendingCustomerSave.then(() => changeFetch(e.target.dataset.url, {
+    return autosave.customer.pending().then(() => changeFetch(e.target.dataset.url, {
       method: "POST", body: fd, headers: { "X-Requested-With": "fetch" },
     }))
       .then((r) => r.json())
@@ -1468,7 +1353,7 @@ document.addEventListener("click", (e) => {
           const cc = form.querySelector('[name="buyer_country"]'); if (cc) cc.value = "DE";
           const term = form.querySelector('[name="buyer_payment_term_days"]'); if (term) term.value = "14";
           setCustomerIdentity("");
-          showPendingChange("customer", false);
+          window.EditorAutosave.showPendingChange("customer", false);
           updateStateField();
           applyCustomerTerm(14);
           autoSelectTreatment();
@@ -1505,7 +1390,7 @@ document.addEventListener("click", (e) => {
   const accRemove = e.target.closest(".acct-remove");
   if (accRemove) {
     const block = accRemove.closest(".extra-account");
-    if (block) { block.remove(); scheduleSellerSave(); syncBankSelector(); } // entfernen + speichern
+    if (block) { block.remove(); autosave.seller.schedule(); syncBankSelector(); } // entfernen + speichern
     return;
   }
   if (e.target.closest("#add-row")) {
@@ -1603,8 +1488,8 @@ async function reviewInterruptedExport(form, button) {
   button.disabled = true;
   invoiceSubmitState = "saving";
   try {
-    clearTimeout(sellerSaveTimer);
-    await pendingSellerSave;
+    autosave.seller.cancel();
+    await autosave.seller.pending();
     const response = await changeFetch(form.action, {method: "POST", body});
     const result = await response.json();
     if (!response.ok || !result.ok) {
@@ -1640,7 +1525,7 @@ document.addEventListener("submit", async (e) => {
   if (e.submitter && e.submitter.hasAttribute("formaction")) return; // nur der Erzeugen-Button
   e.preventDefault();
   if (invoiceSubmitState !== "idle" || editorActionPending() || customerActionPending()) return;
-  if (sellerConflict) { showSellerConflict(); return; }
+  if (autosave.seller.conflict) { autosave.seller.showConflict(); return; }
   const treatment = document.querySelector("#tax_treatment");
   const vat = form.querySelector('[name="buyer_vat_id"]');
   if (treatment && (treatment.value === "eu_reverse" || treatment.value === "non_eu") && vat && !vat.value.trim()) {
@@ -1663,14 +1548,13 @@ document.addEventListener("submit", async (e) => {
   }
   const button = e.submitter;
   if (button) button.disabled = true;
-  clearTimeout(sellerSaveTimer);
   try {
     // The editor stays usable while saving. A changed invoice needs a new click.
     // A rename and a switch to an existing customer can look identical.
     const snapshot = () => JSON.stringify([lastSavedCustomerName, invoiceFieldValues({forExport: true})]);
     const invoice = snapshot();
     if (!(await flushSellerSaves({waitForCustomer: true}))) return;
-    if (sellerConflict || issuerDeletionPending || customerActionPending() || invoice !== snapshot()) {
+    if (autosave.seller.conflict || issuerDeletionPending || customerActionPending() || invoice !== snapshot()) {
       window.EditorNotifications.error(window.MSG_EXPORT_CHANGED);
       return;
     }
@@ -1686,8 +1570,8 @@ document.addEventListener("submit", async (e) => {
     // Both snapshots are now final. /generate reviews the customer itself.
     // Cancel only existing timers. A stopped navigation can leave this page
     // editable without notifying us, so later input must still schedule saves.
-    clearTimeout(sellerSaveTimer);
-    clearTimeout(customerSaveTimer);
+    autosave.seller.cancel();
+    autosave.customer.cancel();
     form.submit();
     invoiceSubmitState = "submitted";
     invoicePreview.handOff();
@@ -1725,8 +1609,8 @@ if (masterReload) masterReload.addEventListener("click", reloadMasterData);
 if (settingsFormEl) {
   settingsFormEl.addEventListener("submit", (e) => {
     e.preventDefault();
-    clearTimeout(sellerSaveTimer);
-    autosaveSeller(true).then((ok) => { if (ok) window.EditorNotifications.success(window.MSG_MASTER_SAVED); });
+    autosave.seller.cancel();
+    autosave.seller.save(true).then((ok) => { if (ok) window.EditorNotifications.success(window.MSG_MASTER_SAVED); });
   });
 }
 
@@ -1785,11 +1669,11 @@ async function deleteIssuer(form) {
   if (!button || issuerDeletionPending) return false;
   issuerDeletionPending = true;
   button.disabled = true;
-  clearTimeout(sellerSaveTimer);
+  autosave.seller.cancel();
   let deleted = false;
   try {
     // Drain already queued writes before deletion and suppress any new autosave.
-    await pendingSellerSave;
+    await autosave.seller.pending();
     const response = await changeFetch(form.action, {method: "POST", body: new FormData(form)});
     const data = await response.json();
     if (!response.ok || !data.ok) {
@@ -1808,7 +1692,7 @@ async function deleteIssuer(form) {
     if (!deleted) {
       issuerDeletionPending = false;
       button.disabled = false;
-      scheduleSellerSave();
+      autosave.seller.schedule();
     }
   }
 }
@@ -1859,7 +1743,6 @@ async function switchIssuer(form) {
   let submitted = false;
   try {
     if (invoiceHasContent() && !(await confirmIssuerSwitch())) return;
-    clearTimeout(sellerSaveTimer);
     if (await flushSellerSaves()) {
       // Native form submission omits disabled controls, including this select.
       if (select) select.disabled = false;
@@ -2011,8 +1894,7 @@ let restoredFromLang = false;
 if (!restoredFromLang) applyDraft();
 // Even a plain GET can restore a local draft via its URL fragment. Keep the
 // inputs in FormData but block editing and export until restoration finishes.
-document.getElementById("invoice-form")?.removeAttribute("inert");
-document.getElementById("generate-btn")?.removeAttribute("inert");
+
 // Without a matching option FormData omits the field, which is indistinguishable
 // from an old client using defaults. Keep an explicit empty first option across
 // retries and language switches. Native required blocks it until a valid choice.
@@ -2722,4 +2604,8 @@ function showInvoiceInputErrors(errors, focus = true) {
     first.scrollIntoView({block: "center"});
   }
 }
+// Autosave and calculations are ready. Validation can now focus the first error.
+document.getElementById("master-data")?.removeAttribute("inert");
+document.getElementById("invoice-form")?.removeAttribute("inert");
+document.getElementById("generate-btn")?.removeAttribute("inert");
 showInvoiceInputErrors(window.FORM_ERRORS || []);
