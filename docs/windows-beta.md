@@ -72,8 +72,8 @@ installierte App auf Windows Server 2022/2025 und Windows 11 ARM geprüft,
 einschließlich Oberfläche, Upgrade, Neustart und Deinstallation.
 
 Die aufwendige Neuinstallation von Windows 10 und 11 in eigenen VMs kommt hinzu,
-wenn sich Installation, Desktop-Integration, Windows-Testwerkzeuge, Abhängigkeiten,
-App-Version oder CI-Workflows ändern. Normale Änderungen an Rechnungslogik,
+wenn sich Installation, Desktop-Integration, Datenordnerverwaltung, Windows-Testwerkzeuge,
+Abhängigkeiten, App-Version oder CI-Workflows ändern. Normale Änderungen an Rechnungslogik,
 Formular oder Dokumentation benötigen diese beiden VM-Jobs nicht. Maßgeblich ist
 der gesamte PR beziehungsweise Push, einschließlich gelöschter oder verschobener
 Dateien. Kann der Umfang nicht zuverlässig bestimmt werden, läuft die volle Prüfung.

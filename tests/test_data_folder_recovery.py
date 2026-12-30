@@ -13,6 +13,8 @@ from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app as m
+import data_directory
+import data_move
 import invoice_archive
 import invoice_revisions
 import issuer_store
@@ -124,7 +126,7 @@ def test_activation_rechecks_a_retargeted_alias_before_saving(client, tmp_path):
     _, profile = add_issuer(client)
     target = tmp_path / "restored"
     target.symlink_to(original, target_is_directory=True)
-    assert not m._data_root_error(target)
+    assert not data_directory.root_error(target)
     target.unlink()
     target.symlink_to(profile, target_is_directory=True)
     assert not m._activate_data_dir(target)
@@ -225,14 +227,14 @@ def test_move_rechecks_existing_target_metadata_after_copy(client, fast_generati
     out.mkdir(parents=True)
     extra = out / "Other.json"
     m._write_json(extra, {"invoice": {"number": "Other"}})
-    copy = m.copy_new_file
+    copy = data_move.copy_new_file
 
     def copy_and_sync(src, dest, checksum):
         copy(src, dest, checksum)
         if src.name == SOURCE:
             m._write_json(extra, {"invoice": {"number": FORM["number"]}})
 
-    monkeypatch.setattr(m, "copy_new_file", copy_and_sync)
+    monkeypatch.setattr(data_move, "copy_new_file", copy_and_sync)
     assert m.set_data_dir("") == (False, "issuer_move_conflict")
     assert m.DATA_DIR == old and (m.OUTPUT_DIR / SOURCE).exists()
 
@@ -245,7 +247,7 @@ def test_move_rejects_changed_owners_of_existing_target_duplicate(client, monkey
     for path in (first, second):
         m._write_json(path, {"invoice": {"number": "A"}})
     m._write_json(third, {"invoice": {"number": "B"}})
-    copy = m.copy_new_file
+    copy = data_move.copy_new_file
 
     def copy_and_sync(src, dest, checksum):
         copy(src, dest, checksum)
@@ -254,7 +256,7 @@ def test_move_rejects_changed_owners_of_existing_target_duplicate(client, monkey
             m._write_json(second, {"invoice": {"number": "B"}})
             m._write_json(third, {"invoice": {"number": "A"}})
 
-    monkeypatch.setattr(m, "copy_new_file", copy_and_sync)
+    monkeypatch.setattr(data_move, "copy_new_file", copy_and_sync)
     assert m.set_data_dir("") == (False, "issuer_move_conflict")
     assert m.DATA_DIR == old and m.SELLER_FILE.exists()
     assert json.loads(third.read_text())["invoice"]["number"] == "A"
@@ -385,7 +387,7 @@ def test_unreadable_history_prevents_move_and_cleanup(client, fast_generation, t
     with monkeypatch.context() as patch:
         patch.setattr(os, "scandir", inaccessible)
         assert m.set_data_dir(str(tmp_path / "target")) == (False, "data_dir_err_write")
-        assert any(c["type"] == "unavailable" and c["a"]["path"] == str(history) for c in m.data_conflicts())
+        assert any(c["type"] == "unavailable" and c["a"]["path"] == str(history) for c in data_directory.conflicts(m.BASE, m.DATA_DIR))
     assert m.OUTPUT_DIR == old and m.SELLER_FILE.exists() and not m.CONFIG_FILE.exists()
     assert len(invoice_revisions.versions(old, SOURCE)) == 1
 

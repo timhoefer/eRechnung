@@ -12,6 +12,7 @@ from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app
+import data_directory
 
 
 def _invoice_form(tab, issuer="default"):
@@ -161,6 +162,10 @@ def test_offline_secondary_draft_keeps_original_identity(client, fast_generation
 def test_read_interrupted_during_number_lookup_does_not_render_mixed_editor(client, tmp_path, monkeypatch, change):
     issuer, root = add_issuer(client) if change == "other_profile" else ("default", app.DATA_DIR)
     lookup = app.used_invoice_numbers
+    if change == "other_root":
+        # Windows won't rename the parent of an open lock file.
+        request_lock = app.data_lock
+        monkeypatch.setattr(app, "data_lock", lambda directory: request_lock(tmp_path))
 
     def interrupt():
         numbers = lookup()
@@ -236,7 +241,7 @@ def test_customer_write_rechecks_original_folder_before_replacing_file(client, t
 @pytest.mark.parametrize("endpoint", ["/settings/panel", "/designs", "/preview-html"])
 @pytest.mark.parametrize("fetch", [True, False])
 def test_folder_disappears_after_initial_check(client, tmp_path, monkeypatch, endpoint, fetch):
-    ready = app._data_dir_ready
+    ready = data_directory.is_ready
     scope = app.issuer_scope()
 
     def disconnect(path):
@@ -245,7 +250,7 @@ def test_folder_disappears_after_initial_check(client, tmp_path, monkeypatch, en
             app.OUTPUT_DIR.rename(tmp_path / "offline")
         return result
 
-    monkeypatch.setattr(app, "_data_dir_ready", disconnect)
+    monkeypatch.setattr(data_directory, "is_ready", disconnect)
     headers = {"X-Requested-With": "fetch"} if fetch else {}
     if endpoint == "/preview-html":
         reply = client.post(endpoint, data={**FORM, "data_scope": scope}, headers=headers)

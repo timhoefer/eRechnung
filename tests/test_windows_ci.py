@@ -33,6 +33,12 @@ def test_packaging_and_release_changes_require_both_client_vms(path):
     assert full_vm_reason("pull_request", {}, "refs/pull/44/merge", ["app.py", path])
 
 
+@pytest.mark.parametrize("path", ["data_directory.py", "data_move.py", "move_conflicts.py"])
+def test_data_directory_changes_alone_require_both_client_vms(path):
+    assert full_vm_reason("pull_request", {}, "refs/pull/44/merge", [path])
+    assert full_vm_reason("push", {}, "refs/heads/main", [path])
+
+
 @pytest.mark.parametrize("tag", ["v1.4.0", "v1.3.3-windows-beta.1"])
 def test_manual_validation_defaults_to_full_and_release_tags_cannot_be_quick(tag):
     assert full_vm_reason("workflow_dispatch", {}, "refs/heads/main", None)

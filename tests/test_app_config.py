@@ -6,6 +6,7 @@ import pytest
 from test_issuer_profiles import client as client
 
 import app
+import data_move
 
 
 def _acknowledge(client):
@@ -130,13 +131,13 @@ def test_failed_config_read_after_copy_keeps_original_archive(client, tmp_path, 
     current = app.DATA_DIR
     target = tmp_path / "target"
     saved = app.SELLER_FILE.read_bytes()
-    copy = app.copy_new_file
+    copy = data_move.copy_new_file
 
     def interrupt(src, dst, checksum):
         copy(src, dst, checksum)
         app.CONFIG_FILE.write_bytes(b"{")
 
-    monkeypatch.setattr(app, "copy_new_file", interrupt)
+    monkeypatch.setattr(data_move, "copy_new_file", interrupt)
     assert app.set_data_dir(str(target)) == (False, "data_dir_err_save")
     assert app.CONFIG_FILE.read_bytes() == b"{"
     assert app.DATA_DIR == current and app.SELLER_FILE.read_bytes() == saved

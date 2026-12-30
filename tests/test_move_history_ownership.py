@@ -11,6 +11,7 @@ from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app
+import data_move
 import invoice_revisions
 
 
@@ -65,7 +66,7 @@ def test_move_rechecks_empty_history_arriving_during_copy(client, fast_generatio
     original = app.OUTPUT_DIR
     before = files(original)
     target = tmp_path / "sync"
-    copy = app.copy_new_file
+    copy = data_move.copy_new_file
 
     def sync_after_copy(src, dst, checksum):
         copy(src, dst, checksum)
@@ -73,7 +74,7 @@ def test_move_rechecks_empty_history_arriving_during_copy(client, fast_generatio
             (dst.parent / ".versions" / (prefix + FORM["number"])).mkdir(parents=True)
 
     with monkeypatch.context() as patch:
-        patch.setattr(app, "copy_new_file", sync_after_copy)
+        patch.setattr(data_move, "copy_new_file", sync_after_copy)
         assert app.set_data_dir(str(target)) == (False, "issuer_move_conflict")
     # The first copy left identical files at the destination. A second
     # attempt must still reject the unrelated history.
@@ -170,7 +171,7 @@ def test_move_checks_empty_version_directories(client, fast_generation, monkeypa
     backup, = (output / ".versions" / Path(SOURCE).stem).iterdir()
     target = tmp_path / "sync"
     other = target / "output" / backup.relative_to(output)
-    copy = app.copy_new_file
+    copy = data_move.copy_new_file
 
     def sync_after_copy(src, dst, checksum):
         copy(src, dst, checksum)
@@ -178,7 +179,7 @@ def test_move_checks_empty_version_directories(client, fast_generation, monkeypa
             other.with_name("a" * 32).mkdir(parents=True)
 
     if arrival == "during":
-        monkeypatch.setattr(app, "copy_new_file", sync_after_copy)
+        monkeypatch.setattr(data_move, "copy_new_file", sync_after_copy)
     else:
         (other if arrival == "matching" else other.with_name("a" * 32)).mkdir(parents=True)
     assert app.set_data_dir(str(target))[0] == (arrival == "matching")
