@@ -149,7 +149,7 @@ def matches_issuer_identity(data: dict, issuer: str) -> bool:
         identity = {k: data[k] for k in ("seller", "buyer", "invoice", "items")}
         identity.update(issuer_id=issuer, seller=seller_details(data["seller"]))
         return digest(canonical(identity)) == receipt.get("fingerprint")
-    except (KeyError, TypeError, AttributeError, ValueError):
+    except (KeyError, TypeError, AttributeError, ValueError, RecursionError):
         return False
 
 
@@ -228,7 +228,7 @@ def _read(path: Path) -> dict:
         raise ArchiveError("linked_archive", "Linked archive files are not supported.")
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (ValueError, UnicodeError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise ArchiveError("invalid_archive", f"Invalid JSON in {path.name}.") from exc
     if not isinstance(value, dict):
         raise ArchiveError("invalid_archive", "Expected an archive JSON object.")
@@ -669,7 +669,25 @@ def _finish_journal(output: Path, manifest: dict, *, restored: dict[str, tuple[i
         completed.rmdir()
 
 
-def _rollback_deletion(output: Path, manifest: dict) -> None:
+def _check_deletion_issuer(manifest: dict, backup: Path, expected_issuer: str) -> None:
+    if manifest.get("issuer_id", expected_issuer) != expected_issuer:
+        raise ArchiveError("changed_archive", "The interrupted deletion belongs to another issuer.")
+    sidecar = Path(manifest["source"]).with_suffix(".json").name
+    if sidecar not in manifest["sha256"]:
+        return
+    try:
+        record = _read(backup / sidecar)
+    except ArchiveError as exc:
+        # Older versions allowed deleting standalone documents even with
+        # malformed metadata. Restore those verified bytes like a missing sidecar.
+        if "issuer_id" not in manifest and exc.code == "invalid_archive":
+            return
+        raise
+    if not belongs_to_issuer(record, expected_issuer):
+        raise ArchiveError("changed_archive", "The interrupted deletion belongs to another issuer.")
+
+
+def _rollback_deletion(output: Path, manifest: dict, expected_issuer: str) -> None:
     """Replay an interrupted rollback without overwriting externally changed files."""
     backup = output / ".archive-pending" / "previous"
     source, hashes = manifest.get("source"), manifest.get("sha256")
@@ -692,6 +710,7 @@ def _rollback_deletion(output: Path, manifest: dict) -> None:
                 raise ArchiveError("changed_archive", f"Archive recovery conflict: {name}.")
 
     check_files(restored=False)
+    _check_deletion_issuer(manifest, backup, expected_issuer)
     for name, checksum in hashes.items():
         if not (output / name).exists():
             _link_or_copy_checked(backup / name, output / name, checksum)
@@ -705,14 +724,14 @@ def _rollback_deletion(output: Path, manifest: dict) -> None:
     _finish_journal(output, manifest, restored=restored)
 
 
-def delete_archive_bundle(document: Path, hashes: dict[str, str]) -> None:
+def delete_archive_bundle(document: Path, hashes: dict[str, str], *, issuer: str = "default") -> None:
     """Delete an approved file set under the caller's lock, or restore it in full."""
     output = document.parent
     pending = output / ".archive-pending"
     if (document.name not in hashes or not set(hashes) <= archive_bundle_names(document.stem)
             or output.is_symlink() or pending.is_symlink() or pending.exists()):
         raise ArchiveError("invalid_archive", "Cannot start archive deletion.")
-    manifest = {"type": "deletion", "source": document.name, "sha256": hashes}
+    manifest = {"type": "deletion", "source": document.name, "sha256": hashes, "issuer_id": issuer}
     with _stage_with_backup(output) as (staging, written, backed_up):
         backup = staging / "previous"
         for name, checksum in hashes.items():
@@ -737,24 +756,25 @@ def delete_archive_bundle(document: Path, hashes: dict[str, str]) -> None:
         _finish_journal(output, manifest)
     except (OSError, ArchiveError):
         if pending.exists():
-            _rollback_deletion(output, manifest)
+            _rollback_deletion(output, manifest, issuer)
         raise
 
 
-def recover_interrupted_deletion(output: Path) -> None:
+def recover_interrupted_deletion(output: Path, *, expected_issuer: str = "default") -> None:
     """Restore a failed deletion on reopening the archive without publishing pending exports."""
     pending = output / ".archive-pending"
     if output.is_symlink() or pending.is_symlink() or not (pending / "previous").is_dir():
         return
     manifest = _read(pending / "manifest.json")
     if manifest.get("type") == "deletion":
-        _rollback_deletion(output, manifest)
+        _rollback_deletion(output, manifest, expected_issuer)
 
 
 RecoveryReview = Callable[[dict, dict, dict], None]
 
 
-def recover_archive(output: Path, seller_file: Path, *, review: RecoveryReview | None = None,
+def recover_archive(output: Path, seller_file: Path, *, expected_issuer: str = "default",
+                    review: RecoveryReview | None = None,
                     expected_output_scope: str | None = None) -> None:
     """Finish a previously authorized transaction. Caller holds data_lock."""
     pending = output / ".archive-pending"
@@ -775,14 +795,16 @@ def recover_archive(output: Path, seller_file: Path, *, review: RecoveryReview |
         _sync_dir(output)
         return
     manifest = _read(pending / "manifest.json")
+    _check_output_scope(output, expected_output_scope)
     if manifest.get("type") == "deletion":
-        _rollback_deletion(output, manifest)
+        _rollback_deletion(output, manifest, expected_issuer)
         return
     if manifest.get("type") == "revision":
         from invoice_revisions import recover_revision
-        recover_revision(output, manifest)
+        recover_revision(output, manifest, expected_issuer=expected_issuer)
         return
-    _publish_invoice(output, seller_file, manifest, review=review, expected_output_scope=expected_output_scope)
+    _publish_invoice(output, seller_file, manifest, expected_issuer=expected_issuer, review=review,
+                     expected_output_scope=expected_output_scope)
 
 
 def _number_inventory(output: Path) -> dict[str, tuple[int, ...]]:
@@ -822,7 +844,29 @@ def _check_cancellation_target(output: Path, inventory: dict[str, list[str]], re
             raise ArchiveError("cancel_cancellation", "Cannot cancel an existing cancellation.")
 
 
-def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging: Path | None = None,
+def document_hashes(hashes: dict[str, str]) -> dict[str, str]:
+    """Only invoice files belong to the receipt, never its own JSON or validation results."""
+    return {name: checksum for name, checksum in hashes.items() if name.endswith((".pdf", ".xml"))}
+
+
+def _check_pending_receipt(record: dict, manifest: dict, issuer: str) -> None:
+    # Two profiles may have identical details, and distinct numbers may map
+    # to the same filename. Never rely on seller_revision or the stem alone.
+    receipt = record.get("_archive")
+    invoice = record.get("invoice")
+    documents = document_hashes(manifest["sha256"])
+    has_xml = any(name.endswith(".xml") for name in documents)
+    if (not isinstance(receipt, dict) or not isinstance(record.get("buyer"), dict)
+            or not isinstance(invoice, dict) or not isinstance(invoice.get("number"), str)
+            or invoice["number"].strip() != manifest["number"]
+            or has_xml != (invoice.get("profile") == "xrechnung")
+            or receipt.get("sha256") != documents
+            or not matches_issuer_identity(record, issuer)):
+        raise ArchiveError("changed_archive", "The interrupted export does not match the invoice or issuer.")
+
+
+def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, expected_issuer: str,
+                     staging: Path | None = None,
                      review: RecoveryReview | None = None,
                      expected_output_scope: str | None = None) -> None:
     """Preflight both new and resumed exports before publishing any files."""
@@ -855,6 +899,8 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, staging
     # Read once after verifying the payloads. Keep references out of the
     # manifest so that new and interrupted exports use the same source.
     record = _read(source / (stem + ".json"))
+    if staging is None:
+        _check_pending_receipt(record, manifest, expected_issuer)
 
     # A synced invoice may reserve the number under an unrelated filename.
     # Only a resumed export may already own the files verified above.
@@ -1095,7 +1141,8 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
     identity = dict(sidecar, seller=seller_details(sidecar["seller"]))
     stems = invoice_stems(number, data["invoice"].get("language", "de"))
     with data_lock(lock_directory or seller_file.parent):
-        recover_archive(output, seller_file)
+        recover_archive(output, seller_file, expected_issuer=sidecar["issuer_id"],
+                        expected_output_scope=expected_output_scope)
         current_seller = _read_seller(seller_file)
         if current_seller.get("_deleted") is True and not allow_inactive:
             raise ArchiveError("issuer_inactive", "This issuer is inactive. Reactivate it in the app before creating invoices.")
@@ -1143,7 +1190,7 @@ def archive_invoice(data: dict, pdf: bytes, xml: bytes, output: Path,
                 written.append(name)
             _sync_dir(staging)
             # On an I/O failure after rename the journal stays intact for recovery.
-            _publish_invoice(output, seller_file, manifest, staging=staging,
+            _publish_invoice(output, seller_file, manifest, expected_issuer=sidecar["issuer_id"], staging=staging,
                              expected_output_scope=expected_output_scope)
         finally:
             # A sync client can recreate the old staging name or add files

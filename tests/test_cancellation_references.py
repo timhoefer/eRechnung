@@ -12,6 +12,7 @@ from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
 
 import app
+import archive_management
 
 
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
@@ -127,7 +128,7 @@ def test_inconsistent_metadata_is_a_conflict_before_cancellation_rules(client, f
 def test_absent_picker_summary_cannot_authorize_another_cancellation(client, fast_generation, monkeypatch):
     first = dict(FORM, doc_type="381", number="CN-01", ref_number="EXTERNAL")
     assert export_invoice(client, data=first).status_code == 200
-    monkeypatch.setattr(app, "_summary_for_scan", lambda path, additions: None)
+    monkeypatch.setattr(archive_management, "_summary_for_scan", lambda path, additions: None)
     assert not injected(client.get("/"), "REF_INVOICES")
     result = export_invoice(client, data=dict(first, number="CN-02", ref_number="CN-01"))
     assert result.status_code == 422

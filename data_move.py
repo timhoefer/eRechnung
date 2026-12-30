@@ -47,7 +47,7 @@ def recover_profiles(source: Path, target: Path) -> None:
     same = _same_move_root(source, target)
     for profile in issuer_store.issuer_profiles(source):
         directory = issuer_store.issuer_directory(source, profile["id"])
-        recover_archive(directory / "output", directory / "seller.json")
+        recover_archive(directory / "output", directory / "seller.json", expected_issuer=profile["id"])
     if not same:
         for profile in issuer_store.issuer_profiles(target):
             directory = issuer_store.issuer_directory(target, profile["id"])
