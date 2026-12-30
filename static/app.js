@@ -372,6 +372,19 @@ function validateMasterData() {
   if (warn) warn.hidden = complete;
 }
 
+function refreshClearedDateValidity(input) {
+  // WebKit can keep a cleared optional date :invalid and block submission.
+  // Refresh only stale validation state, never an actual field error.
+  if (!input.value && input.validity?.valid && input.matches(":invalid")) {
+    input.setCustomValidity("");
+  }
+}
+
+function setDateValue(input, value) {
+  input.value = value;
+  refreshClearedDateValidity(input);
+}
+
 // A period on a described line also replaces the invoice-date fallback.
 function updatePeriodHint(hasLinePeriod) {
   const hint = document.getElementById("period-hint");
@@ -437,7 +450,8 @@ function fillRefDate(input, selected = false) {
   const reference = referencesByNumber.get(number);
   const blocked = reference && !canReference(reference, document.getElementById("doc_type")?.value);
   if (source.value && (source.value !== number || blocked)) {
-    dateEl.value = source.value = "";
+    setDateValue(dateEl, "");
+    source.value = "";
   }
   if (!blocked && reference?.date && (selected || !dateEl.value)) {
     dateEl.value = reference.date;
@@ -512,7 +526,7 @@ function showExtras(el, show) {
   fields.hidden = !show;
   if (!show) {
     clearInvoiceInputErrors(fields);
-    fields.querySelectorAll('input[type="date"]').forEach((i) => (i.value = ""));
+    fields.querySelectorAll('input[type="date"]').forEach(input => setDateValue(input, ""));
     const inp = fields.querySelector(".disc-input");
     if (inp) inp.value = "0";
     const sel = fields.querySelector(".disc-type");
@@ -640,6 +654,7 @@ function restoreForm(form, data) {
       || (name === "doc_type" && !["381", "384"].includes(data[name][0])))) return;
     const el = form.querySelector(`[name="${name}"]`);
     if (el && name === "bank_account") restoreBankSelection(el, data[name][0]);
+    else if (el?.type === "date") setDateValue(el, data[name][0]);
     else if (el) el.value = name === "discount_type" ? InvoiceItems.discountMode(data[name][0]) : data[name][0];
   });
   revealInvoiceExtras(form);
@@ -704,7 +719,8 @@ function setDueDateFromTerm(days) {
   const d = new Date(issue.value + "T00:00:00Z");
   if (isNaN(d)) return;
   d.setUTCDate(d.getUTCDate() + days);
-  due.value = Number.isFinite(d.getTime()) && d.getUTCFullYear() <= 9999 ? d.toISOString().slice(0, 10) : "";
+  const inRange = Number.isFinite(d.getTime()) && d.getUTCFullYear() <= 9999;
+  setDateValue(due, inRange ? d.toISOString().slice(0, 10) : "");
   schedulePreview();
 }
 
@@ -740,7 +756,7 @@ function applyDraft() {
   }
   if (window.CORRECTION_SOURCE || window.REVISION_TICKET) {
     const due = form.querySelector('[name="due_date"]');
-    if (due) due.value = inv.due_date || "";
+    if (due) setDateValue(due, inv.due_date || "");
     // Only a new correction needs to pin the original implicit supply date.
     // Revisions keep an implicit date implicit and avoid creating a period.
     const pinIssueDate = window.CORRECTION_SOURCE && inv.doc_type !== "386"
@@ -1682,6 +1698,7 @@ document.addEventListener("input", (e) => {
     return;
   }
   if (e.target.form?.id !== "invoice-form") return;
+  if (e.target.type === "date") refreshClearedDateValidity(e.target);
   if (e.target.name === "currency") updateDiscTypeLabels();
   // The change handler first selects the tax treatment for the new country.
   if (e.target.id !== "buyer_country") {
@@ -2115,6 +2132,9 @@ document.addEventListener("submit", async (e) => {
   const vat = form.querySelector('[name="buyer_vat_id"]');
   if (treatment && (treatment.value === "eu_reverse" || treatment.value === "non_eu") && vat && !vat.value.trim()) {
     vat.setCustomValidity(window.MSG_NEED_BUYER_VAT || "VAT ID required");
+    // A quick focus change can cancel WebKit's deferred validation scroll.
+    const field = vat.closest("label") || vat;
+    field.scrollIntoView({block: "nearest", inline: "nearest"});
     vat.reportValidity();
     vat.focus();
     return;
@@ -2485,6 +2505,10 @@ let restoredFromLang = false;
 })();
 
 if (!restoredFromLang) applyDraft();
+// Even a plain GET can restore a local draft via its URL fragment. Keep the
+// inputs in FormData but block editing and export until restoration finishes.
+document.getElementById("invoice-form")?.removeAttribute("inert");
+document.getElementById("generate-btn")?.removeAttribute("inert");
 // Without a matching option FormData omits the field, which is indistinguishable
 // from an old client using defaults. Keep an explicit empty first option across
 // retries and language switches. Native required blocks it until a valid choice.

@@ -68,11 +68,15 @@ Vorrang; über „Neuigkeiten“ in den Einstellungen bleiben die Hinweise errei
 Bei Pull Requests und Pushes auf `main` laufen Python-Tests einschließlich echter
 PDF-Erzeugung, XSD- und Schematron-Prüfung, JavaScript-Tests, Ruff und mypy. Die
 Integrationstests prüfen ZUGFeRD und XRechnung jeweils auf Deutsch und Englisch.
-Chromium-Tests bedienen zusätzlich den echten Editor und die Archivnavigation
-mit ausschließlich temporären, fiktiven Daten. Fehlende PDF-/SaxonC- oder
-Browser-Abhängigkeiten sind in CI ein Fehler. Lokal kann ein installiertes Chrome
-mit `ERECHNUNG_BROWSER_CHANNEL=chrome` verwendet werden; ohne die optionale
-Browser-Installation werden diese Tests übersprungen, sofern
+Chromium unter Linux und WebKit unter macOS testen den Editor und die
+Archivnavigation mit fiktiven Daten in temporären Ordnern. Der WebKit-Job wählt
+mit `-m browser` alle Tests aus, die das Playwright-Fixture `browser` direkt oder
+über ein anderes Fixture wie `live_page` verwenden. Tests mit Chromium-spezifischen
+Entwicklerwerkzeugen laufen nur unter Chromium.
+
+Fehlende PDF-, SaxonC- oder Browser-Abhängigkeiten führen in der CI zu einem Fehler.
+Mit `ERECHNUNG_BROWSER_CHANNEL=chrome` lässt sich ein lokal installiertes Chrome verwenden.
+Ohne Browser überspringt pytest die Browser-Tests, sofern
 `ERECHNUNG_REQUIRE_BROWSER=1` nicht gesetzt ist.
 
 Ein zusätzlicher Apple-Silicon-Job auf `macos-15` baut die App. Der Build prüft die
@@ -85,8 +89,9 @@ Für lokale Prüfungen:
 
 ```bash
 .venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt -r requirements-browser.txt pypdf==6.12.2
-.venv/bin/python -m playwright install chromium
+.venv/bin/python -m playwright install chromium webkit
 ERECHNUNG_REQUIRE_INTEGRATION=1 ERECHNUNG_REQUIRE_BROWSER=1 .venv/bin/python -m pytest -q
+ERECHNUNG_REQUIRE_INTEGRATION=1 ERECHNUNG_REQUIRE_BROWSER=1 ERECHNUNG_BROWSER_ENGINE=webkit .venv/bin/python -m pytest -q -m browser
 ./build_macos.sh
 ```
 

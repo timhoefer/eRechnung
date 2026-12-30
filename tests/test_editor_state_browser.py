@@ -239,6 +239,87 @@ def test_autosave_after_customer_deletion_keeps_draft(client, live_page, field, 
     assert not app.load_customers()
 
 
+@pytest.fixture
+def saved_clients(live_page):
+    customers = [
+        app.buyer_from_form(dict(FORM, buyer_name=name, buyer_contact=contact, buyer_payment_term_days="14"))
+        for name, contact in (("Studio Alpha", "Person A"), ("Studio Beta", "Person B"))
+    ]
+    app.save_customers(customers)
+    page = open_editor(live_page)
+
+    def choose(customer):
+        field = page.locator("[name=buyer_name]")
+        field.click()
+        field.fill(customer["name"])
+        page.locator(".combo-menu:visible .combo-opt").get_by_text(customer["name"], exact=True).click()
+
+    choose(customers[0])
+    page.locator("[name=description]").fill("Design")
+    page.locator("[name=unit_price]").fill("100")
+    return page, customers, choose
+
+
+def test_customer_switch_waits_for_pending_edit_and_discard_preserves_invoice(saved_clients):
+    from playwright.sync_api import expect
+
+    page, customers, choose = saved_clients
+    first, second = customers
+    identity = page.locator("[name=_customer_identity]")
+    contact = page.locator("[name=buyer_contact]")
+    dialog = page.locator("#customer-switch-dialog")
+    contact.fill("Draft contact")
+    page.locator("#cust-new-btn").click()
+    dialog.locator("[value=cancel]").click()
+    expect(contact).to_have_value("Draft contact")
+    expect(identity).to_have_value(first["name"])
+
+    # Release the pending save only once another customer has been chosen.
+    held = []
+    page.route("**/customers/autosave*", lambda route: held.append(route), times=1)
+    with page.expect_request("**/customers/autosave*"):
+        contact.fill("Unconfirmed contact")
+    choose(second)
+    expect(page.locator("#cust-new-btn")).to_be_disabled()
+    expect(dialog).to_be_hidden()
+    expect(identity).to_have_value(first["name"])
+    with page.expect_response("**/customers/autosave*") as response:
+        held.pop().continue_()
+    assert response.value.status == 428
+    dialog.locator("[value=discard]").click()
+    expect(identity).to_have_value(second["name"])
+    expect(contact).to_have_value(second["contact"])
+    expect(page.locator("[name=description]")).to_have_value("Design")
+    expect(page.frame_locator("#preview-frame").locator(".grand .amt")).to_have_text("EUR 119,00")
+    assert app.load_customers() == customers
+    assert not list(app.OUTPUT_DIR.glob("*.pdf"))
+
+
+def test_customer_switch_during_export_requires_explicit_retry(saved_clients):
+    from playwright.sync_api import expect
+
+    page, customers, choose = saved_clients
+    second = customers[1]
+    generate = page.locator("#generate-btn")
+    held = []
+    page.route("**/settings/autosave*", lambda route: held.append(route), times=1)
+    with page.expect_request("**/settings/autosave*"):
+        generate.click()
+    expect(generate).to_be_disabled()
+    choose(second)
+    expect(page.locator("[name=_customer_identity]")).to_have_value(second["name"])
+    held.pop().continue_()
+    expect(page.locator("#toast")).to_have_text(page.evaluate("window.MSG_EXPORT_CHANGED"))
+    expect(generate).to_be_enabled()
+    assert not list(app.OUTPUT_DIR.glob("*.pdf"))
+
+    assert submit_invoice(page) == 200
+    pdf, = app.OUTPUT_DIR.glob("*.pdf")
+    xml = etree.fromstring(extract_xml_from_pdf(pdf.read_bytes()))
+    assert xml.findtext(".//{*}BuyerTradeParty/{*}Name") == second["name"]
+    assert json.loads(pdf.with_suffix(".json").read_bytes())["buyer"]["contact"] == second["contact"]
+
+
 def test_export_rechecks_edits_after_customer_autosave(client, live_page):
     from playwright.sync_api import expect
 

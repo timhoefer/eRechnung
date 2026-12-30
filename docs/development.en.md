@@ -72,10 +72,14 @@ priority; announcements remain available through “What's new” in settings.
 Pull requests and pushes to `main` run Python tests, including actual PDF generation
 and XSD and Schematron validation, plus JavaScript tests, Ruff and mypy. Integration
 tests cover ZUGFeRD and XRechnung in both German and English. Missing PDF or SaxonC
-dependencies are errors in CI. Chromium tests also exercise the real editor and
-archive navigation using only temporary, fictional data. Missing browser
-dependencies fail CI. Locally, `ERECHNUNG_BROWSER_CHANNEL=chrome` uses an installed
-Chrome; without the optional browser installation, browser tests are skipped
+dependencies are errors in CI. Chromium on Linux and WebKit on macOS exercise
+the editor and archive navigation using fictional data in temporary folders.
+The WebKit job selects tests with `-m browser`, including those using the Playwright
+`browser` fixture indirectly through fixtures such as `live_page`. Tests that rely
+on Chromium DevTools commands run only on Chromium.
+
+Missing browser dependencies fail CI. Locally, `ERECHNUNG_BROWSER_CHANNEL=chrome`
+uses an installed Chrome. Browser tests are skipped when the browser is missing
 unless `ERECHNUNG_REQUIRE_BROWSER=1` is set.
 
 An additional Apple Silicon job on `macos-15` builds the app. It checks the version
@@ -87,8 +91,9 @@ For local checks:
 
 ```bash
 .venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt -r requirements-browser.txt pypdf==6.12.2
-.venv/bin/python -m playwright install chromium
+.venv/bin/python -m playwright install chromium webkit
 ERECHNUNG_REQUIRE_INTEGRATION=1 ERECHNUNG_REQUIRE_BROWSER=1 .venv/bin/python -m pytest -q
+ERECHNUNG_REQUIRE_INTEGRATION=1 ERECHNUNG_REQUIRE_BROWSER=1 ERECHNUNG_BROWSER_ENGINE=webkit .venv/bin/python -m pytest -q -m browser
 ./build_macos.sh
 ```
 
