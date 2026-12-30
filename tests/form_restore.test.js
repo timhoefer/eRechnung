@@ -28,6 +28,9 @@ function loadApp() {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../static", name), "utf8"), context);
   }
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);
+  for (const script of ["preview_layout.js", "preview_drawer.js", "invoice_preview.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/", script), "utf8"), context);
+  }
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8"), context);
   return context;
 }
@@ -598,7 +601,7 @@ function settingsView() {
   app.document.getElementById = (id) => elements[id] || null;
   app.window.SETTINGS_PANEL_URL = "/settings/panel?issuer=current";
   app.window.scrollTo = () => {};
-  app.checkMiniPages = app.restoreLivePreview = app.window.EditorNotifications.error = () => {};
+  app.window.EditorNotifications.error = () => {};
   return {app, pane, content, button};
 }
 
@@ -695,7 +698,6 @@ test("archive controls block overlapping switches until the chosen issuer is loa
   app.URL = URL;
   app.URLSearchParams = URLSearchParams;
   app.window.location = {href: "http://localhost/"};
-  app.showNoPreview = () => {};
   const issuer = {value: "other", options: [{value: "current", defaultSelected: true}, {value: "other"}]};
   const sort = {value: "created", options: [{value: "created", defaultSelected: true}, {value: "number"}]};
   const form = {action: "/settings/panel", querySelectorAll: () => [issuer, sort]};
@@ -730,7 +732,6 @@ test("sorting the in-place archive restores the latest selection after a success
   app.URL = URL;
   app.URLSearchParams = URLSearchParams;
   app.window.location = {href: "http://localhost/"};
-  app.showNoPreview = () => {};
   const sort = {name: "sort", value: "number", options: [{value: "created", defaultSelected: true}, {value: "number"}]};
   const form = {action: "/settings/panel", querySelectorAll: () => [sort]};
   app.FormData = class { constructor() { return new URLSearchParams({issuer: "all", year: "2026", sort: sort.value}); } };

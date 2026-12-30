@@ -279,6 +279,12 @@ def test_archive_preview_is_cleared_only_after_confirmed_deletion(client, live_p
     assert frame.get_attribute("src") is None
     assert page.locator("#drawer-frame").get_attribute("src") is None
     expect(page.locator("#preview-label")).to_have_text(page.evaluate("window.MSG_LIVE_PREVIEW"))
+    # Expanding the archive placeholder must not render the hidden draft.
+    pdf_requests = []
+    page.on("request", lambda r: pdf_requests.append(r) if "/preview-pdf" in r.url else None)
+    page.locator("#preview-expand").click()
+    expect(page.frame_locator("#drawer-frame").locator("body")).to_have_text(page.evaluate("window.MSG_NO_PREVIEW"))
+    assert not pdf_requests
 
 
 def test_deleted_invoice_leaves_selection_even_when_archive_reload_fails(client, live_page, fast_generation):

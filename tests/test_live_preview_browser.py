@@ -203,3 +203,47 @@ def test_preview_resumes_after_edit_interrupts_export_and_reports_failure(live_p
     price.fill("400")
     expect(total).to_have_text("EUR 476.00")
     expect(page.locator("#preview-label")).to_have_text(app.translate("de")["live_preview"])
+
+
+def test_expanded_archive_uses_original_and_returns_to_live_draft(client, live_page, fast_generation):
+    from playwright.sync_api import expect
+
+    assert export_invoice(client, data=FORM).status_code == 200
+    page = open_editor(live_page)
+    pdf_requests = []
+    page.on("request", lambda r: pdf_requests.append(r) if "/preview-pdf" in r.url else None)
+    page.locator("[name=description]").first.fill("Unsaved work")
+    page.locator("#settings-toggle").click()
+    row = page.locator(".arch-row").first
+    row.focus()
+    url = row.get_attribute("data-preview-url")
+    assert url
+    page.locator("#preview-expand").click()
+    drawer = page.locator("#preview-drawer")
+    expect(drawer).to_be_visible()
+    expect(page.locator("#drawer-close")).to_be_focused()
+    expect(page.locator("#drawer-frame")).to_have_attribute("src", url)
+    # A modal must prevent keyboard and scripted focus escaping to export.
+    page.locator("#generate-btn").evaluate("button => button.focus()")
+    expect(page.locator("#drawer-close")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(drawer).to_be_hidden()
+    expect(page.locator("#preview-expand")).to_be_focused()
+    assert page.locator("#drawer-frame").get_attribute("src") is None
+    page.locator("#settings-toggle").click()
+    expect(page.frame_locator("#preview-frame").locator("body")).to_contain_text("Unsaved work")
+    assert not pdf_requests
+
+
+def test_drawer_close_without_visible_trigger_restores_focus_and_unblocks_editor(live_page):
+    from playwright.sync_api import expect
+
+    page = open_editor(live_page)
+    trigger = page.locator("#preview-expand")
+    trigger.click()
+    expect(page.locator("#drawer-close")).to_be_focused()
+    trigger.evaluate("button => button.hidden = true")
+    page.keyboard.press("Escape")
+    expect(page.locator("#preview-drawer")).to_be_hidden()
+    expect(page.locator("#settings-toggle")).to_be_focused()
+    assert not page.locator("body.drawer-open").count()

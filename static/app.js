@@ -1101,266 +1101,25 @@ async function saveCustomerItems() {
   }
 }
 
-let previewTimer;
-let settingsOpen = false; // true, solange das Einstellungen-Panel offen ist
-// Vorschau-Anfragen: laufende abbrechen (neueste gewinnt, Server rendert Veraltetes
-// nicht zu Ende) + identische Eingaben nicht erneut rendern.
-let _previewAbort = null;
-let _lastMini = null;
-let _miniCurrent = false;
-let _resumeOnInteraction = false;
+let settingsOpen = false;
 let languageHandoff = false;
-let _drawerAbort = null;
-let _drawerPages = null;
-const A4_W = 794; // 210 mm bei 96 dpi – logische Breite der Mini-Vorschau
-const A4_H = 1123; // 297 mm bei 96 dpi – A4-Höhe (eine Seite)
-function fitPreviewColumn(col, wrap) {
-  // Das gestapelte Layout nutzt wie bisher die volle Formularbreite.
-  const style = getComputedStyle(col);
-  if (style.position !== "sticky") return Infinity;
+const invoicePreview = window.InvoicePreview.create({
+  isArchiveOpen: () => settingsOpen,
+  isPaused: () => invoiceSubmitState === "saving" || languageSwitchPending,
+  // Let an intentional submit supersede a pending redirect before any new fetch.
+  skipResume: event => languageHandoff && (event.target?.closest?.("#generate-btn") ||
+    (event.key === "Enter" && event.target?.form?.id === "invoice-form")),
+  onRendered() { languageHandoff = false; },
+  announce: window.EditorNotifications.announce,
+});
 
-  // Vom ursprünglichen Layout-Start aus messen. Die Sticky-Position ändert
-  // sich beim Scrollen, die Größe des Blatts soll dabei konstant bleiben.
-  const layout = col.parentElement;
-  const controls = col.getBoundingClientRect().height - wrap.getBoundingClientRect().height;
-  const room = document.documentElement.clientHeight - layout.offsetTop - 2 * parseFloat(style.marginTop);
-  const height = Math.max(120, room - controls);
-  const borders = col.clientWidth - wrap.clientWidth;
-  const width = Math.floor(height * A4_W / A4_H) + borders + "px";
-  if (layout.style.getPropertyValue("--preview-width") !== width) {
-    layout.style.setProperty("--preview-width", width);
-  }
-  return height;
-}
-
-function scaleMiniPreview() {
-  const frame = document.getElementById("preview-frame");
-  const inner = frame && frame.parentElement;
-  const wrap = inner && inner.parentElement;
-  if (!frame || !inner || !wrap) return;
-  const available = previewColEl ? fitPreviewColumn(previewColEl, wrap) : Infinity;
-  const wrapW = wrap.clientWidth;
-  if (wrapW <= 0) return;
-  const pageWidth = Math.min(wrapW, available * A4_W / A4_H);
-  const scale = pageWidth / A4_W;
-  const height = A4_H * scale;
-  // Archiv-PDFs selbst auf die Blattbreite einpassen lassen. Nur die
-  // HTML-Vorschau skalieren, für XML die volle Spaltenbreite nutzen.
-  const type = frame.dataset.previewType;
-  const width = type === "xml" ? wrapW : pageWidth;
-  frame.style.width = (type ? width : A4_W) + "px";
-  frame.style.height = (type ? height : A4_H) + "px";
-  frame.style.transform = type ? "none" : "scale(" + scale + ")";
-  inner.style.width = width + "px";
-  inner.style.height = height + "px";
-}
-function cancelLivePreview() {
-  if (previewTimer !== undefined) clearTimeout(previewTimer);
-  _previewAbort?.abort();
-}
-function previewPaused() {
-  return invoiceSubmitState === "saving" || languageSwitchPending;
-}
-function miniPreviewData(form) {
-  const data = new URLSearchParams(new FormData(form));
-  data.append("_full", "mini");
-  return data;
-}
-function reuseMiniPreview(key) {
-  if (key !== _lastMini?.key) return false;
-  _miniCurrent = true;
-  setPreviewHead(window.MSG_LIVE_PREVIEW);
-  checkMiniPages();
-  return true;
-}
-function previewHandedOff() {
-  if (settingsOpen) return;
-  // Blurring a field on submit may have queued the already displayed draft.
-  // Conversely, saving a design during autosave can change the key without input.
-  const form = document.getElementById("invoice-form");
-  if (form && _lastMini && reuseMiniPreview(miniPreviewData(form).toString())) return;
-  // Even a browser with the Navigation API can silently cancel the request.
-  // Resume only its preview on the next interaction, never the submitted POST.
-  _miniCurrent = false;
-  setMiniHint("");
-  _resumeOnInteraction = true;
-  if (document.getElementById("preview-label")?.textContent === window.MSG_LIVE_PREVIEW) {
-    setPreviewHead(window.MSG_PREVIEW_PAUSED);
-  }
-}
-for (const type of ["pointerdown", "keydown", "focus"]) {
-  window.addEventListener(type, event => {
-    // Let an intentional submit supersede the pending redirect before any new fetch.
-    if (languageHandoff && (event.target?.closest?.("#generate-btn") ||
-        (event.key === "Enter" && event.target?.form?.id === "invoice-form"))) return;
-    if (_resumeOnInteraction) updatePreview(true);
-  });
-}
-// force=true erzwingt ein Rendern trotz unveränderter Eingabe (z. B. nachdem sich
-// die Stammdaten geändert haben – die stecken nicht im invoice-form-FormData).
-function updatePreview(force) {
-  if (settingsOpen || previewPaused()) return;
-  _resumeOnInteraction = false;
-  const form = document.getElementById("invoice-form");
-  const frame = document.getElementById("preview-frame");
-  if (!form || !frame || !window.PREVIEW_URL) return;
-  const data = miniPreviewData(form);
-  // Cancel B even if we can reuse the displayed A for a quick A → B → A edit.
-  cancelLivePreview();
-  const key = data.toString();
-  if (!force && reuseMiniPreview(key)) return;
-  if (force) _lastMini = null; // the issuer can change outside the form
-  _miniCurrent = false;
-  const ctrl = new AbortController();
-  _previewAbort = ctrl;
-  fetch(window.PREVIEW_URL, { method: "POST", body: data, signal: ctrl.signal })
-    .then(async (r) => {
-      if (!r.ok) throw r;
-      const html = await r.text();
-      // Stale-Guard wie im Drawer: war die Antwort schon gepuffert, ist abort() ein
-      // No-op – ohne den Check könnte eine überholte Antwort die neuere überschreiben.
-      if (ctrl.signal.aborted || settingsOpen) return;
-      languageHandoff = false;
-      _lastMini = {key, revision: r.headers?.get("X-Preview-Revision")};
-      _miniCurrent = true;
-      setPreviewHead(window.MSG_LIVE_PREVIEW);
-      frame.srcdoc = html;
-    })
-    .catch(() => {
-      if (ctrl.signal.aborted || settingsOpen) return;
-      _miniCurrent = false;
-      setMiniHint("");
-      const message = frame.srcdoc ? window.MSG_PREVIEW_STALE : window.MSG_NO_PREVIEW;
-      setPreviewHead(message);
-      window.EditorNotifications.announce(message);
-    });
-  // Der ausgeklappte Drawer zeigt das echte PDF und wird NICHT live aktualisiert
-  // (PDF-Rendern ist zu langsam für jede Eingabe) -> nur beim Öffnen, s. openPreviewDrawer.
-}
-function setMiniHint(message) {
-  const hint = document.getElementById("preview-pages-hint");
-  if (!hint) return;
-  hint.textContent = message ? " " + message : "";
-  hint.hidden = !message;
-}
-// HTML overflow only suggests checking the PDF. Either response may arrive
-// first, so match their content revisions even when fonts finish loading late.
-function checkMiniPages() {
-  const frame = document.getElementById("preview-frame");
-  if (!frame) return;
-  const measure = () => {
-    if (settingsOpen || frame.dataset.previewType || !_miniCurrent) {
-      setMiniHint("");
-      return;
-    }
-    if (_drawerPages && _drawerPages.revision === _lastMini?.revision) {
-      const pages = _drawerPages.pages;
-      setMiniHint(pages > 1 ? window.MSG_PREVIEW_MULTIPAGE.replace("{pages}", pages) : "");
-      return;
-    }
-    try {
-      const doc = frame.contentDocument;
-      const b = doc && doc.body;
-      if (!b) return;
-      // Eine PDF-Seite fasst nur den Inhaltsbereich (Blatthöhe minus oberer/unterer
-      // Rand) – nicht die volle Blatthöhe. Daher die Inhalt-Unterkante gegen
-      // (clientHeight − paddingBottom) prüfen; sonst gelten Rechnungen, die nur in den
-      // unteren Rand ragen (= im PDF schon Seite 2), fälschlich als einseitig.
-      // scrollHeight taugt nicht: overflow:hidden + fixe Höhe deckeln es bei clientHeight.
-      const pb = parseFloat(doc.defaultView.getComputedStyle(b).paddingBottom) || 0;
-      const last = b.lastElementChild;
-      const contentBottom = last ? last.offsetTop + last.offsetHeight : b.scrollHeight;
-      const overflow = contentBottom > b.clientHeight - pb + 4;
-      setMiniHint(overflow ? window.MSG_PREVIEW_OVERFLOW : "");
-    } catch (e) {}
-  };
-  measure();
-  // #R6: nach dem Laden der Schriften IM iframe erneut messen – vorher kann der Text
-  // noch umfließen und die Überlauf-Messung verfälschen.
-  try {
-    const doc = frame.contentDocument;
-    if (doc && doc.fonts && doc.fonts.ready) doc.fonts.ready.then(measure).catch(() => {});
-  } catch (e) {}
-}
-// Ausgeklappte Ansicht: echtes (visuelles) PDF mit korrekten Seitenumbrüchen.
-function updateDrawerPreview() {
-  const drawer = document.getElementById("preview-drawer");
-  const frame = document.getElementById("drawer-frame");
-  const form = document.getElementById("invoice-form");
-  if (!drawer || drawer.hidden || !frame || !form || !window.PREVIEW_PDF_URL) return;
-  const data = new URLSearchParams(new FormData(form));
-  // #R4: laufende Drawer-Anfrage abbrechen, sonst kann eine langsamere ältere Antwort
-  // nach einer neueren landen und ein veraltetes PDF zeigen.
-  if (_drawerAbort) _drawerAbort.abort();
-  const ctrl = new AbortController();
-  _drawerAbort = ctrl;
-  fetch(window.PREVIEW_PDF_URL, { method: "POST", body: data, signal: ctrl.signal })
-    .then(async (r) => {
-      if (!r.ok) throw r;
-      const blob = await r.blob();
-      if (ctrl.signal.aborted || drawer.hidden) return; // überholt oder inzwischen zu
-      if (frame._objUrl) URL.revokeObjectURL(frame._objUrl);
-      frame._objUrl = URL.createObjectURL(blob);
-      frame.removeAttribute("srcdoc");
-      frame.src = frame._objUrl;
-      const revision = r.headers.get("X-Preview-Revision");
-      const pages = Number(r.headers.get("X-Preview-Pages"));
-      if (revision && Number.isSafeInteger(pages) && pages > 0) {
-        _drawerPages = {revision, pages};
-        checkMiniPages();
-      }
-    })
-    .catch((err) => {
-      if (ctrl.signal.aborted || drawer.hidden || err?.name === "AbortError") return;
-      frame.removeAttribute("src");
-      frame.srcdoc =
-        "<!doctype html><meta charset='utf-8'><body style='font:14px sans-serif;padding:40px;color:#888'>" +
-        (window.MSG_NO_PREVIEW || "") + "</body>";
-    });
-}
 function schedulePreview(force) {
-  cancelLivePreview(); // invalidate immediately, also during the debounce
-  _miniCurrent = false;
-  setMiniHint("");
-  if (force) _lastMini = null;
-  if (previewPaused()) return;
-  // 250 ms: spürbar schneller als 350; überholte Anfragen werden ohnehin abgebrochen.
-  previewTimer = setTimeout(() => updatePreview(force), 250);
+  invoicePreview.schedule(force);
 }
 
-function openPreviewDrawer() {
-  const drawer = document.getElementById("preview-drawer");
-  if (!drawer) return;
-  drawer.hidden = false;
-  document.body.classList.add("drawer-open");
-  const frame = document.getElementById("drawer-frame");
-  if (frame && settingsOpen && lastPreviewUrl) {
-    if (_drawerAbort) _drawerAbort.abort();
-    frame.removeAttribute("srcdoc");
-    frame.src = lastPreviewUrl;
-    return;
-  }
-  if (frame) {
-    frame.removeAttribute("src");
-    frame.srcdoc =
-      "<!doctype html><meta charset='utf-8'><body style='font:14px sans-serif;padding:40px;color:#888'>" +
-      (window.MSG_PREVIEW_LOADING || "") + "</body>";
-  }
-  updateDrawerPreview();
-}
-function closePreviewDrawer() {
-  const drawer = document.getElementById("preview-drawer");
-  if (!drawer) return;
-  drawer.hidden = true;
-  document.body.classList.remove("drawer-open");
-  if (_drawerAbort) { _drawerAbort.abort(); _drawerAbort = null; } // laufenden PDF-Fetch stoppen
-  // Blob-URL des PDFs freigeben (sonst bleibt es bis zum nächsten Öffnen im Speicher).
-  const frame = document.getElementById("drawer-frame");
-  if (frame && frame._objUrl) {
-    frame.removeAttribute("src");
-    URL.revokeObjectURL(frame._objUrl);
-    frame._objUrl = null;
-  }
+// Also used by the designer after saving a template.
+function updatePreview(force) {
+  invoicePreview.update(force);
 }
 
 function changeFetch(url, options, interactive = true) {
@@ -1420,8 +1179,7 @@ function autosaveSeller(interactive = false) {
         if (!r.ok) throw new Error("save failed");
         const savedRevision = r.headers.get("X-Seller-Revision");
         if (savedRevision !== revision.value) {
-          _lastMini = null;
-          _miniCurrent = false;
+          invoicePreview.invalidate();
         }
         revision.value = savedRevision;
         updatePreview(true);
@@ -1897,7 +1655,7 @@ document.addEventListener("submit", async (e) => {
   invoiceSubmitState = "saving";
   // WebKit can reject a preview fetch as a network error during navigation.
   // Stop it before flushing saves, including the refresh triggered by autosave.
-  cancelLivePreview();
+  invoicePreview.cancel();
   // WebKit can also reject autosave while the previous language redirect is pending.
   if (languageHandoff) {
     languageHandoff = false;
@@ -1932,7 +1690,7 @@ document.addEventListener("submit", async (e) => {
     clearTimeout(customerSaveTimer);
     form.submit();
     invoiceSubmitState = "submitted";
-    previewHandedOff();
+    invoicePreview.handOff();
   } finally {
     if (invoiceSubmitState === "saving") {
       invoiceSubmitState = "idle";
@@ -2165,7 +1923,7 @@ document.addEventListener("submit", async (event) => {
 async function switchLanguage(url) {
   if (editorActionPending() || customerActionPending()) return;
   languageSwitchPending = true;
-  cancelLivePreview();
+  invoicePreview.cancel();
   let navigating = false;
   try {
     // Existing master-data edits are only saved after explicit confirmation.
@@ -2191,7 +1949,7 @@ async function switchLanguage(url) {
     window.location.assign(url + target);
     languageHandoff = true;
     navigating = true;
-    previewHandedOff();
+    invoicePreview.handOff();
   } catch (error) {
     changeError(error);
   } finally {
@@ -2269,35 +2027,8 @@ updateCustomerActions();
 // ohne dass das sichtbare Trigger-Label folgte -> einmal nachziehen.
 syncUnitDisplay(document.getElementById("bank-account-select"));
 
-const previewFrameEl = document.getElementById("preview-frame");
-if (previewFrameEl) previewFrameEl.addEventListener("load", function () { scaleMiniPreview(); checkMiniPages(); });
-window.addEventListener("resize", scaleMiniPreview);
-// Zeilenumbrüche in Titeln, Buttons und Hinweis können den Platz für A4
-// ändern. Änderungen erst im nächsten Frame anwenden (WebKit-Resize-Schleife).
-const previewColEl = previewFrameEl && previewFrameEl.closest(".preview-col");
-if (previewColEl && window.ResizeObserver) {
-  const previewSizeObserver = new ResizeObserver(() => requestAnimationFrame(scaleMiniPreview));
-  previewSizeObserver.observe(document.querySelector("header"));
-  for (const element of previewColEl.querySelectorAll(".preview-head, .preview-actions, .preview-note")) {
-    previewSizeObserver.observe(element);
-  }
-}
-// Nach dem Laden der Schriften erneut skalieren (Layout kann sich noch verschieben).
-if (document.fonts && document.fonts.ready) document.fonts.ready.then(scaleMiniPreview);
-
-const previewExpandBtn = document.getElementById("preview-expand");
-if (previewExpandBtn) previewExpandBtn.addEventListener("click", openPreviewDrawer);
-const drawerCloseBtn = document.getElementById("drawer-close");
-if (drawerCloseBtn) drawerCloseBtn.addEventListener("click", closePreviewDrawer);
-const previewDrawer = document.getElementById("preview-drawer");
-if (previewDrawer)
-  previewDrawer.addEventListener("click", (e) => {
-    if (e.target === previewDrawer) closePreviewDrawer();
-  });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    const d = document.getElementById("preview-drawer");
-    if (d && !d.hidden) closePreviewDrawer();
     const m = document.getElementById("cust-delete-modal");
     if (m && !m.hidden) m.hidden = true;
     closeRowMenus();
@@ -2328,7 +2059,6 @@ recalc();
 updatePreview();
 
 // === Einstellungen-/Archiv-Panel (In-Place auf der Startseite) ==============
-let lastPreviewUrl = null;
 
 function normalizeBankNumber(value) {
   return value.replace(/\s+/g, "").toUpperCase();
@@ -2424,74 +2154,6 @@ function syncBankSelector() {
   restoreBankSelection(sel, current?.key || prev || accts[0]?.key);
 }
 
-function setPreviewHead(label) {
-  const head = document.getElementById("preview-label");
-  if (head && label) head.textContent = label;
-}
-
-// Original-PDF direkt laden: Layout, Seitenumbrüche und Daten bleiben erhalten.
-// Beim Zeilenwechsel verwirft der Browser die vorherige iframe-Navigation.
-function showInvoicePreview(url, label, type = "pdf") {
-  const frame = document.getElementById("preview-frame");
-  if (!frame) return;
-  frame.dataset.previewType = type;
-  frame.removeAttribute("srcdoc");
-  frame.src = url + (type === "pdf" ? "#toolbar=0&navpanes=0&view=FitH" : "");
-  scaleMiniPreview();
-  checkMiniPages();
-  setPreviewHead(label);
-}
-
-// Eine Archiv-Zeile in der Vorschau zeigen (für Hover UND Fokus).
-function previewRow(row) {
-  const key = row.dataset.previewUrl || row.dataset.viewUrl;
-  if (!key || key === lastPreviewUrl) return;
-  lastPreviewUrl = key;
-  const fileCell = row.querySelector(".arch-id");
-  const label = fileCell ? fileCell.textContent.trim() : "";
-  if (row.dataset.previewUrl) showInvoicePreview(row.dataset.previewUrl, label, row.dataset.previewType);
-  else showNoPreview(label);
-}
-
-function clearArchivePreview() {
-  const drawer = document.getElementById("drawer-frame");
-  if (lastPreviewUrl && drawer?.getAttribute("src") === lastPreviewUrl) {
-    closePreviewDrawer();
-    drawer.removeAttribute("src");
-  }
-  lastPreviewUrl = null;
-  showNoPreview(window.MSG_LIVE_PREVIEW);
-}
-
-// Platzhalter, falls ein Archiv-Eintrag keine Vorschau-URL enthält.
-function showNoPreview(label) {
-  const frame = document.getElementById("preview-frame");
-  if (!frame) return;
-  delete frame.dataset.previewType;
-  const msg = (window.MSG_NO_PREVIEW || "Keine Vorschau vorhanden").replace(/[<>&]/g, "");
-  frame.removeAttribute("src");
-  frame.srcdoc =
-    '<!doctype html><meta charset="utf-8">' +
-    '<body style="margin:0;height:100vh;display:flex;align-items:center;' +
-    'justify-content:center;font:14px -apple-system,BlinkMacSystemFont,sans-serif;' +
-    'color:#9aa0a6;background:#fff">' + msg + "</body>";
-  scaleMiniPreview();
-  setPreviewHead(label);
-}
-
-// Zurück in die Live-HTML-Vorschau.
-function restoreLivePreview() {
-  const frame = document.getElementById("preview-frame");
-  if (frame) {
-    frame.removeAttribute("src");
-    delete frame.dataset.previewType;
-    frame.srcdoc = "";
-  }
-  setPreviewHead(window.MSG_LIVE_PREVIEW);
-  scaleMiniPreview();
-  schedulePreview(true); // Stammdaten könnten sich geändert haben -> Dedup umgehen
-}
-
 // Replacing the archive panel also replaces its dependency card. Reuse an
 // in-flight check or recent result, but allow retry after a failed request.
 let dependencyCheck;
@@ -2551,7 +2213,7 @@ async function switchArchive(form) {
   });
   try {
     if (await loadSettingsPanel(url.toString(), undefined, keepSelection)) {
-      clearArchivePreview();
+      invoicePreview.clearArchive();
     }
   } finally {
     selects.forEach(select => { select.disabled = false; });
@@ -2638,8 +2300,7 @@ function openSettings(initialSelection = null) {
   const btn = document.getElementById("settings-toggle");
   if (!pane || !content) return;
   settingsOpen = true;
-  if (_previewAbort) _previewAbort.abort();
-  checkMiniPages();
+  invoicePreview.enterArchive();
   // Switch immediately, even when a large or synced archive is slow to read.
   // Never expose the previous panel's actions while fresh data is loading.
   pane.innerHTML = document.getElementById("settings-loading").innerHTML;
@@ -2668,7 +2329,6 @@ function closeSettings() {
   const btn = document.getElementById("settings-toggle");
   settingsOpen = false;
   ++settingsPanelLoadId; // Ignore responses from requests made before closing.
-  lastPreviewUrl = null;
   if (pane) {
     pane.hidden = true;
     pane.ariaBusy = "false";
@@ -2681,7 +2341,7 @@ function closeSettings() {
     btn.focus(); // Fokus zurück auf den Auslöser
   }
   window.EditorNotifications.announce(window.MSG_SETTINGS_CLOSED);
-  restoreLivePreview();
+  invoicePreview.restoreLive();
 }
 
 async function revealArchiveFile(button) {
@@ -2710,11 +2370,11 @@ async function revealArchiveFile(button) {
   // Archiv-Zeile in der Vorschau zeigen – bei Hover UND bei Tastaturfokus.
   pane.addEventListener("mouseover", (e) => {
     const row = e.target.closest(".arch-row");
-    if (row) previewRow(row);
+    if (row) invoicePreview.showRow(row);
   });
   pane.addEventListener("focusin", (e) => {
     const row = e.target.closest(".arch-row");
-    if (row) previewRow(row);
+    if (row) invoicePreview.showRow(row);
   });
   // Enter/Leertaste auf einer fokussierten Zeile öffnet das PDF.
   pane.addEventListener("keydown", (e) => {
@@ -2732,7 +2392,7 @@ async function revealArchiveFile(button) {
       e.preventDefault();
       loadSettingsPanel(pageLink.href, undefined, true).then(loaded => {
         if (loaded) {
-          clearArchivePreview();
+          invoicePreview.clearArchive();
           pane.querySelector(".archive-card")?.scrollIntoView({block: "start"});
         }
       });
@@ -2798,8 +2458,8 @@ async function revealArchiveFile(button) {
           if (response.ok) {
             // A different invoice may have gained focus during the request.
             const row = del.closest(".arch-row");
-            if (row?.dataset.previewUrl === lastPreviewUrl) clearArchivePreview();
             if (row) {
+              invoicePreview.clearArchive(row);
               window.ArchiveSelection?.removeEntry(row);
               row.remove();
             }
