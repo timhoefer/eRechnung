@@ -92,6 +92,7 @@ from invoice_validation import (
     ValidatedInputs,
     parse_items,
     read_invoice_header,
+    valid_seller_email,
     validate_invoice_inputs,
 )
 from issuer_store import SELLER_FIELDS, valid_seller
@@ -1035,7 +1036,7 @@ def _guard_archive_action() -> None:
     revision = request.args.get("archive_revision")
     if revision is None:
         return  # Direct routes without a displayed row retain their existing checks.
-    if request.endpoint == "index":
+    if request.endpoint in {"index", "data_dir_set"}:
         filename = request.args.get("correction_source") or request.args.get("from")
     elif request.endpoint == "export_csv":
         filename = request.args.get("file")
@@ -1328,6 +1329,8 @@ def save_seller_form() -> tuple[dict, int]:
     updated_revision = seller_revision(updated)
     if not expected or (expected != current_revision and updated_revision != current_revision):
         return {"ok": False, "message": translate(get_ui_lang(request))["master_conflict"]}, 409
+    if not valid_seller_email(updated.get("email", "")):
+        return {"ok": False, "message": translate(get_ui_lang(request))["input_seller_email_invalid"]}, 422
     # A repeated identical save is harmless, including normalization of old files.
     if updated_revision != current_revision:
         existing_details = any(seller.get(key) for key in (*SELLER_FIELDS, "logo", "accounts")
@@ -1414,23 +1417,49 @@ def previous_customer_name(form) -> str:
     return form.get("_customer_identity", form.get("prev_name", "")).strip()
 
 
+def _customer_revision(record: dict) -> str:
+    return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+
+
+def _editor_customers() -> list[dict]:
+    """Disambiguate legacy names in the editor without changing the saved format."""
+    customers = load_customers()
+    counts = Counter(c["name"].strip().lower() for c in customers)
+    for customer in customers:
+        if counts[customer["name"].strip().lower()] > 1:
+            customer["_selection"] = _customer_revision(customer)
+        else:
+            customer.pop("_selection", None)
+    return customers
+
+
+def _saved_selection() -> dict:
+    if "selected_customer" not in g:
+        return {}
+    return {"selection": _customer_revision(g.selected_customer)}
+
+
 def confirm_customer_changes(customers: list[dict], before: list[dict] | None = None) -> None:
     if has_request_context():
         if before is None:
             before = load_customers()
         details = []
         removed = False
-        # Preserve first-match semantics even in older lists with duplicate names.
-        by_name: dict[str, dict] = {}
-        for customer in customers:
-            by_name.setdefault(customer.get("name", "").lower(), customer)
-        previous = previous_customer_name(request.form).lower()
-        replacement = request.form.get("buyer_name", "").strip().lower()
-        for old in before:
-            # Use the same identity comparison as prepare_customer_update/delete.
-            # casefold() would conflate distinct saved names such as Straße/Strasse.
-            name = old.get("name", "").lower()
-            new = by_name.get(replacement if name == previous else name, {})
+        # Updates keep list order, including renames. Deletion removes just
+        # the selected record, so compare only that record against an empty row.
+        if request.endpoint == "customers_delete":
+            name = request.form.get("buyer_name", "").strip()
+            selected = _customer_target(before, name, "")
+            if selected is None or [old for old in before if old is not selected] != customers:
+                raise CustomerSelectionMissing
+            before_rows = [selected]
+            after_rows: list[dict] = [{}]
+        else:
+            before_rows = before
+            after_rows = customers[:len(before)]
+            if len(before_rows) != len(after_rows):
+                raise CustomerSelectionMissing
+        for old, new in zip(before_rows, after_rows, strict=True):
             removed = removed or not new
             for detail in change_details(old, new):
                 detail["label"] = f'{old.get("name", "")} · {detail["label"]}'
@@ -1488,6 +1517,10 @@ class CustomerSelectionMissing(CustomerNameConflict):
     message_key = "customer_selection_missing"
 
 
+class CustomerSelectionAmbiguous(CustomerNameConflict):
+    message_key = "customer_selection_ambiguous"
+
+
 @app.errorhandler(CustomerNameConflict)
 def customer_name_conflict(error):
     message = translate(get_ui_lang(request))[error.message_key]
@@ -1502,11 +1535,23 @@ def customer_name_conflict(error):
 def _customer_target(customers: list[dict], name: str, previous_name: str) -> dict | None:
     # A missing selection is never permission to create or switch customers.
     key = (previous_name or name).lower()
-    target = next((c for c in customers if c["name"].lower() == key), None)
+    matches = [c for c in customers if c["name"].strip().lower() == key]
+    revision = request.form.get("_customer_revision") if has_request_context() else None
+    target: dict | None
+    if revision or len(matches) > 1:
+        selected = [c for c in matches if _customer_revision(c) == revision]
+        if len(selected) != 1:
+            raise CustomerSelectionAmbiguous
+        # Return the updated revision after an in-place edit to a duplicate.
+        target = selected[0]
+        if key == name.lower() and len(matches) > 1:
+            g.selected_customer = target
+    else:
+        target = matches[0] if matches else None
     if previous_name:
         if target is None:
             raise CustomerSelectionMissing
-        if any(c is not target and c["name"].lower() == name.lower() for c in customers):
+        if key != name.lower() and any(c["name"].strip().lower() == name.lower() for c in customers):
             raise CustomerNameConflict
     return target
 
@@ -1538,7 +1583,7 @@ def _save_reviewed_customer(buyer: dict, previous: str, before: list[dict]) -> b
     names = {previous.lower(), buyer["name"].lower()} - {""}
 
     def affected(records):
-        return [c for c in records if c["name"].lower() in names]
+        return [c for c in records if c["name"].strip().lower() in names]
 
     if affected(before) != affected(latest):
         return False
@@ -1868,7 +1913,7 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         treatments=TAX_TREATMENTS,
         buyer_states=BUYER_STATES,
         defaults=defaults,
-        customers=load_customers(),
+        customers=_editor_customers(),
         units=UNITS,
         draft=draft,
         submitted_form=submitted_form.to_dict(flat=False) if submitted_form is not None else None,
@@ -1920,7 +1965,7 @@ def customers_autosave():
     if not buyer["name"]:
         return ("", 204)
     upsert_customer(buyer, previous_customer_name(request.form))
-    return {"name": buyer["name"], "customer": buyer}
+    return {"name": buyer["name"], "customer": buyer, **_saved_selection()}
 
 
 @app.route("/customers/items/save", methods=["POST"])
@@ -1938,7 +1983,7 @@ def customers_items_save():
     if not items:
         return {"ok": False, "error": "no_items", "message": ui["need_item"]}, 400
     saved = save_customer_items(name, items, buyer_from_form(request.form), previous_customer_name(request.form))
-    return {"ok": True, "name": name, "items": saved, "customers": load_customers()}
+    return {"ok": True, "name": name, "items": saved, "customers": _editor_customers(), **_saved_selection()}
 
 
 @app.route("/customers/save", methods=["POST"])
@@ -1957,7 +2002,7 @@ def customers_save():
     # Per fetch (JS): kein Redirect/Reload -> Scrollposition bleibt, Toast statt Banner;
     # aktualisierte Kundenliste mitliefern, damit die Combobox frisch bleibt.
     if is_fetch:
-        return {"ok": True, "message": msg, "customers": load_customers()}
+        return {"ok": True, "message": msg, "customers": _editor_customers(), **_saved_selection()}
     flash(msg, "ok")
     return redirect(url_for("index"))
 
@@ -1966,10 +2011,7 @@ def customers_save():
 def customers_delete():
     name = request.form.get("buyer_name", "").strip()
     customers = load_customers()
-    match = next(
-        (c for c in customers if c.get("name", "").strip().lower() == name.lower()),
-        None,
-    ) if name else None
+    match = _customer_target(customers, name, "") if name else None
     ui = translate(get_ui_lang(request))
     is_fetch = request.headers.get("X-Requested-With") == "fetch"
     if match:
@@ -1980,7 +2022,7 @@ def customers_delete():
         msg, ok = ui["customer_not_found"], False
     # Per fetch (JS): kein Reload -> Scrollposition bleibt, Toast; frische Kundenliste mit.
     if is_fetch:
-        return {"ok": ok, "message": msg, "customers": load_customers()}
+        return {"ok": ok, "message": msg, "customers": _editor_customers()}
     flash(msg, "ok" if ok else "err")
     return redirect(url_for("index"))
 
@@ -2280,10 +2322,13 @@ def _review_export_customer(buyer: dict) -> _CustomerReview:
     before = load_customers()
     try:
         customers = prepare_customer_update(buyer, previous, existing=before)
-    except CustomerSelectionMissing:
-        # A confirmed export may already have renamed this customer. Allow the
-        # old form only to retrieve that exact invoice, without a customer write.
-        if prepare_customer_update(buyer, existing=before) != before:
+    except (CustomerSelectionMissing, CustomerSelectionAmbiguous) as error:
+        # A previous export may have renamed the customer or changed the
+        # selected duplicate's revision. Only a single unchanged buyer may
+        # retrieve that exact receipt. Never use a stale selection to write.
+        if isinstance(error, CustomerSelectionAmbiguous) and not (previous and request.form.get("_customer_revision")):
+            raise
+        if sum((customer | buyer) == customer for customer in before) != 1:
             raise
         return _CustomerReview(previous, before, reuse_only=True)
     confirm_customer_changes(customers, before)
@@ -2565,6 +2610,9 @@ def archive_delete():
                 return {"ok": False, "message": message}, 409
             flash(message, "err")
             return render_template("validate.html", result=None, depinfo={}, **_settings_context()), 409
+        if request.form.get("refresh_references") == "1":
+            return {"ok": True, "issuer": current_issuer(), "issuer_scope": issuer_scope(),
+                    "ref_invoices": archived_invoices(), "used_numbers": used_invoice_numbers()}
         flash(ui["invoice_deleted"], "ok")
     return redirect(url_for("validate"))
 
@@ -2966,11 +3014,23 @@ def _moved_editor(scope: str) -> dict:
         updates["form_url"] = url_for("index")
         action = _archive_action(output_dir() / g.correction_source, current_issuer(), scope)
         updates["reload_url"] = url_for("index", **action)
+    elif "template_original" in g:
+        source = request.args["from"]
+        action = _archive_action(output_dir() / source, current_issuer(), scope)
+        if load_draft(source) != g.template_original:
+            raise ArchiveError("revision_conflict", "Template changed during move.")
+        updates["form_url"] = url_for("index")
+        updates["reload_url"] = url_for("index", **{"from": source}, **action)
     return updates
 
 
 @app.route("/data-dir", methods=["POST"])
 def data_dir_set():
+    if request.args.get("from") and request.headers.get("X-Requested-With") == "fetch":
+        g.template_original = load_draft(request.args["from"])
+        if g.template_original is None:
+            raise ArchiveError("revision_conflict", "Missing template before move.")
+        _guard_archive_action()
     ok, key = set_data_dir(request.form.get("data_dir", ""))
     if _config_state.pending_move == CONFIG_FILE:
         return _unavailable_folder("data_dir_move_incomplete")

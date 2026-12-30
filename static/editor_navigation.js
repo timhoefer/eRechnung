@@ -109,6 +109,8 @@ window.EditorNavigation = (() => {
       try {
         preview.cancel();
         if (!await flush({waitForCustomer: true}) || busy()) return;
+        // A dialog opened during saving can hold edits outside the draft.
+        if (document.querySelector("dialog[open]")) return;
         const target = saveDraft();
         const panel = settings();
         if (panel.open) saveSettings(panel.url);

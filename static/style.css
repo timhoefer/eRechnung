@@ -151,6 +151,8 @@ header .invoice-number { white-space: pre-wrap; overflow-wrap: anywhere; }
   padding: calc(5px - var(--button-label-offset)) 10px calc(5px + var(--button-label-offset)); border: 1px solid var(--line); border-radius: 8px;
 }
 .langswitch a.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+#form-content[inert][aria-busy="true"], #settings-pane[inert][aria-busy="true"] { opacity: .65; }
+.form-pane:has([inert][aria-busy="true"]) { cursor: progress; }
 /* Theme-Umschalter (Hell/Dunkel) */
 .header-controls { display: flex; align-items: center; gap: 8px; }
 

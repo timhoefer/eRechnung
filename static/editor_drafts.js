@@ -88,6 +88,7 @@ window.EditorDrafts = (() => {
     return {
       fields, items,
       customerIdentity: data._customer_identity?.[0],
+      customerRevision: data._customer_revision?.[0],
       review: {
         designChanged: !!data._review_design,
         designRevision: data.design_revision?.[0],

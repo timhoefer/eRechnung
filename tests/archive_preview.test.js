@@ -29,7 +29,7 @@ function loadApp(navigation) {
   }
   const context = vm.createContext({
     document,
-    window: Object.assign(new EventTarget(), {navigation, MSG_LIVE_PREVIEW: "Live preview"}),
+    window: Object.assign(new EventTarget(), {navigation, stop() {}, MSG_LIVE_PREVIEW: "Live preview"}),
     sessionStorage: { getItem: () => null },
     InvoiceCalc: require("../static/calc.js"),
     InvoiceItems: require("../static/invoice_items.js"),
@@ -111,6 +111,9 @@ test("a design saved during language switch reaches the preview after a silent c
   await app.editorNavigation.switchLanguage("/setlang/en");
   assert.equal(elements["preview-frame"].srcdoc, "before");
   app.window.dispatchEvent(new Event("pointerdown"));
+  assert.equal(elements["preview-frame"].srcdoc, "before");
+  app.window.dispatchEvent(Object.assign(new Event("keydown"), {key: "Escape"}));
+  await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(elements["preview-frame"].srcdoc, "after");
 });
@@ -145,6 +148,8 @@ for (const outcome of ["abort", "back", "superseded", "no navigation API"]) {
       assert.equal(elements["preview-label"].textContent, "Preview paused");
       app.window.dispatchEvent(new Event("keydown"));
       app.window.dispatchEvent(new Event("pointerdown"));
+      assert.deepEqual(requests, ["A"]);
+      app.window.dispatchEvent(Object.assign(new Event("keydown"), {key: "Escape"}));
     } else {
       attempt.abort();
       if (outcome === "superseded") {

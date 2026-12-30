@@ -144,8 +144,12 @@ def test_stopped_navigation_during_preview_debounce(live_page, stop):
     # A transport cancellation may not deliver a navigation abort signal.
     if exporting:
         expect(page.locator("#preview-label")).to_have_text("Vorschau pausiert")
+    if stop == "language-request" and page.locator("#cancel-language").is_visible():
+        # A silent cancellation has no signal distinguishing it from a slow GET.
+        page.locator("#cancel-language").click()
     if not devtools:
         price.click()
+    expect(price).to_be_editable()
     expect(total).to_have_text("EUR 238.00")
     expect(page.locator("#preview-label")).to_have_text("Live-Vorschau")
     if exporting:
