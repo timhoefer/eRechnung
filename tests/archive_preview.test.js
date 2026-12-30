@@ -45,7 +45,7 @@ function loadApp(navigation) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../static", name), "utf8"), context);
   }
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);
-  for (const script of ["preview_layout.js", "preview_drawer.js", "invoice_preview.js"]) {
+  for (const script of ["editor_drafts.js", "preview_layout.js", "preview_drawer.js", "invoice_preview.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/", script), "utf8"), context);
   }
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8"), context);
