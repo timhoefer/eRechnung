@@ -432,7 +432,7 @@ def test_superseded_language_switch_cannot_repopulate_a_new_invoice(live_page, f
     expect(page.locator("[name=buyer_name]")).to_have_value("")
     expect(price).to_have_value(default_price)
     expect(page.locator("[name=ref_number]")).to_have_value("")
-    assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(languageDraftKey()))")
+    assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(window.EditorDrafts.key()))")
     assert not page.evaluate("location.hash")
 
 
@@ -468,17 +468,19 @@ def test_master_reload_restores_the_draft_only_at_its_destination(live_page, fas
     expect(page.locator("[name=buyer_name]")).to_have_value(expected["buyer_name"])
     expect(page.locator("[name=unit_price]")).to_have_value(expected["unit_price"])
     expect(reference).to_have_value("" if stop else "TEMP-OTHER-INVOICE")
-    assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(languageDraftKey()))")
+    assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(window.EditorDrafts.key()))")
     assert not page.evaluate("location.hash")
 
 
-@pytest.mark.parametrize("handoff", ["session", "interrupted", "blocked"])
+@pytest.mark.parametrize("handoff", ["session", "interrupted", "blocked", "missing_helper"])
 def test_cancelled_customer_confirmation_restores_only_the_intended_invoice(live_page, fast_generation, handoff):
     from playwright.sync_api import expect
 
     m._write_json(m.CUSTOMERS_FILE, [{"name": FORM["buyer_name"], "city": "Nürnberg", "country": "DE"}])
     if handoff == "blocked":
         block_session_storage(live_page[0])
+    if handoff == "missing_helper":
+        live_page[0].route("**/static/invoice_draft.js*", lambda route: route.abort())
     page = open_editor(live_page)
     fill_invoice(page)
     page.locator("#doc_type").select_option("381")
@@ -500,7 +502,7 @@ def test_cancelled_customer_confirmation_restores_only_the_intended_invoice(live
             expect(page.locator("#change-cancel-error")).to_be_visible()
         with page.expect_navigation() as restored:
             cancel.click()
-        if handoff == "blocked":
+        if handoff in ("blocked", "missing_helper"):
             request = restored.value.request
             assert request.method == "POST" and "/generate" in request.url
             fields = parse_qs(request.post_data, keep_blank_values=True)
@@ -508,7 +510,7 @@ def test_cancelled_customer_confirmation_restores_only_the_intended_invoice(live
     assert page.locator("[name=buyer_name]").input_value() == ("" if stop else FORM["buyer_name"])
     assert page.locator("[name=ref_number]").input_value() == ("" if stop else "TEMP-OTHER-INVOICE")
     if handoff != "blocked":
-        assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(languageDraftKey()))")
+        assert not page.evaluate("Object.keys(sessionStorage).some(k => k.startsWith(window.EditorDrafts.key()))")
     assert m.load_customers()[0]["city"] == "Nürnberg"
     assert not list(m.OUTPUT_DIR.glob("*.json"))
 
