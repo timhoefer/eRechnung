@@ -3,6 +3,7 @@ import csv
 import io
 import json
 
+import pytest
 from helpers import write_invoice_pdf
 from lxml import html
 from test_archive_selection import COMPANY, FILE, RETIRED, YEAR
@@ -20,6 +21,35 @@ def _selection(client):
 def _rows(response):
     assert response.status_code == 200
     return list(csv.DictReader(io.StringIO(response.data.decode("utf-8-sig")), delimiter=";"))
+
+
+@pytest.mark.parametrize("language,delimiter,column", [("de", ";", "Aussteller"), ("en", ",", "Issuer")])
+@pytest.mark.parametrize("selection", [False, True])
+def test_issuer_names_stay_distinct_after_csv_escaping(archive, language, delimiter, column, selection):
+    client, folders = archive
+    client.set_cookie("lang", language)
+    # The second issuer's label is "=Company". Spreadsheet escaping adds
+    # precisely the apostrophe that is already part of the first label.
+    seller = folders["default"].parent / "seller.json"
+    profile = json.loads(seller.read_bytes())
+    seller.write_text(json.dumps({**profile, "profile_label": "'=Company"}))
+    if selection:
+        action, entries = _selection(client)
+        response = client.post(action, json={"entries": entries})
+    else:
+        response = client.get("/export/csv?issuer=all")
+    assert response.status_code == 200
+    rows = list(csv.DictReader(io.StringIO(response.data.decode("utf-8-sig")), delimiter=delimiter))
+    assert len(rows) == (3 if selection else 4)  # The full export includes OLD.
+    customer = "Kunde" if language == "de" else "Customer"
+    expected = {
+        "Studio customer": "'=Company [default]",
+        "'=Company customer": f"'=Company [{COMPANY}]",
+        "Retired customer": f"Retired [{RETIRED}]",
+    }
+    if not selection:
+        expected["Test Customer"] = "'=Company [default]"
+    assert {row[customer]: row[column] for row in rows} == expected
 
 
 def test_damaged_prior_year_blocks_date_range_but_not_explicit_selection(archive):

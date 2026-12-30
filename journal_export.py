@@ -64,9 +64,14 @@ def _filename(lang: str, period: Period, only: str | None, selection: bool) -> s
 def _issuer_labels(profiles: dict[str, dict]) -> dict[str, str]:
     # Use the same labels across selections and date ranges. If any collide,
     # append IDs to all, including literal names such as "Acme [default]".
-    labels = {p["label"].strip().casefold() for p in profiles.values()}
+    # A leading apostrophe inserted by _csv_safe may already be part of
+    # another name. Check both forms, but escape only when writing the row.
+    labels = [p["label"] for p in profiles.values()]
+    names = {label.strip().casefold() for label in labels}
+    cells = {_csv_safe(label).strip().casefold() for label in labels}
+    ambiguous = len(names) < len(labels) or len(cells) < len(labels)
     return {
-        identity: (f"{p['label']} [{identity}]" if len(labels) < len(profiles) else p["label"])
+        identity: (f"{p['label']} [{identity}]" if ambiguous else p["label"])
         for identity, p in profiles.items()
     }
 

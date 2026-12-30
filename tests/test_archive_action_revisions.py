@@ -470,6 +470,31 @@ def test_receipt_must_not_link_to_replacement(client, fast_generation, monkeypat
         assert client.get(link).status_code == 409
 
 
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+def test_selection_rechecks_revision_after_read(client, fast_generation, monkeypatch, profile):
+    sync = replacement(client, profile)
+    issue(client, buyer_name="Alpha", profile=profile)
+    page = html.fromstring(client.get("/settings/panel").data)
+    entries = [json.loads(v) for v in page.xpath('//*[@data-archive-entry]/@value')]
+    original = invoice_archive.archive_row_revision
+    swapped = False
+
+    def replace_after_check(document, issuer):
+        nonlocal swapped
+        observed = original(document, issuer)
+        if not swapped:
+            assert observed == entries[0][2]
+            swapped = True
+            sync()
+        return observed
+
+    monkeypatch.setattr(invoice_archive, "archive_row_revision", replace_after_check)
+    response = client.post(page.get_element_by_id("archive-selection").get("action"), json={"entries": entries})
+    assert swapped
+    assert response.status_code == 409
+    assert "Content-Disposition" not in response.headers
+
+
 @pytest.mark.parametrize("kind", ["download", "view", "preview", "single_csv", "selection", "xml", "zip", "reveal"])
 def test_swap_after_first_revision_check(client, fast_generation, monkeypatch, kind):
     profile = "xrechnung" if kind in {"xml", "zip"} else "en16931"
