@@ -1,7 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
+const {startEditor} = require("./editor_fixture.js");
 const vm = require("node:vm");
 
 function loadApp(navigation) {
@@ -41,15 +40,7 @@ function loadApp(navigation) {
     setTimeout: () => 1,
     clearTimeout() {},
   });
-  for (const name of ["editor_dialogs.js", "editor_dropdowns.js", "editor_format.js", "editor_notifications.js", "editor_autosave.js"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "../static", name), "utf8"), context);
-  }
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/invoice_draft.js"), "utf8"), context);
-  for (const script of ["editor_drafts.js", "preview_layout.js", "preview_drawer.js", "invoice_preview.js"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/", script), "utf8"), context);
-  }
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8"), context);
-  context.preview = vm.runInContext("invoicePreview", context);
+  startEditor(context);
   return { app: context, elements };
 }
 
@@ -117,7 +108,7 @@ test("a design saved during language switch reaches the preview after a silent c
     app.updatePreview(true);
     return true;
   };
-  await app.switchLanguage("/setlang/en");
+  await app.editorNavigation.switchLanguage("/setlang/en");
   assert.equal(elements["preview-frame"].srcdoc, "before");
   app.window.dispatchEvent(new Event("pointerdown"));
   await new Promise(resolve => setImmediate(resolve));
@@ -146,7 +137,7 @@ for (const outcome of ["abort", "back", "superseded", "no navigation API"]) {
     await new Promise(resolve => setImmediate(resolve));
     form.note = "B";
     app.schedulePreview();
-    await app.switchLanguage("/setlang/en");
+    await app.editorNavigation.switchLanguage("/setlang/en");
     assert.deepEqual(requests, ["A"]);
     if (outcome === "back") {
       app.window.dispatchEvent(Object.assign(new Event("pageshow"), {persisted: true}));
