@@ -2438,7 +2438,11 @@ def test_designer_overview_centers_full_page_keeps_scrolling_and_zoom_fits_regio
     assert_fits(closing)
     page.locator('#design-preview-back').click()
     # Changing just the height also recalculates the fit, including mobile.
+    # The previous size can still report "ready" until ResizeObserver runs.
+    # Wait for the new layout before checking its scale and centering.
+    old_height = page.locator('.design-stage').evaluate('el => el.clientHeight')
     page.set_viewport_size({'width': viewport[0], 'height': viewport[1] - 100})
+    page.wait_for_function("old => document.querySelector('.design-stage').clientHeight < old", arg=old_height)
     assert_overview()
     page.locator('#design-sample').select_option('short')
     expect(preview.locator('.designer-page')).to_have_count(1)
