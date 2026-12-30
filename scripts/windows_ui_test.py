@@ -428,17 +428,23 @@ def verify_revision_history(page, pdf, number, screenshot):
     page.locator("#change-confirm-button").click()
     expect(page.locator("#revision-notice")).to_be_visible()
     expect(page.locator("#invoice-number")).to_have_value(number)
-    order_reference = json.loads(original["json"])["invoice"].get("order_reference")
+    archived = json.loads(original["json"])
+    order_reference = archived["invoice"].get("order_reference")
     if order_reference:
         expect(page.locator("#order-reference-row")).to_be_visible()
         expect(page.locator("#order-reference")).to_have_value(order_reference)
-    page.locator('#invoice-form [name="description"]').fill("Windows UI Testleistung corrected")
+    # The notice and order reference are server-rendered, the items are not.
+    description = page.locator('#invoice-form [name="description"]')
+    expect(description).to_have_value(archived["items"][0]["description"])
+    corrected = "Windows UI Testleistung corrected"
+    description.fill(corrected)
     page.locator("#generate-btn").click()
     wait_for_invoice_result(page, pdf.name)
     expect(page.locator(".status.err")).to_have_count(0)
     assert (output.parent / "seller.json").read_bytes() == seller_before
     current = json.loads((output / f"{stem}.json").read_text("utf-8"))
     assert current["invoice"].get("order_reference") == order_reference
+    assert current["items"][0]["description"] == corrected
     previous = output / ".versions" / stem / current["_archive"]["revision_id"]
     for extension, content in original.items():
         assert (previous / f"{stem}.{extension}").read_bytes() == content

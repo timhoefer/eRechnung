@@ -2251,6 +2251,10 @@ let restoredFromLang = false;
 })();
 
 if (!restoredFromLang) applyDraft();
+// Even a plain GET can restore a local draft via its URL fragment. Keep the
+// inputs in FormData but block editing and export until restoration finishes.
+document.getElementById("invoice-form")?.removeAttribute("inert");
+document.getElementById("generate-btn")?.removeAttribute("inert");
 // Without a matching option FormData omits the field, which is indistinguishable
 // from an old client using defaults. Keep an explicit empty first option across
 // retries and language switches. Native required blocks it until a valid choice.
