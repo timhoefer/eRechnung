@@ -3,7 +3,11 @@
 import json
 
 import pytest
+from helpers import export_invoice
 from test_browser_workflows import fill_invoice
+from test_invoice_revisions import begin, save
+from test_issuer_profiles import FORM
+from test_issuer_profiles import fast_generation as fast_generation
 from test_review_regressions import seed_archive
 from test_updates_browser import browser as browser
 from test_updates_browser import client as client
@@ -197,4 +201,45 @@ def test_archive_recheck_waits_for_optout(update_page, client, monkeypatch, succ
         page.locator(".back-link a").click()
         expect(page.locator("#invoice-form")).to_be_visible()
         page.wait_for_load_state("networkidle")
+    fetch.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["history", "delete"])
+@pytest.mark.parametrize("successful", [False, True])
+def test_archive_actions_wait_for_optout(update_page, client, fast_generation, action, successful):
+    """The standalone archive must keep a failed opt-out visible before leaving."""
+    from playwright.sync_api import expect
+
+    page, base, fetch = update_page
+    client.post("/updates/preference", json={"enabled": True})
+    assert export_invoice(client, data=FORM).status_code == 200
+    if action == "history":
+        assert save(client, begin(client), description="Second").status_code == 200
+    page.goto(base + "/validate")
+    held = hold_first_request(page, "**/updates/preference")
+    box = page.locator("#auto-update-checks")
+    with page.expect_request("**/updates/preference"):
+        box.uncheck()
+    page.locator(".row-menu summary").click()
+    target = page.locator("a[data-archive-history]" if action == "history" else ".js-delete")
+    destination = target.evaluate("element => element.href")
+    target.click()
+    expect(box).to_be_disabled()
+    dialog = page.locator("#change-confirmation")
+    expect(dialog).to_be_hidden()
+    if not successful:
+        held.pop().fulfill(status=503, json={"error": "storage"})
+        expect(page.locator("#update-preference-error")).to_be_visible()
+        expect(box).to_be_checked()
+        expect(dialog).to_be_hidden()
+        assert page.url == base + "/validate"
+        assert app._update_preference() is True
+    else:
+        held.pop().continue_()
+        if action == "history":
+            expect(page).to_have_url(destination)
+        else:
+            expect(dialog).to_be_visible()
+            page.locator('#change-confirmation [value="cancel"]').click()
+        assert app._update_preference() is False
     fetch.assert_not_called()

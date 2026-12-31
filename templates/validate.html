@@ -87,6 +87,8 @@
         body.append("filename", btn.dataset.filename);
         btn.disabled = true;
         try {
+          // Finish a pending opt-out before asking to delete and reloading.
+          if (await window.UpdateChecks?.waitForPreference() === false) return;
           const response = await window.ChangeConfirmation.fetch(btn.dataset.url, {method: "POST", body});
           if (response.ok) location.reload();
           else alert((await response.json().catch(() => ({}))).message || {{ t.action_failed|tojson }});

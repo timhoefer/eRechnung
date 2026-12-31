@@ -492,7 +492,7 @@
     if (event.target.closest("[data-prepare-backup]")) prepareBackup();
     if (event.target.closest("#check-updates-btn")) checkUpdates(true);
     // The standalone validation page does not load the editor's switchLanguage.
-    const link = event.target.closest(".langswitch a, .back-link a, a[data-load-invoice], a[data-archive-page]");
+    const link = event.target.closest(".langswitch a, .back-link a, a[data-load-invoice], a[data-archive-page], a[data-archive-history]");
     if (saving && link && !document.getElementById("invoice-form") && !event.defaultPrevented &&
         !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
       event.preventDefault();
