@@ -27,7 +27,7 @@ Downloads, prerequisites, installation and app builds are covered together in th
 The first time you open a version with this feature, choose **Enable automatic checks**
 or **Check manually only**. You can change this under **Settings → App version** at
 any time. You can also select **Check for updates** there to check immediately.
-You decide when to download and install an update.
+You decide whether to download updates automatically.
 
 If you opt in, eRechnung checks GitHub in the background when the app opens.
 Automatic checks run at most once every 24 hours, including failed attempts.
@@ -45,6 +45,32 @@ customer details and company data stay on your device. The app saves your choice
 in `update-check.json` next to `config.json`. While automatic checks are enabled,
 it also saves the time of the last attempt and any release notices there.
 The separate check for drafthorse on PyPI runs only when you request it.
+
+### Optional desktop downloads
+
+On supported installations, open **Settings → App version** and select
+**Automatically download available updates**. This option is off by default
+and requires automatic checks. Downloads make additional connections to GitHub
+and its file servers. The requested file reveals the target platform and new
+version. The app caches the package under `update-cache` next to `config.json`.
+
+**Install now** appears once eRechnung has verified the signed package details
+and the downloaded file. Save your work in all windows and confirm installation.
+The app backs up your active data folder before installation. If the backup fails
+or the active folder has changed, installation stops. After a successful backup,
+the app checks the platform signature and prepares the update. Once prompted,
+quit the app yourself and reopen it when installation finishes. Turn off automatic
+downloads before quitting to cancel a pending installation. A forced exit
+requires fresh confirmation.
+
+If several instances of eRechnung are open, only one can queue the verified
+package for installation. If the handoff fails when you quit, the app shows
+**Installation failed** the next time it opens. Select **Check for updates**
+under **Settings → App version**. Confirm the installation again after the
+download finishes.
+
+You can still use the release link for manual downloads if the package details
+are missing or invalid, or if your installation does not support this feature.
 
 ## Languages (German / English)
 

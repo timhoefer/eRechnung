@@ -36,6 +36,19 @@
 [data-update-message] { white-space: pre-line; overflow-wrap: anywhere; }
 label.check.update-preference { margin-top: 16px; padding: 0; font-size: var(--text-base); }
 #update-privacy { margin-top: 4px; }
+.update-download-preference { padding-left: 22px; }
+.update-download-preference:has(input:disabled) label { color: var(--muted); cursor: default; }
+#update-download-hint { margin-top: 4px; }
+#update-download-state { margin: 10px 0; }
+#update-download-state button { margin-left: 6px; }
+#update-download-status { color: var(--muted); }
+#update-download-status:is([data-state="failed"], [data-state="install_failed"]) { color: var(--err); }
+#update-download-status:is([data-state="ready"], [data-state="queued"]) { color: var(--ok); }
+#update-actions .update-release-link {
+  order: -1; margin-right: auto; align-self: center; padding: 6px 0;
+  background: transparent; color: var(--ink); text-decoration: underline;
+  text-underline-offset: 3px; font-size: var(--text-sm);
+}
 
 body:has(.update-dialog[open]) { overflow: hidden; }
 dialog.update-dialog {

@@ -41,6 +41,7 @@ assets/icon_master.png
 .erechnung.lock
 .erechnung.config.lock
 .erechnung-updates.lock
+update-cache/
 
 # Windows build inventory
 /native-packages.txt

@@ -9,7 +9,7 @@ import os
 import sys
 import threading
 
-from werkzeug.serving import make_server
+from werkzeug.serving import WSGIRequestHandler, make_server
 
 # Windowed Windows executables have no console. Keep diagnostics from packaged
 # self-tests (including import failures) in the CI log directory.
@@ -27,7 +27,10 @@ def _selftest() -> int:
     und validiert sie (lxml + saxonche). Nutzt eigene Testdaten und fasst die
     echten Nutzerdaten nicht an. Exit 0 = ok. Für den Build-Check."""
     import app as appmod
+    import update_packages
 
+    if update_packages.PUBLIC_KEY:
+        update_packages.verifier()  # Ensure the enabled build includes the verifier and the pinned key.
     # Check the packaged trust store offline, without contacting GitHub.
     if sys.platform in {"darwin", "win32"} and not app_updates.tls_context().cert_store_stats()["x509_ca"]:
         print("[selftest] No trusted root certificates available")
@@ -104,6 +107,34 @@ def _show_startup(window) -> None:
         windows_startup.show_startup(window.native)
 
 
+def _configure_updates() -> None:
+    import update_packages
+
+    if not getattr(sys, "frozen", False) or not update_packages.PUBLIC_KEY or os.environ.get("ERECHNUNG_TEST_MODE"):
+        return
+    try:
+        update_packages.verifier()
+        if sys.platform == "darwin":
+            import macos_update
+
+            if macos_update.supported():
+                app.config.update(UPDATE_PLATFORM="macos", UPDATE_INSTALLER=macos_update)
+        elif sys.platform == "win32":
+            import windows_update
+
+            if windows_update.supported():
+                app.config.update(UPDATE_PLATFORM="windows", UPDATE_INSTALLER=windows_update)
+    except (ValueError, ImportError, OSError):
+        # Keep manual updating available if the packaged trust configuration is invalid.
+        app.logger.warning("Desktop update verification unavailable")
+
+
+class _DesktopRequestHandler(WSGIRequestHandler):
+    # Webviews can preconnect without ever sending a request. Bound idle
+    # socket I/O while still allowing active form handlers to finish.
+    timeout = 5
+
+
 def main() -> None:
     if "--selftest" in sys.argv:
         sys.exit(_selftest())
@@ -113,8 +144,14 @@ def main() -> None:
     # Läuft im nativen Fenster (kein Browser): Downloads via WKWebView greifen
     # nicht, daher zeigen die Templates stattdessen „Im Finder zeigen".
     app.config["DESKTOP"] = True
+    if "--gui-selftest" not in sys.argv:
+        _configure_updates()
 
     server = make_server("127.0.0.1", 0, app, threaded=True)
+    if app.config.get("UPDATE_INSTALLER"):
+        # Drain pending form submissions before replacing any app resources.
+        server.RequestHandlerClass = _DesktopRequestHandler
+        server.daemon_threads = False
     port = server.server_port
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -160,9 +197,19 @@ def main() -> None:
         server.server_close()
         # Daemon workers can still be writing a just-received opt-out. Avoid
         # waiting for idle browser connections, previews or a GitHub response.
-        if not app_updates.wait_for_preferences():
+        preferences_saved = app_updates.wait_for_preferences()
+        if not preferences_saved:
             app.logger.warning("Timed out waiting for a preference change")
         app.config.pop("BROWSE_FOLDER", None)
+    if app.config.get("UPDATE_INSTALLER"):
+        from app import _current_package, _downloads
+
+        try:
+            # An unresolved opt-out must also cancel any staged handoff.
+            _downloads.finish(app.config["UPDATE_INSTALLER"], _current_package if preferences_saved else lambda: None)
+        except Exception:
+            # No fallback to unverified files. The existing app remains installed.
+            app.logger.exception("Could not complete the pending update")
     if gui_test:
         sys.exit(gui_result[0])
 

@@ -5,12 +5,12 @@
        stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>
   </svg>
-  {{ t.update_badge }} · <span data-update-version></span>
+  <span data-update-title>{{ t.update_badge }}</span> · <span data-update-version></span>
 </button>
 {% endmacro %}
 
 {% macro heading() %}
-  {{ t.update_badge }}
+  <span data-update-title>{{ t.update_badge }}</span>
   <span class="update-tag" data-important="{{ t.update_important }}" data-critical="{{ t.update_critical }}" hidden></span>
   <span class="update-version">{{ t.update_version }} <span data-update-version></span></span>
 {% endmacro %}
@@ -45,14 +45,37 @@
   <p id="update-normal">{{ t.update_normal }}</p>
   <p id="update-recommendation">{{ t.update_recommendation }}</p>
   <p data-backup-status role="status" hidden></p>
-  <div class="modal-actions">
+  {% if update_download_supported %}
+  <p id="update-download-status" role="status" hidden
+     data-downloading="{{ t.update_downloading }}" data-ready="{{ t.update_ready }}"
+     data-unavailable="{{ t.update_unavailable }}" data-expired="{{ t.update_expired }}"
+     data-failed="{{ t.update_failed }}"
+     data-installing="{{ t.update_installing }}" data-queued="{{ t.update_queued }}"
+     data-failure-title="{{ t.update_install_failed_title }}"
+     data-install_failed="{{ t.update_install_failed }}" data-unknown="{{ t.update_status_unknown }}"
+     data-available="{{ t.update_badge }}" data-restart="{{ t.update_restart }}"></p>
+  <p class="update-save-error" id="update-install-error" role="alert" hidden>{{ t.update_install_unsaved }}</p>
+  <div id="update-install-prompt" hidden>
+    <p id="update-install-question">{{ t.update_install_prompt }}</p>
+    <div class="modal-actions">
+      <button id="update-install-cancel" type="button" class="secondary" aria-describedby="update-install-question">{{ t.cancel }}</button>
+      <button id="update-install-confirm" type="button">{{ t.update_install_confirm }}</button>
+    </div>
+  </div>
+  {% endif %}
+  <div class="modal-actions" id="update-actions">
     {{ backup_action() }}
     <button id="update-continue" type="button" class="secondary" data-continue="{{ t.update_continue }}" data-close="{{ t.update_close }}"></button>
-    <a target="_blank" rel="noopener noreferrer" autofocus>{{ t.update_download }}</a>
+    <a target="_blank" rel="noopener noreferrer" data-open="{{ t.update_open }}" data-download="{{ t.update_download }}" autofocus>{{ t.update_download }}</a>
+    {% if update_download_supported %}
+    <button id="update-install" type="button" hidden>{{ t.update_install }}</button>
+    <button id="update-refresh" type="button" hidden>{{ t.update_refresh }}</button>
+    {% endif %}
   </div>
 </dialog>
 
 <script id="update-checks" defer src="{{ url_for('static', filename='updates.js') }}?v={{ asset_version('updates.js') }}"
+        {% if update_download_supported and update_checks_enabled is true and update_download_enabled is true %}data-download{% endif %}
         data-consent-revision="{{ consent_revision }}" data-session="{{ update_session }}"
         {% if update_backup_required %}data-backup-required{% endif %}
         data-scope="{{ archive_scope }}" data-backup-pending="{{ t.update_preparing_backup }}" data-backup-failed="{{ t.backup_failed }}"

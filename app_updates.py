@@ -21,6 +21,8 @@ INTERVAL_NS = 24 * 60 * 60 * 1_000_000_000
 MAX_BYTES = 512 * 1024
 MARKER = "<!-- erechnung-updates-v1"
 LEVELS = ("normal", "important", "critical")
+PACKAGE_MARKER = "<!-- erechnung-packages-v1"
+MAX_ENVELOPE = 4096
 
 _preferences = threading.Condition()
 _pending = 0
@@ -136,7 +138,17 @@ def parse_release(data: dict) -> dict:
                 notices = _notices(json.loads(block), latest)
             except (ValueError, RecursionError):
                 pass  # A broken optional comment must not hide a new release.
-    return {"tag": tag, "notices": notices}
+    release = {"tag": tag, "notices": notices}
+    if isinstance(body, str) and body.count(PACKAGE_MARKER) == 1:
+        block, end, _ = body.partition(PACKAGE_MARKER)[2].partition("-->")
+        if end and _bounded_envelope(block):
+            release["packages"] = block
+    return release
+
+
+def _bounded_envelope(value: Any) -> bool:
+    # The cache is untrusted. Verification is deferred until downloads are enabled.
+    return isinstance(value, str) and 0 < len(value) <= MAX_ENVELOPE and value.isascii()
 
 
 def read_state(path: Path, *, strict: bool = False) -> dict:
@@ -156,9 +168,10 @@ def read_state(path: Path, *, strict: bool = False) -> dict:
         return {}
     release = data.get("release")
     state: dict[str, Any] = {"enabled": data["enabled"], "last_attempt": last}
-    revision = data.get("consent_revision")
-    if isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{32}", revision):
-        state["consent_revision"] = revision
+    for field in ("consent_revision", "check_revision"):
+        revision = data.get(field)
+        if isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{32}", revision):
+            state[field] = revision
     # These counters order checks even if clocks disagree or two requests
     # start in the same tick. An older cache has at most one known result.
     attempt = data.get("attempt_id")
@@ -167,11 +180,26 @@ def read_state(path: Path, *, strict: bool = False) -> dict:
         state.update(attempt_id=attempt, result_id=result_id)
     else:
         state.update(attempt_id=0, result_id=0)
+    if type(data.get("last_success")) is int and 0 < data["last_success"] <= last:
+        state["last_success"] = data["last_success"]
+    if state["enabled"] and data.get("download") is True:
+        state["download"] = True
+        approval = data.get("approval")
+        if isinstance(approval, str) and re.fullmatch(r"[a-f0-9]{32}", approval):
+            state["approval"] = approval
+            # A different check or download consent issues a fresh approval.
+            if data.get("install_claim") == approval:
+                state["install_claim"] = approval
+        failed = data.get("failed_install")
+        if _version(failed):
+            state["failed_install"] = failed
     if isinstance(release, dict):
         tag = release.get("tag")
         latest = _version(tag.removeprefix("v")) if isinstance(tag, str) else ()
         if latest:
             state["release"] = {"tag": tag, "notices": _notices(release.get("notices"), latest)}
+            if _bounded_envelope(release.get("packages")):
+                state["release"]["packages"] = release["packages"]
             # A manual-only result falls after the attempt visible at its
             # start, possibly before any numbered attempt has been made.
             manual_order = data.get("manual_order")

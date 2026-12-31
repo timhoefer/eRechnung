@@ -5,7 +5,10 @@
   const closeDetails = document.getElementById("update-continue");
   const badge = document.getElementById("update-badge");
   const config = document.getElementById("update-checks");
+  const download = document.getElementById("update-download-status");
+  const validVersion = value => typeof value === "string" && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(value);
   const startup = config.hasAttribute("data-startup");
+  let downloadEnabled = config.hasAttribute("data-download");
   let automatic = consent ? null : document.getElementById("auto-update-checks")?.checked ?? startup;
   let consentRevision = config.dataset.consentRevision;
   let saving = null;
@@ -15,6 +18,7 @@
   let saveFailed = false;
   let preferenceUnknown = config.hasAttribute("data-state-unreadable");
   let lastSuccess = 0;
+  let revocation = null;
   let lastConfirmed = 0;
   let lastResult = null;
   let manualCheck = 0;
@@ -111,14 +115,16 @@
   // it normally, including in webviews that block asynchronous popups.
   function renderDownload(element, data) {
     const current = backup?.scope === scope() && backup.version === data.latest ? backup : null;
-    const locked = (config.hasAttribute("data-backup-required") || data.error === "backup") && !current?.ok;
+    const locked = (config.hasAttribute("data-backup-required") || data.error === "backup") &&
+      (submitting || !current?.ok);
     const link = element.querySelector("a");
     link.hidden = locked;
     if (locked) link.removeAttribute("href");
     else link.href = releaseUrl(data);
     const button = element.querySelector("[data-prepare-backup]");
     button.hidden = !locked;
-    button.disabled = !!current?.pending;
+    button.disabled = !!backup?.pending || submitting;
+    if (install) install.disabled = !!backup?.pending || submitting;
     const status = element.querySelector("[data-backup-status]");
     status.textContent = current?.message || "";
     status.hidden = !status.textContent;
@@ -131,7 +137,7 @@
   }
 
   async function prepareBackup() {
-    if (badge.hidden || !displayed || backup?.pending) return;
+    if (badge.hidden || !displayed || backup?.pending || submitting) return;
     const request = {scope: scope(), version: displayed.latest, pending: true, message: config.dataset.backupPending};
     backup = request;
     refreshDownloads();
@@ -160,29 +166,233 @@
     message.hidden = !data.message;
   }
 
-  function showNotice(data, check) {
+  function renderNotice(data) {
     displayed = data;
     const urgent = data.severity === "critical";
     fillNotice(details, data);
     details.querySelector("#update-normal").hidden = !!data.message;
     details.querySelector("#update-recommendation").hidden = !urgent;
-    const description = data.message ? "update-details-message" : "update-normal";
-    details.setAttribute("aria-describedby", description + (urgent ? " update-recommendation" : ""));
     closeDetails.textContent = urgent ? closeDetails.dataset.continue : closeDetails.dataset.close;
     badge.dataset.severity = data.severity;
     badge.querySelector("[data-update-version]").textContent = data.latest;
-    // The accessible name and tooltip also convey priority without color.
-    const level = details.querySelector(".update-tag").textContent;
-    badge.title = [badge.textContent.trim(), level].filter(Boolean).join(" · ");
-    badge.setAttribute("aria-label", badge.title);
     badge.hidden = false;
-    if (urgent && check !== null) whenFree(async deferred => {
+  }
+
+  function showNotice(data, check, prompt = true) {
+    renderNotice(data);
+    if (download) {
+      // A late warning can still be relevant even after its package was revoked.
+      const state = revocation && check < revocation.check ? revocation.state : data.download;
+      showDownload(downloadEnabled ? state : "off", data.job, undefined, data.download_valid_ms);
+    } else labelBadge();
+    if (data.severity === "critical" && prompt) whenFree(async deferred => {
       if (check !== lastSuccess || !pendingCritical()) return;
       // A different window may have superseded a warning while the user
       // was editing. Recheck locally before opening it, including on blur.
       if (deferred) await refreshNotice(false);
       whenFree(() => { if (pendingCritical()) details.showModal(); });
     });
+  }
+
+  function labelBadge() {
+    const description = [...details.querySelectorAll(":scope > p[id]:not([hidden])")];
+    details.setAttribute("aria-describedby", description.map(p => p.id).join(" "));
+    // The accessible name and tooltip also convey priority without color.
+    const level = details.querySelector(".update-tag").textContent;
+    badge.title = [badge.textContent.trim(), level].filter(Boolean).join(" · ");
+    badge.setAttribute("aria-label", badge.title);
+  }
+
+  const version = () => details.querySelector("[data-update-version]").textContent;
+  const install = document.getElementById("update-install");
+  const prompt = document.getElementById("update-install-prompt");
+  const unsaved = document.getElementById("update-install-error");
+  let pollTimer, pollId = 0, submitting = false;
+  let expiresAt = 0;
+  let downloadJob = null, confirmation = null;
+
+  function syncDownloadPanel() {
+    const state = document.getElementById("update-download-state");
+    if (!state) return;
+    state.hidden = download.hidden;
+    state.querySelector("span").textContent = download.textContent;
+  }
+
+  function resetConfirmation() {
+    confirmation = null;
+    prompt.hidden = unsaved.hidden = true;
+    document.getElementById("update-actions").hidden = false;
+  }
+
+  function showDownload(state = "off", job = null, remaining = 180, validMs) {
+    clearTimeout(pollTimer);
+    const id = ++pollId;
+    if (validMs === 0 && ["ready", "queued", "unavailable"].includes(state)) state = "expired";
+    const active = state === "downloading" || state === "installing";
+    if (active && !remaining) state = "unknown";
+    if (state === "ready" && (typeof job !== "string" || !job)) state = "unknown";
+    const ready = state === "ready";
+    const restart = state === "queued";
+    expiresAt = (ready || restart) && validMs > 0 ? Date.now() + validMs : 0;
+    const urgent = badge.dataset.severity === "critical" && !restart;
+    if (!ready || confirmation?.version !== version() || confirmation.job !== job) resetConfirmation();
+    downloadJob = job;
+    download.dataset.state = state;
+    download.hidden = state === "off";
+    download.textContent = download.hidden ? "" : download.dataset[state];
+    install.hidden = !ready;
+    document.getElementById("update-refresh").hidden = state !== "unknown";
+    details.querySelector("#update-normal").hidden = !download.hidden || !details.querySelector("[data-update-message]").hidden;
+    details.querySelector("#update-recommendation").hidden = !urgent;
+    closeDetails.textContent = urgent ? closeDetails.dataset.continue : closeDetails.dataset.close;
+    const link = details.querySelector("a");
+    const secondary = ready || active || restart || state === "unknown";
+    link.classList.toggle("update-release-link", secondary);
+    link.textContent = secondary ? link.dataset.open : link.dataset.download;
+    const title = state === "install_failed" ? download.dataset.failureTitle :
+      restart ? download.dataset.restart : download.dataset.available;
+    for (const element of [badge, details]) {
+      element.querySelector("[data-update-title]").textContent = title;
+    }
+    labelBadge();
+    syncDownloadPanel();
+    if (active && remaining && (!submitting || state === "downloading")) {
+      pollTimer = setTimeout(() => refreshDownload(id, remaining - 1), 2000);
+    } else if (expiresAt) {
+      pollTimer = setTimeout(() => {
+        showDownload("expired");
+        refreshDownload(pollId);
+      }, validMs);
+    }
+  }
+
+  // Timers can be suspended while the desktop sleeps or the page is hidden.
+  function recheckPackage(event) {
+    if (saving || submitting || document.hidden) return;
+    // The switches may have changed elsewhere even without a ready package.
+    const refreshOnFocus = event?.type === "focus" &&
+      (downloadEnabled || document.getElementById("auto-update-downloads"));
+    if (!expiresAt && !refreshOnFocus) return;
+    if (expiresAt && Date.now() >= expiresAt) showDownload("expired");
+    refreshDownload(++pollId);
+  }
+
+  // Local status only. A check or preference change in another window can
+  // change the notice, the approved job, or both, even for the same version.
+  async function refreshDownload(id, remaining) {
+    if (!pageActive || navigating()) return;
+    const revision = preferenceChanges;
+    try {
+      const response = await fetch("/updates/download-status", {
+        mode: "same-origin", cache: "no-store", signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (id !== pollId) return;
+      if (!saving && revision === preferenceChanges && data.consent_revision &&
+          data.consent_revision !== consentRevision && typeof data.enabled === "boolean") {
+        automatic = data.enabled;
+        downloadEnabled = automatic && data.download !== "off";
+        consentRevision = data.consent_revision;
+        ++preferenceChanges;
+        syncPreference();
+      }
+      if (data.download === "off") return showDownload("off");
+      // Some responses only describe an existing job. Only a full notice
+      // may replace the displayed release or retire a previous warning.
+      if (validVersion(data.latest) && typeof data.update_available === "boolean") {
+        if (lastResult && (data.latest !== lastResult.latest || data.severity !== lastResult.severity ||
+            data.message !== lastResult.message)) {
+          lastResult = data;
+          syncManualResult();
+        }
+        if (!data.update_available) return clearNotice();
+        renderNotice(data);
+      }
+      if (data.latest !== version() || !data.download) throw new Error();
+      showDownload(downloadEnabled ? data.download : "off", data.job, remaining, data.download_valid_ms);
+    } catch {
+      if (id === pollId && !badge.hidden) showDownload("unknown");
+    }
+  }
+
+  function canInstall() {
+    if (saving || submitting || backup?.pending || !downloadEnabled || download.dataset.state !== "ready" || !validVersion(version())) return false;
+    if (expiresAt && Date.now() >= expiresAt) {
+      recheckPackage();
+      return false;
+    }
+    const folder = document.getElementById("data-dir-input");
+    // Fail closed on the form if its draft checker hasn't finished loading.
+    if ((folder && folder.value !== folder.defaultValue) ||
+        (document.getElementById("invoice-form") && window.hasPendingInvoiceChanges?.() !== false)) {
+      resetConfirmation();
+      unsaved.hidden = false;
+      closeDetails.focus();
+      return false;
+    }
+    return true;
+  }
+
+  if (download) {
+    window.addEventListener("focus", recheckPackage);
+    window.addEventListener("pageshow", recheckPackage);
+    document.addEventListener("visibilitychange", recheckPackage);
+    badge.addEventListener("click", recheckPackage);
+    document.getElementById("update-refresh").addEventListener("click", () => refreshDownload(++pollId));
+    details.addEventListener("close", resetConfirmation);
+    install.addEventListener("click", () => {
+      if (!canInstall()) return;
+      confirmation = { version: version(), job: downloadJob };
+      document.getElementById("update-actions").hidden = true;
+      prompt.hidden = false;
+      document.getElementById("update-install-cancel").focus();
+    });
+    document.getElementById("update-install-cancel").addEventListener("click", () => {
+      resetConfirmation();
+      install.focus();
+    });
+    document.getElementById("update-install-confirm").addEventListener("click", async () => {
+      if (confirmation?.version !== version() || confirmation.job !== downloadJob || !canInstall()) return;
+      const requested = confirmation;
+      const requestedScope = scope();
+      submitting = true;
+      refreshDownloads();
+      showDownload("installing", requested.job);
+      closeDetails.focus();
+      let state = "unknown";
+      try {
+        const response = await fetch("/updates/install", {
+          method: "POST", headers: { ...scopedPost().headers, "Content-Type": "application/json" },
+          body: JSON.stringify(requested),
+        });
+        const result = await response.json();
+        if (response.ok) state = result.download;
+        else if (result.error === "scope" || result.error === "backup") {
+          if (requestedScope === scope()) {
+            backup = {scope: requestedScope, version: requested.version, message: result.message};
+          }
+        } else if (response.status !== 409) state = "install_failed";
+      } catch {
+        // A lost response doesn't establish that installation failed. Only
+        // refresh the local status; never retry the install request.
+      } finally {
+        submitting = false;
+        refreshDownloads();
+        if (requested.version === version() && requested.job === downloadJob && download.dataset.state === "installing") {
+          showDownload(state, requested.job);
+          // A second window might already have queued this job. Never POST twice.
+          if (state === "unknown") refreshDownload(pollId);
+        }
+      }
+    });
+  }
+
+  function clearNotice() {
+    badge.hidden = true;
+    if (download) showDownload("off");
+    details.querySelector("a").removeAttribute("href");
+    if (details.open) details.close();
   }
 
   // The settings pane may be replaced during a request. Render from the
@@ -197,12 +407,12 @@
     const current = !manualPending && lastConfirmed >= manualCheck && lastResult;
     notice.hidden = !current?.update_available;
     if (!notice.hidden) {
-      text.textContent = "";
+      text.textContent = current.cancelled ? result.dataset.cancelled : "";
       fillNotice(notice, current);
     } else {
       notice.querySelector("a").removeAttribute("href");
       text.textContent = manualPending ? result.dataset.checking :
-        current ? result.dataset.uptodate : manualError || result.dataset.offline;
+        !current ? manualError || result.dataset.offline : current.cancelled ? result.dataset.cancelled : result.dataset.uptodate;
     }
   }
 
@@ -213,20 +423,28 @@
   }
 
   function acceptResult(data, check, prompt, local = false) {
+    const pending = ["installing", "queued"].includes(download?.dataset.state);
+    const revoked = data.download === "unavailable" || data.download === "off";
+    const cancelled = pending && (revoked || (validVersion(data.latest) && data.latest !== version()) ||
+      (data.job && data.job !== downloadJob));
+    if (download && data.error && revoked && check > lastSuccess && check > (revocation?.check ?? 0)) {
+      revocation = { check, state: data.download };
+      if (!badge.hidden) showDownload(downloadEnabled ? data.download : "off");
+    }
     // A failed snapshot locks the download, but the release check succeeded.
-    if (data.error && data.error !== "backup") return;
-    if (!/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(data.latest)) return;
+    if ((data.error && data.error !== "backup") || !validVersion(data.latest)) return;
     // Re-reading an old release cannot prove that a manual check succeeded.
     if (!local) lastConfirmed = Math.max(lastConfirmed, check);
     if (check <= lastSuccess) return;
     lastSuccess = check;
-    lastResult = data;
-    if (data.update_available) showNotice(data, prompt ? check : null);
-    else {
-      badge.hidden = true;
-      details.querySelector("a").removeAttribute("href");
-      if (details.open) details.close();
-    }
+    lastResult = { ...data, cancelled };
+    if (!data.update_available) return clearNotice();
+    // A snapshot taken before confirmation can still report "ready". Do
+    // not offer a second install, but always show superseding releases.
+    if (pending && !cancelled && data.download === "ready") {
+      showNotice({ ...data, download: download.dataset.state }, check, prompt);
+      if (!submitting) refreshDownload(++pollId);
+    } else showNotice(data, check, prompt);
   }
 
   // Only read the local app here. Never queue an export behind a GitHub
@@ -322,6 +540,13 @@
     box.indeterminate = preferenceUnknown;
     box.checked = saving?.enabled ?? automatic ?? preferenceUnknown;
     box.disabled = !!saving;
+    const downloads = document.getElementById("auto-update-downloads");
+    if (downloads) {
+      downloads.indeterminate = preferenceUnknown;
+      downloads.checked = box.checked && (saving?.download ?? downloadEnabled);
+      downloads.disabled = !!saving || preferenceUnknown || !box.checked;
+      syncDownloadPanel();
+    }
     const error = document.getElementById("update-preference-error");
     error.textContent = preferenceUnknown ? error.dataset.unknown : error.dataset.failed;
     error.hidden = !saveFailed && !preferenceUnknown;
@@ -337,14 +562,22 @@
       if (!response.ok) throw new Error();
       const state = await response.json();
       if (saving !== choice) return;
-      if ((state.enabled !== null && typeof state.enabled !== "boolean") || !state.consent_revision) throw new Error();
+      if ((state.enabled !== null && typeof state.enabled !== "boolean") ||
+          (download && typeof state.download !== "boolean") || !state.consent_revision) throw new Error();
       automatic = state.enabled;
+      downloadEnabled = !!(download && automatic && state.download);
       consentRevision = state.consent_revision;
-      saveFailed = automatic !== choice.enabled;
+      saveFailed = automatic !== choice.enabled || ("download" in choice && downloadEnabled !== choice.download);
     } catch {
       if (saving !== choice) return;
       automatic = null;
+      downloadEnabled = false;
       preferenceUnknown = saveFailed = true;
+    }
+    if (download) {
+      // Drop stale install actions before asking only for the local package status.
+      showDownload("off");
+      if (downloadEnabled) refreshDownload(pollId);
     }
     ++preferenceChanges;
   }
@@ -376,6 +609,12 @@
           if (!preferenceUnknown) {
             automatic = box.defaultChecked;
             consentRevision = box.dataset.consentRevision;
+            const enabled = !!(automatic && document.getElementById("auto-update-downloads")?.defaultChecked);
+            if (download && enabled !== downloadEnabled) {
+              downloadEnabled = enabled;
+              if (enabled) checkUpdates(null, "restore");
+              else showDownload("off");
+            } else if (enabled) recheckPackage();
           }
         }
         syncPreference();
@@ -396,13 +635,16 @@
 
   const skip = document.getElementById("update-skip");
   const consentError = document.getElementById("update-consent-error");
-  function savePreference(enabled) {
-    if (!saving) preferenceWrite = persistPreference(enabled);
+  function savePreference(enabled, changeDownloads = false) {
+    if (!saving) preferenceWrite = persistPreference(enabled, changeDownloads);
   }
 
-  async function persistPreference(enabled) {
+  async function persistPreference(enabled, changeDownloads) {
     const initial = !!consent?.open;
     const choice = initial ? { enabled, initial } : { enabled };
+    const downloads = document.getElementById("auto-update-downloads");
+    if (downloads) choice.download = enabled && downloads.checked;
+    if (changeDownloads) choice.downloads_only = true;
     saving = choice;
     preferenceUnknown = saveFailed = false;
     syncPreference();
@@ -416,18 +658,22 @@
     try {
       const response = await fetch("/updates/preference", {
         method: "POST",
-        keepalive: !enabled,
+        keepalive: !enabled || (changeDownloads && !choice.download),
         headers: { "Content-Type": "application/json", "X-Update-Consent": consentRevision },
         body: JSON.stringify(choice),
       });
-      if (!response.ok || (await response.json()).enabled !== enabled) throw new Error();
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (data.enabled !== enabled || (downloads && data.download !== choice.download)) throw new Error();
       if (saving !== choice) return;
       automatic = enabled;
       consentRevision = response.headers.get("X-Update-Consent") || consentRevision;
       pendingOptIn = false;
       ++preferenceChanges;
+      downloadEnabled = enabled && data.download === true;
+      if (!downloadEnabled && download) showDownload("off");
       if (initial && consent.open) consent.close();
-      if (enabled) checkUpdates(null, "enabled");
+      if (enabled && (!changeDownloads || downloadEnabled)) checkUpdates(null, "enabled");
     } catch {
       if (saving !== choice) return;
       await reconcilePreference(choice);
@@ -443,8 +689,9 @@
           consentError.textContent = preferenceUnknown ? consentError.dataset.unknown : consentError.dataset.failed;
           consentError.hidden = skip.hidden = false;
         }
-      } else if (saveFailed && !enabled && (pendingOptIn || document.getElementById("settings-pane")?.hidden)) {
-        window.EditorNotifications?.error(config.dataset.optoutError);
+      } else if (saveFailed && (pendingOptIn || document.getElementById("settings-pane")?.hidden)) {
+        window.EditorNotifications?.error(!enabled ? config.dataset.optoutError :
+          document.getElementById("update-preference-error")?.dataset.failed);
       }
     } finally {
       clearTimeout(timer);
@@ -469,6 +716,7 @@
 
   document.addEventListener("change", event => {
     if (event.target.id === "auto-update-checks") savePreference(!preferenceUnknown && event.target.checked);
+    if (event.target.id === "auto-update-downloads" && !preferenceUnknown) savePreference(automatic, true);
   });
   // Standalone validation and archive forms navigate away just like links.
   // Resume only the first submission, retaining its submitter and validation.
@@ -490,6 +738,7 @@
   });
   document.addEventListener("click", event => {
     if (event.target.closest("[data-prepare-backup]")) prepareBackup();
+    if (event.target.closest("#update-download-details")) badge.click();
     if (event.target.closest("#check-updates-btn")) checkUpdates(true);
     // The standalone validation page does not load the editor's switchLanguage.
     const link = event.target.closest(".langswitch a, .back-link a, a[data-load-invoice], a[data-archive-page], a[data-archive-history]");

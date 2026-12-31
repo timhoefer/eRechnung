@@ -757,7 +757,9 @@ def test_newer_saved_critical_after_temporarily_unreadable_manual(client, second
 def test_unordered_equal_warnings_prefer_higher_version_until_fresh_success(client, second_instance, local, saved):
     set_pref(client, True)
     updates.fetch_release.return_value = dict(release(notice()), tag_name="v" + local)
-    with patch.object(updates, "read_state", side_effect=PermissionError("temporarily denied")):
+    # Keep read_state's distinction between strict reads and package status
+    # reads, which treat an inaccessible file as missing consent.
+    with patch.object(Path, "read_text", side_effect=PermissionError("temporarily denied")):
         assert client.post(MANUAL).json["severity"] == "critical"
     updates.fetch_release.return_value = dict(release(notice()), tag_name="v" + saved)
     assert second_instance.post(MANUAL).json["severity"] == "critical"
