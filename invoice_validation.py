@@ -121,7 +121,7 @@ class _ItemRow:
         number = preview_number if preview else normalize_number
         unit = self.unit or ""
         item: dict[str, str | None] = {
-            "description": self.description.strip(),
+            "description": self.description,
             "quantity": "1" if self.unit == "LS" else number(self.quantity),
             "unit": unit,
             "unit_price": _preview_price(self.unit_price) if preview else normalize_number(self.unit_price),
@@ -147,13 +147,18 @@ def _read_rows(form, *, items_only: bool) -> tuple[list[_ItemRow], list[dict]]:
     """Read each column once. Keep empty rows until all field indices have been checked."""
     optional = () if items_only else _INVOICE_FIELDS
     columns = {name: form.getlist(name) for name in _BASE_FIELDS + optional}
+    # A pasted BOM surrounded only by whitespace is not a description.
+    # Match InvoiceItems.hasDescription without changing meaningful text.
+    columns["description"] = [
+        value.strip() if value.replace("\ufeff", "").strip() else "" for value in columns["description"]
+    ]
     count = max(len(columns[name]) for name in _BASE_FIELDS)
     errors = []
     for name in _BASE_FIELDS:
         if len(columns[name]) != count:
             errors.append({"field": name, "index": len(columns[name]), "key": "input_item_incomplete"})
     # Older clients omit optional columns, or stop at the last nonempty row.
-    used = max((i + 1 for i, desc in enumerate(columns["description"]) if desc.strip()), default=0)
+    used = max((i + 1 for i, desc in enumerate(columns["description"]) if desc), default=0)
     for name in optional:
         size = len(columns[name])
         if 0 < size < used or size > count:
@@ -168,7 +173,7 @@ def _read_rows(form, *, items_only: bool) -> tuple[list[_ItemRow], list[dict]]:
 def parse_items(form) -> list[dict]:
     """Tolerant preview only. Never truncate the preview at a partial column."""
     rows, _ = _read_rows(form, items_only=False)
-    return [row.normalized(preview=True, items_only=False) for row in rows if row.description.strip()]
+    return [row.normalized(preview=True, items_only=False) for row in rows if row.description]
 
 
 class InvoiceAdjustments(TypedDict):
@@ -298,7 +303,7 @@ def validate_invoice_inputs(form, *, items_only: bool = False, identity: Invoice
     rows, column_errors = _read_rows(form, items_only=items_only)
     errors.extend(column_errors)
     for index, row in enumerate(rows):
-        description = row.description.strip()
+        description = row.description
         if description and row.unit is not None and not row.unit.strip():
             error("unit", "input_required", index)
         quantity = number("quantity", row.quantity, index, required=bool(description))
@@ -316,5 +321,5 @@ def validate_invoice_inputs(form, *, items_only: bool = False, identity: Invoice
             error("description", "input_description_required", index)
     if errors:
         return ValidatedInputs(items=[], errors=errors)
-    items = [row.normalized(preview=False, items_only=items_only) for row in rows if row.description.strip()]
+    items = [row.normalized(preview=False, items_only=items_only) for row in rows if row.description]
     return ValidatedInputs(items=items, errors=[], header=header)

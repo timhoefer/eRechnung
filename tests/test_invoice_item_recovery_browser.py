@@ -8,9 +8,11 @@ from test_browser_workflows import browser as browser
 from test_browser_workflows import fill_invoice, open_editor, submit_invoice
 from test_browser_workflows import live_page as live_page
 from test_export_consistency import exported_files
+from test_invoice_revisions import files
 from test_issuer_profiles import client as client
 
 import app
+import invoice_revisions
 from zugferd import extract_xml_from_pdf
 
 
@@ -41,6 +43,80 @@ def assert_exported_totals(lines, total):
                      '/*[local-name()="LineTotalAmount"]/text()')
     assert [Decimal(amount) for amount in net] == lines
     assert root.xpath('//*[local-name()="GrandTotalAmount"]/text()') == [total]
+
+
+def open_profile(live_page, profile):
+    page = open_editor(live_page)
+    if profile == "xrechnung":
+        page.locator("#format-trigger").click()
+        page.locator('#format-menu [data-profile="xrechnung"]').click()
+    return page
+
+
+@pytest.mark.parametrize("profile,blank", [("en16931", "\ufeff"), ("xrechnung", "\u0085")])
+def test_invisible_description_cannot_add_a_charge(live_page, profile, blank):
+    from playwright.sync_api import expect
+
+    page = open_profile(live_page, profile)
+    fill_invoice(page)
+    row = add_position(page, blank, "50")
+    preview = page.frame_locator("#preview-frame")
+    expect(row.locator(".line-sum")).to_have_text("—")
+    expect(page.locator("#totals-provisional")).to_be_visible()
+    expect(page.locator("#t-grand")).to_have_text("119,00")
+    expect(preview.locator(".grand .amt")).to_have_text("EUR 119.00")
+    assert submit_invoice(page) == 422
+    assert not list(app.OUTPUT_DIR.iterdir())
+    description = row.locator("[name=description]")
+    expect(description).to_have_attribute("aria-invalid", "true")
+    description.fill("Editing")
+    expect(page.locator("#totals-provisional")).to_be_hidden()
+    expect(page.locator("#t-grand")).to_have_text("178,50")
+    expect(preview.locator(".grand .amt")).to_have_text("EUR 178.50")
+    assert submit_invoice(page) == 200
+    pdf, xml = exported_files(profile)
+    assert "EUR 178.50" in pdf and xml.findtext(".//{*}GrandTotalAmount") == "178.50"
+
+
+def open_revision(live_page):
+    page = open_editor(live_page)
+    page.locator("#settings-toggle").click()
+    page.locator(".row-menu summary").click()
+    page.locator(".archive-revise-form button").click()
+    page.locator("#change-acknowledged").check()
+    with page.expect_navigation():
+        page.locator("#change-confirm-button").click()
+    return page
+
+
+@pytest.mark.parametrize("profile,edit", [("en16931", "quantity"), ("xrechnung", "unit_price")])
+def test_quantity_spelling_survives_unchanged_revision(live_page, profile, edit):
+    page = open_profile(live_page, profile)
+    precise = "+1.000000000000000001"
+    fill_invoice(page, quantity=precise)
+    add_position(page, "Editing", "50").locator("[name=quantity]").fill("2,")
+    assert submit_invoice(page) == 200
+    source, = app.OUTPUT_DIR.glob("*.pdf")
+    before = files(app.OUTPUT_DIR)
+    page = open_revision(live_page)
+    for switch in (False, True):
+        if switch:
+            switch_language(page)
+        assert page.locator("[name=quantity]").evaluate_all("els => els.map(el => el.value)") == [precise, "2."]
+    assert submit_invoice(page) == 200
+    assert not invoice_revisions.versions(app.OUTPUT_DIR, source.name)
+    assert files(app.OUTPUT_DIR) == before
+
+    # A deliberate change below cent precision still needs a new revision.
+    page = open_revision(live_page)
+    changed = "1.000000000000000002" if edit == "quantity" else "100.000000000000000002"
+    page.locator(f"[name={edit}]").first.fill(changed)
+    assert submit_invoice(page) == 200
+    assert len(invoice_revisions.versions(app.OUTPUT_DIR, source.name)) == 1
+    _, xml = exported_files(profile)
+    tag = "BilledQuantity" if edit == "quantity" else "ChargeAmount"
+    assert xml.findtext(".//{*}" + tag) == changed
+    assert xml.findtext(".//{*}GrandTotalAmount") == "238.00"
 
 
 @pytest.mark.parametrize("locale", ["en-US", "de-DE"])

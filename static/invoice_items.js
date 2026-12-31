@@ -18,6 +18,11 @@
   // pass validation even when it removes a free line or a service period.
   const reviewIfLost = new Set(["description", "item_start", "item_end", "item_discount_reason"]);
 
+  // Match Python str.strip() plus a pasted BOM, including mixtures of both.
+  function hasDescription(value) {
+    return /[^\p{White_Space}\u001c-\u001f\ufeff]/u.test(value ?? "");
+  }
+
   // Keep the canonical spelling used by older drafts. Preserve all digits,
   // deliberately cleared quantities and invalid text that still needs fixing.
   function quantityInputValue(value) {
@@ -45,25 +50,29 @@
     let needsReview = false;
     const values = cells.map(cell => {
       if (cell && !cell.omitted) return cell.value;
-      if (reviewIfLost.has(name) && (!cell || cell.value.trim())) needsReview = true;
+      if (reviewIfLost.has(name) && (!cell || (name === "description" ? hasDescription(cell.value) : cell.value.trim()))) {
+        needsReview = true;
+      }
       return missingValue(name);
     });
     return {values, needsReview};
   }
 
-  function editorRow(read) {
+  function editorRow(read, isRevision) {
     const row = {};
     for (const name of fields) row[name] = read(name);
-    row.quantity = quantityInputValue(row.quantity);
+    // Archive receipts include the exact quantity spelling. Preserve it in
+    // revisions, including after a language switch or a rejected submission.
+    if (!isRevision) row.quantity = quantityInputValue(row.quantity);
     row.item_discount_type = discountMode(row.item_discount_type);
     return row;
   }
 
-  function fromDraft(data) {
+  function fromDraft(data, {isRevision = false} = {}) {
     const columns = {};
     for (const name of fields) columns[name] = Array.isArray(data[name]) ? data[name] : [];
     const count = Math.max(...fields.map(name => columns[name].length));
-    const used = columns.description.reduce((end, value, i) => String(value).trim() ? i + 1 : end, 0);
+    const used = columns.description.reduce((end, value, i) => hasDescription(value) ? i + 1 : end, 0);
     // Older clients could omit optional columns, or stop at the last used
     // line. A partial column has no reliable index for the missing cell.
     const ambiguous = fields.some(name => {
@@ -73,22 +82,22 @@
     const rows = Array.from({length: count}, (_, i) => editorRow(name => {
       const column = columns[name];
       return column[i] ?? (column.length && i < used ? missingValue(name) : "");
-    }));
+    }, isRevision));
     return {rows, needsReview: !!data._review_items || ambiguous};
   }
 
-  function fromArchive(items, {keepPeriods}) {
+  function fromArchive(items, {keepPeriods, isRevision = false}) {
     const rows = items.map(item => editorRow(name => {
       if (!keepPeriods && (name === "item_start" || name === "item_end")) return "";
       return item[name] ?? defaults[name];
-    }));
+    }, isRevision));
     return {rows, needsReview: false};
   }
 
   function forPreview(row, modeReady) {
     // Keep an unreadable row's place so later line sums remain aligned.
     if (!row) return {item: {qty: "", price: ""}, provisional: true};
-    const description = row.description.trim();
+    const description = hasDescription(row.description);
     const qty = calc.trimNumericInput(row.quantity);
     const parsedQty = calc.parseNumber(qty);
     const parsedDiscount = calc.parseNumber(row.item_discount);
@@ -108,7 +117,8 @@
     };
   }
 
-  const api = {fields, customerFields, repairColumn, fromDraft, fromArchive, forPreview, quantityInputValue, discountMode};
+  const api = {fields, customerFields, repairColumn, fromDraft, fromArchive, forPreview, quantityInputValue,
+    discountMode, hasDescription};
   if (node) module.exports = api;
   else root.InvoiceItems = api;
 })(typeof self !== "undefined" ? self : this);

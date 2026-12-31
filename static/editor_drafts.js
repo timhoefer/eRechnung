@@ -77,7 +77,7 @@ window.EditorDrafts = (() => {
       const fallback = data["_draft_" + name]?.[0];
       if (!data[name] && fallback !== undefined && editable(name, fallback)) fields[name] = fallback;
     }
-    const items = InvoiceItems.fromDraft(data);
+    const items = InvoiceItems.fromDraft(data, {isRevision: !!window.REVISION_TICKET});
     // Metadata alone cannot supersede the selected archive. An explicitly
     // cleared field still counts as a value, including an empty string.
     if (local && !items.rows.length && !Object.keys(fields).length) return null;
@@ -132,7 +132,7 @@ window.EditorDrafts = (() => {
       if (end) fields.service_end = end;
     }
     return {
-      fields, items: InvoiceItems.fromArchive(items, {keepPeriods}), buyer,
+      fields, items: InvoiceItems.fromArchive(items, {keepPeriods, isRevision: !!window.REVISION_TICKET}), buyer,
       paymentTerm: keepPeriods ? null : buyer.payment_term_days,
     };
   }

@@ -134,7 +134,8 @@ function recalc() {
     if (values) {
       values.item_discount = dInp ? dInp.value : 0;
       values.item_discount_type = dType ? dType.value : "pct";
-      if (!hasLinePeriod && values.description.trim() && extra?.querySelector('[name="item_start"]')?.value
+      if (!hasLinePeriod && InvoiceItems.hasDescription(values.description)
+          && extra?.querySelector('[name="item_start"]')?.value
           && extra.querySelector('[name="item_end"]')?.value) hasLinePeriod = true;
     }
     const line = InvoiceItems.forPreview(values, modeReady);
@@ -657,7 +658,7 @@ function savedItemsPool() {
   const pool = [];
   src.forEach((it) => {
     const desc = (it.description || "").trim();
-    if (!desc) return;
+    if (!InvoiceItems.hasDescription(desc)) return;
     const key = desc.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);

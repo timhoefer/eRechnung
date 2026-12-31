@@ -75,6 +75,21 @@ def test_cancellation_keeps_reference_and_positive_amount_without_requesting_pay
 
 
 @pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
+@pytest.mark.parametrize("buyer,order", [("ROUTE  4", "PO 17"), ("ROUTE 4", "PO  17")])
+def test_internal_spaces_in_buyer_and_order_references_survive_printing(client, profile, buyer, order):
+    fields = dict(FORM, profile=profile, buyer_reference=buyer, order_reference=order)
+    assert export_invoice(client, data=fields).status_code == 200
+    path, = app.OUTPUT_DIR.glob("*.pdf")
+    pdf = PdfReader(path)
+    text = pdf.pages[0].extract_text()
+    assert buyer in text and order in text
+    raw = path.with_suffix(".xml").read_bytes() if profile == "xrechnung" else pdf.attachments["factur-x.xml"][0]
+    root = etree.fromstring(raw)
+    assert root.findtext(".//{*}BuyerReference") == buyer
+    assert root.findtext(".//{*}BuyerOrderReferencedDocument/{*}IssuerAssignedID") == order
+
+
+@pytest.mark.parametrize("profile", ["en16931", "xrechnung"])
 @pytest.mark.parametrize("preset", ["standard", "editorial-v2"])
 def test_internal_spaces_in_invoice_number_survive_printing(client, profile, preset):
     state = {"version": 1, "templates": {}, "assignments": {"default": preset}}

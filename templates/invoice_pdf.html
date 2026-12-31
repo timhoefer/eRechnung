@@ -42,7 +42,7 @@
   {% if '  ' in inv.number|string %}
   .invoice-line {{ '.number-value' if block_label_mm is not none else '.no' }} { white-space: pre-wrap; }
   {% endif %}
-  {% if '  ' in inv.ref_number|string %}
+  {% if '  ' in inv.ref_number|string or '  ' in inv.order_reference|string or '  ' in buyer.reference|string %}
   .invoice-line .ref { white-space: pre-wrap; }
   {% endif %}
   .invoice-line .date { color: #444; font-size: 10pt; margin-top: 1mm; }
