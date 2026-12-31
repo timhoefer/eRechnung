@@ -275,3 +275,32 @@ def test_notice_read_is_localized_and_read_only(client, monkeypatch):
     set_pref(client, False)
     assert client.get("/updates/notice").json["latest"] is None
     fetch.assert_called_once()
+
+
+def test_aborted_check_defers_local_retry_until_restored_page(client, update_page):
+    """WebKit aborts a pending fetch before firing pagehide on navigation."""
+    page, base, fetch = update_page
+    set_pref(client, False)
+    page.goto(base)
+    page.locator("#settings-toggle").click()
+    page.locator("#check-updates-btn").wait_for()
+    # Trigger the abort and leave in the same event-loop turn, as a webview
+    # does. The departing document must never start another network request.
+    departing = page.evaluate("""async () => {
+        const original = window.fetch;
+        window.noticeReads = 0;
+        window.fetch = (url, options) => {
+            if (url === "/check-updates") return Promise.reject(new TypeError("navigation"));
+            if (String(url).startsWith("/updates/notice")) ++window.noticeReads;
+            return original(url, options);
+        };
+        document.getElementById("check-updates-btn").click();
+        await Promise.resolve();
+        window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted:true}));
+        return window.noticeReads;
+    }""")
+    assert departing == 0
+    with page.expect_response("**/updates/notice*"):
+        page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
+    assert page.evaluate("window.noticeReads") == 1
+    fetch.assert_not_called()

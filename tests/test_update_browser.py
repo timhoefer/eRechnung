@@ -4,6 +4,7 @@ import pytest
 from test_browser_workflows import browser as browser
 from test_browser_workflows import client as client
 from test_issuer_profiles import SELLER, YEAR
+from test_updates_browser import MESSAGES, release
 from test_updates_browser import update_page as update_page
 
 import app
@@ -50,3 +51,80 @@ def test_accept_update_and_restore_in_webview(update_page, client, language, tmp
     assert app.DATA_DIR != original
     assert (app.DATA_DIR / "seller.json").read_bytes() == (original / "seller.json").read_bytes()
     assert not (original / "output").exists()
+
+
+@pytest.mark.parametrize("tag", ["v9.9.9", "9.9.9"])
+def test_manual_critical_notice_survives_failed_backup(update_page, client, monkeypatch, tag):
+    """Keep the warning and retry the snapshot without repeating the release check."""
+    from playwright.sync_api import expect
+
+    page, url, fetch = update_page
+    assert client.post("/updates/preference", json={"enabled": False}).status_code == 200
+    app._write_json(app.CONFIG_FILE, {"data_dir": str(app.DATA_DIR)})
+    assert app._open_configured_archive()
+    page.goto(url)
+    page.locator("#confirm-existing-archive").click()
+    page.locator("#settings-toggle").click()
+    fetch.return_value = {**release("critical"), "tag_name": tag}
+
+    def fail(*args, **kwargs):
+        raise upgrade_snapshot.SnapshotError()
+
+    details = page.locator("#update-details")
+    result = page.locator("#update-result")
+    with monkeypatch.context() as failed:
+        failed.setattr(upgrade_snapshot, "create_snapshot", fail)
+        page.locator("#check-updates-btn").click()
+        expect(page.locator("#update-badge")).to_have_attribute("data-severity", "critical")
+        expect(details).to_be_visible()
+        for notice in (details, result):
+            expect(notice.locator("[data-update-message]")).to_have_text(MESSAGES["de"])
+            expect(notice.locator("[data-backup-status]")).to_have_text(app.translate("de")["backup_failed"])
+            expect(notice.locator("a[href]")).to_have_count(0)
+
+    details.locator("[data-prepare-backup]").click()
+    for notice in (details, result):
+        expect(notice.locator("a")).to_have_attribute("href", f"https://github.com/timhoefer/eRechnung/releases/tag/{tag}")
+        expect(notice.locator("[data-backup-status]")).to_have_text(app.translate("de")["backup_done"])
+    fetch.assert_called_once()
+
+
+@pytest.mark.parametrize("path", ["", "/validate"])
+def test_cached_release_requires_a_local_backup_before_opening(update_page, client, monkeypatch, path):
+    """The notice remains visible offline. Only the user's click starts a backup."""
+    from playwright.sync_api import expect
+
+    page, url, fetch = update_page
+    assert client.post("/updates/preference", json={"enabled": True}).status_code == 200
+    app._write_json(app.CONFIG_FILE, {"data_dir": str(app.DATA_DIR)})
+    assert app._open_configured_archive()
+    page.goto(url)
+    with page.expect_response("**/updates/startup*"):
+        page.locator("#confirm-existing-archive").click()
+    badge = page.locator("#update-badge")
+    expect(badge).to_contain_text("9.9.9")
+    if path:
+        page.goto(url + path)
+    badge.click()
+    details = page.locator("#update-details")
+    link = details.locator("a[href]")
+    button = details.locator("[data-prepare-backup]")
+    expect(link).to_have_count(0)
+    expect(button).to_be_visible()
+    assert len(upgrade_snapshot.available_snapshots(app.CONFIG_FILE.parent)) == 1
+
+    def fail(*args, **kwargs):
+        raise upgrade_snapshot.SnapshotError()
+
+    with monkeypatch.context() as failed:
+        failed.setattr(upgrade_snapshot, "create_snapshot", fail)
+        button.click()
+        expect(details.locator("[data-backup-status]")).to_have_text(app.translate("de")["backup_failed"])
+        expect(link).to_have_count(0)
+        expect(button).to_be_enabled()
+
+    button.click()
+    expect(link).to_have_attribute("href", "https://github.com/timhoefer/eRechnung/releases/tag/v9.9.9")
+    expect(button).to_be_hidden()
+    assert len(upgrade_snapshot.available_snapshots(app.CONFIG_FILE.parent)) == 2
+    fetch.assert_called_once()

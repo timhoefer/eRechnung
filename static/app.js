@@ -1041,6 +1041,10 @@ function cancelLanguage() {
   stopLanguageRedirect();
   requestAnimationFrame(() => updatePreview(true));
 }
+// Updates load with defer, after the editor has registered its navigation state.
+document.addEventListener("DOMContentLoaded", () => {
+  window.UpdateChecks?.setNavigationGuard(() => languageHandoff || !!departure);
+}, {once: true});
 const invoicePreview = window.InvoicePreview.create({
   isArchiveOpen: () => settingsOpen,
   // WebKit rejects preview requests while a navigation is outstanding.

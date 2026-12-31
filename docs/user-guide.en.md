@@ -315,8 +315,10 @@ hidden files such as `output/.erechnung-archive-id`.
 
 On subsequent upgrades, eRechnung backs up your existing data on first launch
 of the new version. If **Check for updates** finds a newer version, the app also
-creates and verifies a local ZIP before displaying the download link. You can
-find the location under **Settings → App version**.
+creates and verifies a local ZIP before displaying the download link. For an
+automatic notification, open the details and choose **Create backup** to reveal
+the link. The notification alone creates no additional copy. You can find the
+location under **Settings → App version**.
 
 - On macOS, backups are stored in `~/Library/Application Support/eRechnung/Backups`.
 - On Windows, backups are stored in `%LOCALAPPDATA%\eRechnung Beta\Backups`.

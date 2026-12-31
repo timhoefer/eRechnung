@@ -340,7 +340,9 @@ Kopiere beim Umzug auch versteckte Dateien wie `output/.erechnung-archive-id` mi
 Bei späteren Versionswechseln sichert eRechnung den vorhandenen Datenbestand beim
 ersten Öffnen in der neuen Version. Wenn **Nach Updates suchen** eine neuere
 Version findet, wird schon vor Anzeige des Downloadlinks eine geprüfte lokale
-ZIP-Datei erstellt. Den Speicherort siehst du unter **Einstellungen → App-Version**.
+ZIP-Datei erstellt. Bei einem automatischen Hinweis öffnest du die Details und
+wählst **Sicherung erstellen**, um den Downloadlink anzuzeigen. Der Hinweis allein
+legt keine zusätzliche Kopie an. Den Speicherort siehst du unter **Einstellungen → App-Version**.
 
 - Unter macOS liegen die Kopien in `~/Library/Application Support/eRechnung/Backups`.
 - Unter Windows liegen sie in `%LOCALAPPDATA%\eRechnung Beta\Backups`.

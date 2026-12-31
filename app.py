@@ -3078,7 +3078,8 @@ def check_updates(automatic: bool = False):
         if not result["ok"]:
             if result["error"] == "scope":
                 return result, 409
-            info.update(error="backup", message=result["message"], url=None)
+            # Keep the warning and exact tag for a local retry, never the link.
+            info.update(error="backup", tag=info["url"].rsplit("/", 1)[-1], url=None)
         else:
             info["backup"] = result["backup"]
     return info

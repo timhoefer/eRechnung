@@ -21,6 +21,8 @@
   let manualPending = false;
   let manualError = "";
   let backup = null;
+  let pageActive = true;
+  let navigating = () => false;
 
   // Flags belong to this tab and app process. History covers reloads. If
   // storage is full, an unnamed tab can also carry them between app pages.
@@ -92,7 +94,8 @@
   function releaseUrl(data) {
     const release = "https://github.com/timhoefer/eRechnung/releases/tag/";
     // Never use an arbitrary link or HTML from the release metadata.
-    return data.url === release + data.latest ? data.url : release + "v" + data.latest;
+    const bare = data.url === release + data.latest || data.tag === data.latest;
+    return release + (bare ? data.latest : "v" + data.latest);
   }
 
   function scope() {
@@ -108,7 +111,7 @@
   // it normally, including in webviews that block asynchronous popups.
   function renderDownload(element, data) {
     const current = backup?.scope === scope() && backup.version === data.latest ? backup : null;
-    const locked = config.hasAttribute("data-backup-required") && !current?.ok;
+    const locked = (config.hasAttribute("data-backup-required") || data.error === "backup") && !current?.ok;
     const link = element.querySelector("a");
     link.hidden = locked;
     if (locked) link.removeAttribute("href");
@@ -210,7 +213,9 @@
   }
 
   function acceptResult(data, check, prompt, local = false) {
-    if (data.error || !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(data.latest)) return;
+    // A failed snapshot locks the download, but the release check succeeded.
+    if (data.error && data.error !== "backup") return;
+    if (!/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(data.latest)) return;
     // Re-reading an old release cannot prove that a manual check succeeded.
     if (!local) lastConfirmed = Math.max(lastConfirmed, check);
     if (check <= lastSuccess) return;
@@ -227,6 +232,9 @@
   // Only read the local app here. Never queue an export behind a GitHub
   // request, or turn a dropped response into another external check.
   async function refreshNotice(prompt = true) {
+    // WebKit can reject an in-flight check while tearing the page down.
+    // The destination (or a restored page) reads the same local notice.
+    if (!pageActive || navigating()) return false;
     try {
       const lang = encodeURIComponent(document.documentElement.lang);
       const response = await fetch("/updates/notice?lang=" + lang, {
@@ -248,7 +256,7 @@
   let localRetry;
   function retryNotice(attempt = 0) {
     const delays = [250, 750, 2000, 5000, 10000, 12000];
-    if (attempt >= delays.length) return;
+    if (!pageActive || attempt >= delays.length) return;
     clearTimeout(localRetry);
     localRetry = setTimeout(async () => {
       if (await refreshNotice()) retryNotice(attempt + 1);
@@ -275,7 +283,10 @@
     try {
       const response = await fetch(path, manual ? scopedPost() : {method: "POST"});
       const data = await response.json();
-      if (manual && data.message && (data.error || !response.ok)) {
+      if (manual && response.ok && data.error === "backup") {
+        backup = {scope: requestedScope, version: data.latest, message: config.dataset.backupFailed};
+        refreshDownloads();
+      } else if (manual && data.message && (data.error || !response.ok)) {
         manualError = data.message;
         backup = null;
         refreshDownloads();
@@ -294,8 +305,9 @@
       }
       acceptResult(data, check, mode !== "restore");
     } catch {
-      // The server may have received a release before the webview disconnected.
-      if (await refreshNotice()) retryNotice();
+      // Navigation can abort a request before WebKit fires pagehide. Defer
+      // the local read so an unloading page never starts a second request.
+      retryNotice();
     } finally {
       if (manual) manualPending = false;
       syncManualResult();
@@ -338,6 +350,7 @@
   }
 
   window.UpdateChecks = {
+    setNavigationGuard(isLeaving) { navigating = isLeaving; },
     invalidateBackup() {
       backup = null;
       refreshDownloads();
@@ -504,7 +517,12 @@
       else savePreference(false);
     });
   }
+  window.addEventListener("pagehide", () => {
+    pageActive = false;
+    clearTimeout(localRetry);
+  });
   window.addEventListener("pageshow", async event => {
+    pageActive = true;
     if (event.persisted && await refreshNotice()) retryNotice();
   });
   window.addEventListener("load", () => {
