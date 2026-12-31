@@ -134,6 +134,8 @@ python -m scripts.prepare_update --version "$VERSION" --previous-notes previous.
    cancellation, insufficient permissions and recovery. macOS retains the previous
    bundle in `.eRechnung-backup-<version>-<random>/eRechnung.app` next to the app.
    For manual recovery, quit the app and verify the backup before restoring it.
+   An interruption can leave either version in a `.eRechnung-stage-` directory.
+   Treat it as a backup only after the exchange and rename have succeeded.
 
 ### Checks
 

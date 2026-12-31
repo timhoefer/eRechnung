@@ -127,6 +127,17 @@ def test_cancel_removes_stage_and_revokes_handoff(installer):
     updater.subprocess.Popen.assert_not_called()
 
 
+def test_missing_backup_after_final_digest_prevents_handoff(installer):
+    updater.install(installer, VERSION, DIGEST)
+    staged = Path(updater.subprocess.run.call_args.kwargs["env"]["ERECHNUNG_SETUP"])
+    check = Mock(side_effect=OSError("backup missing"))
+    with pytest.raises(OSError, match="backup missing"):
+        updater.finish_install(before_commit=check)
+    check.assert_called_once()
+    updater.subprocess.Popen.assert_not_called()
+    assert not staged.exists()
+
+
 def test_verified_update_only_handed_off_once_after_close(installer):
     updater.finish_install()
     updater.install(installer, VERSION, DIGEST)

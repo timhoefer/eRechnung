@@ -135,6 +135,9 @@ python -m scripts.prepare_update --version "$VERSION" --previous-notes previous.
    Auf dem Mac bleiben bisherige App-Pakete neben der Installation unter
    `.eRechnung-backup-<Version>-<Zufall>/eRechnung.app` erhalten. Für die manuelle
    Wiederherstellung zuerst die App beenden und die gesicherte Version prüfen.
+   Ein Ordner mit dem Präfix `.eRechnung-stage-` kann bei einer Unterbrechung
+   die neue oder die bisherige App enthalten. Er gilt erst nach erfolgreichem
+   Austausch und Umbenennen als Sicherung.
 
 ### Prüfungen
 

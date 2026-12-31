@@ -1,5 +1,6 @@
-"""Use the initial, otherwise empty NSWindow content until WebKit takes over."""
+"""Native macOS window startup and termination hooks for pywebview."""
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -41,3 +42,17 @@ def show_startup(window) -> None:
     group.addSubview_(icon)
     group.addSubview_(label)
     content.addSubview_(group)
+
+
+def observe_quit(shutdown: Callable[[], None]) -> Callable[[], None]:
+    """Finish pending work when macOS has accepted a quit request."""
+    import AppKit as kit
+    from Foundation import NSNotificationCenter
+
+    center = NSNotificationCenter.defaultCenter()
+    # A nil queue invokes the observer before terminate: exits the process.
+    observer = center.addObserverForName_object_queue_usingBlock_(
+        kit.NSApplicationWillTerminateNotification, kit.NSApplication.sharedApplication(),
+        None, lambda _notification: shutdown(),
+    )
+    return lambda: center.removeObserver_(observer)

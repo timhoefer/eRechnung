@@ -8,6 +8,7 @@ verwendet. Der klassische Start über run.sh / start.command bleibt unberührt.
 import os
 import sys
 import threading
+from collections.abc import Callable
 
 from werkzeug.serving import WSGIRequestHandler, make_server
 
@@ -187,9 +188,16 @@ def main() -> None:
         timer = threading.Timer(60, window.destroy)
         timer.daemon = True
         timer.start()
-    try:
-        webview.start(gui="edgechromium" if sys.platform == "win32" else None)
-    finally:
+
+    stopped = False
+
+    def shutdown(*, handoff: bool = True) -> None:
+        # AppKit can end the process without returning from webview.start().
+        # Both routes run synchronously on the GUI thread.
+        nonlocal stopped
+        if stopped:
+            return
+        stopped = True
         if timer:
             timer.cancel()
         server.shutdown()
@@ -201,7 +209,8 @@ def main() -> None:
         if not preferences_saved:
             app.logger.warning("Timed out waiting for a preference change")
         app.config.pop("BROWSE_FOLDER", None)
-    if app.config.get("UPDATE_INSTALLER"):
+        if not handoff or not app.config.get("UPDATE_INSTALLER"):
+            return
         from app import _current_package, _downloads
 
         try:
@@ -210,6 +219,25 @@ def main() -> None:
         except Exception:
             # No fallback to unverified files. The existing app remains installed.
             app.logger.exception("Could not complete the pending update")
+
+    unwatch: Callable[[], None] | None = None
+    if sys.platform == "darwin" and app.config.get("UPDATE_INSTALLER"):
+        def observe_quit() -> None:
+            nonlocal unwatch
+            import macos_startup
+
+            unwatch = macos_startup.observe_quit(shutdown)
+
+        window.events.before_show += observe_quit
+
+    normal_exit = False
+    try:
+        webview.start(gui="edgechromium" if sys.platform == "win32" else None)
+        normal_exit = True
+    finally:
+        if unwatch is not None:
+            unwatch()
+        shutdown(handoff=normal_exit)
     if gui_test:
         sys.exit(gui_result[0])
 

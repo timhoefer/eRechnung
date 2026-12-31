@@ -16,7 +16,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from http.client import HTTPSConnection
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 import app_updates as updates
@@ -160,7 +160,12 @@ def _fetch(job: _Job, destination: Path, approved: Callable[[], bool]) -> None:
             conn.close()
 
 
-_ArchiveGuard = Callable[[], AbstractContextManager[Callable[[], None] | None]]
+class _ProtectedArchive(Protocol):
+    def check_current(self) -> None: ...
+    def check_snapshot(self) -> None: ...
+
+
+_ArchiveGuard = Callable[[], AbstractContextManager[_ProtectedArchive | None]]
 
 
 @dataclass
@@ -334,13 +339,22 @@ class Downloads:
                 raise RuntimeError("Missing update archive guard")
             # Late writes have now drained. Protect them without holding the
             # approval lock, then recheck consent while the folder stays locked.
-            with job.protect_archive() as check_archive, _approval_lock(job.base):
+            with job.protect_archive() as archive, _approval_lock(job.base):
                 if job.package != approved() or job.cancelled.is_set():
                     return
-                if check_archive:
-                    check_archive()
+                if archive is not None:
+                    archive.check_current()
+
+                def before_commit() -> None:
+                    # The desktop locks cannot exclude an external sync while
+                    # the OS checks the staged program. Validate again at commit.
+                    if archive is not None:
+                        archive.check_snapshot()
+                    if job.package != approved() or job.cancelled.is_set():
+                        raise InterruptedError("Update approval expired")
+
                 handed_off = True
-                adapter.finish_install()
+                adapter.finish_install(before_commit=before_commit)
                 finished = True
         except Exception:
             # A failed preflight (including lock acquisition) must be visible
