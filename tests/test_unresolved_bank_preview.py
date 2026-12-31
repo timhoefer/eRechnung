@@ -105,6 +105,16 @@ def test_mini_flag_cannot_bypass_bank_selection_for_xml_or_export(client, fast_g
     assert files(app.DATA_DIR) == before
 
 
+def assert_invoice_row_aligned(page, bank_control):
+    number = page.locator("#invoice-number").bounding_box()
+    for field in (bank_control, page.locator('[name="issue_date"]')):
+        box = field.bounding_box()
+        assert box["y"] == pytest.approx(number["y"], abs=0.5)
+        assert box["height"] == pytest.approx(number["height"], abs=0.5)
+    due = page.locator('[name="due_date"]').bounding_box()
+    assert due["height"] == pytest.approx(number["height"], abs=0.5)
+
+
 def test_legacy_template_previews_edits_until_bank_is_chosen(client, live_page):
     from playwright.sync_api import expect
 
@@ -116,6 +126,7 @@ def test_legacy_template_previews_edits_until_bank_is_chosen(client, live_page):
     expect(page.locator("#bank-account-select")).to_have_value(UNRESOLVED_ACCOUNT_KEY)
     expect(bank_control).to_have_attribute("aria-invalid", "true")
     expect(notice).to_be_visible()
+    assert_invoice_row_aligned(page, bank_control)
     page.locator("#items [name=description]").first.fill("Edited while choosing a bank")
     expect(preview).to_contain_text("Edited while choosing a bank")
     expect(preview).not_to_contain_text(SELLER["iban"])
@@ -147,6 +158,7 @@ def test_legacy_template_previews_edits_until_bank_is_chosen(client, live_page):
     page.locator(".combo-menu:visible .combo-opt").get_by_text("New Bank", exact=False).click()
     expect(bank_control).not_to_have_attribute("aria-invalid", "true")
     expect(bank_control).not_to_have_css("border-top-color", error_color)
+    assert_invoice_row_aligned(page, bank_control)
     expect(preview).to_contain_text(current["iban"])
     expect(preview).not_to_contain_text(SELLER["iban"])
     expect(notice).to_be_hidden()
