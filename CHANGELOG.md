@@ -1,5 +1,14 @@
 # Änderungen
 
+## 1.7.0
+
+- Beim ersten Öffnen bestehender Daten nach dem Update legt eRechnung eine lokale ZIP-Sicherung an. Eine Wiederherstellung öffnet eine separate Kopie. Ist der Archivordner unklar, fragt die App nach.
+- Formular, Vorschau und Export verwenden gemeinsame Prüfregeln für Mengen, Preise, Rabatte und Anzahlungen. Fehlt bei einer Position der Einzelpreis, ist die Summe als vorläufig gekennzeichnet.
+- Beim Wechsel zwischen Kunden, Ausstellern und Vorlagen berücksichtigt die App laufende Speichervorgänge und ausstehende Exporte.
+- Wenn das Konto einer älteren Rechnung nicht eindeutig zugeordnet werden kann, zeigt die Vorschau den Entwurf ohne Bankdaten. Die erforderliche Kontowahl ist rot markiert. Der Export wartet auf die Auswahl.
+- Das Archiv prüft die Zuordnung früherer Belegversionen und die Vollständigkeit des CSV-Journals genauer. Bekannte Stornorechnungen können korrigiert, aber nicht erneut storniert werden.
+- [Update-Hinweise und Downloads](release-notes/v1.7.0.md)
+
 ## 1.6.3
 
 - Auf macOS und Windows zeigen das App-Symbol und ein kurzer Ladehinweis, dass das Rechnungsformular vorbereitet wird. Die App lädt einige Bild- und XML-Bibliotheken erst bei Bedarf.

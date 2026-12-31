@@ -8,15 +8,15 @@ Es ist eine x64-App, kein nativer ARM64-Build. Windows 11 auf ARM wird zusätzli
 
 ## Download und Installation
 
-**[Windows-Beta 1.6.3 herunterladen (EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.6.3/eRechnung-1.6.3-windows-x64-beta.1-setup.exe)**
+**[Windows-Beta 1.7.0 herunterladen (EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.7.0/eRechnung-1.7.0-windows-x64-beta.1-setup.exe)**
 
-Der gemeinsame [Release 1.6.3](https://github.com/timhoefer/eRechnung/releases/tag/v1.6.3)
+Der gemeinsame [Release 1.7.0](https://github.com/timhoefer/eRechnung/releases/tag/v1.7.0)
 enthält neben den stabilen macOS-Downloads den **Windows-Beta-Installer**,
 seine SHA-256-Prüfsumme und die Beta-Hinweise.
 Für den Download ist keine GitHub-Anmeldung erforderlich. Der Funktionsstand entspricht
-der App-Version 1.6.3. Der Windows-Installer ist weiterhin eine Beta.
+der App-Version 1.7.0. Der Windows-Installer ist weiterhin eine Beta.
 
-1. `eRechnung-1.6.3-windows-x64-beta.1-setup.exe` herunterladen und öffnen.
+1. `eRechnung-1.7.0-windows-x64-beta.1-setup.exe` herunterladen und öffnen.
 2. Setup installiert für das aktuelle Benutzerkonto; Administratorrechte sind nicht erforderlich.
 3. „eRechnung Beta“ über das Startmenü starten und einen Datenordner wählen.
 
@@ -110,10 +110,8 @@ und keine Windows-Abbilder als Artefakt veröffentlicht. Jede VM wird nach dem T
 Die ISO-Versionen stehen in `scripts/check_windows_vm.sh`; diese Tests decken nicht
 automatisch alle Windows-Editionen und Update-Stände ab.
 
-Ab **1.7.0-rc.1** testet der Workflow den Wechsel von **1.6.3-beta.1** aus dem
-festen Commit `2b49d21a12417d67f54d5cde8cc1b184938373fe`. Solange der
-Entwicklungsstand noch die Versionsnummer 1.6.3 trägt, startet der Test mit
-**1.3.0-beta.1** aus `a2b6a69612960564f3b270eead88501dca706a9a`.
+Für **1.7.0** testet der Workflow den Wechsel von **1.6.3-beta.1** aus dem
+festen Commit `2b49d21a12417d67f54d5cde8cc1b184938373fe`.
 Bei unverändertem Quellstand und gleicher Build-Umgebung verwendet der Workflow
 den zwischengespeicherten Installer der Ausgangsversion. Der Schlüssel erfasst
 Python, installierte Python- und native Pakete sowie Inno Setup. Fehlende oder

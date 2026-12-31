@@ -27,17 +27,17 @@ def acknowledge(client):
     return client.post("/whats-new/seen", json={"id": appmod.ANNOUNCEMENT["id"]})
 
 
-@pytest.mark.parametrize("language,title,feature", [
-    ("de", "Neu in eRechnung", "Gesellschaftsangaben pro Aussteller"),
-    ("en", "What's new in eRechnung", "Company details for each issuer"),
+@pytest.mark.parametrize("language,title,features", [
+    ("de", "Neu in eRechnung", ["Einheitliche Prüfungen", "Sicherung beim Update", "Ältere Belege erneut prüfen"]),
+    ("en", "What's new in eRechnung", ["Consistent checks", "Backup on update", "Recheck older invoices"]),
 ])
-def test_unseen_announcement_is_localized_but_not_acknowledged_on_load(client, language, title, feature):
+def test_unseen_announcement_is_localized_but_not_acknowledged_on_load(client, language, title, features):
     client.set_cookie("lang", language)
     modal = dialog(client.get("/"))
     assert modal.get("data-auto-open") == "true"
-    assert title in modal.text_content() and feature in modal.text_content()
+    assert title in modal.text_content()
+    assert modal.xpath(".//ul/li//h3/text()") == features
     assert modal.xpath('.//p[@class="whats-new-version"]')[0].text_content().strip() == f"Version {appmod.APP_VERSION}"
-    assert len(modal.xpath('.//ul/li')) == 3
     assert not appmod.CONFIG_FILE.exists()
     assert dialog(client.get("/")).get("data-auto-open") == "true"
 
