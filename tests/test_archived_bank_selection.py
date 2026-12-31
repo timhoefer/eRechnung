@@ -6,7 +6,7 @@ from helpers import export_invoice, write_receipted_sidecar
 from pypdf import PdfReader
 from test_browser_workflows import browser as browser
 from test_browser_workflows import live_page as live_page
-from test_browser_workflows import open_editor, submit_invoice
+from test_browser_workflows import open_editor, open_language_option, submit_invoice
 from test_invoice_inputs import injected
 from test_invoice_revisions import SOURCE, begin
 from test_issuer_profiles import FORM, SELLER, YEAR
@@ -130,7 +130,7 @@ def test_explicit_correction_without_bank_survives_language_switch(client, live_
     page.locator("#bank-select-wrap .unitsel-btn").click()
     page.locator(".combo-menu:visible .combo-opt").get_by_text("Ohne Bankkonto").click()
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     assert page.locator("#invoice-form").evaluate("form => new FormData(form).get('bank_account')") == ""
     assert submit_invoice(page) == 200
     copy, = set(app.OUTPUT_DIR.glob("*.json")) - {(app.OUTPUT_DIR / SOURCE).with_suffix(".json")}
@@ -144,7 +144,7 @@ def test_bank_change_requires_choice_even_with_one_option_after_retry_and_langua
     assert select.input_value() == "bank:v1:unresolved"
     assert submit_invoice(page) == 422
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     assert select.input_value() == "bank:v1:unresolved"
     page.locator("#bank-select-wrap .unitsel-btn").click()
     page.locator(".combo-menu:visible .combo-opt").get_by_text("New Bank", exact=False).click()

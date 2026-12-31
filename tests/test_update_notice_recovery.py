@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 from test_browser_workflows import browser as browser
-from test_browser_workflows import browser_session, fill_invoice
+from test_browser_workflows import browser_session, fill_invoice, open_language_option
 from test_issuer_profiles import FORM
 from test_issuer_profiles import client as client
 from test_updates import START, set_pref
@@ -159,7 +159,7 @@ def test_back_language_critical(client, browser, monkeypatch):
             page.goto(base)
             fill_invoice(page)
             page.wait_for_load_state("networkidle")
-            page.locator(".langswitch a:not(.active)").click()
+            open_language_option(page).click()
             page.wait_for_selector('html[lang="en"]', state="attached")
             page.locator("#settings-toggle").click()
             delayed = []

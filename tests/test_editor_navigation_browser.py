@@ -3,7 +3,7 @@
 import pytest
 from helpers import export_invoice
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice, open_editor
+from test_browser_workflows import fill_invoice, open_editor, open_language_option
 from test_browser_workflows import live_page as live_page
 from test_issuer_profiles import FORM, SELLER, add_issuer
 from test_issuer_profiles import client as client
@@ -286,7 +286,7 @@ def test_late_edits_after_timeout_keep_the_open_invoice(client, live_page, fast_
             expect(page.locator("#generate-btn")).to_be_disabled()
         expect(page.locator("#toast")).to_have_text(app.translate("de")["export_interrupted"])
         with page.expect_navigation():
-            page.locator(".langswitch a:not(.active)").click()
+            open_language_option(page).click()
         expect(number).to_have_value("8765")
         expect(page.locator("#generate-btn")).to_be_enabled()
         assert len(held) == 1

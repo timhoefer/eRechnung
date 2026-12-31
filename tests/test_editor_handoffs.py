@@ -6,7 +6,7 @@ import pytest
 from helpers import confirmed_post, export_invoice
 from lxml import etree, html
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice, open_editor, submit_invoice
+from test_browser_workflows import fill_invoice, open_editor, open_language_option, submit_invoice
 from test_browser_workflows import live_page as live_page
 from test_editor_scope_browser import _save_directory
 from test_editor_state_browser import saved_clients as saved_clients
@@ -54,7 +54,7 @@ def test_duplicate_customer_choice_survives_reordering_save_language_and_export(
     assert saved.value.ok
     assert app.load_customers() == [first, dict(second, contact="Review contact")]
     with page.expect_navigation():
-        page.locator(".langswitch a:not(.active)").click()
+        open_language_option(page).click()
     assert page.evaluate("savedItemsPool()[0].description") == "Bremen"
     page.locator("[name=description]").fill("Invoice")
     page.locator("[name=unit_price]").fill("100")
@@ -161,7 +161,7 @@ def test_discarding_customer_term_restores_only_automatic_deadlines(saved_client
         issue.fill("2027-03-02")
     if edit == "language_retry":
         with page.expect_navigation():
-            page.locator(".langswitch a:not(.active)").click()
+            open_language_option(page).click()
         price = page.locator("[name=unit_price]")
         price.fill("invalid")
         assert submit_invoice(page) == 422
@@ -466,7 +466,8 @@ def test_first_seller_edit_before_debounce_follows_move_and_next_save(live_page,
     assert app.load_seller()["name"] == "Studio West"
 
 
-def test_escape_cancels_language_handoff_without_navigation_api(live_page):
+@pytest.mark.parametrize("cancel", ["keyboard", "button"])
+def test_cancel_language_handoff_without_navigation_api(live_page, cancel):
     from playwright.sync_api import expect
 
     page, _ = live_page
@@ -475,15 +476,20 @@ def test_escape_cancels_language_handoff_without_navigation_api(live_page):
     fill_invoice(page)
     page.route("**/setlang/**", lambda route: route.abort("aborted"), times=1)
     with page.expect_event("requestfailed", predicate=lambda req: "/setlang/" in req.url):
-        page.locator(".langswitch a:not(.active)").click(no_wait_after=True)
+        open_language_option(page).click(no_wait_after=True)
     expect(page.locator("#cancel-language")).to_be_visible()
-    page.keyboard.press("Escape")
+    expect(page.locator(".langswitch")).to_have_attribute("inert", "")
+    if cancel == "keyboard":
+        page.keyboard.press("Escape")
+    else:
+        page.locator("#cancel-language").click()
     expect(page.locator("#cancel-language")).to_be_hidden()
+    expect(page.locator(".langswitch")).not_to_have_attribute("inert", "")
     assert not page.evaluate("sessionStorage.getItem(window.EditorDrafts.key())")
     number = page.locator("#invoice-number")
     number.fill("8765")
     with page.expect_navigation():
-        page.locator(".langswitch a:not(.active)").click()
+        open_language_option(page).click()
     expect(number).to_have_value("8765")
 
 
@@ -497,7 +503,7 @@ def test_language_redirect_locks_popup_options_outside_the_form(live_page, picke
     page.route("**/settings/autosave*", lambda route: saves.append(route), times=1)
     page.route("**/setlang/**", lambda route: redirects.append(route), times=1)
     with page.expect_request("**/settings/autosave*"):
-        page.locator(".langswitch a:not(.active)").click(no_wait_after=True)
+        open_language_option(page).click(no_wait_after=True)
     if picker == "format":
         page.locator("#format-trigger").click()
         item = page.locator("#format-menu [data-profile=xrechnung]")
@@ -530,7 +536,7 @@ def test_designer_opened_while_saving_stops_language_navigation(live_page):
     held = []
     page.route("**/settings/autosave*", lambda route: held.append(route), times=1)
     with page.expect_request("**/settings/autosave*"):
-        page.locator(".langswitch a:not(.active)").click(no_wait_after=True)
+        open_language_option(page).click(no_wait_after=True)
     page.locator("#design-open").click()
     expect(page.locator("#invoice-designer")).to_be_visible()
     with page.expect_response("**/settings/autosave*"):
@@ -540,7 +546,7 @@ def test_designer_opened_while_saving_stops_language_navigation(live_page):
     expect(page.locator("html")).to_have_attribute("lang", "de")
     page.keyboard.press("Escape")
     with page.expect_navigation():
-        page.locator(".langswitch a:not(.active)").click()
+        open_language_option(page).click()
     expect(page.locator("html")).to_have_attribute("lang", "en")
 
 
@@ -550,7 +556,7 @@ def test_language_redirect_blocks_late_number_and_restores_exact_draft(live_page
     page = open_editor(live_page)
     fill_invoice(page)
     number = page.locator("#invoice-number")
-    language = page.locator(".langswitch a:not(.active)")
+    language = open_language_option(page)
     language.scroll_into_view_if_needed()
     box = number.bounding_box()
     events = []
@@ -591,7 +597,7 @@ def test_revision_retains_zero_absolute_line_discount_until_explicit_removal(liv
         page.locator("#change-confirm-button").click()
     expect(mode).to_have_value("abs")
     with page.expect_navigation():
-        page.locator(".langswitch a:not(.active)").click()
+        open_language_option(page).click()
     expect(mode).to_have_value("abs")
     assert submit_invoice(page) == 200
     assert not invoice_revisions.versions(app.OUTPUT_DIR, SOURCE)

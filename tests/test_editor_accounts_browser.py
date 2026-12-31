@@ -5,7 +5,7 @@ import json
 import pytest
 from test_account_and_recovery import BANKS
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice, open_editor, submit_invoice
+from test_browser_workflows import fill_invoice, open_editor, open_language_option, submit_invoice
 from test_browser_workflows import live_page as live_page
 from test_export_consistency import exported_files
 from test_issuer_profiles import SELLER
@@ -33,7 +33,7 @@ def test_shared_bank_label_keeps_the_selected_routing_through_language_switch_an
     fill_invoice(page)
     choose_bank(page, second["routing"])
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
 
     expect(page.locator("#bank-account-select")).to_have_value(account_key(second))
     expect(page.locator("#bank-select-wrap .unitsel-label")).to_contain_text(second["routing"])
@@ -131,7 +131,7 @@ def test_unknown_archived_account_stays_unresolved_until_explicit_choice(live_pa
     assert submit_invoice(page) == 422
     assert not list(app.OUTPUT_DIR.glob("*.pdf"))
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     expect(bank).to_have_value("bank:v1:unresolved")
     choose_bank(page, SECOND["bank_name"])
     assert submit_invoice(page) == 200
@@ -163,9 +163,9 @@ def test_started_extra_account_blocks_handoff_until_completed(live_page, action)
     holder.fill(SECOND["account_name"])
     page.locator("[name=acct_bank_name]").fill(SECOND["bank_name"])
     page.locator("[name=acct_bic]").fill(SECOND["bic"])
-    language = page.locator(".langswitch a").filter(has_text="EN")
-    trigger = {"save": page.locator("#settings-form button[type=submit]"),
-               "language": language, "export": page.locator("#generate-btn")}[action]
+    trigger = open_language_option(page) if action == "language" else page.locator(
+        "#settings-form button[type=submit]" if action == "save" else "#generate-btn"
+    )
     with page.expect_response("**/settings/autosave*") as saved:
         trigger.click()
     assert saved.value.status == 422
@@ -178,7 +178,7 @@ def test_started_extra_account_blocks_handoff_until_completed(live_page, action)
     assert not list(app.OUTPUT_DIR.iterdir())
     page.locator("[name=acct_iban]").fill(SECOND["iban"])
     expect(page.locator(".master-status .ok-check")).to_be_visible()
-    language.click()
+    open_language_option(page).click()
     with page.expect_navigation():
         page.locator("#change-confirm-button").click()
     expect(holder).to_have_value(SECOND["account_name"])

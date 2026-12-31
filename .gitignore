@@ -20,6 +20,7 @@ output/
 # Lokaler Datenordner-Pfad (kein Commit)
 config.json
 update-check.json
+appearance.json
 
 # PyInstaller Build-Artefakte
 /build/

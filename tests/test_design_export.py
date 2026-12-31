@@ -6,7 +6,7 @@ from confirmation_helpers import BUYER
 from helpers import confirmed_post
 from lxml import html
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice, open_editor, submit_invoice
+from test_browser_workflows import fill_invoice, open_editor, open_language_option, submit_invoice
 from test_browser_workflows import live_page as live_page
 from test_invoice_design import save
 from test_invoice_inputs import injected
@@ -132,7 +132,7 @@ def test_saving_in_designer_then_switching_language_keeps_the_reviewed_template(
     expect(revision).not_to_have_value(original)
     reviewed = revision.input_value()
     with page.expect_navigation():
-        page.locator('.langswitch a').filter(has_text='EN').click()
+        open_language_option(page).click()
     expect(revision).to_have_value(reviewed)
     expect(page.locator('#export-design-conflict')).to_be_hidden()
     expect(page.frame_locator('#preview-frame').locator('body')).to_contain_text('My reviewed signoff')
@@ -163,10 +163,10 @@ def test_draft_exposes_external_design_change(client, live_page, fast_generation
         assert submit_invoice(page) == 409
     else:
         with page.expect_navigation():
-            page.locator('.langswitch a').filter(has_text='EN').click()
+            open_language_option(page).click()
         expect(page.locator('#export-design-conflict')).to_be_visible()
         with page.expect_navigation():
-            page.locator('.langswitch a').filter(has_text='DE').click()
+            open_language_option(page, "de").click()
     expect(page.locator('#export-design-conflict')).to_be_visible()
     expect(revision).to_have_value(changed['assigned_revision'])
     expect(page.locator('#invoice-form [name="description"]')).to_have_value(FORM['description'])

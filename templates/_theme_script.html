@@ -1,28 +1,56 @@
 <script>
-// Theme (Hell/Dunkel): vor dem ersten Paint setzen -> kein Aufblitzen.
-// Default folgt dem System; eine explizite Wahl (Toggle) wird in localStorage
-// gemerkt und überschreibt das System. Bewusst eigenständig (kein app.js nötig),
-// damit das Theme auf allen Seiten ohne Flackern greift.
-(function () {
-  var KEY = "erechnung-theme", root = document.documentElement;
-  function sysDark() { return window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches; }
-  function apply(t) { root.setAttribute("data-theme", t); }
-  try {
-    var saved = localStorage.getItem(KEY);
-    apply(saved || (sysDark() ? "dark" : "light"));
-    if (!saved && window.matchMedia) {
-      matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function (e) {
-        if (!localStorage.getItem(KEY)) apply(e.matches ? "dark" : "light");
-      });
+// Apply the theme before paint, including on pages without the switch.
+(() => {
+  const key = "erechnung-theme";
+  const root = document.documentElement;
+  const system = window.matchMedia?.("(prefers-color-scheme: dark)");
+  {# Recovery pages bypass context processors if the issuer file cannot be read. #}
+  {% set desktop = config.get("DESKTOP", false) %}
+  const desktop = {{ desktop|tojson }};
+  let choice = {{ (desktop_theme() if desktop else none)|tojson }};
+  // A reused desktop port may still hold an older choice than appearance.json.
+  try { choice ??= localStorage.getItem(key); } catch { /* Storage is optional. */ }
+  // Dispatch each choice immediately so the desktop can drain both requests
+  // on exit. The local server orders clicks even if requests arrive reversed.
+  const page = {{ (desktop_theme_page() if desktop else none)|tojson }};
+  let sequence = 0;
+  let pending = null;
+  if (desktop) window.AppTheme = { get pending() { return pending; } };
+  function save(theme) {
+    try { localStorage.setItem(key, theme); } catch { /* The switch still works without storage. */ }
+    if (desktop) {
+      const write = fetch("/settings/theme", {
+        method: "POST", mode: "same-origin", keepalive: true,
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({theme, page, sequence: ++sequence})
+      }).catch(() => { /* Keep the current choice if the local server is unavailable. */ });
+      pending = write;
+      write.then(() => { if (pending === write) pending = null; });
     }
-  } catch (e) {}
-  document.addEventListener("click", function (e) {
-    var btn = e.target.closest && e.target.closest("#theme-toggle");
-    if (!btn) return;
-    var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    apply(next);
-    try { localStorage.setItem(KEY, next); } catch (e) {}
-    btn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
+  }
+  function apply() {
+    const dark = choice === "dark" || (choice !== "light" && !!system?.matches);
+    root.dataset.theme = dark ? "dark" : "light";
+    document.getElementById("theme-toggle")?.setAttribute("aria-checked", String(dark));
+  }
+  apply();
+  system?.addEventListener?.("change", apply);
+  window.addEventListener("storage", event => {
+    if (event.key !== key && event.key !== null) return;
+    choice = event.newValue;
+    apply();
+  });
+  document.addEventListener("DOMContentLoaded", () => {
+    const button = document.getElementById("theme-toggle");
+    if (!button) return;
+    apply();
+    button.addEventListener("click", event => {
+      // Click an icon to select it. Keyboard activation toggles the switch.
+      choice = event.target.closest("[data-mode]")?.dataset.mode ||
+        (root.dataset.theme === "dark" ? "light" : "dark");
+      apply();
+      save(choice);
+    });
   });
 })();
 </script>

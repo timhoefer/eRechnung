@@ -1,0 +1,50 @@
+<nav class="langswitch" aria-label="{{ t.ui_language }}">
+  <button type="button" id="language-toggle" aria-expanded="false" aria-controls="language-options"
+          aria-label="{{ t.ui_language }} ({{ languages[lang] }})" title="{{ t.ui_language }}">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+      <circle cx="12" cy="12" r="9.5"/>
+      <ellipse cx="12" cy="12" rx="4" ry="9.5"/>
+      <path d="M2.5 12h19"/>
+    </svg>
+    <span>{{ lang|upper }}</span>
+    <svg aria-hidden="true" width="10" height="6" viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M1 1l4 4 4-4"/>
+    </svg>
+  </button>
+  <div id="language-options" hidden>
+    {% for code, name in languages.items() if code != lang %}
+      <a lang="{{ code }}" hreflang="{{ code }}" href="{{ url_for('setlang', code=code, next=language_next|default(none)) }}">{{ name }}</a>
+    {% endfor %}
+  </div>
+</nav>
+<script>
+(() => {
+  const button = document.getElementById("language-toggle");
+  const nav = button.closest("nav");
+  const options = document.getElementById("language-options");
+  function show(open, focusOption = false) {
+    options.hidden = !open;
+    button.setAttribute("aria-expanded", String(open));
+    if (open && focusOption) options.querySelector("a").focus();
+  }
+  // macOS may skip links when tabbing. Focus the option on keyboard activation.
+  button.addEventListener("click", event => show(options.hidden, event.detail === 0));
+  nav.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !options.hidden) {
+      event.preventDefault();
+      show(false);
+      button.focus();
+    } else if (event.key === "ArrowDown" && event.target === button) {
+      event.preventDefault();
+      show(true, true);
+    }
+  });
+  // Keep the link's normal click path so the editor can preserve unsaved input.
+  options.addEventListener("click", () => show(false));
+  function dismiss(event) {
+    if (!options.hidden && !nav.contains(event.target)) show(false);
+  }
+  document.addEventListener("pointerdown", dismiss);
+  document.addEventListener("focusin", dismiss);
+})();
+</script>

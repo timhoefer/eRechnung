@@ -49,7 +49,8 @@ Die separate Versionsabfrage für drafthorse bei PyPI startet nur auf Klick.
 
 ## Sprache (Deutsch / Englisch)
 
-- **Oberfläche:** Umschalter **DE/EN** oben rechts (wird per Cookie gemerkt).
+- Oben rechts zeigt das Globussymbol die aktuelle **App-Sprache** an (**DE** oder **EN**). Klicke darauf und wähle die andere Sprache. Die App merkt sich deine Wahl in einem Cookie.
+- **Hell- und Dunkelmodus** folgen zunächst deiner Systemeinstellung. Mit Sonne und Mond wählst du den Modus selbst. Die Desktop-App merkt sich deine Wahl auch nach einem Neustart. Im Browser wird sie lokal gespeichert.
 - **Rechnungssprache:** pro Rechnung im Dropdown wählbar — so kannst du bei deutscher Oberfläche trotzdem eine **englische Rechnung** an ausländische Kunden senden. Beschriftungen, Pflichthinweise und der steuerliche Begründungstext erscheinen dann in der gewählten Sprache (in PDF *und* XML).
 
 ## Was erzeugt wird

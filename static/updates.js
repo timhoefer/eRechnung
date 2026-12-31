@@ -349,6 +349,12 @@
     ++preferenceChanges;
   }
 
+  // Load the next page with the latest saved theme. Wait for local writes
+  // only, including choices made while another save is in flight.
+  function pendingPreference() {
+    return saving ? preferenceWrite : window.AppTheme?.pending;
+  }
+
   window.UpdateChecks = {
     setNavigationGuard(isLeaving) { navigating = isLeaving; },
     invalidateBackup() {
@@ -357,10 +363,12 @@
     },
     // Wait only for a local save and its reconciliation, never for GitHub.
     async waitForPreference() {
-      if (!saving) return true;
-      while (saving) await preferenceWrite;
-      if (saveFailed) document.getElementById("update-preference-error")?.scrollIntoView({ block: "center" });
-      return !saveFailed;
+      // Saving a theme alone must not resurrect an earlier opt-out error.
+      const completed = saving ? null : preferenceWrite;
+      while (pendingPreference()) await pendingPreference();
+      if (completed === preferenceWrite || !saveFailed) return true;
+      document.getElementById("update-preference-error")?.scrollIntoView({ block: "center" });
+      return false;
     },
     // A freshly rendered panel includes changes from other windows. Only a
     // pending save or one completed since this request takes precedence.
@@ -474,7 +482,7 @@
   // Resume only the first submission, retaining its submitter and validation.
   let awaitingSubmission = false;
   document.addEventListener("submit", async event => {
-    if (!saving || event.defaultPrevented || document.getElementById("invoice-form")) return;
+    if (!pendingPreference() || event.defaultPrevented || document.getElementById("invoice-form")) return;
     const form = event.target;
     if (form.method === "dialog") return;
     event.preventDefault();
@@ -493,7 +501,7 @@
     if (event.target.closest("#check-updates-btn")) checkUpdates(true);
     // The standalone validation page does not load the editor's switchLanguage.
     const link = event.target.closest(".langswitch a, .back-link a, a[data-load-invoice], a[data-archive-page], a[data-archive-history]");
-    if (saving && link && !document.getElementById("invoice-form") && !event.defaultPrevented &&
+    if (pendingPreference() && link && !document.getElementById("invoice-form") && !event.defaultPrevented &&
         !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
       event.preventDefault();
       window.UpdateChecks.waitForPreference().then(saved => {

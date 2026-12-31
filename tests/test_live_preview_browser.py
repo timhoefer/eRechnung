@@ -6,7 +6,7 @@ import pytest
 from helpers import export_invoice
 from pypdf import PdfReader
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice, open_editor, submit_invoice
+from test_browser_workflows import fill_invoice, open_editor, open_language_option, submit_invoice
 from test_browser_workflows import live_page as live_page
 from test_issuer_profiles import FORM, YEAR
 from test_issuer_profiles import client as client
@@ -94,7 +94,7 @@ def test_export_after_rejected_price_does_not_restart_preview(live_page, fast_ge
     calls = []
     page.on("request", lambda r: calls.append(urlparse(r.url).path))
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     before_switch = calls[calls.index("/settings/autosave"):calls.index("/setlang/en")]
     assert "/preview-html" not in before_switch
     expect(price).to_have_value("80 EUR")
@@ -140,7 +140,7 @@ def test_stopped_navigation_during_preview_debounce(live_page, stop):
             field.value = '200';
             field.dispatchEvent(new Event('input', {bubbles: true}));
             document.querySelector(selector).click();
-        }""", "#generate-btn" if exporting else ".langswitch a:not(.active)")
+        }""", "#generate-btn" if exporting else ".langswitch a")
     # A transport cancellation may not deliver a navigation abort signal.
     if exporting:
         expect(page.locator("#preview-label")).to_have_text("Vorschau pausiert")
@@ -164,9 +164,9 @@ def test_stopping_language_switch_that_replaced_export_unlocks_form(live_page):
         pytest.skip("Page.stopLoading is a Chromium DevTools command")
     devtools = page.context.new_cdp_session(page)
     fill_invoice(page)
-    language = page.locator(".langswitch a:not(.active)")
-    language.scroll_into_view_if_needed()
+    language = open_language_option(page)
     link = language.bounding_box()
+    button = page.locator("#language-toggle").bounding_box()
     generate = page.locator("#generate-btn")
     held = []
     page.route("**/generate*", lambda route: held.append(route))
@@ -175,6 +175,7 @@ def test_stopping_language_switch_that_replaced_export_unlocks_form(live_page):
         generate.click(no_wait_after=True)
     # A locator would wait for the pending navigation before clicking.
     with page.expect_request("**/setlang/**"):
+        page.mouse.click(button["x"] + 5, button["y"] + 5)
         page.mouse.click(link["x"] + 5, link["y"] + 5)
     devtools.send("Page.stopLoading")
     expect(generate).to_be_enabled()

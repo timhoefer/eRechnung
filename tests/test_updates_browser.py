@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from test_browser_workflows import browser as browser
-from test_browser_workflows import browser_session, fill_invoice
+from test_browser_workflows import browser_session, fill_invoice, open_language_option
 from test_issuer_profiles import client as client
 
 import app
@@ -101,6 +101,18 @@ def test_escape_keeps_manual_check_available_and_settings_can_change_choice(upda
     page.locator("#settings-toggle").click()
     expect(preference).not_to_be_checked()
     assert fetch.call_count == 2
+
+
+def test_language_options_fit_when_update_badge_wraps(update_page):
+    from playwright.sync_api import expect
+
+    page, base, _ = update_page
+    page.set_viewport_size({"width": 375, "height": 800})
+    page.goto(base)
+    page.locator("#update-enable").click()
+    expect(page.locator("#update-badge")).to_be_visible()
+    page.locator("#language-toggle").click()
+    expect(page.locator("#language-options")).to_be_in_viewport(ratio=1)
 
 
 @pytest.mark.parametrize(("severity", "lang", "label"), [
@@ -604,7 +616,7 @@ def test_manual_critical_survives_language_switch(client, update_page, dismissed
             box.uncheck()
         expect(box).to_be_enabled()
     with page.expect_response("**/updates/startup?cached=1"):
-        page.locator(".langswitch a").last.click()
+        open_language_option(page).click()
     expect(page.locator("html")).to_have_attribute("lang", "en")
     expect(page.locator("#auto-update-checks")).not_to_be_checked()
     expect(page.locator("#update-badge")).to_be_visible()
@@ -977,9 +989,7 @@ def test_preference_during_language_change(client, update_page, monkeypatch, ena
         cb.click()
         assert entered.wait(timeout=5)
         expect(cb).to_be_disabled()
-        if page.locator("#language-toggle").count():
-            page.locator("#language-toggle").click()
-        page.locator(".langswitch a").last.click(no_wait_after=True)
+        open_language_option(page).click(no_wait_after=True)
         expect(page.locator("html")).to_have_attribute("lang", "de")
     finally:
         resume.set()

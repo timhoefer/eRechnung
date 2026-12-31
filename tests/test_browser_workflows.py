@@ -80,6 +80,12 @@ def browser_session(browser, monkeypatch):
     assert errors == []
 
 
+def open_language_option(page, code="en"):
+    """Open the app language menu and return the requested language link."""
+    page.locator("#language-toggle").click()
+    return page.locator(f'.langswitch a[lang="{code}"]')
+
+
 def open_editor(live_page, path='/'):
     page, base = live_page
     page.goto(base + path)
@@ -1830,7 +1836,7 @@ def test_invoice_closing_note_form_restore_clear_and_validation(client, live_pag
     preview = page.frame_locator('#preview-frame')
     expect(preview.locator('.closing-note')).to_have_text(note)
     with page.expect_navigation():
-        page.locator('.langswitch a').filter(has_text='EN').click()
+        open_language_option(page).click()
     expect(field).to_have_value(note)
     expect(preview.locator('.closing-note')).to_have_text(note)
     expect(page.locator('#invoice-designer [name="closing_note"]')).to_have_count(0)
