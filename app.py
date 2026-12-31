@@ -632,7 +632,7 @@ UPDATE_ENDPOINTS = {
     "update_state", "update_notice",
 }
 APP_LOCAL_ENDPOINTS = UPDATE_ENDPOINTS | {
-    "static", "setlang", "data_dir_browse", "data_dir_reconnect", "archive_restore",
+    "static", "save_theme", "setlang", "data_dir_browse", "data_dir_reconnect", "archive_restore",
 }
 
 
@@ -658,7 +658,7 @@ def _config_recovery(*, changed=False):
 def _guard_configuration():
     """Do not touch an archive or acquire its lock until its location is known."""
     global _archive_initialized
-    if request.endpoint == "static" or request.endpoint in UPDATE_ENDPOINTS:
+    if request.endpoint in {"static", "save_theme"} or request.endpoint in UPDATE_ENDPOINTS:
         return
     if _archive_initialized:
         if _config_state.failed != CONFIG_FILE:
@@ -1325,6 +1325,33 @@ def issuer_restore():
             abort(503, description=translate(get_ui_lang(request))["action_failed"])
     flash(translate(get_ui_lang(request))["issuer_restored"], "ok")
     return redirect(url_for("index", edit_issuer="1"))
+
+
+@app.template_global()
+def desktop_theme() -> str | None:
+    """The native webview uses a different local origin on each launch."""
+    try:
+        data = json.loads((BASE / "appearance.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    theme = data.get("theme") if isinstance(data, dict) else None
+    return theme if theme in ("light", "dark") else None
+
+
+@app.post("/settings/theme")
+@app_updates.pending_preference()
+def save_theme():
+    if not app.config.get("DESKTOP"):
+        abort(404)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or data.get("theme") not in ("light", "dark"):
+        abort(400)
+    try:
+        BASE.mkdir(parents=True, exist_ok=True)
+        _write_json(BASE / "appearance.json", {"theme": data["theme"]})
+    except OSError:
+        return {"ok": False}, 503
+    return {"ok": True}
 
 
 @app.template_global()

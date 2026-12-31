@@ -981,7 +981,7 @@ let languageHandoff = false;
 const editorControls = "#form-content, #settings-pane, #design-open, #preview-expand, #format-trigger, " +
   ".combo-menu, #settings-toggle, #preview-bank-notice button, #undo-toast";
 function setEditorBusy(busy, allowLanguage = false) {
-  for (const el of document.querySelectorAll(editorControls + (allowLanguage ? "" : ", .langswitch a"))) {
+  for (const el of document.querySelectorAll(editorControls + (allowLanguage ? "" : ", .langswitch"))) {
     el.inert = busy;
     el.ariaBusy = String(busy);
   }

@@ -3,7 +3,7 @@ import json
 
 import pytest
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice, open_editor, submit_invoice
+from test_browser_workflows import fill_invoice, open_editor, open_language_option, submit_invoice
 from test_browser_workflows import live_page as live_page
 from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
@@ -100,7 +100,7 @@ def test_extra_line_details_survive_rejection_and_language_switch(live_page):
     row.locator(".item [name]").evaluate_all("fields => fields.forEach(el => el.disabled = true)")
     assert submit_invoice(page) == 422
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     assert page.locator("#items .position-row").count() == 2
     assert row.locator("[name=item_discount_reason]").input_value() == "Loyalty"
     assert submit_invoice(page) == 422

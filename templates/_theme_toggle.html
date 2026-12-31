@@ -1,0 +1,18 @@
+<button type="button" id="theme-toggle" class="theme-toggle" role="switch" aria-checked="false"
+        aria-label="{{ t.theme_dark }}" title="{{ t.theme_toggle }}">
+  <span data-mode="light" aria-hidden="true">
+    <svg class="icon-sun" width="12" height="12" viewBox="0 0 24 24" fill="none"
+         stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <circle cx="12" cy="12" r="4"/>
+      <path d="M12 1.25v2M12 20.75v2M1.25 12h2M20.75 12h2
+               M4.4 4.4l1.41 1.41M18.19 18.19l1.41 1.41
+               M4.4 19.6l1.41-1.41M18.19 5.81l1.41-1.41"/>
+    </svg>
+  </span>
+  <span data-mode="dark" aria-hidden="true">
+    <svg class="icon-moon" width="12" height="12" viewBox="0 0 24 24" fill="none"
+         stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 14A9.2 9.2 0 1 1 10 3a8.1 8.1 0 0 0 11 11Z"/>
+    </svg>
+  </span>
+</button>

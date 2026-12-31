@@ -780,7 +780,7 @@ def test_export_rechecks_master_revision_without_writing_and_preserves_draft(cli
     assert draft["number"] == [FORM["number"]]
     assert draft["note"] == ["Keep my draft"]
     assert draft["profile"] == [profile]
-    language_url = page.xpath('//nav[@class="langswitch"]/a[text()="EN"]/@href')[0]
+    language_url = page.xpath('//nav[@class="langswitch"]//a[@lang="en"]/@href')[0]
     language = client.get(language_url, headers={"Referer": "http://localhost/generate"})
     assert urlparse(language.location).path == "/"
     assert parse_qs(urlparse(language.location).query)["issuer"] == [issuer]

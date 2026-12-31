@@ -10,7 +10,7 @@ import pytest
 from helpers import export_invoice
 from test_archive_action_revisions import archive_row
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice, open_editor, submit_invoice
+from test_browser_workflows import fill_invoice, open_editor, open_language_option, submit_invoice
 from test_browser_workflows import live_page as live_page
 from test_export_consistency import exported_files
 from test_invoice_revisions import SOURCE
@@ -58,7 +58,7 @@ def test_blocked_session_storage_preserves_editor_draft_and_export(live_page, fa
     fill_invoice(page, unit_price="invalid")
 
     # A language switch needs a saved draft. Stay in the editor when it fails.
-    page.locator(".langswitch a").filter(has_text="EN").click()
+    open_language_option(page).click()
     expect(page.locator("#toast")).to_have_text(page.evaluate("window.MSG_ACTION_FAILED"))
     assert submit_invoice(page) == 422
     price = page.locator("[name=unit_price]")
@@ -186,7 +186,7 @@ def test_cancel_reference_and_due_date_are_only_submitted_when_applicable(live_p
         kind.select_option(doc_type)
         if switch_language and doc_type == '380':
             with page.expect_navigation():
-                page.locator('.langswitch a').filter(has_text='EN').click()
+                open_language_option(page).click()
             expect(kind).to_have_value(doc_type)
         values = page.evaluate('Object.fromEntries(new FormData(document.getElementById("invoice-form")))')
         assert not {'ref_number', 'ref_date', '_auto_ref_number'} & values.keys()
@@ -211,7 +211,7 @@ def test_language_switch_during_cancellation_preserves_invoice_deadline(live_pag
     kind = page.locator('#doc_type')
     kind.select_option('381')
     with page.expect_navigation():
-        page.locator('.langswitch a').filter(has_text='EN').click()
+        open_language_option(page).click()
     assert kind.input_value() == '381'
     assert due.is_disabled() and due.is_hidden()
     assert not page.locator('#invoice-form').evaluate('form => new FormData(form).has("due_date")')
@@ -245,7 +245,7 @@ def test_rejected_export_preserves_inactive_dates_only_in_the_editor(live_page, 
     assert not inactive.intersection(page.evaluate('Object.keys(window.SUBMITTED_FORM)'))
     assert page.locator('[name=due_date]').input_value() == due
     with page.expect_navigation():
-        page.locator('.langswitch a').filter(has_text='EN').click()
+        open_language_option(page).click()
     doc_type.select_option('384')
     assert page.locator('[name=buyer_payment_term_days]').input_value() == '47'
     assert page.locator('[name=due_date]').input_value() == due
@@ -325,16 +325,14 @@ def test_export_and_language_switch_do_not_start_competing_saves(live_page, fast
     page = open_editor(live_page)
     fill_invoice(page)
     export = page.locator('#generate-btn')
-    english = page.locator('.langswitch a').filter(has_text='EN')
-    first, second = (export, english) if export_first else (english, export)
     held = []
     # Also intercept any spurious retry so a regression cannot flood the test server.
     page.route('**/settings/autosave*', lambda route: held.append(route))
     with page.expect_request('**/settings/autosave*'):
-        first.click()
+        (export if export_first else open_language_option(page)).click()
     price = page.locator('[name=unit_price]')
     price.fill('123')
-    second.click()
+    (open_language_option(page) if export_first else export).click()
     if export_first:
         held[0].continue_()
         expect(page.locator('#toast')).to_have_text(m.translate('de')['export_draft_changed'])
@@ -385,7 +383,7 @@ def test_interrupted_export_leaves_navigation_available_without_a_retry(live_pag
     dialog.press("Escape")
     expect(page.locator("#issuer-select")).to_have_value("default")
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     expect(page.locator("html")).to_have_attribute("lang", "en")
     expect(page.locator("[name=unit_price]")).to_have_value("123")
     expect(page.locator("#generate-btn")).to_be_enabled()
@@ -408,7 +406,7 @@ def test_superseded_language_switch_cannot_repopulate_a_new_invoice(live_page, f
     page.locator("#doc_type").select_option("381")
     page.locator("[name=ref_number]").fill("TEMP-OTHER-INVOICE")
     page.locator("#doc_type").select_option("380")
-    english = page.locator(".langswitch a").filter(has_text="EN")
+    english = open_language_option(page)
     english.scroll_into_view_if_needed()
     button = page.locator("#generate-btn").bounding_box()
     held = []
@@ -803,7 +801,7 @@ def test_adjustment_hint_tracks_remaining_errors_after_language_switch_and_remov
     page.locator('#discount').fill('-1')
     page.locator('#prepaid').fill('1e13')
     with page.expect_navigation():
-        page.locator('.langswitch a').filter(has_text='EN').click()
+        open_language_option(page).click()
     assert hint.is_visible()
     warnings = hint.inner_text().lower()
     assert 'discount' in warnings and 'prepayment' in warnings
@@ -951,7 +949,7 @@ def test_cleared_deadline_remains_valid_after_language_switch(live_page, fast_ge
     due.fill('')
     assert due.evaluate('el => el.checkValidity()')
     with page.expect_navigation():
-        page.locator('.langswitch a').filter(has_text='EN').click()
+        open_language_option(page).click()
     assert due.input_value() == ''
     assert due.evaluate('el => el.checkValidity()')
     assert submit_invoice(page) == 200

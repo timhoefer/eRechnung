@@ -146,16 +146,30 @@ header .sub { margin: 4px 0 0; color: var(--muted); font-size: var(--text-sm); }
 header .invoice-number { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* center: Theme-/Sprach-Schalter vertikal mittig zur Titelzeile (nicht oben kleben). */
 .header-row { display: flex; justify-content: space-between; align-items: center; }
-.langswitch { display: flex; gap: 4px; }
-.langswitch a {
-  text-decoration: none; font-size: var(--text-sm); font-weight: 600; color: var(--muted);
-  padding: calc(5px - var(--button-label-offset)) 10px calc(5px + var(--button-label-offset)); border: 1px solid var(--line); border-radius: 8px;
+.langswitch { position: relative; display: flex; }
+#language-toggle {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px;
+  background: transparent; border: 1px solid var(--line);
+  color: var(--muted); font-size: var(--text-sm); font-weight: 600; line-height: 1;
 }
-.langswitch a.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+#language-toggle svg:first-child { width: 14px; height: 14px; margin-inline: 1px; }
+#language-toggle span { min-width: 18px; color: var(--ink); }
+#language-toggle:hover, #language-toggle[aria-expanded="true"] { background: var(--surface-2); color: var(--ink); }
+#language-toggle[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+#language-options {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 80;
+  min-width: 116px; padding: 4px; background: var(--card); border: 1px solid var(--line);
+  border-radius: 9px; box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+}
+#language-options a {
+  display: block; padding: 6px 10px; border-radius: 5px;
+  font-size: var(--text-sm); font-weight: 500; text-decoration: none; color: var(--ink);
+}
+#language-options a:hover, #language-options a:focus-visible { background: var(--tint); }
 #form-content[inert][aria-busy="true"], #settings-pane[inert][aria-busy="true"] { opacity: .65; }
 .form-pane:has([inert][aria-busy="true"]) { cursor: progress; }
 /* Theme-Umschalter (Hell/Dunkel) */
-.header-controls { display: flex; align-items: center; gap: 8px; }
+.header-controls { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 
 /* Marke: Pferd-Logo direkt in der Titelzeile (h1 ist flex/zentriert) -> Logo und
    „E-Rechnung" sitzen auf einer Linie, als zusammengehöriges Lockup. Maske ->
@@ -166,16 +180,33 @@ header .invoice-number { white-space: pre-wrap; overflow-wrap: anywhere; }
   -webkit-mask: url("horse.svg") left center / contain no-repeat;
   mask: url("horse.svg") left center / contain no-repeat;
 }
-.theme-toggle {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 30px; height: 28px; padding: 0; cursor: pointer;
-  color: var(--muted); background: var(--card);
-  border: 1px solid var(--line); border-radius: 8px;
+.theme-toggle, .theme-toggle:focus-visible {
+  position: relative; display: inline-flex; flex: none; align-items: center;
+  width: 52px; height: 28px; padding: 0; border-radius: 999px;
+  background: var(--surface-2); color: var(--muted);
 }
-.theme-toggle:hover { background: var(--surface-2); }  /* Icon bleibt hell (muted) */
-.theme-toggle .icon-sun { display: none; }
-:root[data-theme="dark"] .theme-toggle .icon-sun { display: inline; }
-:root[data-theme="dark"] .theme-toggle .icon-moon { display: none; }
+.theme-toggle:hover { background: var(--surface-2-h); }
+.theme-toggle::before {
+  content: ""; position: absolute; left: 4px; top: 4px;
+  width: 20px; height: 20px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 14%);
+  transition: transform 160ms ease-out;
+}
+.theme-toggle span {
+  position: relative; display: grid; place-items: center; width: 50%; height: 100%;
+  transition: color 140ms ease-out;
+}
+.theme-toggle [data-mode="light"] { padding-left: 2px; }
+.theme-toggle [data-mode="dark"] { padding-right: 2px; }
+:root[data-theme="dark"] .theme-toggle::before { transform: translateX(24px); background: #f5f6f8; }
+:root[data-theme="dark"] .theme-toggle [data-mode="dark"],
+:root[data-theme="light"] .theme-toggle [data-mode="light"] { color: #343a42; }
+@media (forced-colors: active) {
+  .theme-toggle::before { border: 2px solid ButtonText; }
+}
+@media (max-width: 550px) {
+  .header-row { flex-wrap: wrap; row-gap: 8px; }
+}
 .card, .flash, form > .card, details.card, .actions {
   max-width: 1080px; margin: 16px auto; padding: 20px 22px;
   background: var(--card); border: 1px solid var(--line); border-radius: 12px;
@@ -203,7 +234,7 @@ details.card summary::-webkit-details-marker { display: none; }
 .title-format {
   font: inherit; font-size: 0.68em; font-weight: 600; color: var(--ink); cursor: pointer;
   display: inline-flex; align-items: center; gap: 7px;
-  margin-left: 14px; margin-top: 3px; padding: calc(5px - var(--button-label-offset)) 10px calc(5px + var(--button-label-offset)); border: 1px solid var(--line); border-radius: 8px;
+  margin-left: 14px; margin-top: 3px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--surface-hi); transition: background .12s ease, border-color .12s ease;
 }
 .title-format { flex: 0 0 auto; }  /* Pille nicht schrumpfen lassen */
@@ -810,11 +841,12 @@ input[type="file"] { border: 1px dashed var(--line); padding: 14px; width: 100%;
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
 .preview-head-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.preview-head-actions button, #language-toggle { border-radius: 6px; }
 .preview-head > span { min-width: 0; overflow-wrap: anywhere; }
 .preview-expand {
   display: inline-flex; align-items: center; justify-content: center;
   width: 26px; height: 26px; padding: 0; border: 1px solid var(--line);
-  border-radius: 8px; background: var(--card); color: var(--muted); cursor: pointer;
+  background: var(--card); color: var(--muted); cursor: pointer;
 }
 .preview-expand:hover { color: var(--accent); border-color: var(--accent); }
 /* overflow: hidden statt auto -> die Mini-Vorschau bekommt keinen eigenen

@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 from lxml import etree
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice, open_editor, submit_invoice
+from test_browser_workflows import fill_invoice, open_editor, open_language_option, submit_invoice
 from test_browser_workflows import live_page as live_page
 from test_export_consistency import exported_files
 from test_invoice_revisions import files
@@ -26,7 +26,7 @@ def add_position(page, description, price):
 
 def switch_language(page):
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
 
 
 def select_option(row, field, value):

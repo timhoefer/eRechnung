@@ -2,7 +2,7 @@
 
 import pytest
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice, open_editor, submit_invoice
+from test_browser_workflows import fill_invoice, open_editor, open_language_option, submit_invoice
 from test_browser_workflows import live_page as live_page
 from test_issuer_profiles import SELLER
 from test_issuer_profiles import client as client
@@ -41,7 +41,7 @@ def test_format_survives_language_switch_without_overwriting_buyer_reference(liv
     choose_format(page, "xrechnung")
     check_format(page, language, "xrechnung")
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text=other.upper()).click()
+        open_language_option(page, other).click()
     check_format(page, other, "xrechnung")
     choose_format(page, "en16931")
     check_format(page, other, "en16931")

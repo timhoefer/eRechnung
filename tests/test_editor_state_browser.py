@@ -8,7 +8,7 @@ import pytest
 from helpers import confirmed_post, export_invoice, write_receipted_sidecar
 from lxml import etree, html
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice, open_editor, submit_invoice
+from test_browser_workflows import fill_invoice, open_editor, open_language_option, submit_invoice
 from test_browser_workflows import live_page as live_page
 from test_invoice_revisions import SOURCE, begin, save
 from test_issuer_profiles import FORM, YEAR, add_issuer
@@ -63,7 +63,7 @@ def test_unknown_profile_gets_actionable_visible_feedback(client, live_page, leg
     assert error.is_visible()
     assert list(app.OUTPUT_DIR.glob("*.pdf")) == [app.OUTPUT_DIR / SOURCE]
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     assert trigger.inner_text() == app.translate("en")["fmt_choose"]
     assert error.inner_text() == app.translate("en")["fmt_unknown"]
     trigger.click()
@@ -103,7 +103,7 @@ def test_unknown_unit_never_shifts_subsequent_lump_sum(client, live_page, replac
     for language, total in (("de", "654,50"), ("en", "654.50")):
         if language == "en":
             with page.expect_navigation():
-                page.locator(".langswitch a").filter(has_text="EN").click()
+                open_language_option(page).click()
         assert form.evaluate("el => new FormData(el).getAll('unit')") == ["KGM", "LS"]
         assert unit.inner_text() == "KGM"
         assert quantity.first.input_value() == "5" and quantity.first.is_editable()
@@ -143,7 +143,7 @@ def test_unknown_tax_in_template_blocks_export(client, live_page, also_bad_disco
     page.locator("#generate-btn").click()
     assert list(app.OUTPUT_DIR.glob("*.pdf")) == [source]
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     page.locator("#buyer_country").select_option("AT")
     page.locator("#buyer_country").select_option("DE")
     assert not field.evaluate("el => el.checkValidity()")
@@ -187,7 +187,7 @@ def test_unknown_archived_discount_requires_choice_before_export(live_page, clie
     assert page.locator("#totals-provisional").is_visible()
     assert page.locator(".input-error-message").inner_text() == app.translate("de")["discount_type_required"]
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     assert not form.evaluate("el => el.checkValidity()")
     assert page.locator(".input-error-message").inner_text() == app.translate("en")["discount_type_required"]
     page.locator(f'[name="{field}"] + button').click()
@@ -439,7 +439,7 @@ def test_language_switch_preserves_correction_conflict(live_page, client, first_
         assert submit_invoice(page) == 409
         assert not page.locator('[name="correction_revision"]').is_checked()
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     assert page.locator('[name="unit_price"]').input_value() == "100"
     acknowledgement = page.locator('[name="correction_revision"]')
     assert acknowledgement.is_visible() and not acknowledgement.is_checked()
@@ -524,7 +524,7 @@ def test_form_and_preview_agree(client, live_page, description, quantity, price,
     else:
         assert page.locator("#totals-provisional").is_hidden()
         with page.expect_navigation():
-            page.locator(".langswitch a").filter(has_text="EN").click()
+            open_language_option(page).click()
         assert page.locator("#t-grand").inner_text() == "118,999,987,981,000.01"
 
 

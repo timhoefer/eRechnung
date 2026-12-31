@@ -5,7 +5,7 @@ import json
 import pytest
 from helpers import editor_client, export_invoice
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice, open_editor, submit_invoice
+from test_browser_workflows import fill_invoice, open_editor, open_language_option, submit_invoice
 from test_browser_workflows import live_page as live_page
 from test_invoice_revisions import SOURCE, begin, save
 from test_issuer_profiles import FORM, SELLER, add_issuer
@@ -61,7 +61,7 @@ def test_reference_and_open_adjustment_follow_verified_moves(client, live_page, 
     assert page.locator('[name="correction_revision"]').input_value() != old_revision
     assert page.request.get(page.url).ok
     with page.expect_navigation() as switched:
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     assert switched.value.status == 200
     assert not page.locator("#correction-conflict").count()
     assert submit_invoice(page) == 200
@@ -89,7 +89,7 @@ def test_original_revised_after_correction_move(client, live_page, tmp_path, fas
         return
 
     with page.expect_navigation() as switched:
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     assert switched.value.status == 200
     assert page.locator('[name="description"]').input_value() == "Keep this edit"
     approval = page.locator('#correction-conflict [name="correction_revision"]')
@@ -136,7 +136,7 @@ def test_revision_survives_move_without_starting_another_invoice(
     assert saved.value.status == 200
     if switch_language:
         with page.expect_navigation() as switched:
-            page.locator(".langswitch a").filter(has_text="EN").click()
+            open_language_option(page).click()
         assert switched.value.status == 200
     assert page.locator('[name="description"]').input_value() == "Approved revision"
     assert submit_invoice(page) == 200
@@ -164,7 +164,7 @@ def test_replaced_secondary_archive_cannot_take_over_draft(live_page, client, tm
 
     if action == "language":
         with page.expect_navigation():
-            page.locator(".langswitch a").filter(has_text="EN").click()
+            open_language_option(page).click()
         page.keyboard.press("Escape")
     else:
         target = tmp_path / "new" if action == "move" else app.DATA_DIR
@@ -189,7 +189,7 @@ def test_verified_move_updates_open_draft_even_with_another_archive_selected(liv
     moved = reply.json()["output_scope"]
     assert scope.input_value() == moved != original
     with page.expect_navigation() as language:
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     assert language.value.status == 200 and scope.input_value() == moved
     assert submit_invoice(page) == 200
     sidecar, = (target / "issuers" / issuer / "output").glob("*.json")
@@ -211,7 +211,7 @@ def test_language_redirect_preserves_draft_until_original_archive_returns(live_p
 
     page.route("**/setlang/**", swap_archive, times=1)
     with page.expect_navigation() as switch:
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     assert switch.value.status == (409 if replaced else 503)
     assert page.locator("#retry-draft").is_visible()
     assert not page.locator("#invoice-form").count()

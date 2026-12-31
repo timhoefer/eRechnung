@@ -7,7 +7,7 @@ from helpers import confirmed_post, export_invoice
 from lxml import html
 from pypdf import PdfReader
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice, open_editor, submit_invoice
+from test_browser_workflows import fill_invoice, open_editor, open_language_option, submit_invoice
 from test_browser_workflows import live_page as live_page
 from test_export_consistency import exported_files
 from test_issuer_profiles import FORM, SELLER, revision
@@ -157,7 +157,7 @@ def test_template_missing_last_account_requires_explicit_choice_before_export(cl
     assert list(m.OUTPUT_DIR.glob("*.pdf")) == [original.with_suffix(".pdf")]
 
     with page.expect_navigation():
-        page.locator(".langswitch a").filter(has_text="EN").click()
+        open_language_option(page).click()
     assert bank.input_value() == "bank:v1:unresolved"
     page.locator("#bank-select-wrap .unitsel-btn").click()
     page.locator(".combo-menu:visible .combo-opt").get_by_text("No bank account").click()

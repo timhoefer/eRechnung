@@ -517,6 +517,14 @@ def verify_revision_history(page, pdf, number, screenshot):
     print("PASS: same-number revision, original PDF/XML/JSON retained, historical PDF/XML selected in Explorer", flush=True)
 
 
+def switch_ui_language(page, code):
+    from playwright.sync_api import expect
+
+    page.locator("#language-toggle").click()
+    page.locator(f'.langswitch a[lang="{code}"]').click()
+    expect(page.locator("#language-toggle")).to_have_text(code.upper())
+
+
 def verify_order_reference_forms(page, number, order_reference):
     from playwright.sync_api import expect
 
@@ -530,8 +538,7 @@ def verify_order_reference_forms(page, number, order_reference):
     expect(page.locator("#order-reference-row")).to_be_visible()
     expect(page.locator("#order-reference")).to_have_value(order_reference)
     expect(page.locator("#add-order-reference")).to_be_hidden()
-    page.locator('.langswitch a').filter(has_text="EN").click()
-    expect(page.locator('.langswitch a.active')).to_have_text("EN")
+    switch_ui_language(page, "en")
     page.wait_for_load_state("domcontentloaded")
     expect(page.locator("#order-reference-row")).to_be_visible()
     expect(page.locator("#order-reference")).to_have_value(order_reference)
@@ -539,8 +546,7 @@ def verify_order_reference_forms(page, number, order_reference):
     expect(page.locator("#order-reference-row")).to_be_hidden()
     expect(page.locator("#order-reference")).to_have_value("")
     expect(page.locator("#add-order-reference")).to_be_focused()
-    page.locator('.langswitch a').filter(has_text="DE").click()
-    expect(page.locator('.langswitch a.active')).to_have_text("DE")
+    switch_ui_language(page, "de")
     page.wait_for_load_state("domcontentloaded")
     expect(page.locator("#order-reference-row")).to_be_hidden()
     expect(page.locator("#order-reference")).to_have_value("")
@@ -640,7 +646,7 @@ def verify_customer_actions(page, root):
 
     # An unconfirmed rename must not change deletion's target, even after DE/EN.
     name.fill(BUYER["buyer_name"])
-    page.locator('.langswitch a').filter(has_text="EN").click()
+    switch_ui_language(page, "en")
     page.locator("#invoice-form").wait_for()
     expect(delete).to_have_text("Delete customer")
     delete.click()
@@ -653,7 +659,7 @@ def verify_customer_actions(page, root):
     expect(delete).to_be_enabled()
     expect(name).to_have_value(BUYER["buyer_name"])
     assert json.loads(path.read_text("utf-8")) == after_create
-    page.locator('.langswitch a').filter(has_text="DE").click()
+    switch_ui_language(page, "de")
     page.locator("#invoice-form").wait_for()
     expect(delete).to_have_text("Kunde löschen")
     delete.click()

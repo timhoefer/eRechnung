@@ -48,7 +48,8 @@ The separate check for drafthorse on PyPI runs only when you request it.
 
 ## Languages (German / English)
 
-- **Interface:** use the **DE/EN** switch in the top right. Your choice is remembered in a cookie.
+- The globe in the top right shows the current **app language** (**DE** or **EN**). Click it to choose the other language. The app remembers your choice in a cookie.
+- **Light and dark modes** follow your system settings until you select the sun or moon. The desktop app remembers your choice across restarts. In a browser, your preference is stored locally.
 - **Invoice language:** choose it separately for each invoice. You can use the German interface and still issue an English invoice. Labels, required notices and tax explanations use the selected language in both PDF and XML.
 
 ## Generated files

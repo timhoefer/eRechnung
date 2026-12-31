@@ -178,9 +178,11 @@ window.EditorDropdowns = (() => {
     document.addEventListener("keydown", e => {
       if (e.key === "Escape") close();
     });
-    document.addEventListener("mousedown", e => {
-      if (!trigger.contains(e.target) && !menu.contains(e.target)) close();
-    });
+    function dismissOutside(event) {
+      if (!menu.hidden && !trigger.contains(event.target) && !menu.contains(event.target)) close();
+    }
+    document.addEventListener("mousedown", dismissOutside);
+    document.addEventListener("focusin", dismissOutside);
     return position;
   }
 
