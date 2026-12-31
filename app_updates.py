@@ -10,6 +10,7 @@ import ssl
 import sys
 import threading
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from pathlib import Path
@@ -61,6 +62,46 @@ def guard_dispatch(guard: _DispatchGuard) -> Iterator[None]:
         yield
     finally:
         _dispatch_guard.reset(token)
+
+
+def fetch_until_exit(fetch: Callable[[], dict], stopping: threading.Event | None) -> dict:
+    """Let the desktop drain real writes even if a passive lookup is stuck in DNS.
+
+    Only the external request runs on the daemon. The server worker retains
+    sole responsibility for accepting, saving and acting on the result.
+    """
+    if stopping is None:
+        return fetch()
+    if stopping.is_set():
+        raise InterruptedError()
+    dispatch = _dispatch_guard.get()
+    result: Future[dict] = Future()
+
+    @contextmanager
+    def unless_closing() -> Iterator[None]:
+        if stopping.is_set():
+            raise InterruptedError()
+        with dispatch():
+            if stopping.is_set():
+                raise InterruptedError()
+            yield
+
+    def request() -> None:
+        try:
+            with guard_dispatch(unless_closing):
+                result.set_result(fetch())
+        except Exception as exc:
+            result.set_exception(exc)
+
+    try:
+        threading.Thread(target=request, daemon=True).start()
+    except (RuntimeError, MemoryError) as exc:
+        raise OSError("Could not start metadata lookup") from exc
+    while not stopping.is_set():
+        if result.done():
+            return result.result()
+        stopping.wait(0.05)
+    raise InterruptedError()
 
 
 def tls_context() -> ssl.SSLContext:

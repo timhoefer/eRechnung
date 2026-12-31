@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import app_updates as updates
+from update_installation import Installation
 
 # Provision the release verification key *before* distributing the first enabled build.
 # Never accept a key from release notes, an environment variable or writable user data.
@@ -174,6 +175,11 @@ class _Job:
     cancel_install: Callable[[], None] | None = None
     record_failure: Callable[[], None] | None = None
     protect_archive: _ArchiveGuard | None = None
+    installation: Installation | None = None
+
+    def release(self) -> None:
+        if self.installation is not None:
+            self.installation.close()
 
     @property
     def cache(self) -> Path:
@@ -205,6 +211,7 @@ class Downloads:
                 return
             if old:
                 old.cancelled.set()
+                old.release()
                 self.job = None
                 if old.cancel_install:
                     try:
@@ -220,8 +227,13 @@ class Downloads:
             if not fetch and not job.cache.is_file():
                 return
             self.job = job
-            job.worker = threading.Thread(target=self._download, args=(job, fetch, current), daemon=True)
-            job.worker.start()
+            try:
+                job.worker = threading.Thread(target=self._download, args=(job, fetch, current), daemon=True)
+                job.worker.start()
+            except (OSError, RuntimeError, MemoryError):
+                job.worker = None
+                job.state = "failed"
+                logger.warning("Could not start update download")
 
     def status(self, package: Package | None) -> tuple[str, str | None]:
         with self.lock:
@@ -265,13 +277,27 @@ class Downloads:
                 return False
             if not job.has_cache():
                 return False
-            claim()
+            installation = Installation(job.base, job.package.approval)
+            installation.acquire()
+            try:
+                claim()
+            except Exception:
+                installation.close()
+                raise
+            job.installation = installation
             job.record_failure = record_failure
             job.protect_archive = protect_archive
             job.state = "installing"
-            job.worker = threading.Thread(target=self._install, args=(job, adapter, approved), daemon=False)
-            job.worker.start()
-            return True
+            try:
+                job.worker = threading.Thread(target=self._install, args=(job, adapter, approved), daemon=False)
+                job.worker.start()
+                return True
+            except (OSError, RuntimeError, MemoryError):
+                job.worker = None
+                job.state = "install_failed"
+        # Persist only our own claim, outside the queue lock.
+        self._fail_install(job)
+        raise OSError("Could not start update installation")
 
     def _install(self, job: _Job, adapter: Any, approved: Callable[[], bool]) -> None:
         try:
@@ -290,7 +316,10 @@ class Downloads:
                 with self._stage_lock:
                     if job.cancelled.is_set() or not approved():
                         raise ValueError("Approval or release changed")
-                    adapter.install(path, job.package.version, job.package.sha256)
+                    if job.package.platform == "windows" and job.installation is not None:
+                        adapter.install(path, job.package.version, job.package.sha256, receipt=job.installation.receipt)
+                    else:
+                        adapter.install(path, job.package.version, job.package.sha256)
                     with self.lock:
                         if not job.cancelled.is_set() and approved():
                             job.cancel_install = adapter.cancel_install
@@ -311,6 +340,7 @@ class Downloads:
                 job.record_failure()
             except Exception:
                 logger.warning("Could not save update installation failure")
+        job.release()
 
     def finish(self, adapter: Any, approved: Callable[[], Package | None]) -> None:
         """Only complete a still-approved job after the desktop server has stopped."""
@@ -349,5 +379,6 @@ class Downloads:
                 self._fail_install(job)
             raise
         finally:
+            job.release()
             if not handed_off:
                 adapter.cancel_install()

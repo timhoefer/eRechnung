@@ -56,6 +56,7 @@ import invoice_journal
 import invoice_revisions
 import issuer_store
 import journal_export
+import update_installation
 import update_packages
 import upgrade_snapshot
 import validation_status
@@ -2921,7 +2922,10 @@ def drafthorse_version_info() -> dict:
     global _deps_cache
     with _deps_lock:
         if _deps_cache is None or time.monotonic() >= _deps_cache[0]:
-            info = _fetch_drafthorse_version()
+            try:
+                info = app_updates.fetch_until_exit(_fetch_drafthorse_version, app.config.get("DESKTOP_STOPPING"))
+            except OSError:
+                info = {"current": None, "latest": None, "update_available": False, "error": "offline"}
             _deps_cache = (time.monotonic() + (30 if info.get("error") else 300), info)
         return _deps_cache[1].copy()
 
@@ -3037,6 +3041,14 @@ def _add_download_status(info: dict, state: dict) -> None:
     if not state.get("download"):
         info["download"] = "off"
         return
+    if app.config.get("UPDATE_PLATFORM") == "windows":
+        try:
+            if update_installation.setup_running(BASE):
+                info["download"] = "installing"
+                return
+        except OSError:
+            info["download"] = "unavailable"
+            return
     if info.get("update_available") and state.get("failed_install") == info["latest"]:
         info["download"] = "install_failed"
         return
@@ -3051,8 +3063,13 @@ def _add_download_status(info: dict, state: dict) -> None:
         return
     status, job = _downloads.status(package)
     if state.get("install_claim") and status not in {"installing", "queued", "install_failed"}:
-        # Another process claimed the shared cache. Never expose a stale job ID.
-        info["download"] = "unavailable"
+        # Another process may still be preparing the install, or a Windows
+        # helper may have exited since this window opened. Never reuse a claim.
+        try:
+            outcome = update_installation.Installation(BASE, state["install_claim"]).outcome()
+        except OSError:
+            outcome = "active"
+        info["download"] = {"active": "unavailable", "applying": "installing"}.get(outcome, "install_failed")
         return
     info["download"] = status
     if job is not None:
@@ -3106,7 +3123,8 @@ def install_update():
         # can then hash the file and call the native adapter outside this lock.
         with data_lock(path.parent, updates=True):
             state = app_updates.read_state(path, strict=True)
-            if state.get("install_claim") or _permitted_package(state) != package:
+            if (state.get("install_claim") or _permitted_package(state) != package
+                    or (package.platform == "windows" and update_installation.setup_running(path.parent))):
                 abort(409)
 
             def claim() -> None:
@@ -3376,6 +3394,31 @@ def update_backup():
     return result
 
 
+def _setup_running(path: Path, state: dict) -> bool:
+    """Reconcile the claim under the preference lock. Never retry a setup here."""
+    claim = state.get("install_claim")
+    if not claim:
+        return False
+    installation = update_installation.Installation(path.parent, claim)
+    outcome = installation.outcome()
+    if outcome in {"active", "applying"}:
+        # A queued job is revocable. Once the Windows helper owns the
+        # handoff, even a manual check must not replace its reservation.
+        return outcome == "applying"
+    version = state.get("release", {}).get("tag", "").removeprefix("v")
+    # The installed version is authoritative, even after a successful helper exit.
+    if app_updates._version(version) > app_updates._version(APP_VERSION):
+        logger.warning("Update did not reach the requested version (last stage: %s)", outcome)
+        state["failed_install"] = version
+    else:
+        state.pop("failed_install", None)
+    state.pop("install_claim", None)
+    state.pop("approval", None)
+    _write_json(path, state)
+    installation.cleanup()
+    return False
+
+
 def _check_release(automatic: bool, language: str) -> dict:
     global _session_release, _blocked_update_store
     path = BASE / "update-check.json"
@@ -3404,6 +3447,8 @@ def _check_release(automatic: bool, language: str) -> dict:
     try:
         with data_lock(BASE, updates=True):
             state = app_updates.read_state(path, strict=True)
+            if _setup_running(path, state):
+                return _local_notice(state, language)
             # Sample under the lock so two instances cannot reorder their reads.
             if not automatic:
                 order = _manual_order(state)
@@ -3460,7 +3505,8 @@ def _check_release(automatic: bool, language: str) -> dict:
     try:
         guard = app_updates.guard_dispatch(lambda: _automatic_dispatch(path, revision, reservation)) if automatic else nullcontext()
         with guard:
-            release = app_updates.parse_release(app_updates.fetch_release())
+            metadata = app_updates.fetch_until_exit(app_updates.fetch_release, app.config.get("DESKTOP_STOPPING"))
+            release = app_updates.parse_release(metadata)
     except (OSError, ArchiveError, ValueError, RecursionError, HTTPException):
         return unavailable()
 
