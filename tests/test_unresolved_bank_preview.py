@@ -112,7 +112,9 @@ def test_legacy_template_previews_edits_until_bank_is_chosen(client, live_page):
     page = open_editor(live_page, "/?from=" + SOURCE)
     notice = page.locator("#preview-bank-notice")
     preview = page.frame_locator("#preview-frame").locator("body")
+    bank_control = page.locator("#bank-select-wrap .unitsel-btn")
     expect(page.locator("#bank-account-select")).to_have_value(UNRESOLVED_ACCOUNT_KEY)
+    expect(bank_control).to_have_attribute("aria-invalid", "true")
     expect(notice).to_be_visible()
     page.locator("#items [name=description]").first.fill("Edited while choosing a bank")
     expect(preview).to_contain_text("Edited while choosing a bank")
@@ -134,10 +136,17 @@ def test_legacy_template_previews_edits_until_bank_is_chosen(client, live_page):
     expect(choose).to_be_visible()
     expect(preview).to_contain_text("Edited while choosing a bank")
     choose.click()
-    bank_control = page.locator("#bank-select-wrap .unitsel-btn")
     expect(bank_control).to_be_focused()
+    error_color = bank_control.evaluate("""el => {
+        const style = document.createElement('span').style;
+        style.color = getComputedStyle(el).getPropertyValue('--err');
+        return style.color;
+    }""")
+    expect(bank_control).to_have_css("border-top-color", error_color)
     bank_control.click()
     page.locator(".combo-menu:visible .combo-opt").get_by_text("New Bank", exact=False).click()
+    expect(bank_control).not_to_have_attribute("aria-invalid", "true")
+    expect(bank_control).not_to_have_css("border-top-color", error_color)
     expect(preview).to_contain_text(current["iban"])
     expect(preview).not_to_contain_text(SELLER["iban"])
     expect(notice).to_be_hidden()

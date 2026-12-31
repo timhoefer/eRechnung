@@ -882,6 +882,11 @@ function restoreItemUnit(select, code) {
 // Sichtbares Label aus der aktuellen Auswahl des versteckten <select> übernehmen.
 function syncUnitDisplay(select) {
   if (!select) return;
+  if (select.id === "bank-account-select") {
+    const button = select.parentElement.querySelector(".unitsel-btn");
+    if (window.EditorAccounts.needsSelection(select)) button.setAttribute("aria-invalid", "true");
+    else button.removeAttribute("aria-invalid");
+  }
   const opt = select.options[select.selectedIndex];
   const span = select.parentElement.querySelector(".unitsel-label");
   if (!span || !opt) return;

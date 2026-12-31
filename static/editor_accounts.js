@@ -181,5 +181,9 @@ window.EditorAccounts = (() => {
     return typeof key === "string" && (key === "" || key.startsWith("bank:v1:")) ? key : unresolved;
   }
 
-  return {create, fromStoredDraft};
+  function needsSelection(select) {
+    return select.value === unresolved;
+  }
+
+  return {create, fromStoredDraft, needsSelection};
 })();
