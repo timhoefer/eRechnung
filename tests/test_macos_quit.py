@@ -9,6 +9,7 @@ import unittest
 from contextlib import nullcontext
 from importlib.util import find_spec
 from pathlib import Path
+from unittest.mock import patch
 
 
 def _probe(mode, revoke):
@@ -63,7 +64,14 @@ def _probe(mode, revoke):
     )
     try:
         print("Starting desktop", file=sys.stderr, flush=True)
-        desktop.main()
+        # HTTPServer reverse-resolves even the numeric loopback address while
+        # binding. Keep the real server, without depending on the runner's DNS.
+        def loopback_name(host):
+            assert host == "127.0.0.1"
+            return "localhost"
+
+        with patch("socket.getfqdn", loopback_name):
+            desktop.main()
     finally:
         center.removeObserver_(observer)
         faulthandler.cancel_dump_traceback_later()
