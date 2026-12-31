@@ -42,7 +42,7 @@ window.EditorExport = (() => {
   }
 
   function connect({autosave, preview, navigationPending, customerPending, snapshot, flush,
-                    stopLanguageRedirect, onRecovered, onError}) {
+                    stopLanguageRedirect, onSubmitted, onRecovered, onError}) {
     let state = "idle";
 
     function resetSubmission() {
@@ -92,6 +92,7 @@ window.EditorExport = (() => {
       autosave.customer.cancel();
       form.submit();
       state = "submitted";
+      onSubmitted?.();
       preview.handOff();
     }
 

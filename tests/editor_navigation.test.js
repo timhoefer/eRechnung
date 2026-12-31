@@ -37,7 +37,7 @@ function setup() {
 for (const action of ["cancel", "reopen", "rename", "detach"]) {
   test("issuer creation checks the original dialog after saving: " + action, async () => {
     const {events, state, navigation} = setup();
-    const dialog = Object.assign(new EventTarget(), {open: true});
+    const dialog = Object.assign(new EventTarget(), {open: true, close() { this.open = false; }});
     const label = {value: "Studio"};
     const form = {
       id: "issuer-create-form", isConnected: true, closest: () => dialog,
@@ -57,6 +57,7 @@ for (const action of ["cancel", "reopen", "rename", "detach"]) {
     state.finish(true);
     await retry;
     assert.equal(events.at(-1), label.value);
+    assert.equal(dialog.open, false);
   });
 }
 

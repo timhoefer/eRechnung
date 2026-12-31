@@ -838,7 +838,7 @@ let dataDirectoryPending = false;
 // These actions all drain the same save queue. Two concurrent drains would
 // keep seeing each other's writes and enqueue new saves indefinitely.
 function navigationPending() {
-  return dataDirectoryPending || issuerDeletionPending || editorNavigation.pending;
+  return dataDirectoryPending || issuerDeletionPending || editorNavigation.pending || departure?.locked === true;
 }
 function editorActionPending() {
   // A submitted POST still blocks a second export. Navigation must remain
@@ -973,20 +973,55 @@ let settingsOpen = false;
 let languageHandoff = false;
 // Inert leaves values available to FormData, unlike disabled controls. The
 // export button can still explicitly supersede a slow language redirect.
-function setEditorBusy(busy) {
-  for (const el of document.querySelectorAll(
-    "#form-content, #settings-pane, #design-open, #preview-expand, #format-trigger, " +
-    ".combo-menu, #settings-toggle, .langswitch a, #undo-toast"
-  )) {
+const editorControls = "#form-content, #settings-pane, #design-open, #preview-expand, #format-trigger, " +
+  ".combo-menu, #settings-toggle, #undo-toast";
+function setEditorBusy(busy, allowLanguage = false) {
+  for (const el of document.querySelectorAll(editorControls + (allowLanguage ? "" : ", .langswitch a"))) {
     el.inert = busy;
     el.ariaBusy = String(busy);
   }
 }
+// A native GET or POST can leave the old document visible while it loads.
+// Keep the language links available to supersede a submitted export.
+let departure = null;
+function guardDeparture(exporting = false) {
+  if (!document.getElementById("form-content")) return;
+  const current = departure = {exporting, locked: true};
+  setEditorBusy(true, true);
+  window.setTimeout(() => {
+    // Older engines and a 204 may never signal an abort. Allow editing again,
+    // but do not stop a slow response unless the user actually resumes work.
+    if (departure !== current) return;
+    current.locked = false;
+    setEditorBusy(languageHandoff || dataDirectoryPending);
+  }, 1200);
+}
+function resumeEditing(event) {
+  if (!departure || departure.locked || !event.target.closest?.(editorControls)) return;
+  // Return to editing on a primary press in an editable field, a form
+  // change or action. Focus, Tab and context menus leave the request alone.
+  if (event.type === "pointerdown" && (event.button !== 0 || event.ctrlKey ||
+      !event.target.matches("input:read-write, textarea:read-write"))) return;
+  if (event.type === "click" && !event.target.closest("button, [role=button], input[type=submit]")) return;
+  // Custom menus select on mousedown or keyboard activation, before click.
+  if (event.type === "mousedown" && !event.target.closest(".combo-opt")) return;
+  if (event.type === "keydown" && (!(event.key === "Enter" || event.key === " ") ||
+      !event.target.closest('[aria-expanded="true"]'))) return;
+  const {exporting} = departure;
+  departure = null;
+  window.stop();
+  invoicePreview.schedule(true);
+  if (exporting) window.EditorNotifications.error(window.MSG_EXPORT_INTERRUPTED);
+}
+for (const type of ["input", "change", "click", "mousedown", "keydown", "pointerdown"]) {
+  window.addEventListener(type, resumeEditing, true);
+}
 function setLanguageHandoff(active) {
+  if (active) departure = null;
   languageHandoff = active;
   const cancel = document.getElementById("cancel-language");
   if (cancel) cancel.hidden = !active;
-  setEditorBusy(active || dataDirectoryPending);
+  setEditorBusy(active || dataDirectoryPending || departure?.locked === true, !!departure);
 }
 function stopLanguageRedirect() {
   if (!languageHandoff) return;
@@ -1003,7 +1038,8 @@ function cancelLanguage() {
 }
 const invoicePreview = window.InvoicePreview.create({
   isArchiveOpen: () => settingsOpen,
-  isPaused: () => invoiceExport.saving || editorNavigation.switchingLanguage || languageHandoff,
+  // WebKit rejects preview requests while a navigation is outstanding.
+  isPaused: () => invoiceExport.saving || editorNavigation.switchingLanguage || languageHandoff || !!departure,
   announce: window.EditorNotifications.announce,
 });
 document.getElementById("cancel-language")?.addEventListener("click", cancelLanguage);
@@ -1306,6 +1342,7 @@ const invoiceExport = window.EditorExport.connect({
   ]),
   flush: () => flushSellerSaves({waitForCustomer: true}),
   stopLanguageRedirect,
+  onSubmitted: () => guardDeparture(true),
   onRecovered: refreshArchiveReferences,
   onError: changeError,
 });
@@ -1313,6 +1350,7 @@ const invoiceExport = window.EditorExport.connect({
 window.addEventListener("pageshow", (event) => {
   // Back navigation may restore the disabled button and JS state from bfcache.
   if (!event.persisted) return;
+  departure = null;
   setLanguageHandoff(false);
   invoiceExport.resetSubmission();
   updatePreview(true);
@@ -1322,11 +1360,14 @@ window.navigation?.addEventListener("navigate", (event) => {
   lastNavigationSignal = event.signal;
   if (!editorNavigation.switchingLanguage) setLanguageHandoff(false);
   const exporting = event.sourceElement?.id === "invoice-form" && event.formData;
-  if (!editorNavigation.switchingLanguage && !exporting) return;
+  if (!editorNavigation.switchingLanguage && !exporting && !editorNavigation.pending && !departure) return;
   event.signal.addEventListener("abort", () => {
     // The POST was interrupted even if another navigation has already taken over.
     // Unlock the form without replaying it. Only the preview follows the latest navigation.
-    if (lastNavigationSignal === event.signal) setLanguageHandoff(false);
+    if (lastNavigationSignal === event.signal) {
+      departure = null;
+      setLanguageHandoff(false);
+    }
     if (exporting) invoiceExport.resetSubmission();
     // Stop also cancels fetches started in this handler. Wait until the next frame.
     requestAnimationFrame(() => {
@@ -1476,6 +1517,7 @@ const editorNavigation = window.EditorNavigation.create({
   saveDraft: () => saveNavigationDraft(),
   settings: () => ({open: settingsOpen, url: settingsPanelUrl}),
   preview: invoicePreview,
+  onDeparture: guardDeparture,
   handOff() {
     setLanguageHandoff(true);
     invoicePreview.handOff();
