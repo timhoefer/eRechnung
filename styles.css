@@ -227,11 +227,20 @@ details[open] summary svg { transform: rotate(180deg); }
 .footer .brand { font-size: 1.25rem; }
 .footer .brand-mark { width: 36px; height: 25px; }
 .footer p { font-size: .875rem; color: var(--muted); }
-.footer > div { display: flex; gap: 24px; font-size: .875rem; margin-left: auto; }
+.footer > div { display: flex; flex-wrap: wrap; gap: 10px 24px; font-size: .875rem; margin-left: auto; }
 .footer > div a { text-decoration: none; color: var(--muted); }
 .footer > div a:hover { color: var(--ink); text-decoration: underline; }
 .download-feedback { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); max-width: 560px; width: calc(100% - 40px); padding: 18px 24px; color: var(--ink); background: var(--surface-2); border: 1px solid var(--border-hi); border-radius: var(--radius-card); box-shadow: 0 8px 35px #0005; font-size: 1rem; line-height: 1.5; z-index: 20; }
 [hidden] { display: none !important; }
+
+.policy { max-width: 720px; margin-block: clamp(32px, 5vw, 72px) 80px; line-height: 1.65; }
+.policy h1 { margin: 0; font-size: clamp(2rem, 4vw, 3rem); line-height: 1.15; letter-spacing: -.035em; text-wrap: balance; }
+.policy section { margin-top: 32px; border-top: 1px solid var(--line); padding-top: 32px; }
+.policy h2 { font-size: 1.625rem; }
+.policy h3 { margin: 24px 0 0; font-size: 1.125rem; }
+.policy p { margin: 12px 0 0; }
+.policy a { color: var(--accent-hover); }
+.policy a:hover { color: var(--ink); }
 
 @media (max-width: 1100px) {
   .wrap { width: calc(100% - 64px); }

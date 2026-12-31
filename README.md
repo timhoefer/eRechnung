@@ -10,6 +10,8 @@ branch root automatically after each push; no build or package installation is n
 
 - `index.html`: German content.
 - `en/index.html`: English content.
+- `security.html` and `en/security.html`: download signatures and app privacy.
+  Keep the anchors `#code-signing-policy` and `#privacy` identical across languages.
 - `styles.css`, `theme.js`, `preview.js`, `app.js`: shared styles and behavior.
 - `assets/`: app and invoice screenshots with example data, icons and fonts.
 
@@ -42,5 +44,11 @@ in each language page to the verified release asset. Keep the beta label and
 unsigned-installer instructions aligned with that release. Publish the release
 and verify its public downloads before deploying these links.
 Manual installation links point to the matching language's README.
+
+Check both security pages against the actual release files and network behaviour.
+Link to the “Code signing policy” from the release notes as well. Only credit
+SignPath as the signing service after verifying the first signed Windows release.
+Follow the [Foundation's policy](https://signpath.org/terms) for the attribution,
+project roles and privacy link. Keep unsigned historical downloads clearly labelled.
 
 Do not commit production invoice data, credentials or local app settings to this branch.
