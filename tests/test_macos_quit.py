@@ -1,5 +1,6 @@
 """Probe native termination in separate processes, never with an installed app."""
 
+import faulthandler
 import os
 import subprocess
 import sys
@@ -12,9 +13,11 @@ from pathlib import Path
 
 def _probe(mode, revoke):
     assert os.environ["ERECHNUNG_TEST_MODE"] == "1"
+    # Give CI a Python stack if the native event loop ever stalls.
+    faulthandler.dump_traceback_later(25, exit=True)
     import AppKit
     import webview
-    from Foundation import NSMakePoint
+    from Foundation import NSMakePoint, NSNotificationCenter
     from PyObjCTools import AppHelper
 
     import app
@@ -38,6 +41,7 @@ def _probe(mode, revoke):
     webview.create_window = lambda *args, **kwargs: window
 
     def quit_app():
+        print("Sending native quit event", file=sys.stderr, flush=True)
         native = AppKit.NSApplication.sharedApplication()
         if mode == "close":
             window.native.performClose_(None)
@@ -50,9 +54,19 @@ def _probe(mode, revoke):
             )
             native.sendEvent_(event)
 
-    # The shown event runs on a worker. Send only to this process on its UI thread.
-    window.events.shown += lambda: AppHelper.callAfter(quit_app)
-    desktop.main()
+    # pywebview emits "shown" before AppKit even installs the menu and runs
+    # the event loop. Wait for native launch, then quit on the next UI turn.
+    center = NSNotificationCenter.defaultCenter()
+    observer = center.addObserverForName_object_queue_usingBlock_(
+        AppKit.NSApplicationDidFinishLaunchingNotification, None, None,
+        lambda _notice: AppHelper.callAfter(quit_app),
+    )
+    try:
+        print("Starting desktop", file=sys.stderr, flush=True)
+        desktop.main()
+    finally:
+        center.removeObserver_(observer)
+        faulthandler.cancel_dump_traceback_later()
 
 
 @unittest.skipUnless(sys.platform == "darwin", "Requires macOS")
@@ -65,15 +79,20 @@ class TestNativeQuit(unittest.TestCase):
         for mode in ("close", "terminate", "shortcut"):
             for consent in ("approved", "revoked"):
                 with self.subTest(mode=mode, consent=consent), tempfile.TemporaryDirectory() as tmp:
-                    result = subprocess.run(
-                        [sys.executable, __file__, mode, consent], cwd=root, timeout=30,
-                        text=True, capture_output=True,
-                        env={**os.environ, "ERECHNUNG_TEST_MODE": "1", "TMPDIR": tmp,
-                             "PYTHONPATH": os.pathsep.join([str(root), os.environ.get("PYTHONPATH", "")])},
-                    )
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    calls = [line for line in result.stdout.splitlines() if line in {"INSTALL", "CANCEL"}]
-                    self.assertEqual(calls, ["CANCEL" if consent == "revoked" else "INSTALL"], result.stderr)
+                    # A WebKit child inheriting an output pipe must not keep the parent waiting for EOF.
+                    with tempfile.TemporaryFile(mode="w+b") as output:
+                        result = subprocess.run(
+                            [sys.executable, __file__, mode, consent], cwd=root, timeout=30,
+                            stdout=output, stderr=subprocess.STDOUT,
+                            env={**os.environ, "ERECHNUNG_TEST_MODE": "1", "TMPDIR": tmp,
+                                 "PYTHONPATH": os.pathsep.join([str(root), os.environ.get("PYTHONPATH", "")])},
+                        )
+                        output.seek(0)
+                        log = output.read().decode(errors="replace")
+                    self.assertEqual(result.returncode, 0, log)
+                    self.assertEqual(log.splitlines().count("Sending native quit event"), 1, log)
+                    calls = [line for line in log.splitlines() if line in {"INSTALL", "CANCEL"}]
+                    self.assertEqual(calls, ["CANCEL" if consent == "revoked" else "INSTALL"], log)
 
 
 if __name__ == "__main__":
