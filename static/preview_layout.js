@@ -66,7 +66,7 @@
       const observer = new ResizeObserver(() => requestAnimationFrame(resize));
       const header = document.querySelector("header");
       if (header) observer.observe(header);
-      for (const element of column.querySelectorAll(".preview-head, .preview-actions, .preview-note")) {
+      for (const element of column.querySelectorAll(".preview-head, .preview-bank-notice, .preview-actions, .preview-note")) {
         observer.observe(element);
       }
     }

@@ -787,6 +787,12 @@ input[type="file"] { border: 1px dashed var(--line); padding: 14px; width: 100%;
   border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow: hidden;
 }
 .preview-note { flex: 0 0 auto; margin: calc(var(--preview-gap) + 4px) 4px 0; font-size: var(--text-sm); color: var(--muted); line-height: 1.45; text-align: center; }
+.preview-bank-notice:not([hidden]) {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 2px 12px; flex-wrap: wrap;
+  flex: none; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--surface);
+  color: var(--ink); font-size: var(--text-sm); line-height: 1.4;
+}
+.preview-bank-notice button { white-space: nowrap; font-size: inherit; }
 .preview-pages-hint { font-weight: 400; color: var(--muted); opacity: .85; }
 .preview-head {
   padding: var(--preview-gap) 16px; font-size: var(--text-sm); font-weight: 600; color: var(--muted);

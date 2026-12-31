@@ -489,7 +489,7 @@ def _value_column_mm(rows, design, seller, sender_values, logo_size, account_mm:
     return width_mm
 
 
-def render_invoice_preview(seller, buyer, inv, items, mode=""):
+def render_invoice_preview(seller, buyer, inv, items, mode="", *, bank_pending=False):
     """Rechnungs-HTML für Live-Vorschau und neue Exporte rendern.
     Rückgabe: (html, (line_total, discount, tax_basis, tax_total, grand_total, treatment))."""
     # Display missing legacy address fields as empty in both header and footer.
@@ -509,7 +509,7 @@ def render_invoice_preview(seller, buyer, inv, items, mode=""):
     unit_labels = {code: loc(sg, inv_lang) for code, sg, pl in UNITS}
     unit_labels_pl = {code: loc(pl, inv_lang) for code, sg, pl in UNITS}
     body_class = "designer" if mode == "designer" else ("mini" if mode == "mini" else ("page" if mode else ""))
-    bank = select_account(seller, inv.get("bank_account"))
+    bank = None if bank_pending else select_account(seller, inv.get("bank_account"))
     design = render_style(inv.get("design"))
     account_mm, long_iban_mm = _account_widths_mm(bank, design["font"])
     ti = translate(inv_lang)
@@ -583,6 +583,7 @@ def render_invoice_preview(seller, buyer, inv, items, mode=""):
         seller_country=seller_country,
         company=_company_layout(seller, inv_lang, design, quantity_bank_mm, long_iban_mm),
         bank=bank,
+        bank_pending=bank_pending,
         buyer=buyer,
         buyer_address_lines=format_buyer_address(buyer, inv_lang, seller.get("country") or "DE"),
         inv=inv,

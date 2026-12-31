@@ -5,6 +5,13 @@ window.InvoicePreview = {
     const frame = document.getElementById("preview-frame");
     const head = document.getElementById("preview-label");
     const hint = document.getElementById("preview-pages-hint");
+    const bankNotice = document.getElementById("preview-bank-notice");
+    const chooseBank = bankNotice?.querySelector("button");
+    chooseBank?.addEventListener("click", () => {
+      const field = document.querySelector("#bank-select-wrap .unitsel-btn");
+      field?.focus();
+      field?.scrollIntoView({block: "center"});
+    });
     let timer;
     let request = null;
     let displayed = null;
@@ -101,6 +108,7 @@ window.InvoicePreview = {
         displayed = {key, revision: response.headers?.get("X-Preview-Revision")};
         current = true;
         setHead(window.MSG_LIVE_PREVIEW);
+        if (bankNotice) bankNotice.hidden = response.headers?.get("X-Preview-Bank-Pending") !== "1";
         frame.srcdoc = html;
       } catch {
         if (ctrl.signal.aborted || isArchiveOpen()) return;
@@ -144,11 +152,14 @@ window.InvoicePreview = {
     }
 
     function enterArchive() {
+      // Settings initially leaves the draft visible, but hides its form.
+      if (chooseBank) chooseBank.hidden = true;
       invalidate();
       drawer.close();
     }
 
     function showPlaceholder(label) {
+      if (bankNotice) bankNotice.hidden = true;
       if (!frame) return;
       delete frame.dataset.previewType;
       const msg = (window.MSG_NO_PREVIEW || "Keine Vorschau vorhanden").replace(/[<>&]/g, "");
@@ -169,6 +180,7 @@ window.InvoicePreview = {
       const key = previewUrl || viewUrl;
       if (!frame || !key || key === archiveEntry?.key) return;
       archiveEntry = {key, url: previewUrl};
+      if (bankNotice) bankNotice.hidden = true;
       const label = row.querySelector(".arch-id")?.textContent.trim();
       if (!previewUrl) return showPlaceholder(label);
       frame.dataset.previewType = previewType;
@@ -190,6 +202,8 @@ window.InvoicePreview = {
     function restoreLive() {
       drawer.close();
       archiveEntry = null;
+      if (bankNotice) bankNotice.hidden = true;
+      if (chooseBank) chooseBank.hidden = false;
       if (frame) {
         frame.removeAttribute("src");
         delete frame.dataset.previewType;
