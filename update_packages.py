@@ -11,8 +11,8 @@ import secrets
 import tempfile
 import threading
 import time
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from http.client import HTTPSConnection
 from pathlib import Path
@@ -175,6 +175,8 @@ class _Job:
     identity: str = field(default_factory=lambda: secrets.token_hex(16))
     state: str = "downloading"
     cancelled: threading.Event = field(default_factory=threading.Event)
+    archive: Path | None = None
+    archive_changed: bool = False
     worker: threading.Thread | None = None
     cancel_install: Callable[[], None] | None = None
     record_failure: Callable[[], None] | None = None
@@ -228,9 +230,43 @@ class Downloads:
             job.worker = threading.Thread(target=self._download, args=(job, fetch, current), daemon=True)
             job.worker.start()
 
+    @contextmanager
+    def preparing(self, package: Package, identity: str, archive: Path | None) -> Iterator[bool]:
+        """Reserve the local click before copying data, without claiming the shared cache."""
+        with self.lock:
+            job = self.job
+            if (job is None or job.identity != identity or job.package != package or job.state != "ready"
+                    or job.cancelled.is_set() or not job.has_cache()):
+                job = None
+            else:
+                job.state = "preparing"
+                job.archive = archive
+        try:
+            yield job is not None
+        finally:
+            # Snapshot errors, a lost claim or a revoked release must never restore a replaced job.
+            with self.lock:
+                if job and self.job is job and job.state == "preparing":
+                    job.state = "ready"
+                    job.archive = None
+                    job.archive_changed = False
+
+    def invalidate_archive(self, selected: Path, *, identity: str | None = None) -> bool:
+        """A committed move invalidates even a later return to the original folder."""
+        with self.lock:
+            job = self.job
+            # A delayed reader may only retire the job it actually observed.
+            if not job or job.archive is None or (identity is not None and identity != job.identity):
+                return False
+            if str(selected) != str(job.archive):
+                job.archive_changed = True
+            return job.archive_changed
+
     def status(self, package: Package | None) -> tuple[str, str | None]:
         with self.lock:
             if self.job and self.job.package == package and not self.job.cancelled.is_set():
+                if self.job.archive_changed and self.job.state in {"installing", "queued"}:
+                    return "folder_changed", None
                 if self.job.state == "ready" and not self.job.has_cache():
                     return "unavailable", None
                 return self.job.state, self.job.identity
@@ -266,7 +302,8 @@ class Downloads:
                 protect_archive: _ArchiveGuard) -> bool:
         with self.lock:
             job = self.job
-            if not job or job.identity != identity or job.package != package or job.state != "ready" or not approved():
+            if (not job or job.identity != identity or job.package != package or job.state != "preparing"
+                    or job.archive_changed or not approved()):
                 return False
             if not job.has_cache():
                 return False
@@ -335,6 +372,8 @@ class Downloads:
         try:
             if job.package != approved() or job.cancelled.is_set():
                 return
+            if job.archive_changed:
+                raise OSError("Selected data folder changed after confirmation")
             if job.protect_archive is None:
                 raise RuntimeError("Missing update archive guard")
             # Late writes have now drained. Protect them without holding the

@@ -445,6 +445,9 @@ def _remember_data_dir(target: Path, *, pending_move: dict | None = None) -> boo
     _config_state.bound(CONFIG_FILE, cfg)
     # Bind the verified path even if the default alias changed during the save.
     _bind_data_dir(target)
+    # A pending move may still roll back to the original folder.
+    if pending_move is None:
+        _downloads.invalidate_archive(target)
     archive_management.clear_summary_cache()
     return True
 
@@ -3050,11 +3053,21 @@ def _add_download_status(info: dict, state: dict) -> None:
         info["download"] = "unavailable"
         return
     status, job = _downloads.status(package)
+    # A second instance may have selected a different archive. Check only
+    # local configuration here, so an offline data volume cannot block polling.
+    if status in {"installing", "queued"} and _protection is not None:
+        config = _load_app_config()
+        if (config is not None and "pending_move" not in config
+                and _downloads.invalidate_archive(data_directory.configured_folder(BASE, config), identity=job)):
+            status = "folder_changed"
+    if status == "folder_changed":
+        info["download"] = status
+        return
     if state.get("install_claim") and status not in {"installing", "queued", "install_failed"}:
         # Another process claimed the shared cache. Never expose a stale job ID.
         info["download"] = "unavailable"
         return
-    info["download"] = status
+    info["download"] = "installing" if status == "preparing" else status
     if job is not None:
         info["job"] = job
 
@@ -3083,9 +3096,16 @@ def install_update():
     if not isinstance(data, dict) or set(data) not in ({"version"}, {"version", "job"}):
         abort(400)
     package = _current_package()
-    if (not package or data["version"] != package.version or not isinstance(data.get("job"), str)
-            or _downloads.status(package) != ("ready", data["job"])):
+    if not package or data["version"] != package.version or not isinstance(data.get("job"), str):
         return {"error": "unavailable"}, 409
+    archive = DATA_DIR if _archive_initialized and _protection is not None else None
+    with _downloads.preparing(package, data["job"], archive) as reserved:
+        if not reserved:
+            return {"error": "unavailable"}, 409
+        return _prepare_install(package, data["job"])
+
+
+def _prepare_install(package: update_packages.Package, job: str):
     # A cached notice or an earlier manual download link is no substitute for
     # protecting the latest data. Do this before claiming the installation,
     # without blocking another window from revoking its download consent.
@@ -3112,7 +3132,7 @@ def install_update():
             def claim() -> None:
                 _write_json(path, dict(state, install_claim=package.approval))
 
-            if not _downloads.install(package, data["job"], app.config["UPDATE_INSTALLER"],
+            if not _downloads.install(package, job, app.config["UPDATE_INSTALLER"],
                                       lambda: _current_package() == package, claim, record_failure,
                                       protect_archive=confirmed.protect if confirmed else nullcontext):
                 abort(409)
