@@ -1376,7 +1376,7 @@ def submit_invoice(page):
     return response.value.status
 
 
-def hold_editor_script(page, monkeypatch):
+def hold_editor_script(page, monkeypatch, *, missing=False):
     requested, release = threading.Event(), threading.Event()
     send_static = m.app.send_static_file
 
@@ -1385,6 +1385,8 @@ def hold_editor_script(page, monkeypatch):
             requested.set()
             if not release.wait(15):
                 raise TimeoutError('Test did not release editor script')
+            if missing:
+                return '', 404
         return send_static(filename)
 
     # Routing disables the HTTP cache. Do not intercept app.js itself, as
