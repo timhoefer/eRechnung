@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
-from test_update_packages import INSTALL, LOCAL, PREF, STATUS, confirmation, enable, wait
+from test_update_packages import INSTALL, LOCAL, PREF, START, STATUS, confirmation, enable, wait
 from test_update_packages import client as client
 from test_update_packages import conn as conn
 from test_update_packages import key as key
@@ -111,3 +111,82 @@ def test_shutdown_drains_pending_preference_before_install(monkeypatch, client, 
     else:
         adapter.finish_install.assert_called_once()
         adapter.cancel_install.assert_not_called()
+
+
+@pytest.mark.parametrize("lookup", ["dns", "reply", "dependency"])
+def test_close_with_stalled_dns(tmp_path, monkeypatch, lookup):
+    """Use a real server worker and drain a simultaneous opt-out on close."""
+    import app_updates
+
+    monkeypatch.setattr(app, "BASE", tmp_path)
+    monkeypatch.setattr(app, "_deps_cache", None)
+    monkeypatch.setitem(app.app.config, "UPDATE_INSTALLER", Mock())
+    monkeypatch.setitem(app.app.config, "UPDATE_PLATFORM", "macos")
+    monkeypatch.setitem(app.app.config, "DESKTOP", True)
+    webview = MagicMock()
+    monkeypatch.setitem(sys.modules, "webview", webview)
+    server = ThreadedWSGIServer.__new__(ThreadedWSGIServer)
+    socketserver.BaseServer.__init__(server, ("127.0.0.1", 0), None)
+    server.socket, peer = socket.socketpair()
+    server.server_port = 0
+    server.shutdown_request = Mock()
+    monkeypatch.setattr(desktop, "make_server", Mock(return_value=server))
+    client = app.app.test_client()
+    assert client.post(PREF, json={"enabled": True}).status_code == 200
+    resolving, release, completed = (threading.Event() for _ in range(3))
+
+    def stall():
+        resolving.set()
+        assert release.wait(12)
+        return b'{"tag_name":"v9.9.9"}'
+
+    connection = MagicMock()
+    connection.getresponse.return_value.status = 200
+    connection.getresponse.return_value.read.side_effect = lambda _: stall()
+    connection.close.side_effect = completed.set
+    monkeypatch.setattr("http.client.HTTPSConnection", Mock(return_value=connection))
+    monkeypatch.setattr(app_updates, "tls_context", Mock())
+    if lookup == "dns":
+        # Pause at connect as if DNS were still resolving. No real network.
+        connection.connect.side_effect = stall
+    elif lookup == "dependency":
+        def check_dependency():
+            stall()
+            completed.set()
+            return {"error": None}
+
+        monkeypatch.setattr(app, "_fetch_drafthorse_version", check_dependency)
+
+    def serve(kind, _):
+        if kind == "metadata":
+            if lookup == "dependency":
+                app.drafthorse_version_info()
+            else:
+                client.post(START)
+        else:
+            assert app.app.test_client().post(PREF, json={"enabled": False}).status_code == 200
+
+    server.finish_request = serve
+
+    def close_window(**kwargs):
+        server.process_request("metadata", ("127.0.0.1", 0))
+        assert resolving.wait(5)
+        server.process_request("revoke", ("127.0.0.1", 0))
+
+    webview.start.side_effect = close_window
+    with server.socket, peer:
+        task = threading.Thread(target=desktop.main)
+        task.start()
+        try:
+            assert resolving.wait(5)
+            task.join(4)
+            assert not task.is_alive(), "Shutdown blocked on passive metadata lookup"
+            state = app_updates.read_state(tmp_path / "update-check.json")
+            assert state["enabled"] is False
+        finally:
+            release.set()
+            task.join(5)
+        assert completed.wait(5)
+    assert app_updates.read_state(tmp_path / "update-check.json") == state
+    if lookup == "dns":
+        connection.request.assert_not_called()

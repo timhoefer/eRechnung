@@ -149,7 +149,9 @@ def main() -> None:
         _configure_updates()
 
     server = make_server("127.0.0.1", 0, app, threaded=True)
+    stopping = threading.Event()
     if app.config.get("UPDATE_INSTALLER"):
+        app.config["DESKTOP_STOPPING"] = stopping
         # Drain pending form submissions before replacing any app resources.
         server.RequestHandlerClass = _DesktopRequestHandler
         server.daemon_threads = False
@@ -200,9 +202,11 @@ def main() -> None:
         stopped = True
         if timer:
             timer.cancel()
+        stopping.set()
         server.shutdown()
         thread.join()
         server.server_close()
+        app.config.pop("DESKTOP_STOPPING", None)
         # Daemon workers can still be writing a just-received opt-out. Avoid
         # waiting for idle browser connections, previews or a GitHub response.
         preferences_saved = app_updates.wait_for_preferences()

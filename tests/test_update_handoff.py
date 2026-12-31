@@ -34,7 +34,9 @@ def test_other_instance_has_already_staged_package(client, monkeypatch, conn):
     assert client.get(STATUS).json["download"] == "ready"
     click = confirmation(client)
     with monkeypatch.context() as second:
-        second.setattr(app, "_downloads", packages.Downloads())
+        # Keep the second queue (and its live process lease) alive for the assertion.
+        other = packages.Downloads()
+        second.setattr(app, "_downloads", other)
         second.setitem(app.app.config, "UPDATE_INSTALLER", Mock())
         client.post(START)
         wait()

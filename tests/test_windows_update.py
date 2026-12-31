@@ -167,3 +167,17 @@ def test_verified_update_only_handed_off_once_after_close(installer):
     assert "UseShellExecute = $false" in script
     assert "/NOCLOSEAPPLICATIONS" in script and "/NORESTARTAPPLICATIONS" in script
     assert "/NORESTART " in script and "/CURRENTUSER " in script
+
+
+@pytest.mark.parametrize("failed", ["early_exit", "timeout"])
+def test_helper_must_acknowledge_before_app_exits(installer, tmp_path, failed):
+    receipt = tmp_path / "handoff.setup"
+    updater.install(installer, VERSION, DIGEST, receipt=receipt)
+    staged = Path(updater.subprocess.run.call_args.kwargs["env"]["ERECHNUNG_SETUP"])
+    helper = updater.subprocess.Popen.return_value
+    helper.poll.return_value = 1 if failed == "early_exit" else None
+    helper.wait.side_effect = subprocess.TimeoutExpired("powershell", 0.05)
+    with pytest.raises(OSError, match="Update helper"):
+        updater.finish_install()
+    assert helper.terminate.called == (failed == "timeout")
+    assert not staged.exists()

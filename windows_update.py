@@ -20,7 +20,7 @@ from version import __version__
 _UNINSTALL = (r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
               r"\{92F74B3F-F581-4457-8F4D-19824E37BB2F}_is1")
 _lock = threading.Lock()
-_pending: tuple[Path, str] | None = None
+_pending: tuple[Path, str, Path | None] | None = None
 
 
 def _powershell() -> Path:
@@ -82,7 +82,11 @@ function Assert-InstallerSignature {
 _VERIFY = _POWERSHELL + "\nAssert-InstallerSignature\n[Console]::WriteLine('verified')"
 
 _ON_EXIT = _POWERSHELL + r"""
+$receipt = $null
 try {
+    if ($env:ERECHNUNG_RECEIPT) {
+        $receipt = [IO.File]::Open($env:ERECHNUNG_RECEIPT, 'CreateNew', 'Write', 'None')
+    }
     try { $app = [Diagnostics.Process]::GetProcessById([int]$env:ERECHNUNG_PARENT) }
     catch [ArgumentException] { $app = $null }
     if ($app -and !$app.WaitForExit(60000)) { throw 'App is still running' }
@@ -102,6 +106,9 @@ try {
         if ($setup.ExitCode -ne 0) { throw 'Setup did not complete' }
     } finally { $file.Dispose() }
 } catch {
+    if ($receipt) {
+        try { $receipt.WriteByte(1) } finally { $receipt.Dispose(); $receipt = $null }
+    }
     Add-Type -AssemblyName System.Windows.Forms
     $msg = 'Update failed. Please download the new version manually.'
     if ([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'de') {
@@ -109,6 +116,9 @@ try {
     }
     [Windows.Forms.MessageBox]::Show($msg, 'eRechnung Beta')
 } finally {
+    if ($receipt) {
+        try { $receipt.WriteByte(0) } finally { $receipt.Dispose() }
+    }
     [IO.File]::Delete($path)
     [IO.Directory]::Delete([IO.Path]::GetDirectoryName($path))
 }
@@ -132,7 +142,7 @@ def _discard(path: Path) -> None:
     path.parent.rmdir()
 
 
-def install(archive: Path, version: str, expected_sha256: str) -> None:
+def install(archive: Path, version: str, expected_sha256: str, *, receipt: Path | None = None) -> None:
     """Queue only after the user confirms an already verified release."""
     global _pending
     with _lock:
@@ -158,7 +168,7 @@ def install(archive: Path, version: str, expected_sha256: str) -> None:
                                     timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
             if result.returncode or result.stdout.strip() != b"verified":
                 raise OSError("Windows did not trust the installer signature")
-            _pending = staged, expected_sha256
+            _pending = staged, expected_sha256, receipt
         except subprocess.TimeoutExpired as exc:
             _discard(staged)
             raise OSError("Windows signature check timed out") from exc
@@ -172,7 +182,7 @@ def cancel_install() -> None:
     global _pending
     with _lock:
         if _pending is not None:
-            staged, _ = _pending
+            staged, _, _ = _pending
             _pending = None
             _discard(staged)
 
@@ -183,7 +193,7 @@ def finish_install(*, before_commit: Callable[[], None] | None = None) -> None:
     with _lock:
         if _pending is None:
             return
-        staged, digest = _pending
+        staged, digest, receipt = _pending
         _pending = None
         try:
             if not supported():
@@ -194,8 +204,25 @@ def finish_install(*, before_commit: Callable[[], None] | None = None) -> None:
             command = _command(_ON_EXIT)
             env = dict(os.environ, ERECHNUNG_SETUP=str(staged), ERECHNUNG_SHA256=digest,
                        ERECHNUNG_TARGET=str(Path(sys.executable).parent), ERECHNUNG_PARENT=str(os.getpid()))
-            subprocess.Popen(command, cwd=Path(command[0]).parent, env=env,
-                             creationflags=subprocess.CREATE_NO_WINDOW)
+            env["ERECHNUNG_RECEIPT"] = str(receipt) if receipt is not None else ""
+            helper = subprocess.Popen(command, cwd=Path(command[0]).parent, env=env,
+                                      creationflags=subprocess.CREATE_NO_WINDOW)
+            if receipt is not None:
+                # The child waits for this process before it may launch Setup.
+                # Bridge the ownership gap without waiting for Setup itself.
+                for _ in range(100):
+                    if helper.poll() is not None:
+                        raise OSError("Update helper exited before handoff")
+                    if receipt.exists():
+                        break
+                    try:
+                        helper.wait(timeout=0.05)
+                    except subprocess.TimeoutExpired:
+                        continue
+                    raise OSError("Update helper exited before handoff")
+                else:
+                    helper.terminate()
+                    raise OSError("Update helper did not start")
         except Exception:
             _discard(staged)
             raise
