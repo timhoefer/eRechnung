@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import codecs
+import collections
 import dataclasses
 import hashlib
 import json
@@ -1338,6 +1339,18 @@ def desktop_theme() -> str | None:
     return theme if theme in ("light", "dark") else None
 
 
+# Each document starts its own sequence. Keep only recent documents in this
+# desktop process, never store identifiers in the user's preferences.
+_theme_lock = threading.Lock()
+_theme_pages = count(1)
+_theme_sequences: collections.OrderedDict[int, int] = collections.OrderedDict()
+
+
+@app.template_global()
+def desktop_theme_page() -> int:
+    return next(_theme_pages)
+
+
 @app.post("/settings/theme")
 @app_updates.pending_preference()
 def save_theme():
@@ -1346,11 +1359,23 @@ def save_theme():
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or data.get("theme") not in ("light", "dark"):
         abort(400)
-    try:
-        BASE.mkdir(parents=True, exist_ok=True)
-        _write_json(BASE / "appearance.json", {"theme": data["theme"]})
-    except OSError:
-        return {"ok": False}, 503
+    page, sequence = data.get("page"), data.get("sequence")
+    if "page" in data or "sequence" in data:
+        if not all(type(value) is int and 1 <= value < 2**53 for value in (page, sequence)):
+            abort(400)
+    with _theme_lock:
+        if page is not None:
+            if sequence <= _theme_sequences.get(page, 0):
+                return {"ok": True}
+            _theme_sequences[page] = sequence
+            _theme_sequences.move_to_end(page)
+            if len(_theme_sequences) > 32:
+                _theme_sequences.popitem(last=False)
+        try:
+            BASE.mkdir(parents=True, exist_ok=True)
+            _write_json(BASE / "appearance.json", {"theme": data["theme"]})
+        except OSError:
+            return {"ok": False}, 503
     return {"ok": True}
 
 

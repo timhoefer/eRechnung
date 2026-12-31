@@ -10,16 +10,22 @@
   let choice = {{ (desktop_theme() if desktop else none)|tojson }};
   // A reused desktop port may still hold an older choice than appearance.json.
   try { choice ??= localStorage.getItem(key); } catch { /* Storage is optional. */ }
-  // Serialize explicit choices so a slow write cannot undo a later click.
-  let pending = Promise.resolve();
+  // Dispatch each choice immediately so the desktop can drain both requests
+  // on exit. The local server orders clicks even if requests arrive reversed.
+  const page = {{ (desktop_theme_page() if desktop else none)|tojson }};
+  let sequence = 0;
+  let pending = null;
+  if (desktop) window.AppTheme = { get pending() { return pending; } };
   function save(theme) {
     try { localStorage.setItem(key, theme); } catch { /* The switch still works without storage. */ }
     if (desktop) {
-      pending = pending.then(() => fetch("/settings/theme", {
+      const write = fetch("/settings/theme", {
         method: "POST", mode: "same-origin", keepalive: true,
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({theme})
-      })).catch(() => { /* Keep the current choice if the local server is unavailable. */ });
+        body: JSON.stringify({theme, page, sequence: ++sequence})
+      }).catch(() => { /* Keep the current choice if the local server is unavailable. */ });
+      pending = write;
+      write.then(() => { if (pending === write) pending = null; });
     }
   }
   function apply() {

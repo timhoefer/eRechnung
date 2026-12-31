@@ -1,10 +1,11 @@
 """Theme switch on the editor and validation page, with isolated browser storage."""
 
 import json
+import threading
 
 import pytest
 from test_browser_workflows import browser as browser
-from test_browser_workflows import browser_session, open_editor
+from test_browser_workflows import browser_session, open_editor, open_language_option
 from test_browser_workflows import live_page as live_page
 from test_issuer_profiles import client as client
 
@@ -163,6 +164,8 @@ def test_theme_is_desktop_only_validated_and_independent_of_archive(client, monk
     assert client.post(path, data={"theme": "dark"}).status_code == 400
     for value in ("auto", None, ["dark"]):
         assert client.post(path, json={"theme": value}).status_code == 400
+    for fields in ({"page": 2}, {"sequence": 1}, {"page": 1, "sequence": -1}, {"page": [], "sequence": 2}):
+        assert client.post(path, json={"theme": "dark", **fields}).status_code == 400
     assert not (m.BASE / "appearance.json").exists()
     assert client.post(path, json={"theme": "dark", "other": 1}).status_code == 200
     assert json.loads((m.BASE / "appearance.json").read_text()) == {"theme": "dark"}
@@ -176,13 +179,88 @@ def test_desktop_fast_switch_preserves_last_selection(live_page, monkeypatch):
     page.route("**/settings/theme", lambda route: pending.append(route), times=1)
     with page.expect_request("**/settings/theme"):
         page.locator("#theme-toggle .icon-moon").click()
-    page.locator("#theme-toggle .icon-sun").click()
-    expect_theme(page, "light")
     with page.expect_response(lambda r: r.url.endswith("/settings/theme")
                               and r.request.post_data_json["theme"] == "light") as saved:
-        pending[0].continue_()
+        page.locator("#theme-toggle .icon-sun").click()
     assert saved.value.ok
+    expect_theme(page, "light")
+    # Even the responses can arrive in reverse order.
+    with page.expect_response("**/settings/theme") as earlier:
+        pending[0].continue_()
+    assert earlier.value.ok
     assert json.loads((m.BASE / "appearance.json").read_text()) == {"theme": "light"}
+
+
+def test_desktop_exit_drains_both_received_theme_choices(live_page, monkeypatch):
+    """Closing the window must not strand the last click in the old document."""
+    monkeypatch.setitem(m.app.config, "DESKTOP", True)
+    page = open_editor(live_page, "/validate")
+    settings = m.BASE / "appearance.json"
+    first, second, resume = threading.Event(), threading.Event(), threading.Event()
+    original, parse = m._write_json, m.app.request_class.get_json
+
+    def write(target, data, *args, **kwargs):
+        if target == settings and data["theme"] == "dark":
+            first.set()
+            assert resume.wait(10)
+        return original(target, data, *args, **kwargs)
+
+    def received(request, *args, **kwargs):
+        data = parse(request, *args, **kwargs)
+        if request.path == "/settings/theme" and data["theme"] == "light":
+            second.set()
+        return data
+
+    monkeypatch.setattr(m, "_write_json", write)
+    monkeypatch.setattr(m.app.request_class, "get_json", received)
+    try:
+        page.locator("#theme-toggle .icon-moon").click()
+        assert first.wait(5)
+        page.locator("#theme-toggle .icon-sun").click()
+        assert second.wait(5)
+        page.close()
+        assert not m.app_updates.wait_for_preferences(timeout=0)
+    finally:
+        resume.set()
+    assert m.app_updates.wait_for_preferences(timeout=5)
+    assert json.loads(settings.read_text()) == {"theme": "light"}
+
+
+@pytest.mark.parametrize(("path", "fail_first"), [("/", False), ("/validate", False), ("/validate", True)])
+def test_desktop_language_switch_waits_for_last_theme(live_page, monkeypatch, path, fail_first):
+    """A second click must reach the desktop even if the first write is slow."""
+    from playwright.sync_api import expect
+
+    monkeypatch.setitem(m.app.config, "DESKTOP", True)
+    page = open_editor(live_page, path)
+    first, resume = threading.Event(), threading.Event()
+    original = m._write_json
+    settings = m.BASE / "appearance.json"
+
+    def write(target, data, *args, **kwargs):
+        if target == settings and data["theme"] == "dark":
+            first.set()
+            assert resume.wait(10)
+            if fail_first:
+                raise PermissionError("Temporary theme write failure")
+        return original(target, data, *args, **kwargs)
+
+    monkeypatch.setattr(m, "_write_json", write)
+    try:
+        page.locator("#theme-toggle .icon-moon").click()
+        assert first.wait(5)
+        page.locator("#theme-toggle .icon-sun").click()
+        # A cancelled navigation is resumed after saving. Unlike a raw click,
+        # dispatchEvent also lets us verify the native navigation was prevented.
+        assert open_language_option(page).evaluate("""link => !link.dispatchEvent(
+            new MouseEvent('click', { bubbles: true, cancelable: true }))""")
+        # The new page must read the final value before painting.
+        assert page.locator("html").get_attribute("lang") == "de"
+    finally:
+        resume.set()
+    expect(page.locator("html")).to_have_attribute("lang", "en")
+    assert json.loads(settings.read_text()) == {"theme": "light"}
+    expect_theme(page, "light")
 
 
 @pytest.mark.parametrize("desktop", [False, True])
