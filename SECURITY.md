@@ -1,7 +1,7 @@
 # Security Policy
 
-This is a **local, offline** tool (it binds to `127.0.0.1`). It is a personal
-project provided *as is*, without active maintenance or guaranteed response times.
+Tim Höfer actively maintains eRechnung as an independent personal project.
+Support, response times and future maintenance are not guaranteed.
 
 ## Reporting a vulnerability
 
@@ -9,7 +9,40 @@ Please report security issues **privately**, not via public issues:
 
 - Preferred: GitHub → **Security → Report a vulnerability** (private advisory).
 
-Helpful details: affected version/commit, steps to reproduce, and impact.
+Include the affected version or commit, steps to reproduce the issue and
+its impact. Use fictional examples. Leave out real invoices, customer records,
+bank details and backup files.
+
+## Code signing policy
+
+The [1.7.0 release](https://github.com/timhoefer/eRechnung/releases/tag/v1.7.0)
+includes a signed and notarized macOS app and disk image. The Windows beta
+installer for that release is **unsigned**.
+
+The project plans to use [SignPath.io](https://about.signpath.io/) and a
+certificate from the [SignPath Foundation](https://signpath.org/) for future
+Windows releases. The proposed process covers the application and installer
+built from this repository by GitHub Actions. Tim Höfer would review external
+changes and manually approve each signing request.
+
+## Local processing and network requests
+
+Invoice creation and XML validation work offline. The local web server binds
+to `127.0.0.1`. Version checks do not send invoice, customer, bank or company
+data. The services receiving the requests can see the caller's IP address.
+
+- In **1.7.0**, checking for app updates contacts GitHub on request. Opening
+  settings, the archive or the validation page may automatically query PyPI
+  for the latest version of the drafthorse library.
+- In the **development version**, the PyPI check requires a click. Automatic
+  GitHub checks require opt-in and run at most once every 24 hours. Manual
+  checks remain available. Where supported, automatic downloads require a
+  separate opt-in. The requested file reveals the target platform and
+  version to GitHub and its download servers. Installation requires confirmation.
+- On Windows, the installer may contact Microsoft to install the WebView2
+  runtime if it is missing.
+
+See the [update settings](docs/user-guide.en.md#updates) for details.
 
 ## Scope notes
 
@@ -22,19 +55,19 @@ Helpful details: affected version/commit, steps to reproduce, and impact.
 
 ## Data at rest
 
-All data stays on your machine, in your data folder (by default next to the app,
-or a folder you choose — e.g. a synced Dropbox folder). It is stored **unencrypted**:
+The app stores invoice data **unencrypted** in the configured data folder.
+Protect local [update backups](docs/user-guide.en.md#update-backups) as well.
+The ZIP archives contain unencrypted copies of sensitive data.
 
 - `seller.json`, `customers.json` — your master data and saved customers.
-- `output/` — the generated invoice **PDFs**, plus a **JSON "sidecar"** next to each
-  PDF (same name) holding the structured source data used for the "reuse as
-  template" and archive-preview features.
+- `output/` — invoice PDFs, separate XML files for XRechnung, saved revisions
+  and JSON sidecars used for template reuse and archive previews.
+- `issuers/<profile-id>/` — the profile and invoice files for each additional
+  issuer.
 
 These files contain **plaintext personal and banking data** (e.g. IBAN/BIC, tax
-numbers, customer names and addresses). Note the same payment and contact details
-are already printed in the invoice PDFs themselves; the sidecars are a structured
-copy. The sidecar may also include fields not shown on the PDF (e.g. your tax
-number when "hide tax number" is enabled).
+numbers, customer names and addresses). JSON sidecars may include fields
+hidden in the PDF, such as a tax number.
 
 Protect this folder like any financial document folder:
 
