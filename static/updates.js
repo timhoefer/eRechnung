@@ -249,7 +249,8 @@
     const secondary = ready || active || restart || state === "unknown";
     link.classList.toggle("update-release-link", secondary);
     link.textContent = secondary ? link.dataset.open : link.dataset.download;
-    const title = state === "install_failed" ? download.dataset.failureTitle :
+    const title = state === "folder_changed" ? download.dataset.cancelledTitle :
+      state === "install_failed" ? download.dataset.failureTitle :
       restart ? download.dataset.restart : download.dataset.available;
     for (const element of [badge, details]) {
       element.querySelector("[data-update-title]").textContent = title;
@@ -357,6 +358,8 @@
       const requested = confirmation;
       const requestedScope = scope();
       submitting = true;
+      // The old manual backup cannot attest to the result of this request if its reply is lost.
+      backup = null;
       refreshDownloads();
       showDownload("installing", requested.job);
       closeDetails.focus();
@@ -593,6 +596,11 @@
     invalidateBackup() {
       backup = null;
       refreshDownloads();
+      if (download && downloadEnabled && !badge.hidden) {
+        // Retire stale confirmation and restart actions before reading the new selection.
+        showDownload("unknown");
+        refreshDownload(pollId);
+      }
     },
     // Wait only for a local save and its reconciliation, never for GitHub.
     async waitForPreference() {

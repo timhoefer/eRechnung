@@ -42,7 +42,7 @@ label.check.update-preference { margin-top: 16px; padding: 0; font-size: var(--t
 #update-download-state { margin: 10px 0; }
 #update-download-state button { margin-left: 6px; }
 #update-download-status { color: var(--muted); }
-#update-download-status:is([data-state="failed"], [data-state="install_failed"]) { color: var(--err); }
+#update-download-status:is([data-state="failed"], [data-state="install_failed"], [data-state="folder_changed"]) { color: var(--err); }
 #update-download-status:is([data-state="ready"], [data-state="queued"]) { color: var(--ok); }
 #update-actions .update-release-link {
   order: -1; margin-right: auto; align-self: center; padding: 6px 0;
