@@ -26,8 +26,7 @@ Download, Voraussetzungen, Installation und App-Build stehen zusammen in der
 
 Beim ersten Start mit dieser Funktion wählst du **Automatische Prüfung aktivieren**
 oder **Nur manuell prüfen**. Du kannst die Auswahl unter **Einstellungen → App-Version**
-jederzeit ändern. Dort kannst du auch sofort **Nach Updates suchen**. Download und
-Installation startest du selbst.
+jederzeit ändern. Dort kannst du auch sofort **Nach Updates suchen**.
 
 Mit deiner Zustimmung prüft eRechnung beim Öffnen im Hintergrund, ob eine neuere
 Version verfügbar ist. Die App fragt GitHub höchstens einmal in 24 Stunden automatisch
@@ -46,6 +45,36 @@ installierte Version noch Rechnungs-, Kunden- oder Unternehmensdaten. Sie speich
 deine Wahl in `update-check.json` neben `config.json`. Bei aktivierter Prüfung
 speichert sie dort auch den Zeitpunkt des letzten Versuchs und die Versionshinweise.
 Die separate Versionsabfrage für drafthorse bei PyPI startet nur auf Klick.
+
+### Optionaler Download in der Desktop-App
+
+Unter **Einstellungen → App-Version** kannst du in unterstützten Installationen
+zusätzlich **Verfügbare Updates automatisch herunterladen** aktivieren. Diese
+Option ist zunächst aus. Sie setzt die automatische Prüfung voraus. Der Download
+braucht zusätzliche Verbindungen zu GitHub und dessen Dateiservern. Die angefragte
+Datei verrät die Zielplattform und die neue Version. Die Datei liegt lokal im
+Ordner `update-cache` neben `config.json`.
+
+Die Schaltfläche **Jetzt installieren** erscheint erst nach Prüfung der signierten
+Paketangaben und der heruntergeladenen Datei. Speichere deine Arbeit in allen
+Fenstern und bestätige die Installation. Die App sichert den aktiven Datenordner,
+prüft die Systemsignatur und bereitet das Update vor. Beende eRechnung nach dem
+Hinweis selbst. Beim Beenden sichert die App zwischenzeitliche Änderungen erneut.
+Wenn die Sicherung fehlschlägt oder der Datenordner gewechselt wurde, bricht sie
+die Installation ab. Öffne eRechnung nach der Installation erneut.
+
+Um eine vorgemerkte Installation zu verwerfen, schalte automatische Downloads
+vor dem Beenden aus. Nach einem erzwungenen Abbruch ist eine neue Bestätigung
+erforderlich.
+
+Wenn mehrere Instanzen von eRechnung geöffnet sind, kann nur eine davon das
+geprüfte Paket zur Installation vormerken. Scheitert die Übergabe beim Beenden,
+siehst du beim nächsten Start **Installation fehlgeschlagen**. Wähle dann unter
+**Einstellungen → App-Version** die Option **Nach Updates suchen**. Bestätige
+die Installation erneut, sobald der Download abgeschlossen ist.
+
+Bei ungültigen oder fehlenden Paketangaben bleibt der Link zum Release verfügbar.
+Auch auf nicht unterstützten Systemen kannst du Updates wie gewohnt manuell laden.
 
 ## Sprache (Deutsch / Englisch)
 

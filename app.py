@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import date, timedelta
 from http.client import HTTPException
@@ -56,6 +56,7 @@ import invoice_journal
 import invoice_revisions
 import issuer_store
 import journal_export
+import update_packages
 import upgrade_snapshot
 import validation_status
 from change_confirmation import Confirmations
@@ -631,6 +632,7 @@ def _guard_local_only():
 UPDATE_ENDPOINTS = {
     "check_updates", "update_preference",
     "update_state", "update_notice",
+    "update_download_status", "install_update",
 }
 APP_LOCAL_ENDPOINTS = UPDATE_ENDPOINTS | {
     "static", "save_theme", "setlang", "data_dir_browse", "data_dir_reconnect", "archive_restore",
@@ -2956,6 +2958,12 @@ def _update_preference() -> bool | None:
     return app_updates.read_state(BASE / "update-check.json").get("enabled")
 
 
+_downloads = update_packages.Downloads()
+# A failed reservation can leave a previously valid package on disk. In this
+# process it stays unusable until we persist a fresh, successful check.
+_blocked_update_store: Path | None = None
+
+
 _UPDATE_SESSION = secrets.token_hex(12)
 
 
@@ -2963,15 +2971,22 @@ def _update_settings() -> dict:
     # Render the checkbox and its revision from one atomic snapshot.
     try:
         state = app_updates.read_state(BASE / "update-check.json", strict=True)
+        unreadable = False
     except OSError:
-        return {"update_checks_enabled": None, "update_state_unreadable": True,
-                "update_backup_required": _protection is not None,
-                "update_session": _UPDATE_SESSION, "consent_revision": "0"}
-    # A known warning must be ready even if the next GitHub request stalls.
+        state = {}
+        unreadable = True
+    # Render a cached warning without starting or approving a download.
     notice = _local_notice(state, get_ui_lang(request)) if state.get("enabled") else None
-    return {"update_checks_enabled": state.get("enabled"), "update_session": _UPDATE_SESSION,
-            "update_backup_required": _protection is not None,
-            "consent_revision": state.get("consent_revision", "0"), "update_notice": notice}
+    return {
+        "update_notice": notice,
+        "update_state_unreadable": unreadable,
+        "update_session": _UPDATE_SESSION,
+        "update_checks_enabled": state.get("enabled"),
+        "consent_revision": state.get("consent_revision", "0"),
+        "update_backup_required": _protection is not None,
+        "update_download_supported": bool(app.config.get("UPDATE_INSTALLER")),
+        "update_download_enabled": state.get("download") is True,
+    }
 
 
 @app.get("/updates/state")
@@ -2983,33 +2998,187 @@ def update_state():
             state = app_updates.read_state(BASE / "update-check.json", strict=True)
     except (OSError, ArchiveError):
         return {"error": "storage"}, 503, headers
-    return {"enabled": state.get("enabled"), "consent_revision": state.get("consent_revision", "0")}, 200, headers
+    return {
+        "enabled": state.get("enabled"),
+        "download": state.get("download") is True,
+        "consent_revision": state.get("consent_revision", "0"),
+    }, 200, headers
+
+
+def _package_lifetime_ms(state: dict) -> int | None:
+    """Remaining approval lifetime, zero if stale, None without a successful check."""
+    success = state.get("last_success", 0)
+    if not success or success != state.get("last_attempt") or not state.get("approval"):
+        return None
+    age = time.time_ns() - success
+    if not 0 <= age < app_updates.INTERVAL_NS:
+        return 0
+    return (app_updates.INTERVAL_NS - age + 999_999) // 1_000_000
+
+
+def _permitted_package(state: dict) -> update_packages.Package | None:
+    if (app.config.get("UPDATE_INSTALLER") and state.get("enabled") and state.get("download")
+            and _blocked_update_store != BASE and _pending_release(state) is None and _package_lifetime_ms(state)
+            and not state.get("failed_install")):
+        return update_packages.verify(state.get("release", {}), APP_VERSION, app.config["UPDATE_PLATFORM"],
+                                      approval=state["approval"])
+    return None
+
+
+def _current_package() -> update_packages.Package | None:
+    return _permitted_package(app_updates.read_state(BASE / "update-check.json"))
+
+
+def _sync_download(*, fetch: bool) -> None:
+    _downloads.sync(BASE, _current_package(), fetch=fetch, current=_current_package)
+
+
+def _add_download_status(info: dict, state: dict) -> None:
+    if not state.get("download"):
+        info["download"] = "off"
+        return
+    if info.get("update_available") and state.get("failed_install") == info["latest"]:
+        info["download"] = "install_failed"
+        return
+    package = _permitted_package(state)
+    # A ready or queued package is usable only while this check is fresh.
+    # Report the remaining lifetime, independent of the webview's clock.
+    lifetime = _package_lifetime_ms(state)
+    if lifetime is not None:
+        info["download_valid_ms"] = lifetime
+    if not lifetime or not package or package.version != info["latest"]:
+        info["download"] = "unavailable"
+        return
+    status, job = _downloads.status(package)
+    if state.get("install_claim") and status not in {"installing", "queued", "install_failed"}:
+        # Another process claimed the shared cache. Never expose a stale job ID.
+        info["download"] = "unavailable"
+        return
+    info["download"] = status
+    if job is not None:
+        info["job"] = job
+
+
+@app.get("/updates/download-status")
+def update_download_status():
+    try:
+        state = app_updates.read_state(BASE / "update-check.json", strict=True)
+    except OSError:
+        return {"error": "storage"}, 503, {"Cache-Control": "no-store"}
+    # Restore the same localized notice on /validate without checking GitHub.
+    release = (_pending_release(state) or state.get("release")) if state.get("download") else None
+    info = app_updates.result(APP_VERSION, get_ui_lang(request), state.get("enabled"), release)
+    # Switches and package status must refer to the same preference snapshot.
+    info["consent_revision"] = state.get("consent_revision", "0")
+    _add_download_status(info, state)
+    return info, 200, {"Cache-Control": "no-store"}
+
+
+@app.post("/updates/install")
+def install_update():
+    # A different localhost port must not be able to request installation.
+    if request.headers.get("Origin") != request.host_url.rstrip("/"):
+        abort(403)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) not in ({"version"}, {"version", "job"}):
+        abort(400)
+    package = _current_package()
+    if (not package or data["version"] != package.version or not isinstance(data.get("job"), str)
+            or _downloads.status(package) != ("ready", data["job"])):
+        return {"error": "unavailable"}, 409
+    # A cached notice or an earlier manual download link is no substitute for
+    # protecting the latest data. Do this before claiming the installation,
+    # without blocking another window from revoking its download consent.
+    backup, confirmed = _backup_before_update()
+    if not backup["ok"]:
+        return backup, 409 if backup["error"] == "scope" else 503
+    path = BASE / "update-check.json"
+
+    def record_failure() -> None:
+        # A late failure cannot reinstate a withdrawn or superseded approval.
+        with data_lock(path.parent, updates=True):
+            current = app_updates.read_state(path, strict=True)
+            if current.get("install_claim") == package.approval:
+                _write_json(path, dict(current, failed_install=package.version))
+
+    try:
+        # Claim this approval across processes before returning 202. The worker
+        # can then hash the file and call the native adapter outside this lock.
+        with data_lock(path.parent, updates=True):
+            state = app_updates.read_state(path, strict=True)
+            if state.get("install_claim") or _permitted_package(state) != package:
+                abort(409)
+
+            def claim() -> None:
+                _write_json(path, dict(state, install_claim=package.approval))
+
+            if not _downloads.install(package, data["job"], app.config["UPDATE_INSTALLER"],
+                                      lambda: _current_package() == package, claim, record_failure,
+                                      protect_archive=confirmed.protect if confirmed else nullcontext):
+                abort(409)
+    except (OSError, ArchiveError):
+        return {"error": "storage"}, 503
+    return {"download": "installing", "latest": package.version}, 202
 
 
 @app.post("/updates/preference")
 @app_updates.pending_preference()
 def update_preference():
+    global _blocked_update_store
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
         abort(400)
+    download = data.get("download", False)
+    downloads_only = data.get("downloads_only", False)
+    if type(downloads_only) is not bool or (downloads_only and (
+            "download" not in data or not data["enabled"] or data.get("initial"))):
+        abort(400)
+    if type(download) is not bool or (download and (not data["enabled"] or not app.config.get("UPDATE_INSTALLER"))):
+        abort(400)
+    if download and request.headers.get("Origin") != request.host_url.rstrip("/"):
+        abort(403)
     path = BASE / "update-check.json"
     try:
         with data_lock(BASE, updates=True):
             state = app_updates.read_state(path, strict=True)
+            was_downloading = state.get("download", False)
+            # A stale downloads checkbox cannot grant consent for startup checks.
+            if downloads_only and not state.get("enabled"):
+                return {"enabled": state.get("enabled"), "download": False}, 409
             revision = state.get("consent_revision", "0")
             if data["enabled"]:
                 if data.get("initial") is True and "enabled" in state:
                     return {"enabled": state["enabled"]}, 200, {"X-Update-Consent": revision}
                 expected = request.headers.get("X-Update-Consent")
-                if expected is not None and expected != revision:
+                if expected is not None and expected != revision and (not downloads_only or download):
                     return {"error": "stale"}, 409
-            # Every opt-out invalidates even a delayed first opt-in. Never
-            # reset the daily limit or change the order of successful checks.
-            state.update(enabled=data["enabled"], consent_revision=secrets.token_hex(16))
+            # A downloads-only change must not interrupt a valid metadata request.
+            # A new revision for either switch protects against stale opt-ins.
+            state["consent_revision"] = secrets.token_hex(16)
+            if not downloads_only:
+                if state.get("enabled") != data["enabled"]:
+                    state["check_revision"] = state["consent_revision"]
+                state["enabled"] = data["enabled"]
+            state["download"] = download
+            if not download:
+                state.pop("approval", None)
+                state.pop("install_claim", None)
+                state.pop("failed_install", None)
+            elif not was_downloading:
+                state["approval"] = secrets.token_hex(16)
             _write_json(path, state)
     except (OSError, ArchiveError):
+        if not download:
+            _blocked_update_store = BASE
+            _sync_download(fetch=False)
         return {"error": "storage"}, 503
-    return {"enabled": state["enabled"]}, 200, {"X-Update-Consent": state["consent_revision"]}
+    if was_downloading != download:
+        # A new consent can use today's cached release. Never fetch stale metadata.
+        _sync_download(fetch=download)
+    result = {"enabled": state["enabled"]}
+    if "download" in data:
+        result["download"] = download
+    return result, 200, {"X-Update-Consent": state["consent_revision"]}
 
 
 class _SessionRelease(NamedTuple):
@@ -3094,6 +3263,9 @@ def update_notice():
     # A restored draft may have a different language from the current cookie.
     language = request.args.get("lang", "")
     info = _local_notice(state, language if language in LANGUAGES else get_ui_lang(request))
+    # Read the current job without syncing, granting permission or starting a transfer.
+    if app.config.get("UPDATE_INSTALLER"):
+        _add_download_status(info, state)
     info.update(check_order=order, update_session=_UPDATE_SESSION)
     return info, 200, headers
 
@@ -3103,7 +3275,7 @@ def _automatic_dispatch(path: Path, revision: str | None, reservation: int | Non
     # The lock covers the final consent read and dispatch, never the reply.
     with data_lock(path.parent, updates=True):
         current = app_updates.read_state(path, strict=True)
-        if (not current.get("enabled") or current.get("consent_revision") != revision
+        if (not current.get("enabled") or current.get("check_revision") != revision
                 or current.get("attempt_id") != reservation):
             raise InterruptedError("Automatic update check cancelled")
         # Sleep during TLS preparation must not spend the cooldown before
@@ -3121,12 +3293,15 @@ def check_updates(automatic: bool = False):
     # of returning the old cache while that request is still in flight.
     with _update_check_lock:
         info = _check_release(automatic, get_ui_lang(request))
+        if app.config.get("UPDATE_INSTALLER"):
+            _sync_download(fetch=False)
+            _add_download_status(info, app_updates.read_state(BASE / "update-check.json"))
         # Requests and responses can arrive out of order in the webview.
         info.update(check_order=next(_update_check_order), update_session=_UPDATE_SESSION)
     # A passive notice must never create a new archive copy on every launch.
     # Manual checks still protect the selected folder before exposing the link.
     if not automatic and info["update_available"] and _protection is not None:
-        result = _backup_before_update()
+        result, _ = _backup_before_update()
         if not result["ok"]:
             if result["error"] == "scope":
                 return result, 409
@@ -3137,39 +3312,72 @@ def check_updates(automatic: bool = False):
     return info
 
 
-def _backup_before_update() -> dict:
-    """Check the current archive again after any network activity has finished."""
+@dataclasses.dataclass
+class _UpdateBackup:
+    """The installation may only use the archive confirmed by the user."""
+    scope: str
+    archive_id: str
+    path: Path | None = None
+
+    def check_current(self) -> None:
+        if (not _archive_initialized or _protection is None or self.archive_id != _protection.active
+                or self.scope != issuer_store.issuer_scope(DATA_DIR)
+                or _selection_error() or _config_state.pending_move == CONFIG_FILE):
+            raise EditorFolderChanged
+        _protection.check(DATA_DIR)
+
+    @contextmanager
+    def protect(self) -> Iterator[Callable[[], None]]:
+        """Keep the folder locked through handoff, even during a final consent check."""
+        with DATA_LOCK:
+            if _protection is None or self.scope != issuer_store.issuer_scope(DATA_DIR):
+                raise EditorFolderChanged
+            with data_lock(DATA_DIR), config_lock(CONFIG_FILE):
+                self.check_current()
+                local = _protection.local
+                if self.path is None or not upgrade_snapshot.matches_snapshot(
+                        self.path, local, DATA_DIR, APP_VERSION, archive_id=self.archive_id):
+                    # A sync or remount can also change the folder during verification.
+                    self.check_current()
+                    self.path = upgrade_snapshot.create_snapshot(
+                        local, DATA_DIR, APP_VERSION, archive_id=self.archive_id)
+                self.check_current()
+                yield self.check_current
+
+
+def _backup_before_update() -> tuple[dict, _UpdateBackup | None]:
+    """Keep local paths and archive identities out of HTTP responses."""
     ui = translate(get_ui_lang(request))
     try:
         with DATA_LOCK:
             if not _archive_initialized:
-                return {"ok": False, "error": "scope", "message": ui["data_dir_changed"]}
+                raise EditorFolderChanged
             if _protection is None:
-                return {"ok": True, "backup": ""}
-            with data_lock(DATA_DIR), config_lock(CONFIG_FILE):
-                if (_selection_error() or _config_state.pending_move == CONFIG_FILE
-                        or request.headers.get("X-Data-Scope") != issuer_scope()):
-                    return {"ok": False, "error": "scope", "message": ui["data_dir_changed"]}
-                _protection.check(DATA_DIR)
-                upgrade_snapshot.create_snapshot(_protection.local, DATA_DIR, APP_VERSION,
-                                                 archive_id=_protection.active)
-                return {"ok": True, "backup": ui["backup_done"]}
+                return {"ok": True, "backup": ""}, None
+            scope = request.headers.get("X-Data-Scope")
+            if not scope or not _protection.active:
+                raise EditorFolderChanged
+            backup = _UpdateBackup(scope, _protection.active)
+            with backup.protect():
+                return {"ok": True, "backup": ui["backup_done"]}, backup
+    except EditorFolderChanged:
+        return {"ok": False, "error": "scope", "message": ui["data_dir_changed"]}, None
     except (archive_guard.ArchiveMismatch, upgrade_snapshot.SnapshotError, OSError,
             ValueError, ArchiveError, issuer_store.IssuerError):
-        return {"ok": False, "error": "backup", "message": ui["backup_failed"]}
+        return {"ok": False, "error": "backup", "message": ui["backup_failed"]}, None
 
 
 @app.post("/updates/backup")
 def update_backup():
     """Back up on demand before following a cached notice. No network request."""
-    result = _backup_before_update()
+    result, _ = _backup_before_update()
     if not result["ok"]:
         return result, 409 if result["error"] == "scope" else 503
     return result
 
 
 def _check_release(automatic: bool, language: str) -> dict:
-    global _session_release
+    global _session_release, _blocked_update_store
     path = BASE / "update-check.json"
     cached_only = automatic and request.args.get("cached") == "1"
 
@@ -3210,6 +3418,10 @@ def _check_release(automatic: bool, language: str) -> dict:
                 now = time.time_ns()
                 pending = _pending_release(state)
                 prepared = state.copy()
+                # A restored notice or reserved attempt never approves a package.
+                prepared.pop("last_success", None)
+                prepared.pop("approval", None)
+                prepared.pop("install_claim", None)
                 pending_order = _session_release.order if pending and _session_release else None
                 if pending_order is not None:
                     # Preserve the original ordering even when a cache read
@@ -3232,6 +3444,8 @@ def _check_release(automatic: bool, language: str) -> dict:
                 if pending_order is not None:
                     _session_release = None
     except (OSError, ArchiveError):
+        _blocked_update_store = BASE
+        _sync_download(fetch=False)
         if automatic:
             return unavailable()
         if state is None:
@@ -3242,7 +3456,7 @@ def _check_release(automatic: bool, language: str) -> dict:
             except OSError:
                 pass
 
-    revision = state.get("consent_revision") if state else None
+    revision = state.get("check_revision") if state else None
     try:
         guard = app_updates.guard_dispatch(lambda: _automatic_dispatch(path, revision, reservation)) if automatic else nullcontext()
         with guard:
@@ -3265,20 +3479,43 @@ def _check_release(automatic: bool, language: str) -> dict:
             with data_lock(BASE, updates=True):
                 current = app_updates.read_state(path, strict=True)
                 enabled = current.get("enabled")
-                if automatic and (not enabled or current.get("consent_revision") != revision):
+                if automatic and (not enabled or current.get("check_revision") != revision):
                     return checked(enabled, current.get("release") if enabled else None)
                 if current.get("result_id", 0) >= reservation:
                     # A newer successful check wins in both the cache and the UI.
                     return checked(enabled, current.get("release"))
                 state = current
-                if enabled and current.get("consent_revision") == revision:
+                if enabled and current.get("check_revision") == revision:
                     # Preserve the cooldown of any later attempt, even if it failed.
-                    current.pop("manual_order", None)
-                    _write_json(path, dict(current, release=release, result_id=reservation))
+                    saved = dict(current, release=release, result_id=reservation)
+                    saved.pop("manual_order", None)
+                    latest = current["attempt_id"] == reservation
+                    if latest:
+                        # Keep the error visible across automatic retries. A successful
+                        # explicit check lets the user download and confirm again.
+                        if not automatic or release["tag"].removeprefix("v") != saved.get("failed_install"):
+                            saved.pop("failed_install", None)
+                        saved["last_success"] = current["last_attempt"]
+                        if current.get("download"):
+                            saved["approval"] = secrets.token_hex(16)
+                    else:
+                        # Keep this warning, but a later unfinished or failed
+                        # check must still prevent installation of this package.
+                        saved.pop("last_success", None)
+                        saved.pop("approval", None)
+                    _write_json(path, saved)
                     _session_release = None
-                    return checked(True, release)
+                    if latest:
+                        _blocked_update_store = None
         except (OSError, ArchiveError):
+            _blocked_update_store = BASE
+            _sync_download(fetch=False)
             logger.warning("Could not cache the update check")
+        else:
+            if enabled and current.get("check_revision") == revision:
+                if latest and current.get("download"):
+                    _sync_download(fetch=True)
+                return checked(True, release)
     # Manual checks may finish after an opt-out. Keep the result locally
     # without persisting it or granting permission for a future request.
     _session_release = _SessionRelease(BASE, order, release)

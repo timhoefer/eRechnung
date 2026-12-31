@@ -29,7 +29,8 @@ window.EditorAutosave = (() => {
   function sellerSaves(request, seller) {
     const writes = queue();
     let conflict = false;
-    let edited = false;
+    let edits = 0;
+    let savedEdits = 0;
 
     function showConflict(message) {
       conflict = true;
@@ -68,6 +69,7 @@ window.EditorAutosave = (() => {
       // Capture the edit now, but take the revision from the previous completed
       // save (or a logo update) when this write actually starts.
       const body = new FormData(form);
+      const edit = edits;
       return writes.enqueue(async () => {
         if (conflict) return false;
         try {
@@ -93,6 +95,7 @@ window.EditorAutosave = (() => {
           if (!savedRevision) throw new Error("Missing seller revision");
           const changed = savedRevision !== revision.value;
           revision.value = savedRevision;
+          savedEdits = edit;
           seller.saved(changed, body.get("profile_label") || body.get("name"));
           return true;
         } catch (error) {
@@ -105,14 +108,16 @@ window.EditorAutosave = (() => {
 
     function schedule() {
       if (seller.deleting() || conflict) return;
-      edited = true;
+      edits++;
       writes.schedule(save);
     }
 
     return {
       save, schedule, cancel: writes.cancel, pending: writes.pending, showConflict,
       get conflict() { return conflict; },
-      get edited() { return edited; },
+      get edited() { return edits > 0; },
+      // A newer change may still be waiting for its timer when a write completes.
+      get unsaved() { return edits !== savedEdits; },
     };
   }
 

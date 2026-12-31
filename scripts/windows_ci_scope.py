@@ -13,6 +13,7 @@ FULL_VM_PATHS = (
     ".github/workflows/*", "packaging/*", "scripts/*windows*",
     "desktop.py", "desktop_platform.py", "windows_startup.py", "eRechnung-windows.spec",
     "data_directory.py", "data_move.py", "move_conflicts.py",
+    "windows_update.py", "update_packages.py", "scripts/prepare_update.py",
     "assets/icon.icns", "version.py", "requirements*.txt", "requirements.lock",
     "tests/test_windows*", "tests/test_schematron_shutdown.py",
 )

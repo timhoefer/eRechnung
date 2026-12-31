@@ -233,6 +233,36 @@ def verify_snapshot(archive: Path) -> dict:
         return _read_snapshot(archive)
 
 
+def _verify_source(base: Path, source: Path, inventory: dict[str, _Stamp], manifest: dict) -> None:
+    # Sync clients can preserve file sizes and modification times, and
+    # Windows ctime can be the creation time. Recheck actual content.
+    for name, info in manifest["files"].items():
+        _require(inventory[name][3] == info["mtime_ns"])
+        with _source_reader(base, source, name, inventory[name]) as current:
+            _require(_copy_digest(current) == info["sha256"])
+    _require(_inventory(base, source) == inventory)
+
+
+def matches_snapshot(archive: Path, base: Path, source: Path, version: str, *, archive_id: str) -> bool:
+    """Reuse the confirmation backup only if every current file is still covered."""
+    try:
+        with _checked():
+            _directory(base)
+            _directory(source)
+            inventory = _inventory(base, source)
+            stamp = _stat(archive, False)
+            manifest = _read_snapshot(archive, expected_id=archive_id)
+            files = manifest["files"]
+            entries = set(manifest["directories"]) | files.keys()
+            if manifest["version"] != version or entries != inventory.keys():
+                return False
+            _verify_source(base, source, inventory, manifest)
+            return _stat(archive, False) == stamp
+    except SnapshotError:
+        # A missing or unreadable copy requires a fresh verified snapshot.
+        return False
+
+
 def create_snapshot(base: Path, source: Path, version: str, *, archive_id: str | None = None) -> Path:
     """Publish a new verified ZIP. An incomplete backup never looks successful."""
     with _checked():
@@ -253,12 +283,7 @@ def create_snapshot(base: Path, source: Path, version: str, *, archive_id: str |
             archive.chmod(0o600)
             staged = _stat(archive, False)
             _require(verify_snapshot(archive) == manifest)
-            # Sync clients can preserve file sizes and modification times, and
-            # Windows ctime can be the creation time. Recheck actual content.
-            for name, info in manifest["files"].items():
-                with _source_reader(base, source, name, inventory[name]) as current:
-                    _require(_copy_digest(current) == info["sha256"])
-            _require(_inventory(base, source) == inventory)
+            _verify_source(base, source, inventory, manifest)
             _directory(archive.parent)
             _require(staged == _stat(archive, False))
             _rename_exclusive(archive, target)

@@ -1097,6 +1097,20 @@ for (const failure of ['cancel', 'server', 'stale']) {
   });
 }
 
+test("install stays blocked until the last seller edit has been saved", async () => {
+  const {app, fields} = masterForm();
+  app.clearTimeout = app.setTimeout = () => {};
+  app.fetch = async () => ({ok: true, headers: {get: () => "saved"}});
+  app.autosave.seller.schedule();
+  const first = app.autosave.seller.save();
+  fields.name = "Change while saving";
+  app.autosave.seller.schedule();
+  assert.equal(await first, true);
+  assert.equal(app.hasPendingInvoiceChanges(), true);
+  assert.equal(await app.autosave.seller.save(), true);
+  assert.equal(app.hasPendingInvoiceChanges(), false);
+});
+
 test("queued master edits use the previous save's revision without losing the newer edit", async () => {
   const {app, revision, fields} = masterForm();
   const requests = [];

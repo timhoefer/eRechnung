@@ -95,6 +95,47 @@ Das folgende Beispiel gilt für die fiktiven Versionen 2.0.0 und 2.0.1.
   nur für Versionen, die diese Prüfung bereits enthalten. Es gibt keine automatische
   Installation oder Änderung an vorhandenen Rechnungen.
 
+### Signierte Update-Pakete vorbereiten
+
+Die lokale Implementierung ist bis zur Einrichtung der Signaturen deaktiviert.
+Die Prüfung auf neue Versionen funktioniert unabhängig davon.
+
+1. Vor dem ersten unterstützten Build den öffentlichen Ed25519-Schlüssel (32 Bytes,
+   Base64) in `update_packages.PUBLIC_KEY` hinterlegen und die Herkunft unabhängig prüfen.
+   Den privaten Schlüssel verschlüsselt außerhalb von Repository und App verwahren.
+   Ein Schlüsselwechsel braucht rechtzeitig ein mit dem bisherigen Schlüssel
+   signiertes Übergangsrelease.
+2. Version, Änderungsprotokoll, Neuigkeiten und beide Sprachen der Update-Hinweise
+   prüfen. Im letzten veröffentlichten Release noch relevante kritische Hinweise
+   beibehalten. Die betroffenen Versionen und die empfohlene Handlung fachlich prüfen.
+3. Die endgültige signierte, notarisierte macOS-App als `eRechnung.app.zip` prüfen.
+   Windows erst aufnehmen, wenn der getestete CI-Build App und Installer mit
+   Authenticode signiert. `scripts/build_windows.ps1` unterstützt dafür
+   `-SigningCertificateThumbprint` und `-TimestampServer`. Standard-Builds bleiben
+   unsigniert. Die Prüfung des exakten CI-Artefakts muss bestehen bleiben.
+4. Metadaten lokal signieren. Die folgenden Beispiele setzen Umgebungsvariablen
+   für die Version und den Pfad zur externen PEM-Datei voraus. Bei einem signierten
+   Windows-Build in beiden Befehlen zusätzlich `--windows` mit dem Installer angeben.
+
+```sh
+python -m scripts.prepare_update --version "$VERSION" --previous-notes previous.md \
+  --notes draft.md --macos dist/eRechnung.app.zip --private-key "$KEY_PATH" --output signed.md
+python -m scripts.prepare_update --version "$VERSION" --previous-notes previous.md \
+  --notes signed.md --macos dist/eRechnung.app.zip --require-signed
+```
+
+5. Den vollständigen Text samt Metadatenkommentaren in den Entwurf übernehmen.
+   Nach der letzten Änderung `--require-signed` mit dem tatsächlichen Entwurfstext
+   und den heruntergeladenen Dateien wiederholen. Der Workflow **Release verification**
+   führt diesen Schritt bisher nicht aus. Die Signatur umfasst Version, Plattformen,
+   Dateinamen, Größen und SHA-256-Werte. Die Texte zur Dringlichkeit werden separat
+   geprüft. Die Prüfung ersetzt weder die Freigabe noch die nativen Tests.
+6. Vor dem ersten Einsatz Updates mit signierten Testinstallationen auf beiden
+   Systemen erproben, einschließlich Abbruch, fehlender Rechte und Wiederanlauf.
+   Auf dem Mac bleiben bisherige App-Pakete neben der Installation unter
+   `.eRechnung-backup-<Version>-<Zufall>/eRechnung.app` erhalten. Für die manuelle
+   Wiederherstellung zuerst die App beenden und die gesicherte Version prüfen.
+
 ### Prüfungen
 
 Bei Pull Requests und Pushes auf `main` laufen Python-Tests einschließlich echter

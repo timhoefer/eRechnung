@@ -100,6 +100,41 @@ example covers the fictional versions 2.0.0 and 2.0.1.
   already include this feature can display notices. The app never installs an
   update automatically or changes existing invoices during the check.
 
+### Preparing signed desktop updates
+
+Downloads stay disabled until signing is configured. Update notices work independently.
+
+1. Before distributing an enabled build, independently verify and pin the Ed25519
+   public key (32 bytes, Base64) in `update_packages.PUBLIC_KEY`. Keep the encrypted
+   private key outside the repository and the app. Plan a transition release signed
+   with the existing key before rotating it.
+2. Check the version, changelog, feature announcements and both languages of the
+   notices. Review affected versions, recommended actions and previous critical warnings.
+3. Validate the final signed, notarized macOS bundle in `eRechnung.app.zip`.
+   Only include Windows once the tested CI build signs both the app and installer
+   with Authenticode. `scripts/build_windows.ps1` supports
+   `-SigningCertificateThumbprint` and `-TimestampServer`. The current CI artifacts
+   are unsigned. Keep the existing exact artifact checks.
+4. Sign locally, using environment variables for the version and external PEM path.
+   For a signed Windows build, supply `--windows` and the installer in both commands.
+
+```sh
+python -m scripts.prepare_update --version "$VERSION" --previous-notes previous.md \
+  --notes draft.md --macos dist/eRechnung.app.zip --private-key "$KEY_PATH" --output signed.md
+python -m scripts.prepare_update --version "$VERSION" --previous-notes previous.md \
+  --notes signed.md --macos dist/eRechnung.app.zip --require-signed
+```
+
+5. Copy the full text including metadata comments into the draft. After the final
+   edit, repeat the `--require-signed` check with the actual draft text and downloaded
+   assets. **Release verification** does not currently run this check. The signature covers
+   the version, platforms, filenames, sizes and SHA-256 digests. The CLI separately
+   checks notices. Native checks and release approval remain necessary.
+6. Before rollout, exercise signed test installations on both platforms, including
+   cancellation, insufficient permissions and recovery. macOS retains the previous
+   bundle in `.eRechnung-backup-<version>-<random>/eRechnung.app` next to the app.
+   For manual recovery, quit the app and verify the backup before restoring it.
+
 ### Checks
 
 Pull requests and pushes to `main` run Python tests, including actual PDF generation

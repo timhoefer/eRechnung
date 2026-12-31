@@ -10,6 +10,8 @@ component; nothing here relicenses them.
 | Component | License | Copyright / Project |
 |---|---|---|
 | Flask | BSD-3-Clause | © Pallets — https://palletsprojects.com/p/flask/ |
+| cryptography | Apache-2.0 OR BSD-3-Clause | © Individual contributors — https://cryptography.io/ |
+| OpenSSL (cryptography wheels) | Apache-2.0 | © The OpenSSL Project Authors — https://openssl-library.org/ |
 | Werkzeug | BSD-3-Clause | © Pallets — https://palletsprojects.com/p/werkzeug/ |
 | Jinja2 | BSD-3-Clause | © Pallets — https://palletsprojects.com/p/jinja/ |
 | WeasyPrint | BSD-3-Clause | © Kozea / CourtBouillon — https://weasyprint.org |

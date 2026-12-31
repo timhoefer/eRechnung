@@ -1518,6 +1518,12 @@ function invoiceHasContent(loadingReference = false) {
     return name !== initialInvoiceFields[i][0] || value !== initialInvoiceFields[i][1];
   });
 }
+function hasPendingInvoiceChanges() {
+  return invoiceHasContent() || customerHasUnsavedChanges(true) || autosave.seller.unsaved
+    || autosave.seller.conflict || customerActionPending() || navigationPending() || !invoiceExport.idle
+    || !!document.querySelector("#invoice-designer[open], #change-confirmation[open], " +
+      "#master-change-pending:not([hidden]), #customer-change-pending:not([hidden]), #export-conflict");
+}
 const editorNavigation = window.EditorNavigation.create({
   busy: () => dataDirectoryPending || issuerDeletionPending || invoiceExport.saving || customerActionPending(),
   hasContent: reference => invoiceHasContent(reference),
