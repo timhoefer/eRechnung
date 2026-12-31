@@ -257,6 +257,8 @@ deines Empfängers ab. [Details zu den Formaten](docs/user-guide.de.md#was-erzeu
 Nein. Zum Erstellen und technischen Prüfen von Rechnungen arbeitet die installierte
 App lokal und offline, ohne Konto oder Abo. Internet wird für Downloads, die
 Installation fehlender Abhängigkeiten und die Suche nach Updates benötigt.
+Die [Prüfung beim Start](docs/user-guide.de.md#updates) fragt GitHub nur mit
+deiner Zustimmung und höchstens einmal in 24 Stunden ab.
 
 </details>
 

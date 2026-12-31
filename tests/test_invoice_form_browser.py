@@ -558,6 +558,11 @@ def test_live_preview_fits_the_viewport_and_resizes_with_height(live_page):
     expect(page.frame_locator('#preview-frame').locator('[data-design-module="header"]')).to_be_visible()
 
     def check_desktop():
+        spacing = page.locator('.preview-actions').evaluate("""el => {
+            const style = getComputedStyle(el);
+            return [style.padding, style.rowGap];
+        }""")
+        assert spacing == ['16px', '12px']
         # Intersection checks also catch clipping inside the preview's overflow wrapper.
         for element in (frame, page.locator('#generate-btn'), page.locator('#settings-toggle'),
                         page.locator('.preview-note')):

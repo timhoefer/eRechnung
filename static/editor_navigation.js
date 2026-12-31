@@ -24,6 +24,13 @@ window.EditorNavigation = (() => {
                    saveDraft, settings, preview, handOff, onDeparture, onError}) {
     let active = null;
 
+    // Keep a failed opt-out visible in this editor before any navigation
+    // can replace it. Only wait for the local write, never an update check.
+    async function flushBeforeNavigation(options) {
+      if (window.UpdateChecks && !await window.UpdateChecks.waitForPreference()) return false;
+      return flush({waitForCustomer: true, ...options});
+    }
+
     // Consent only applies to the invoice the user saw. The form remains
     // editable during saves and while an archive revision is being prepared.
     function unchanged(invoice, seller) {
@@ -50,7 +57,7 @@ window.EditorNavigation = (() => {
       try {
         const invoice = snapshot();
         if (hasContent() && !await window.EditorDialogs.confirm("issuer-switch-dialog", "switch")) return;
-        if (!await flush({waitForCustomer: true})) return;
+        if (!await flushBeforeNavigation()) return;
         // A cancelled creation/restoration must stay cancelled even if the
         // same dialog has already been opened again by the time saving ends.
         if (cancelled || (dialog && !dialog.open) || form.isConnected === false) return;
@@ -88,7 +95,7 @@ window.EditorNavigation = (() => {
           const id = loadingReference ? "reference-load-dialog" : "archive-load-dialog";
           if (!await window.EditorDialogs.confirm(id, "load")) return;
         }
-        if (!await flush({onlyIfEdited: !loadingReference, waitForCustomer: true})) return;
+        if (!await flushBeforeNavigation({onlyIfEdited: !loadingReference})) return;
         if (!unchanged(invoice)) return;
         // A revision needs another round trip before its URL is available.
         if (typeof destination === "function") {
@@ -113,7 +120,7 @@ window.EditorNavigation = (() => {
       let navigating = false;
       try {
         preview.cancel();
-        if (!await flush({waitForCustomer: true}) || busy()) return;
+        if (!await flushBeforeNavigation() || busy()) return;
         // A dialog opened during saving can hold edits outside the draft.
         if (document.querySelector("dialog[open]")) return;
         const target = saveDraft();

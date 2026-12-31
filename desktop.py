@@ -18,7 +18,8 @@ if (sys.platform == "win32" and getattr(sys, "frozen", False)
         and os.environ.get("ERECHNUNG_SELFTEST_LOG")):
     sys.stdout = sys.stderr = open(os.environ["ERECHNUNG_SELFTEST_LOG"], "w", encoding="utf-8", buffering=1)
 
-from app import app  # noqa: E402 -- diagnostic stream must be ready before app imports
+import app_updates  # noqa: E402 -- diagnostic stream must be ready before app imports
+from app import app  # noqa: E402
 
 
 def _selftest() -> int:
@@ -26,6 +27,11 @@ def _selftest() -> int:
     und validiert sie (lxml + saxonche). Nutzt eigene Testdaten und fasst die
     echten Nutzerdaten nicht an. Exit 0 = ok. Für den Build-Check."""
     import app as appmod
+
+    # Check the packaged trust store offline, without contacting GitHub.
+    if sys.platform in {"darwin", "win32"} and not app_updates.tls_context().cert_store_stats()["x509_ca"]:
+        print("[selftest] No trusted root certificates available")
+        return 1
 
     # Verkäufer für den Test fest vorgeben (statt aus seller.json zu lesen),
     # damit der Test datenunabhängig und reproduzierbar ist.
@@ -150,6 +156,12 @@ def main() -> None:
         if timer:
             timer.cancel()
         server.shutdown()
+        thread.join()
+        server.server_close()
+        # Daemon workers can still be writing a just-received opt-out. Avoid
+        # waiting for idle browser connections, previews or a GitHub response.
+        if not app_updates.wait_for_preferences():
+            app.logger.warning("Timed out waiting for a preference change")
         app.config.pop("BROWSE_FOLDER", None)
     if gui_test:
         sys.exit(gui_result[0])

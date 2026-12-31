@@ -165,3 +165,29 @@ test("an unreadable review response keeps the draft intact and allows another re
   assert.equal(await submit(button), true);
   assert.equal(requests, 2);
 });
+
+test("dismissing a deferred update notice during a save cancels only the current export", async () => {
+  const {app, calls, generate, nodes, submit} = editor();
+  const notice = nodes["update-details"] = new EventTarget();
+  app.window.UpdateChecks = {confirmExport: async () => { calls.push("checked"); return true; }};
+  const pending = submit();
+  notice.dispatchEvent(new Event("cancel"));
+  await pending;
+  assert.equal(generate.disabled, false);
+  assert.deepEqual(calls, ["save", "refresh"]);
+  await submit();
+  assert.deepEqual(calls, ["save", "refresh", "save", "checked", "post"]);
+});
+
+test("replacing a seller write during notice confirmation requires a fresh export", async () => {
+  const {app, calls, generate, submit} = editor();
+  app.window.MSG_EXPORT_CHANGED = "changed";
+  app.window.UpdateChecks = {confirmExport: async () => {
+    const saved = Promise.resolve(true);
+    app.autosave.seller.pending = () => saved;
+    return true;
+  }};
+  await submit();
+  assert.equal(generate.disabled, false);
+  assert.deepEqual(calls, ["save", ["error", "changed"], "refresh"]);
+});

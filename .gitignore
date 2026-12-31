@@ -19,6 +19,7 @@ output/
 
 # Lokaler Datenordner-Pfad (kein Commit)
 config.json
+update-check.json
 
 # PyInstaller Build-Artefakte
 /build/
@@ -39,6 +40,7 @@ assets/icon_master.png
 .pytest_cache/
 .erechnung.lock
 .erechnung.config.lock
+.erechnung-updates.lock
 
 # Windows build inventory
 /native-packages.txt

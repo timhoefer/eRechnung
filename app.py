@@ -14,9 +14,12 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable
+from contextlib import contextmanager, nullcontext
 from datetime import date, timedelta
+from http.client import HTTPException
+from itertools import count
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 from urllib.parse import urlparse
 
 from flask import (
@@ -35,6 +38,7 @@ from flask import (
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from packaging.version import Version
 
+import app_updates
 import archive_guard
 import archive_management
 import archive_recovery
@@ -621,6 +625,17 @@ def _guard_local_only():
                 abort(403)
 
 
+# These routes must remain available without a mounted data folder or a
+# selected issuer. Keep the two request guards in sync as features are added.
+UPDATE_ENDPOINTS = {
+    "check_updates", "update_preference",
+    "update_state", "update_notice",
+}
+APP_LOCAL_ENDPOINTS = UPDATE_ENDPOINTS | {
+    "static", "setlang", "data_dir_browse", "data_dir_reconnect", "archive_restore",
+}
+
+
 ARCHIVE_READ_ENDPOINTS = {
     "export_csv", "download", "download_zip", "view", "archive_preview", "reveal",
     "archive_versions", "archive_version_file", "archive_version_reveal",
@@ -643,7 +658,7 @@ def _config_recovery(*, changed=False):
 def _guard_configuration():
     """Do not touch an archive or acquire its lock until its location is known."""
     global _archive_initialized
-    if request.endpoint == "static":
+    if request.endpoint == "static" or request.endpoint in UPDATE_ENDPOINTS:
         return
     if _archive_initialized:
         if _config_state.failed != CONFIG_FILE:
@@ -742,7 +757,7 @@ def _guard_data_dir():
     # lookup, recovery or write. Reconnecting the original volume suffices.
     # setlang only sets a cookie and redirects. The destination checks the
     # folder before resolving the issuer so even an offline draft is retryable.
-    if request.endpoint not in {"static", "setlang", "data_dir_browse", "data_dir_reconnect", "archive_restore"}:
+    if request.endpoint not in APP_LOCAL_ENDPOINTS:
         if _config_state.pending_move == CONFIG_FILE:
             return _unavailable_folder("data_dir_move_incomplete")
         if error := data_directory.root_error(DATA_DIR):
@@ -965,8 +980,7 @@ def _recover_before_write() -> None:
 
 @app.before_request
 def _select_issuer():
-    if request.endpoint in {"static", "setlang", "change_confirmation_cancel", "data_dir_reconnect", "data_dir_browse",
-                            "archive_accept", "archive_restore"}:
+    if request.endpoint in APP_LOCAL_ENDPOINTS or request.endpoint in {"change_confirmation_cancel", "archive_accept", "update_backup"}:
         return
     preview = request.endpoint in {"preview_html", "preview_pdf", "preview", "design_preview"}
     if preview or request.endpoint == "design_state":
@@ -1060,7 +1074,7 @@ def _bind_invoice_context(issuer: str):
     archive_endpoints = {
         "validate", "settings_panel", "settings_depinfo", "view", "archive_preview",
         "download", "download_zip", "reveal", "export_csv",
-        "data_dir_set", "data_dir_browse", "check_updates", "whats_new_seen", "issuer_restore",
+        "data_dir_set", "data_dir_browse", "whats_new_seen", "issuer_restore",
         "archive_versions", "archive_version_file", "archive_version_reveal",
     }
     retired = _issuer_deleted(g.issuer_seller_file)
@@ -2027,6 +2041,7 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
     active_profiles = [p for p in profiles if not p["deleted"]]
     page = render_template(
         "form.html",
+        **_update_settings(),
         seller=seller,
         seller_revision=seller_revision(seller),
         design_revision=design_revision,
@@ -2873,7 +2888,7 @@ def _fetch_drafthorse_version() -> dict:
 
     try:
         with _req.urlopen(
-            "https://pypi.org/pypi/drafthorse/json", timeout=4
+            "https://pypi.org/pypi/drafthorse/json", timeout=4, context=app_updates.tls_context()
         ) as resp:
             data = _json.loads(resp.read().decode("utf-8"))
         info["latest"] = data["info"]["version"]
@@ -2885,54 +2900,339 @@ def _fetch_drafthorse_version() -> dict:
     return info
 
 
-# Repo für den (vom Nutzer ausgelösten) App-Update-Check. Bewusst nur auf Klick –
-# kein automatischer Call beim Start, damit das Offline-Prinzip gewahrt bleibt.
-GITHUB_REPO = "timhoefer/eRechnung"
-GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases"
+def _update_preference() -> bool | None:
+    return app_updates.read_state(BASE / "update-check.json").get("enabled")
 
 
-@app.route("/check-updates", methods=["POST"])
-def check_updates():
-    """Neueste GitHub-Release-Version mit der laufenden App-Version vergleichen.
-    Nur auf ausdrücklichen Klick – der einzige App-bezogene Netzwerk-Call."""
-    import json as _json
-    import urllib.request as _req
+_UPDATE_SESSION = secrets.token_hex(12)
 
-    info: dict[str, Any] = {
-        "current": APP_VERSION, "latest": None, "update_available": False,
-        "error": None, "url": GITHUB_RELEASES_URL,
-    }
+
+def _update_settings() -> dict:
+    # Render the checkbox and its revision from one atomic snapshot.
     try:
-        req = _req.Request(
-            f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "eRechnung"},
-        )
-        with _req.urlopen(req, timeout=6) as resp:  # noqa: S310 (feste https-URL)
-            data = _json.loads(resp.read().decode("utf-8"))
-        tag = (data.get("tag_name") or "").lstrip("vV").strip()
-        info["latest"] = tag or None
-        info["url"] = data.get("html_url") or GITHUB_RELEASES_URL
-        if tag:
-            info["update_available"] = _version_gt(tag, APP_VERSION)
-    except Exception:
-        logger.warning("check_updates failed", exc_info=True)
-        info["error"] = "offline"
-    # Do not keep invoice writers waiting on a network request. Recheck the
-    # selected folder under the write lock before offering an update link.
-    if info["update_available"] and _protection is not None:
-        ui = translate(get_ui_lang(request))
-        try:
-            with DATA_LOCK, data_lock(DATA_DIR), config_lock(CONFIG_FILE):
+        state = app_updates.read_state(BASE / "update-check.json", strict=True)
+    except OSError:
+        return {"update_checks_enabled": None, "update_state_unreadable": True,
+                "update_backup_required": _protection is not None,
+                "update_session": _UPDATE_SESSION, "consent_revision": "0"}
+    # A known warning must be ready even if the next GitHub request stalls.
+    notice = _local_notice(state, get_ui_lang(request)) if state.get("enabled") else None
+    return {"update_checks_enabled": state.get("enabled"), "update_session": _UPDATE_SESSION,
+            "update_backup_required": _protection is not None,
+            "consent_revision": state.get("consent_revision", "0"), "update_notice": notice}
+
+
+@app.get("/updates/state")
+def update_state():
+    """Reconcile a lost local write response without triggering an update check."""
+    headers = {"Cache-Control": "no-store"}
+    try:
+        with data_lock(BASE, updates=True):
+            state = app_updates.read_state(BASE / "update-check.json", strict=True)
+    except (OSError, ArchiveError):
+        return {"error": "storage"}, 503, headers
+    return {"enabled": state.get("enabled"), "consent_revision": state.get("consent_revision", "0")}, 200, headers
+
+
+@app.post("/updates/preference")
+@app_updates.pending_preference()
+def update_preference():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+        abort(400)
+    path = BASE / "update-check.json"
+    try:
+        with data_lock(BASE, updates=True):
+            state = app_updates.read_state(path, strict=True)
+            revision = state.get("consent_revision", "0")
+            if data["enabled"]:
+                if data.get("initial") is True and "enabled" in state:
+                    return {"enabled": state["enabled"]}, 200, {"X-Update-Consent": revision}
+                expected = request.headers.get("X-Update-Consent")
+                if expected is not None and expected != revision:
+                    return {"error": "stale"}, 409
+            # Every opt-out invalidates even a delayed first opt-in. Never
+            # reset the daily limit or change the order of successful checks.
+            state.update(enabled=data["enabled"], consent_revision=secrets.token_hex(16))
+            _write_json(path, state)
+    except (OSError, ArchiveError):
+        return {"error": "storage"}, 503
+    return {"enabled": state["enabled"]}, 200, {"X-Update-Consent": state["consent_revision"]}
+
+
+class _SessionRelease(NamedTuple):
+    base: Path
+    order: tuple[int, int] | None
+    release: dict
+    recovered: tuple[int, int] | None = None
+
+
+_update_check_lock = threading.Lock()
+_update_check_order = count(1)
+_session_release: _SessionRelease | None = None
+# A manual check can succeed just before the user turns startup checks off.
+# Keep its identity for navigation without treating it as an unsaved result.
+_last_manual: tuple[Path, dict] | None = None
+
+
+def _saved_order(state: dict) -> tuple[int, int]:
+    return state.get("result_id", 0), state.get("manual_order", 0)
+
+
+def _manual_order(state: dict) -> tuple[int, int]:
+    # Without a writable reservation, order requests against the same snapshot.
+    # Windows' monotonic clock can give consecutive checks the same tick on
+    # Python 3.12. The high-resolution counter is shared across processes.
+    # Add the saved base because it may belong to a previous boot.
+    return state.get("attempt_id", 0), state.get("manual_order", 0) + max(1, time.perf_counter_ns())
+
+
+def _notice_priority(release: dict) -> tuple[int, tuple[int, ...]]:
+    # Eligibility depends on the installed version, independently of language.
+    notice = app_updates.result(APP_VERSION, "en", None, release)
+    return app_updates.LEVELS.index(notice["severity"]), tuple(map(int, (notice["latest"] or "0").split(".")))
+
+
+def _pending_release(state: dict) -> dict | None:
+    pending = _session_release
+    if not pending or pending.base != BASE:
+        return None
+    if pending.order is None:
+        # At first recovery neither result has a provable order. Protect the
+        # more urgent warning, then prefer the higher version. A subsequent
+        # saved success has a definite order and supersedes both.
+        if pending.recovered not in (None, _saved_order(state)):
+            return None
+        saved = state.get("release")
+        if state.get("enabled") and saved and _notice_priority(saved) > _notice_priority(pending.release):
+            return None
+        return pending.release
+    return pending.release if pending.order > _saved_order(state) else None
+
+
+def _manual_notice(state: dict) -> dict | None:
+    # Only restore the same notice, never an old result from a previous launch
+    # or a notice superseded by a different successful check.
+    release = _pending_release(state) or state.get("release")
+    return release if release and _last_manual == (BASE, release) else None
+
+
+def _local_notice(state: dict, language: str) -> dict:
+    enabled = state.get("enabled")
+    release = (_pending_release(state) or state.get("release")) if enabled else _manual_notice(state)
+    info = app_updates.result(APP_VERSION, language, enabled, release)
+    # Another process can still be filling a recent reservation. A failed
+    # check also leaves a reservation, so only retry locally for a short time.
+    if (enabled and state["attempt_id"] > state["result_id"]
+            and 0 <= time.time_ns() - state["last_attempt"] < 30_000_000_000):
+        info["pending"] = True
+    return info
+
+
+@app.get("/updates/notice")
+def update_notice():
+    """Read an atomic snapshot without waiting for the network or changing consent."""
+    # Number the read before it starts so a concurrent, later success wins.
+    order = next(_update_check_order)
+    headers = {"Cache-Control": "no-store"}
+    try:
+        state = app_updates.read_state(BASE / "update-check.json", strict=True)
+    except OSError:
+        return {"error": "storage"}, 503, headers
+    # A restored draft may have a different language from the current cookie.
+    language = request.args.get("lang", "")
+    info = _local_notice(state, language if language in LANGUAGES else get_ui_lang(request))
+    info.update(check_order=order, update_session=_UPDATE_SESSION)
+    return info, 200, headers
+
+
+@contextmanager
+def _automatic_dispatch(path: Path, revision: str | None, reservation: int | None):
+    # The lock covers the final consent read and dispatch, never the reply.
+    with data_lock(path.parent, updates=True):
+        current = app_updates.read_state(path, strict=True)
+        if (not current.get("enabled") or current.get("consent_revision") != revision
+                or current.get("attempt_id") != reservation):
+            raise InterruptedError("Automatic update check cancelled")
+        # Sleep during TLS preparation must not spend the cooldown before
+        # the request is sent. A failed send also counts as an attempt.
+        current["last_attempt"] = time.time_ns()
+        _write_json(path, current)
+        yield
+
+
+@app.post("/updates/startup", defaults={"automatic": True})
+@app.post("/check-updates")
+def check_updates(automatic: bool = False):
+    """Only explicit manual checks may bypass consent and the startup interval."""
+    # On a language switch or reload, read the first request's result instead
+    # of returning the old cache while that request is still in flight.
+    with _update_check_lock:
+        info = _check_release(automatic, get_ui_lang(request))
+        # Requests and responses can arrive out of order in the webview.
+        info.update(check_order=next(_update_check_order), update_session=_UPDATE_SESSION)
+    # A passive notice must never create a new archive copy on every launch.
+    # Manual checks still protect the selected folder before exposing the link.
+    if not automatic and info["update_available"] and _protection is not None:
+        result = _backup_before_update()
+        if not result["ok"]:
+            if result["error"] == "scope":
+                return result, 409
+            # Keep the warning and exact tag for a local retry, never the link.
+            info.update(error="backup", tag=info["url"].rsplit("/", 1)[-1], url=None)
+        else:
+            info["backup"] = result["backup"]
+    return info
+
+
+def _backup_before_update() -> dict:
+    """Check the current archive again after any network activity has finished."""
+    ui = translate(get_ui_lang(request))
+    try:
+        with DATA_LOCK:
+            if not _archive_initialized:
+                return {"ok": False, "error": "scope", "message": ui["data_dir_changed"]}
+            if _protection is None:
+                return {"ok": True, "backup": ""}
+            with data_lock(DATA_DIR), config_lock(CONFIG_FILE):
                 if (_selection_error() or _config_state.pending_move == CONFIG_FILE
                         or request.headers.get("X-Data-Scope") != issuer_scope()):
-                    return _stale_editor()
+                    return {"ok": False, "error": "scope", "message": ui["data_dir_changed"]}
                 _protection.check(DATA_DIR)
                 upgrade_snapshot.create_snapshot(_protection.local, DATA_DIR, APP_VERSION,
                                                  archive_id=_protection.active)
-                info["backup"] = ui["backup_done"]
-        except (archive_guard.ArchiveMismatch, upgrade_snapshot.SnapshotError, OSError, ValueError, ArchiveError):
-            info.update(error="backup", message=ui["backup_failed"], url=None)
-    return info
+                return {"ok": True, "backup": ui["backup_done"]}
+    except (archive_guard.ArchiveMismatch, upgrade_snapshot.SnapshotError, OSError,
+            ValueError, ArchiveError, issuer_store.IssuerError):
+        return {"ok": False, "error": "backup", "message": ui["backup_failed"]}
+
+
+@app.post("/updates/backup")
+def update_backup():
+    """Back up on demand before following a cached notice. No network request."""
+    result = _backup_before_update()
+    if not result["ok"]:
+        return result, 409 if result["error"] == "scope" else 503
+    return result
+
+
+def _check_release(automatic: bool, language: str) -> dict:
+    global _session_release
+    path = BASE / "update-check.json"
+    cached_only = automatic and request.args.get("cached") == "1"
+
+    def checked(enabled: bool | None, release: dict | None) -> dict:
+        global _last_manual
+        if not automatic and release:
+            _last_manual = (BASE, release)
+        return app_updates.result(APP_VERSION, language, enabled, release)
+
+    def unavailable() -> dict:
+        saved = app_updates.read_state(path)
+        enabled = saved.get("enabled")
+        if automatic and enabled:
+            cached = _pending_release(saved) or saved.get("release")
+            if cached:
+                return app_updates.result(APP_VERSION, language, True, cached)
+        if cached_only and not enabled:
+            return app_updates.result(APP_VERSION, language, enabled, _manual_notice(saved))
+        return app_updates.result(APP_VERSION, language, enabled, offline=True)
+
+    state: dict | None = None
+    reservation = None
+    order = None
+    try:
+        with data_lock(BASE, updates=True):
+            state = app_updates.read_state(path, strict=True)
+            # Sample under the lock so two instances cannot reorder their reads.
+            if not automatic:
+                order = _manual_order(state)
+            if (_session_release and _session_release.base == BASE and
+                    _session_release.order is None and _session_release.recovered is None):
+                _session_release = _session_release._replace(recovered=_saved_order(state))
+            enabled = state.get("enabled")
+            if automatic and not enabled:
+                manual = _manual_notice(state) if cached_only else None
+                return app_updates.result(APP_VERSION, language, enabled, manual)
+            if enabled:
+                now = time.time_ns()
+                pending = _pending_release(state)
+                prepared = state.copy()
+                pending_order = _session_release.order if pending and _session_release else None
+                if pending_order is not None:
+                    # Preserve the original ordering even when a cache read
+                    # happens while another instance awaits a newer response.
+                    prepared["result_id"], prepared["manual_order"] = pending_order
+                    prepared["release"] = pending
+                if automatic and (cached_only or now - state["last_attempt"] < app_updates.INTERVAL_NS):
+                    if pending_order is not None or state["last_attempt"] > now:
+                        # Restart the cooldown once after a clock rollback.
+                        prepared["last_attempt"] = min(state["last_attempt"], now)
+                        _write_json(path, prepared)
+                    if pending_order is not None:
+                        _session_release = None
+                    return _local_notice(prepared, language)
+                prepared.update(last_attempt=now, attempt_id=prepared["attempt_id"] + 1)
+                _write_json(path, prepared)
+                state = prepared
+                reservation = state["attempt_id"]
+                order = (reservation, 0)
+                if pending_order is not None:
+                    _session_release = None
+    except (OSError, ArchiveError):
+        if automatic:
+            return unavailable()
+        if state is None:
+            # Even a read-only directory may still have readable settings.
+            try:
+                state = app_updates.read_state(path, strict=True)
+                order = _manual_order(state)
+            except OSError:
+                pass
+
+    revision = state.get("consent_revision") if state else None
+    try:
+        guard = app_updates.guard_dispatch(lambda: _automatic_dispatch(path, revision, reservation)) if automatic else nullcontext()
+        with guard:
+            release = app_updates.parse_release(app_updates.fetch_release())
+    except (OSError, ArchiveError, ValueError, RecursionError, HTTPException):
+        return unavailable()
+
+    if state is None:
+        # The manual result is usable on navigation but has no reliable
+        # place in the shared history. Never write it into that cache.
+        _session_release = _SessionRelease(BASE, None, release)
+        return checked(None, release)
+    if reservation is None:
+        # A manual-only or read-only check can still overlap another instance.
+        current = app_updates.read_state(path)
+        if order is not None and _saved_order(current) >= order and "release" in current:
+            return checked(current.get("enabled"), current["release"])
+    else:
+        try:
+            with data_lock(BASE, updates=True):
+                current = app_updates.read_state(path, strict=True)
+                enabled = current.get("enabled")
+                if automatic and (not enabled or current.get("consent_revision") != revision):
+                    return checked(enabled, current.get("release") if enabled else None)
+                if current.get("result_id", 0) >= reservation:
+                    # A newer successful check wins in both the cache and the UI.
+                    return checked(enabled, current.get("release"))
+                state = current
+                if enabled and current.get("consent_revision") == revision:
+                    # Preserve the cooldown of any later attempt, even if it failed.
+                    current.pop("manual_order", None)
+                    _write_json(path, dict(current, release=release, result_id=reservation))
+                    _session_release = None
+                    return checked(True, release)
+        except (OSError, ArchiveError):
+            logger.warning("Could not cache the update check")
+    # Manual checks may finish after an opt-out. Keep the result locally
+    # without persisting it or granting permission for a future request.
+    _session_release = _SessionRelease(BASE, order, release)
+    if automatic:
+        return unavailable()
+    return checked(state.get("enabled"), release)
 
 
 def _settings_context() -> dict:
@@ -2970,6 +3270,7 @@ def _settings_context() -> dict:
         "conflicts": data_directory.conflicts(BASE, DATA_DIR),
         "app_version": APP_VERSION,
         "backup_dir": str(_protection.local / upgrade_snapshot.BACKUP_DIR) if _protection else "",
+        **_update_settings(),
     }
 
 
@@ -2999,7 +3300,7 @@ def validate():
     """Prüfseite (Vollseite, Fallback). Erzeugte Rechnungen prüfen oder Datei hochladen."""
     result = _localized_validation() if request.method == "POST" else None
     return render_template(
-        "validate.html", result=result, depinfo=drafthorse_version_info(),
+        "validate.html", result=result,
         **_settings_context(),
     )
 
@@ -3007,15 +3308,15 @@ def validate():
 @app.route("/settings/panel", methods=["GET", "POST"])
 def settings_panel():
     """Einstellungen/Archiv als HTML-Fragment für das In-Place-Panel auf der Startseite.
-    Die Versionsprüfung (PyPI, langsam) wird separat per /settings/depinfo nachgeladen."""
+    Die PyPI-Abfrage erfolgt erst auf ausdrücklichen Klick."""
     result = _localized_validation() if request.method == "POST" else None
     return render_template(
-        "settings_panel.html", result=result, lazy_deps=True, inplace=True,
+        "settings_panel.html", result=result, inplace=True,
         **_settings_context(),
     )
 
 
-@app.route("/settings/depinfo")
+@app.post("/settings/depinfo")
 def settings_depinfo():
     """Nur die Versions-Karte (wird vom Panel asynchron nachgeladen)."""
     return render_template("_deps_card.html", depinfo=drafthorse_version_info())
@@ -3099,7 +3400,7 @@ def journal_conflict(error):
         page = app.jinja_env.get_template("revision_error.html")
         return page.render(lang=lang, t=ui, title=ui["archive"], message=message), 409
     flash(message, "err")
-    return render_template("validate.html", result=None, depinfo={}, **_settings_context()), 409
+    return render_template("validate.html", result=None, **_settings_context()), 409
 
 
 def _needs_reconnection() -> bool:

@@ -38,13 +38,15 @@ class ArchiveError(Exception):
 
 
 DATA_LOCK_NAME = ".erechnung.lock"
+_UPDATE_LOCK_NAME = ".erechnung-updates.lock"
 _mutex = threading.RLock()
+_update_mutex = threading.RLock()
 _held = threading.local()
 
 
-def data_lock(directory: Path, *, blocking: bool = True):
+def data_lock(directory: Path, *, blocking: bool = True, updates: bool = False):
     """Reentrant in a thread and exclusive across local app processes."""
-    return _file_lock(directory, DATA_LOCK_NAME, blocking=blocking)
+    return _file_lock(directory, _UPDATE_LOCK_NAME if updates else DATA_LOCK_NAME, blocking=blocking)
 
 
 def config_lock(config_file: Path):
@@ -59,7 +61,8 @@ def config_lock(config_file: Path):
 @contextmanager
 def _file_lock(directory: Path, name: str, *, blocking: bool):
     directory = directory.resolve()
-    with _mutex:
+    # An update dispatch must not block invoices, even in the same folder.
+    with _update_mutex if name == _UPDATE_LOCK_NAME else _mutex:
         # Windows paths compare equal even on shares with distinct A/a folders.
         info = directory.stat()
         identity = (info.st_dev, info.st_ino) if info.st_ino else str(directory)

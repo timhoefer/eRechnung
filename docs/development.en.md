@@ -67,6 +67,39 @@ Read announcement IDs are stored in the app's local `config.json`, independently
 of browser storage and the selected invoice folder. Initial folder selection takes
 priority; announcements remain available through “What's new” in settings.
 
+### Update priority
+
+The app reads only the latest stable GitHub release. The tag `vX.Y.Z` is enough
+for a normal notification. For important or critical fixes, append an HTML
+comment containing a JSON array to the GitHub release notes. The following
+example covers the fictional versions 2.0.0 and 2.0.1.
+
+```text
+<!-- erechnung-updates-v1
+[
+  {
+    "from": "2.0.0",
+    "before": "2.0.2",
+    "severity": "critical",
+    "de": "Beispielhinweis für die betroffenen Versionen.",
+    "en": "Example notice for affected versions."
+  }
+]
+-->
+```
+
+- `from` is the first affected version, `before` the first fixed version. Use X.Y.Z
+  for both. The fixed version must be no later than the release.
+- `important` displays an amber badge. `critical` adds a warning dialog. Include both
+  languages, each with up to 600 plain text characters explaining the issue and
+  recommended action.
+- Carry forward relevant entries in later releases for users who skip updates.
+  The first matching entry of the highest priority wins. The app reads up to
+  50 entries and ignores invalid ones. A newer release still triggers a notice.
+- Review the comment in the draft before publishing. Only app versions that
+  already include this feature can display notices. The app never installs an
+  update automatically or changes existing invoices during the check.
+
 ### Checks
 
 Pull requests and pushes to `main` run Python tests, including actual PDF generation

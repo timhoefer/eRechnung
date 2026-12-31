@@ -264,13 +264,33 @@ def test_dep_info_is_cached_and_desktop_help_is_actionable(client, monkeypatch):
     monkeypatch.setattr(m, "_deps_cache", None)
     monkeypatch.setattr(m, "_fetch_drafthorse_version", fetch)
     monkeypatch.setitem(m.app.config, "DESKTOP", True)
-    assert b"pip install" not in client.get("/settings/depinfo").data
+    assert client.get("/settings/depinfo").status_code == 405
+    assert client.post("/settings/depinfo", headers={"Origin": "https://example.org"}).status_code == 403
+    fetch.assert_not_called()
+    assert b"pip install" not in client.post("/settings/depinfo").data
     monkeypatch.setitem(m.app.config, "DESKTOP", False)
-    assert b"pip install" in client.get("/settings/depinfo").data
+    assert b"pip install" in client.post("/settings/depinfo").data
     assert fetch.call_count == 1
     monkeypatch.setattr(m, "_deps_cache", (0, info))
-    client.get("/settings/depinfo")
+    client.post("/settings/depinfo")
     assert fetch.call_count == 2
+
+
+@pytest.mark.parametrize("inplace", [True, False])
+def test_dependency_check_requires_explicit_click(live_page, inplace, monkeypatch):
+    from playwright.sync_api import expect
+
+    check = Mock(return_value={"current": "1.2.3", "latest": "1.2.4", "update_available": True})
+    monkeypatch.setattr(m, "drafthorse_version_info", check)
+    page = open_editor(live_page, "/" if inplace else "/validate")
+    if inplace:
+        page.locator("#settings-toggle").click()
+    button = page.locator("#check-deps-btn")
+    expect(button).to_contain_text("PyPI")
+    check.assert_not_called()
+    button.click()
+    expect(page.locator("#deps-card")).to_contain_text("1.2.4")
+    check.assert_called_once_with()
 
 
 def test_legacy_multipart_preview_accepts_long_invoices(client):

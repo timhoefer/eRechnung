@@ -7,6 +7,7 @@ Download, Voraussetzungen, Installation und App-Build stehen zusammen in der
 
 ## Inhalt
 
+- [Updates](#updates)
 - [Sprache](#sprache-deutsch--englisch)
 - [Rechnungsformate](#was-erzeugt-wird)
 - [Käuferreferenz und Bestellnummer](#käuferreferenz-und-bestellnummer)
@@ -20,6 +21,31 @@ Download, Voraussetzungen, Installation und App-Build stehen zusammen in der
 - [Rechnungsablage und Prüfstatus](#rechnungsablage-und-prüfstatus)
 - [Steuerliche Behandlungen](#steuerliche-behandlungen)
 - [Hinweise zur Nutzung und Aufbewahrung](#hinweise)
+
+## Updates
+
+Beim ersten Start mit dieser Funktion wählst du **Automatische Prüfung aktivieren**
+oder **Nur manuell prüfen**. Du kannst die Auswahl unter **Einstellungen → App-Version**
+jederzeit ändern. Dort kannst du auch sofort **Nach Updates suchen**. Download und
+Installation startest du selbst.
+
+Mit deiner Zustimmung prüft eRechnung beim Öffnen im Hintergrund, ob eine neuere
+Version verfügbar ist. Die App fragt GitHub höchstens einmal in 24 Stunden automatisch
+ab. Auch ein fehlgeschlagener Versuch zählt. Du kannst offline weiterarbeiten.
+Bereits abgerufene Hinweise bleiben lokal verfügbar.
+
+Ein Klick auf **Update verfügbar** oben im Fenster öffnet die Details zur Version.
+
+- **Normal** – Ein blauer Hinweis zeigt die neue Version an.
+- **Wichtig** – Der Hinweis ist gelb. Die Details erklären, was sich ändert.
+- **Kritisch** – Die Details öffnen sich einmal beim Start. Mit **Trotzdem fortfahren**
+  kannst du weiterarbeiten. Danach bleibt nur der rote Hinweis oben sichtbar.
+
+GitHub sieht bei der Anfrage deine IP-Adresse und den Namen der App. eRechnung übermittelt weder die
+installierte Version noch Rechnungs-, Kunden- oder Unternehmensdaten. Sie speichert
+deine Wahl in `update-check.json` neben `config.json`. Bei aktivierter Prüfung
+speichert sie dort auch den Zeitpunkt des letzten Versuchs und die Versionshinweise.
+Die separate Versionsabfrage für drafthorse bei PyPI startet nur auf Klick.
 
 ## Sprache (Deutsch / Englisch)
 
@@ -314,7 +340,9 @@ Kopiere beim Umzug auch versteckte Dateien wie `output/.erechnung-archive-id` mi
 Bei späteren Versionswechseln sichert eRechnung den vorhandenen Datenbestand beim
 ersten Öffnen in der neuen Version. Wenn **Nach Updates suchen** eine neuere
 Version findet, wird schon vor Anzeige des Downloadlinks eine geprüfte lokale
-ZIP-Datei erstellt. Den Speicherort siehst du unter **Einstellungen → App-Version**.
+ZIP-Datei erstellt. Bei einem automatischen Hinweis öffnest du die Details und
+wählst **Sicherung erstellen**, um den Downloadlink anzuzeigen. Der Hinweis allein
+legt keine zusätzliche Kopie an. Den Speicherort siehst du unter **Einstellungen → App-Version**.
 
 - Unter macOS liegen die Kopien in `~/Library/Application Support/eRechnung/Backups`.
 - Unter Windows liegen sie in `%LOCALAPPDATA%\eRechnung Beta\Backups`.

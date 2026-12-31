@@ -634,33 +634,22 @@ def test_archive_shows_buyer_and_amount(client):
 def test_check_updates_compares_version(client, monkeypatch):
     """/check-updates: neueste GitHub-Tag-Version vs. App-Version, nur auf Klick."""
 
-    class _Resp:
-        def __init__(self, payload):
-            self._b = json.dumps(payload).encode()
-        def read(self):
-            return self._b
-        def __enter__(self):
-            return self
-        def __exit__(self, *a):
-            return False
-
-    # Neuere Version verfügbar -> update_available True, Tag-"v" wird gestrippt.
-    monkeypatch.setattr("urllib.request.urlopen",
-                        lambda *a, **k: _Resp({"tag_name": "v9.9.9", "html_url": "https://x/rel"}))
+    monkeypatch.setattr("app_updates.fetch_release",
+                        lambda: {"tag_name": "v9.9.9", "html_url": "https://x/rel"})
     r = confirmed_post(client, "/check-updates")
     d = r.get_json()
     assert d["update_available"] is True and d["latest"] == "9.9.9"
-    assert d["current"] == appmod.APP_VERSION and d["url"] == "https://x/rel"
+    assert d["current"] == appmod.APP_VERSION
+    assert d["url"] == "https://github.com/timhoefer/eRechnung/releases/tag/v9.9.9"
 
     # Gleiche Version -> kein Update.
-    monkeypatch.setattr("urllib.request.urlopen",
-                        lambda *a, **k: _Resp({"tag_name": "v" + appmod.APP_VERSION}))
+    monkeypatch.setattr("app_updates.fetch_release", lambda: {"tag_name": "v" + appmod.APP_VERSION})
     assert confirmed_post(client, "/check-updates").get_json()["update_available"] is False
 
     # Netzwerkfehler -> error=offline, kein Crash.
     def _boom(*a, **k):
         raise OSError("no net")
-    monkeypatch.setattr("urllib.request.urlopen", _boom)
+    monkeypatch.setattr("app_updates.fetch_release", _boom)
     assert confirmed_post(client, "/check-updates").get_json()["error"] == "offline"
 
 
