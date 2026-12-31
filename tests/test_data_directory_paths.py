@@ -3,6 +3,7 @@ import json
 from pathlib import PureWindowsPath
 
 import pytest
+from helpers import accept_existing_archive
 from test_issuer_profiles import client as client
 
 import app
@@ -102,6 +103,10 @@ def test_saved_folder_name_is_literal_even_when_it_has_spaces(tmp_path):
 def test_reselect_default_through_alias_keeps_same_binding_and_editor(client, tmp_path, monkeypatch):
     alias = tmp_path / "default-folder"
     _link(alias, app.DATA_DIR)
+    # Enroll and back up the physical folder before testing a changed alias.
+    monkeypatch.setattr(app, "BASE", app.DATA_DIR)
+    assert app._open_configured_archive()
+    accept_existing_archive(client)
     monkeypatch.setattr(app, "BASE", alias)
     assert app._open_configured_archive()
     scope = app.issuer_scope()

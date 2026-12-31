@@ -4,6 +4,7 @@ import json
 import shutil
 
 import pytest
+from helpers import accept_existing_archive
 from lxml import html
 from test_archive_selection import FILE
 from test_archive_selection import archive as archive
@@ -289,9 +290,15 @@ def test_unsaved_status_aliased_default(archive, validator, tmp_path, monkeypatc
         alias.symlink_to(folder, target_is_directory=True)
     except (OSError, NotImplementedError) as exc:
         pytest.skip(f"Symlinks unavailable: {exc}")
+    # Complete the initial upgrade backup on the physical folder.
+    monkeypatch.setattr(m, "BASE", folder)
+    monkeypatch.setattr(m, "CONFIG_FILE", folder / "config.json")
+    m.CONFIG_FILE.write_text(json.dumps({"data_dir": str(m.DATA_DIR)}))
+    assert m._open_configured_archive()
+
+    accept_existing_archive(client)
     monkeypatch.setattr(m, "BASE", alias)
     monkeypatch.setattr(m, "CONFIG_FILE", alias / "config.json")
-    m.CONFIG_FILE.write_text(json.dumps({"data_dir": str(m.DATA_DIR)}))
     assert m._open_configured_archive()
 
     def fail_save(*args):

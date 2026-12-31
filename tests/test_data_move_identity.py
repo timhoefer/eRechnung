@@ -5,6 +5,7 @@ from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
+from helpers import accept_existing_archive
 from test_issuer_profiles import YEAR, number_on_page
 from test_issuer_profiles import client as client
 
@@ -47,6 +48,7 @@ def test_reopen_complete_copy_with_inaccessible_move_target(client, tmp_path, mo
     assert client.post("/data-dir/reconnect", data={"data_dir": str(safe)}).status_code == 303
     assert app._open_configured_archive() and app.DATA_DIR == safe
     assert "pending_move" not in app._load_app_config()
+    accept_existing_archive(client)
     assert number_on_page(app.app.test_client()) == f"{YEAR}-011"
 
 
@@ -108,3 +110,25 @@ def test_windows_case_collisions_in_empty_history_folders_abort_scan(monkeypatch
     monkeypatch.setattr(data_move.os, "walk", lambda *args, **kwargs: [(str(history / parent), names, [])])
     with pytest.raises(OSError, match="Ambiguous invoice history names"):
         list(data_move._history_files(root, history, set()))
+
+
+def test_move_preserves_distinct_finder_settings_and_old_recovery_markers(client, tmp_path):
+    source = app.OUTPUT_DIR
+    target = tmp_path / "destination"
+    output = target / "output"
+    output.mkdir(parents=True)
+    (source / ".DS_Store").write_bytes(b"old-view")
+    (output / ".DS_Store").write_bytes(b"new-view")
+    (source / "notes.txt").write_bytes(b"keep")
+    assert app.set_data_dir(str(target)) == (True, "data_dir_ok")
+    assert (source / ".DS_Store").read_bytes() == b"old-view"
+    assert (output / ".DS_Store").read_bytes() == b"new-view"
+    assert (output / "notes.txt").read_bytes() == b"keep"
+
+    # Pre-1.7 markers can still include the target's Finder settings.
+    inventory = data_move.Inventory.scan(target)
+    hashes = inventory.hashes | {Path("output/.DS_Store"): data_directory.file_hash(output / ".DS_Store")}
+    pending = {"source": str(source.parent), "fingerprint": data_move._fingerprint(hashes, inventory.histories)}
+    assert data_move.may_reconnect(target, target, {"pending_move": pending})
+    (output / "notes.txt").write_bytes(b"changed")
+    assert not data_move.may_reconnect(target, target, {"pending_move": pending})

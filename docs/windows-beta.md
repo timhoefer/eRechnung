@@ -110,22 +110,29 @@ und keine Windows-Abbilder als Artefakt veröffentlicht. Jede VM wird nach dem T
 Die ISO-Versionen stehen in `scripts/check_windows_vm.sh`; diese Tests decken nicht
 automatisch alle Windows-Editionen und Update-Stände ab.
 
-Für Upgrades verwendet der Workflow die vorherige Beta **1.3.0-beta.1** aus dem
-festen Commit `a2b6a69612960564f3b270eead88501dca706a9a`. Deren fertiger Installer
-wird zwischengespeichert und bei unverändertem Quellstand und Build-Umgebung
-wiederverwendet. Der Schlüssel berücksichtigt Python, installierte Python- und
-native Pakete sowie Inno Setup; ein fehlender oder veralteter Cache führt zum
-Neubau. Vor jeder Verwendung werden Quellstand und Installer-Prüfsumme kontrolliert.
+Ab **1.7.0-rc.1** testet der Workflow den Wechsel von **1.6.3-beta.1** aus dem
+festen Commit `2b49d21a12417d67f54d5cde8cc1b184938373fe`. Solange der
+Entwicklungsstand noch die Versionsnummer 1.6.3 trägt, startet der Test mit
+**1.3.0-beta.1** aus `a2b6a69612960564f3b270eead88501dca706a9a`.
+Bei unverändertem Quellstand und gleicher Build-Umgebung verwendet der Workflow
+den zwischengespeicherten Installer der Ausgangsversion. Der Schlüssel erfasst
+Python, installierte Python- und native Pakete sowie Inno Setup. Fehlende oder
+veraltete Pakete werden neu gebaut. Vor jeder Verwendung werden Quellstand und
+Installer-Prüfsumme kontrolliert.
 Der aktuelle App-Installer und die separaten UI-Testwerkzeuge werden weiterhin
 bei jedem Lauf neu gebaut. Der erste Lauf und Änderungen an der Prüfinfrastruktur
 benötigen deshalb weiterhin die volle Zeit.
-Diese Testartefakte sind nicht Teil des Installers. Die alte Beta dient nur zum
-Anlegen echter Upgrade-Daten. Ihr bekannter SaxonC-Absturz beim Beenden (Exit 99)
-wird protokolliert; beim aktuellen Build sind ein sauberer Exit sowie die native
+Diese Testartefakte sind nicht Teil des Installers. Die Ausgangsversion legt
+Testdaten über die App an. Nur bei 1.3.0 wird der bekannte SaxonC-Absturz beim
+Beenden (Exit 99) toleriert und protokolliert. Beim aktuellen Build sind ein sauberer Exit sowie die native
 Ordnerwahl und Dateiauswahl im Explorer Pflicht. Ein separater Regressionstest
 prüft die Validator-Bereinigung nach Verwendung in einem Request-Thread.
-Die Tests prüfen:
+Zu den Tests gehören folgende Abläufe.
 
+- Beim ersten Start nach dem Wechsel gleicht der Test die ZIP-Sicherung im lokalen
+  Ordner `Backups` mit den Prüfsummen aus der alten Version ab. Archivkennung,
+  Versionsnummer und Dateiinhalte müssen stimmen. Die Sicherung muss nach
+  Neustart und Deinstallation unverändert erhalten bleiben.
 - Kunden neu anlegen ohne vorzeitiges Speichern, Speichern nur bei Änderungen,
   benannte Löschbestätigung und Abbruch, Auswahl nach DE/EN-Wechsel sowie die
   Plus-Icons für neue Kunden und Positionen in der installierten WebView2-Oberfläche.

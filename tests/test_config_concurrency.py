@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
 
 import pytest
+from helpers import accept_existing_archive
 from test_issuer_profiles import client as client
 
 import app
@@ -73,6 +74,7 @@ def test_two_processes_cannot_confirm_different_backups(client, tmp_path, monkey
             phase.setattr(data_move.VerifiedMove, "cleanup", before_cleanup)
             assert app.set_data_dir(str(root / "A")) == (True, "data_dir_ok")
     assert competed
+    accept_existing_archive(client)
     assert client.post("/whats-new/seen", json={"id": app.ANNOUNCEMENT["id"]}).status_code == 200
     assert app._open_configured_archive() and app.DATA_DIR == root / "A"
     assert app._load_app_config() == {
@@ -87,6 +89,8 @@ def test_config_selection_rechecked_after_taking_shared_lock(client, tmp_path, m
     current = tmp_path / "offline" if operation == "reconnect" else app.DATA_DIR
     app.CONFIG_FILE.write_text(json.dumps({"data_dir": str(current)}), encoding="utf-8")
     assert app._open_configured_archive()
+    if operation == "acknowledge":
+        accept_existing_archive(client)
     winner = {"data_dir": str(tmp_path / "winner"), "seen_announcements": ["other"]}
 
     @contextmanager

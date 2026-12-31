@@ -16,8 +16,9 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.request import ProxyHandler, build_opener
+from zipfile import ZipFile
 
 SELLER = {
     "name": "Windows Test Studio", "address_line": "Teststr. 1",
@@ -65,10 +66,44 @@ def dismiss_news(page):
 
 def snapshot(root):
     # Exclude only runtime caches/locks; all saved business files are checked.
-    files = [root / "Profile/eRechnung Beta/config.json"]
+    base = root / "Profile/eRechnung Beta"
+    files = [base / "config.json"]
+    files.extend((base / "Backups").glob("*.zip"))
+    if (base / ".erechnung-installation.json").is_file():
+        files.append(base / ".erechnung-installation.json")
     files += [p for p in (root / "Rechnungen ä").rglob("*") if p.is_file()
               and p.suffix != ".lock"]
     return {str(p.relative_to(root)): digest(p) for p in files}
+
+
+def verify_upgrade_backup(root, original, version):
+    """Compare the pre-upgrade ZIP with the independent hashes from the old UI."""
+    base = root / "Profile/eRechnung Beta"
+    installation = json.loads((base / ".erechnung-installation.json").read_bytes())
+    identity = (root / "Rechnungen ä/output/.erechnung-archive-id").read_text("ascii")
+    assert re.fullmatch(r"[a-f0-9]{32}", identity) and installation["id"] == identity
+    assert installation["version"] == version
+    backups = list((base / "Backups").glob("*.zip"))
+    assert len(backups) == 1, "Expected exactly one pre-upgrade ZIP"
+    expected = {}
+    for relative, sha in original.items():
+        name = PureWindowsPath(relative)
+        if name == PureWindowsPath("Profile/eRechnung Beta/config.json"):
+            expected["config.json"] = sha
+        else:
+            expected["data/" + name.relative_to("Rechnungen ä").as_posix()] = sha
+    with ZipFile(backups[0]) as backup:
+        manifest = json.loads(backup.read("manifest.json"))
+        assert manifest["format"] == 1 and manifest["version"] == version
+        assert manifest["archive_id"] == identity
+        files = manifest["files"]
+        assert files.keys() == expected.keys(), "Backup inventory differs from previous beta"
+        assert sorted(backup.namelist()) == sorted(["manifest.json", *expected, *manifest["directories"]])
+        for name, sha in expected.items():
+            contents = backup.read(name)
+            assert files[name]["size"] == len(contents)
+            assert files[name]["sha256"] == hashlib.sha256(contents).hexdigest() == sha, name
+    return backups[0].name, digest(backups[0])
 
 
 def verify_snapshot(root, manifest):
@@ -173,12 +208,19 @@ def installed_app(exe, root, phase):
                         if "/data-dir/browse" in response.url else None)
                 app = Application(backend="win32").connect(process=process.pid, timeout=30)
                 try:
+                    if phase == "upgrade":
+                        page.locator("#invoice-form, #confirm-existing-archive").first.wait_for()
+                        confirm = page.locator("#confirm-existing-archive")
+                        if confirm.is_visible():
+                            review = page.locator("main").inner_text()
+                            assert SELLER["name"] in review and str(root / "Rechnungen ä") in review
+                            confirm.click()
                     page.locator("#invoice-form").wait_for()
                     dismiss_news(page)
                     yield page, app
                     app.window(title="eRechnung Beta").close()
                     code = process.wait(timeout=30)
-                    if phase == "seed" and code == 99:
+                    if phase == "legacy" and code == 99:
                         # The immutable old beta has the SaxonC shutdown bug.
                         # Current-version upgrade/restart must exit cleanly.
                         print("BASELINE: known SaxonC shutdown exit 99; checking saved files before upgrade", flush=True)
@@ -337,7 +379,7 @@ def generate(page, root, profile, language, expected_number=None, reveal=True, o
         page.locator("#add-order-reference").click()
         expect(page.locator("#order-reference")).to_be_focused()
         page.locator("#order-reference").fill(order_reference)
-    # The pinned previous beta always used Rechnung_, even for English invoices.
+    # Version 1.3.0 used Rechnung_ even for English invoices.
     prefix = "Invoice" if language == "en" and not legacy else "Rechnung"
     pdf = root / "Rechnungen ä/output" / f"{prefix}_{number}.pdf"
     page.locator("#generate-btn").click()
@@ -746,7 +788,9 @@ def main():
     parser.add_argument("phase", choices=["seed", "upgrade", "preserved"])
     parser.add_argument("exe", type=Path)
     parser.add_argument("root", type=Path)
+    parser.add_argument("installed_version")
     args = parser.parse_args()
+    version = args.installed_version.removesuffix("-beta.1")
     root = args.root.resolve()
     assert root.name.startswith("eRechnung Installer Test ") and (root / "fixture.marker").is_file()
     assert Path(os.environ["LOCALAPPDATA"]).resolve() == root / "Profile", "Refusing non-test profile"
@@ -755,7 +799,8 @@ def main():
     if args.phase == "seed":
         folder = root / "Rechnungen ä"
         folder.mkdir()
-        with installed_app(args.exe, root, "seed") as (page, app):
+        legacy = version == "1.3.0"
+        with installed_app(args.exe, root, "legacy" if legacy else "seed") as (page, app):
             # Seed authentic persisted data using the old UI. Native integration
             # regressions are asserted against the current app after upgrade.
             page.locator("#onboard-dir-input").fill(str(folder))
@@ -763,8 +808,8 @@ def main():
             page.locator("#onboard-modal").wait_for(state="detached")
             dismiss_news(page)
             save_seller(page, root)
-            first, _ = generate(page, root, "en16931", "de", reveal=False, legacy=True)
-            second, _ = generate(page, root, "xrechnung", "en", reveal=False, legacy=True)
+            first, _ = generate(page, root, "en16931", "de", reveal=False, legacy=legacy)
+            second, _ = generate(page, root, "xrechnung", "en", reveal=False, legacy=legacy)
             year, counter = second.rsplit("-", 1)
             expected = f"{year}-{int(counter) + 1:03d}"
         manifest_path.write_text(json.dumps({"files": snapshot(root), "numbers": [first, second],
@@ -774,6 +819,7 @@ def main():
         verify_snapshot(root, manifest["files"])
         if args.phase == "upgrade":
             with installed_app(args.exe, root, "upgrade") as (page, app):
+                backup = verify_upgrade_backup(root, manifest["files"], version)
                 verify_saved_ui(page, root, manifest["next"], manifest["numbers"])
                 verify_settings_loading(page)
                 verify_customer_actions(page, root)
@@ -792,6 +838,8 @@ def main():
             year, counter = fourth.rsplit("-", 1)
             with installed_app(args.exe, root, "restart") as (page, app):
                 verify_saved_ui(page, root, f"{year}-{int(counter) + 1:03d}", [*manifest["numbers"], third, fourth])
+            assert verify_upgrade_backup(root, manifest["files"], version) == backup, "Replaced backup on restart"
+            print("PASS: verified all pre-upgrade backup contents and persistence on restart", flush=True)
             manifest["files"] = snapshot(root)
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             print("PASS: real upgrade, persisted settings/customer/archive/numbering, restart", flush=True)

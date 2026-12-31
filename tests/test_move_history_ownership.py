@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from helpers import editor_client, export_invoice
+from helpers import accept_existing_archive, editor_client, export_invoice
 from test_invoice_revisions import SOURCE, begin, files, save
 from test_issuer_profiles import FORM, SELLER, add_issuer, number_on_page
 from test_issuer_profiles import client as client
@@ -234,4 +234,6 @@ def test_move_preserves_empty_history_reservation(client, fast_generation, tmp_p
         assert app.set_data_dir(str(target)) == (True, "data_dir_ok")
     assert app.DATA_DIR == target and (target / history).is_dir()
     client = editor_client()
+    if interrupted:
+        accept_existing_archive(client)
     assert number_on_page(client) == number and export_invoice(client, data=FORM).status_code == 409

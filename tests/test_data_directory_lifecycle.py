@@ -2,7 +2,7 @@
 import hashlib
 import json
 
-from helpers import editor_client
+from helpers import accept_existing_archive, editor_client
 from test_issuer_profiles import SELLER, YEAR, number_on_page
 from test_issuer_profiles import client as client
 
@@ -39,6 +39,7 @@ def test_destination_only_invoice_reserves_number_in_editor_and_after_restart(cl
     assert result["ok"] and number in result["used_numbers"]
     assert previous.read_bytes() == b"%PDF-legacy"
     assert app._open_configured_archive()
+    accept_existing_archive(client)
     assert number_on_page(app.app.test_client()) == f"{YEAR}-012"
 
 
@@ -108,4 +109,5 @@ def test_interrupted_move_can_reopen_complete_original_but_not_partial_source(cl
     assert client.post("/data-dir/reconnect", data={"data_dir": str(source)}).status_code == 303
     assert json.loads(app.CONFIG_FILE.read_bytes()) == {"data_dir": str(source), "keep": True}
     assert app._open_configured_archive()
+    accept_existing_archive(client)
     assert number_on_page(app.app.test_client()) == f"{YEAR}-011"

@@ -11,8 +11,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+import archive_guard
 import invoice_design
 import issuer_store
+import upgrade_snapshot
 import validation_status
 from invoice_archive import DATA_LOCK_NAME, ArchiveError, data_lock, is_sync_conflict
 
@@ -132,6 +134,7 @@ def is_ready(directory: Path) -> bool:
     try:
         return (directory.is_absolute() and directory.is_dir()
                 and (directory / "output").is_dir() and not (directory / "output").is_symlink()
+                and not (directory / "output").is_junction()
                 and os.access(directory, os.R_OK | os.W_OK | os.X_OK)
                 and os.access(directory / "output", os.R_OK | os.W_OK | os.X_OK))
     except OSError:
@@ -184,23 +187,30 @@ def has_archive_data(base: Path, *extra_markers: Path) -> bool:
     return False
 
 
-def initialize_default_archive(base: Path, config_file: Path) -> None:
+def initialize_default_archive(base: Path, config_file: Path) -> str | None:
     """Create output only on first use, including a source checkout with code in base."""
     # The process lock file persists across restarts. Older installations may
     # have only a profile or shared files and no lock or explicit folder setting.
     try:
         if (issuer_store.is_issuer_subfolder(base.resolve(strict=True))
-                or has_archive_data(base, base / DATA_LOCK_NAME, config_file)):
-            return
+                or has_archive_data(base, base / DATA_LOCK_NAME, config_file,
+                                    base / archive_guard.INSTALLATION, base / upgrade_snapshot.BACKUP_DIR)):
+            return None
         # mkdir is atomic across simultaneous first starts. Only leave the
         # persistent lock once it succeeds, so a failed mkdir can be retried.
         # This also marks an older output-only archive as already initialized.
-        (base / "output").mkdir(exist_ok=True)
+        try:
+            (base / "output").mkdir()
+            fresh = issuer_store.issuer_scope(base)
+        except FileExistsError:
+            fresh = None
         with data_lock(base):
             pass
+        return fresh
     except (ArchiveError, OSError, RuntimeError):
         # Leave the configured path bound so the normal recovery page is available.
         logger.warning("Cannot initialize the default archive", exc_info=True)
+        return None
 
 
 def nested(source: Path, destination: Path) -> bool:

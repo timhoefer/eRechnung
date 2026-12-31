@@ -13,6 +13,7 @@ Download, Voraussetzungen, Installation und App-Build stehen zusammen in der
 - [Live-Vorschau](#live-vorschau)
 - [Rechnungsdesign und Logo](#rechnungsdesign-und-logo)
 - [Mehrere Rechnungsaussteller](#mehrere-rechnungsaussteller)
+- [Sicherungen beim Update](#sicherungen-beim-update)
 - [Änderungen bestätigen](#änderungen-bestätigen)
 - [Rechnungen überarbeiten oder korrigieren](#rechnungen-überarbeiten-oder-korrigieren)
 - [Archiv und CSV-Auswahl](#archiv-und-csv-auswahl)
@@ -297,6 +298,39 @@ Paralleles Schreiben auf mehreren Macs mit getrennten synchronisierten Kopien is
 weiterhin nicht abgesichert. Die lokalen Simulationen und der noch ausstehende Test
 mit zwei echten Macs sind in [Mehrgeräte-Prüfung](multi-device-validation.md)
 beschrieben.
+
+## Sicherungen beim Update
+
+Vor einem Update von **1.6.3 oder älter** schließe die App und kopiere den
+vollständigen Datenordner auf ein zweites Laufwerk. Die automatische Sicherung
+greift bei diesem ersten Wechsel erst beim Start der neuen Version, bevor diese
+Rechnungsdaten bearbeitet oder unterbrochene Vorgänge fortsetzt.
+
+Wenn **Datenordner prüfen** erscheint, vergleiche Pfad, Absender und letzte
+Rechnungsnummer mit deinem bisherigen Bestand. Bestätige nur den richtigen
+Ordner. Fehlt etwas, warte auf die Synchronisierung oder verbinde dein Laufwerk.
+Kopiere beim Umzug auch versteckte Dateien wie `output/.erechnung-archive-id` mit.
+
+Bei späteren Versionswechseln sichert eRechnung den vorhandenen Datenbestand beim
+ersten Öffnen in der neuen Version. Wenn **Nach Updates suchen** eine neuere
+Version findet, wird schon vor Anzeige des Downloadlinks eine geprüfte lokale
+ZIP-Datei erstellt. Den Speicherort siehst du unter **Einstellungen → App-Version**.
+
+- Unter macOS liegen die Kopien in `~/Library/Application Support/eRechnung/Backups`.
+- Unter Windows liegen sie in `%LOCALAPPDATA%\eRechnung Beta\Backups`.
+
+Die ZIP-Dateien enthalten vertrauliche Rechnungs- und Kundendaten im Klartext.
+Schütze sie wie die Originale. Plane Platz für vollständige Kopien ein. Eine
+Sicherung auf demselben Laufwerk schützt bei einem Defekt des Laufwerks nur
+eingeschränkt. Sichere deinen Datenordner weiterhin regelmäßig separat.
+
+Ist das Original nicht verfügbar, versuche zuerst, es wieder zu verbinden.
+Bei **Sicherung als Kopie öffnen** prüft eRechnung die gewählte Sicherung und
+öffnet sie in einem neuen Ordner. Das Original bleibt erhalten. Der alte
+Speicherpfad aus der gesicherten Konfiguration wird nicht übernommen. Die
+Kopie bleibt nach dem Neustart aktiv. Vergleiche vor dem nächsten Export
+die letzten Belege und die nächste Nummer pro Absender mit den tatsächlich
+versandten Rechnungen. Änderungen seit der Sicherung können fehlen.
 
 ## Änderungen bestätigen
 

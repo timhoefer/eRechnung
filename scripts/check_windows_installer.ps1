@@ -136,13 +136,12 @@ try {
         Uninstall-App
         Write-Output 'PASS: fresh current-version installation and real WebView2 startup'
     }
-    # Install actual previous beta source (1.3.0), create data with its UI, then
-    # upgrade using the current source (1.3.1+). Never relabel the same bundle.
+    # Install the pinned previous beta, seed real files using its UI, then upgrade.
     Invoke-Checked $PreviousInstaller $InstallerArguments 600
     $PreviousVersion = Installed-Version
     $Exe = Join-Path $InstallDir 'eRechnung.exe'
     if (-not (Test-Path $Exe)) { throw 'Installed executable is missing' }
-    Invoke-Checked $UiTest @('seed', "`"$Exe`"", "`"$TestRoot`"") 600
+    Invoke-Checked $UiTest @('seed', "`"$Exe`"", "`"$TestRoot`"", $PreviousVersion) 600
     $env:ERECHNUNG_SELFTEST_LOG = Join-Path $TestRoot 'selftest.log'
     Invoke-Checked $Exe @('--selftest')
     $env:ERECHNUNG_SELFTEST_LOG = Join-Path $TestRoot 'gui-selftest.log'
@@ -150,13 +149,14 @@ try {
     Invoke-Checked $Installer $InstallerArguments 600
     $CurrentVersion = Installed-Version
     if ([version](($CurrentVersion -split '-')[0]) -le [version](($PreviousVersion -split '-')[0])) { throw "Not a version upgrade: $PreviousVersion -> $CurrentVersion" }
+    if ([version](($CurrentVersion -split '-')[0]) -ge [version]'1.7.0' -and ($PreviousVersion -split '-')[0] -ne '1.6.3') { throw 'Expected an upgrade from 1.6.3' }
     Write-Output "Upgrade: $PreviousVersion -> $CurrentVersion"
-    Invoke-Checked $UiTest @('upgrade', "`"$Exe`"", "`"$TestRoot`"") 600
+    Invoke-Checked $UiTest @('upgrade', "`"$Exe`"", "`"$TestRoot`"", $CurrentVersion) 600
     $env:ERECHNUNG_SELFTEST_LOG = Join-Path $TestRoot 'upgrade-selftest.log'
     Invoke-Checked $Exe @('--selftest')
     Uninstall-App
     if (Test-Path $Exe) { throw 'Uninstall left the executable behind' }
-    Invoke-Checked $UiTest @('preserved', "`"$Exe`"", "`"$TestRoot`"")
+    Invoke-Checked $UiTest @('preserved', "`"$Exe`"", "`"$TestRoot`"", $CurrentVersion)
     Write-Output 'PASS: installation, PDF/XML DE/EN, native UI workflow, version upgrade, restart and uninstall data preservation'
 } finally {
     $env:PATH = $OldPath

@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from helpers import accept_existing_archive
 from test_issuer_profiles import YEAR, number_on_page
 from test_issuer_profiles import client as client
 
@@ -19,6 +20,7 @@ def test_stale_instance_cannot_resume_or_reselect_previous_archive(client, tmp_p
     (source / "output" / ".versions" / f"Invoice_{YEAR}-004").mkdir(parents=True)
     app.CONFIG_FILE.write_text(json.dumps({"data_dir": str(source)}))
     assert app._open_configured_archive()
+    accept_existing_archive(client)
     assert number_on_page(client) == f"{YEAR}-011"
     seller = app.SELLER_FILE.read_bytes()
 
@@ -118,6 +120,7 @@ def test_reconnect_checks_incomplete_move_despite_different_path_case(client, tm
     seller.write_bytes(original)
     assert client.post("/data-dir/reconnect", data={"data_dir": str(incomplete)}).status_code == 303
     assert app._open_configured_archive()
+    accept_existing_archive(client)
     assert number_on_page(app.app.test_client()) == f"{YEAR}-011"
 
 
@@ -139,6 +142,7 @@ def test_selection_changes_while_customer_write_waits_for_lock(client, tmp_path,
     target = tmp_path / "moved"
     app.CONFIG_FILE.write_text(json.dumps({"data_dir": str(source)}))
     assert app._open_configured_archive()
+    accept_existing_archive(client)
     other_settings = json.dumps({"data_dir": str(target)})
     request_lock = app.data_lock
 

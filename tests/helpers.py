@@ -122,3 +122,12 @@ def confirmed_post(client, *args, **kwargs):
     headers = dict(kwargs.get('headers') or {})
     headers['X-Change-Confirmation'] = token
     return client.post(*args, **{**kwargs, 'headers': headers})
+
+
+def accept_existing_archive(client):
+    """Confirm a legacy external profile as displayed before the first backup."""
+    page = html.fromstring(client.get("/").data)
+    button = page.get_element_by_id("confirm-existing-archive")
+    form = button.getparent()
+    assert form.xpath('.//input[@name="confirm" and @value="yes" and @type="hidden"]')
+    assert client.post(form.get("action"), data=dict(form.form_values())).status_code == 303

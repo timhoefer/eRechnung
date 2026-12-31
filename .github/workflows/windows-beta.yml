@@ -12,10 +12,6 @@ on:
         type: boolean
         default: true
 
-# This source remains fixed so upgrades always start from a genuine older beta.
-env:
-  WINDOWS_UPGRADE_BASELINE: a2b6a69612960564f3b270eead88501dca706a9a
-
 concurrency:
   group: windows-beta-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
@@ -79,6 +75,9 @@ jobs:
         id: baseline-environment
         shell: pwsh
         run: |
+          $Baseline = python -c 'from scripts.check_windows_baseline import baseline_commit; from version import __version__; print(baseline_commit(__version__))'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not select the previous Windows beta' }
+          "WINDOWS_UPGRADE_BASELINE=$Baseline" >> $env:GITHUB_ENV
           $PythonVersion = (& python -VV | Out-String).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'Could not read Python version' }
           $Packages = (& python -m pip freeze | Sort-Object | Out-String).Trim()

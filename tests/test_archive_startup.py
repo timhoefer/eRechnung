@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from helpers import configure_test_store, export_invoice
+from helpers import accept_existing_archive, configure_test_store, export_invoice
 from test_issuer_profiles import FORM, SELLER, YEAR, add_issuer, number_on_page
 from test_issuer_profiles import client as client
 from test_issuer_profiles import fast_generation as fast_generation
@@ -31,6 +31,7 @@ def test_missing_default_archive_blocks_restart_until_restored(client, tmp_path,
     assert {p.name: p.read_bytes() for p in original.iterdir()} == before
 
     original.rename(app.OUTPUT_DIR)
+    accept_existing_archive(client)
     assert number_on_page(client) == f"{YEAR}-002"
     assert app.load_seller()["last_invoice_number"] == first
 
@@ -59,7 +60,8 @@ def test_new_install_creates_output_only_once(tmp_path, monkeypatch):
     assert app.OUTPUT_DIR.is_dir()
     assert 'id="onboard-modal"' in app.app.test_client().get("/").text
 
-    app.OUTPUT_DIR.rmdir()
+    assert (app.OUTPUT_DIR / app.archive_guard.MARKER).is_file()
+    app.OUTPUT_DIR.rename(tmp_path / "offline")
     assert app._open_configured_archive()
     assert not app.OUTPUT_DIR.exists()
 
@@ -215,6 +217,7 @@ def test_move_lost_invoices(client, fast_generation, tmp_path, monkeypatch):
     assert app.DATA_DIR == original
     assert all(path.read_bytes() == data for path, data in saved.items())
     assert app._open_configured_archive() and app.DATA_DIR == original
+    accept_existing_archive(client)
     receipt = export_invoice(app.app.test_client(), data=dict(FORM, unit_price="777"))
     assert receipt.status_code == 409
 

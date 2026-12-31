@@ -35,6 +35,7 @@ from flask import (
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from packaging.version import Version
 
+import archive_guard
 import archive_management
 import archive_recovery
 import archive_view
@@ -50,6 +51,7 @@ import invoice_journal
 import invoice_revisions
 import issuer_store
 import journal_export
+import upgrade_snapshot
 import validation_status
 from change_confirmation import Confirmations
 from countries import BUYER_STATES, COUNTRIES
@@ -243,6 +245,7 @@ DATA_DIR: Path
 SELLER_FILE: Path
 CUSTOMERS_FILE: Path
 OUTPUT_DIR: Path
+_protection: archive_guard.ArchiveGuard | None = None
 
 
 def _bind_data_dir(directory: Path) -> None:
@@ -254,13 +257,20 @@ def _bind_data_dir(directory: Path) -> None:
 
 
 def _open_configured_archive() -> bool:
+    global _protection
+    _protection = None
     config = {} if TEST_MODE else _load_app_config()
     if config is None:
         return False
     directory = data_directory.configured_folder(BASE, config)
     _config_state.bound(CONFIG_FILE, config)
+    fresh = None
     if not config.get("data_dir") and _config_state.pending_move is None:
-        data_directory.initialize_default_archive(directory, CONFIG_FILE)
+        fresh = data_directory.initialize_default_archive(directory, CONFIG_FILE)
+    if not TEST_MODE:
+        _protection = archive_guard.ArchiveGuard(
+            CONFIG_FILE.parent, APP_VERSION, fresh=fresh,
+            needs_review=str(directory) != str(BASE.resolve()) or not CONFIG_FILE.is_file())
     _bind_data_dir(directory)
     return True
 
@@ -308,15 +318,34 @@ def set_data_dir(raw: str) -> tuple[bool, str]:
                 return False, error
             if _config_state.pending_move == CONFIG_FILE:
                 return False, "data_dir_move_incomplete"
-            # A first-time connection must not initialize a partial sync as
-            # an empty archive. The lock we just created is not user data.
-            if (has_request_context() and request.form.get("origin") == "onboarding"
-                    and not (target / "output").is_dir() and data_directory.has_archive_data(target)):
-                return False, "data_dir_unavailable"
+            if _protection is not None:
+                _protection.check(DATA_DIR)
+            if has_request_context() and request.form.get("origin") == "onboarding":
+                # Never create output for a partially synced archive. From an
+                # empty installation, open existing data without merging it.
+                output = target / "output"
+                existing = data_directory.has_archive_data(target)
+                if existing and not output.is_dir():
+                    return False, "data_dir_unavailable"
+                if (_protection is not None and str(target) != str(DATA_DIR) and _protection.empty(DATA_DIR)
+                        and (existing or output.is_symlink() or output.is_junction()
+                             or (output.is_dir() and not archive_guard.output_empty(output)))):
+                    if error := data_directory.root_error(target):
+                        return False, error
+                    data_directory.check_shared_paths(target)
+                    _check_move_editor(DATA_DIR)
+                    _protection.select(target, _write_json, _activate_data_dir, blank=DATA_DIR)
+                    _bind_issuer_paths("default")
+                    g.moved_scopes = _editor_scopes()
+                    return True, "data_dir_ok"
             data_move.recover_profiles(DATA_DIR, target)
             return _set_data_dir(target)
     except data_move.MoveError as exc:
         return False, exc.key
+    except upgrade_snapshot.SnapshotError:
+        return False, "backup_failed"
+    except archive_guard.ArchiveMismatch:
+        return False, "archive_unrecognized"
     except ArchiveError as exc:
         if exc.code == "invalid_archive" and exc.filename:
             if has_request_context():
@@ -651,7 +680,11 @@ def _unavailable_folder(error_key: str = ""):
         return {"ok": False, "message": ui[error_key or "data_dir_unavailable"]}, 503
     # Rendering recovery must not depend on reading the missing issuer again.
     page = app.jinja_env.get_template("data_unavailable.html")
+    backups = []
+    if _protection and _config_state.pending_move != CONFIG_FILE and error_key != "backup_failed":
+        backups = upgrade_snapshot.available_snapshots(_protection.local)
     return page.render(lang=lang, t=ui, folder=str(DATA_DIR), error=ui.get(error_key, ""),
+                       backups=backups, backup_failed=error_key == "backup_failed",
                        can_browse=can_browse_folder(app.config)), 503
 
 
@@ -660,17 +693,58 @@ def _scope_unavailable(error):
     return _unavailable_folder()
 
 
+def _confirm_archive(review: archive_guard.Review):
+    ui = translate(get_ui_lang(request))
+    if request.endpoint != "index" or request.method != "GET":
+        return {"ok": False, "message": ui["archive_check"]}, 503
+    page = app.jinja_env.get_template("archive_check.html")
+    return page.render(lang=get_ui_lang(request), t=ui, folder=str(DATA_DIR), review=review,
+                       can_browse=can_browse_folder(app.config))
+
+
+def _protect_archive():
+    # The first document request precedes _select_issuer, which can recover
+    # interrupted writes. Never perform such a recovery before a verified copy.
+    guard = _protection
+    if guard is None:
+        return None
+    try:
+        if guard.active:
+            guard.check(DATA_DIR)
+            return None
+        with DATA_LOCK, data_lock(DATA_DIR), config_lock(CONFIG_FILE):
+            if error := _selection_error():
+                return _config_recovery(changed=error == "data_dir_changed")
+            approved = ""
+            if request.endpoint == "archive_accept" and request.form.get("confirm") == "yes":
+                approved = request.form.get("scope", "")
+            review = guard.prepare(DATA_DIR, _write_json, approved)
+            if review is not None:
+                return _confirm_archive(review)
+    except upgrade_snapshot.SnapshotError:
+        return _unavailable_folder("backup_failed")
+    except (archive_guard.ArchiveMismatch, OSError, ValueError, ArchiveError, issuer_store.IssuerError):
+        return _unavailable_folder("archive_unrecognized")
+    return None
+
+
+@app.post("/data-dir/accept")
+def archive_accept():
+    return redirect(url_for("index", issuer=None), code=303)
+
+
 @app.before_request
 def _guard_data_dir():
     # This runs after the local-only check and before any data lock, issuer
     # lookup, recovery or write. Reconnecting the original volume suffices.
     # setlang only sets a cookie and redirects. The destination checks the
     # folder before resolving the issuer so even an offline draft is retryable.
-    if request.endpoint not in {"static", "setlang", "data_dir_browse", "data_dir_reconnect"}:
+    if request.endpoint not in {"static", "setlang", "data_dir_browse", "data_dir_reconnect", "archive_restore"}:
         if _config_state.pending_move == CONFIG_FILE:
             return _unavailable_folder("data_dir_move_incomplete")
         if error := data_directory.root_error(DATA_DIR):
             return _unavailable_folder("" if error == "data_dir_unavailable" else error)
+        return _protect_archive()
 
 
 # Every editor write carries the folder identity captured when the form opened.
@@ -736,6 +810,11 @@ def _lock_data_changes():
         g.archive_lock = lock
         if error := _selection_error():
             return _config_recovery(changed=error == "data_dir_changed")
+        if _protection is not None:
+            try:
+                _protection.check(DATA_DIR)
+            except (archive_guard.ArchiveMismatch, OSError, ValueError):
+                return _unavailable_folder("archive_unrecognized")
         if request.endpoint == "index":
             # Bind every read (including the defaults and archive links) to
             # the same folder. A sync client is not covered by DATA_LOCK.
@@ -765,6 +844,17 @@ def _check_editor_scope():
             g.editor_scope = scope
     except OSError:
         return _unavailable_folder()
+
+
+@app.after_request
+def _remember_saved_files(response):
+    if (_protection is not None and g.get("archive_lock") and request.method == "POST"
+            and response.status_code < 400):
+        try:
+            _protection.remember_files(DATA_DIR, _write_json)
+        except (archive_guard.ArchiveMismatch, OSError, ValueError):
+            return app.make_response(_unavailable_folder("archive_unrecognized"))
+    return response
 
 
 @app.teardown_request
@@ -872,7 +962,8 @@ def _recover_before_write() -> None:
 
 @app.before_request
 def _select_issuer():
-    if request.endpoint in {"static", "setlang", "change_confirmation_cancel", "data_dir_reconnect", "data_dir_browse"}:
+    if request.endpoint in {"static", "setlang", "change_confirmation_cancel", "data_dir_reconnect", "data_dir_browse",
+                            "archive_accept", "archive_restore"}:
         return
     preview = request.endpoint in {"preview_html", "preview_pdf", "preview", "design_preview"}
     if preview or request.endpoint == "design_state":
@@ -2803,6 +2894,21 @@ def check_updates():
     except Exception:
         logger.warning("check_updates failed", exc_info=True)
         info["error"] = "offline"
+    # Do not keep invoice writers waiting on a network request. Recheck the
+    # selected folder under the write lock before offering an update link.
+    if info["update_available"] and _protection is not None:
+        ui = translate(get_ui_lang(request))
+        try:
+            with DATA_LOCK, data_lock(DATA_DIR), config_lock(CONFIG_FILE):
+                if (_selection_error() or _config_state.pending_move == CONFIG_FILE
+                        or request.headers.get("X-Data-Scope") != issuer_scope()):
+                    return _stale_editor()
+                _protection.check(DATA_DIR)
+                upgrade_snapshot.create_snapshot(_protection.local, DATA_DIR, APP_VERSION,
+                                                 archive_id=_protection.active)
+                info["backup"] = ui["backup_done"]
+        except (archive_guard.ArchiveMismatch, upgrade_snapshot.SnapshotError, OSError, ValueError, ArchiveError):
+            info.update(error="backup", message=ui["backup_failed"], url=None)
     return info
 
 
@@ -2840,6 +2946,7 @@ def _settings_context() -> dict:
         "can_browse": can_browse_folder(app.config),
         "conflicts": data_directory.conflicts(BASE, DATA_DIR),
         "app_version": APP_VERSION,
+        "backup_dir": str(_protection.local / upgrade_snapshot.BACKUP_DIR) if _protection else "",
     }
 
 
@@ -2972,11 +3079,46 @@ def journal_conflict(error):
     return render_template("validate.html", result=None, depinfo={}, **_settings_context()), 409
 
 
+def _needs_reconnection() -> bool:
+    if TEST_MODE:
+        return False
+    if _config_state.pending_move == CONFIG_FILE or data_directory.needs_recovery(DATA_DIR):
+        return True
+    return _protection is not None and _protection.can_reconnect(DATA_DIR)
+
+
+@app.post("/data-dir/restore")
+def archive_restore():
+    """Only switch to a new, verified copy. Never replace the inaccessible original."""
+    with DATA_LOCK:
+        guard = _protection
+        if not guard or _config_state.pending_move == CONFIG_FILE or not _needs_reconnection():
+            return redirect(url_for("index", issuer=None), code=303)
+        if error := _selection_error():
+            return _config_recovery(changed=error == "data_dir_changed")
+        choices = {p.name: p for p in upgrade_snapshot.available_snapshots(guard.local)}
+        selected = choices.get(request.form.get("backup", ""))
+        if request.form.get("confirm") != "yes" or selected is None:
+            return _unavailable_folder("restore_failed")
+        try:
+            destination = guard.local / ("Restored-" + secrets.token_hex(8))
+            folder = guard.restore_copy(selected, destination)
+            with data_lock(folder, blocking=False), config_lock(CONFIG_FILE):
+                if data_directory.root_error(folder) or _selection_error() or not _needs_reconnection():
+                    return _unavailable_folder("restore_failed")
+                guard.select(folder, _write_json, _activate_data_dir, restored=True)
+        except (archive_guard.ArchiveMismatch, upgrade_snapshot.SnapshotError, OSError,
+                ValueError, RuntimeError, ArchiveError):
+            return _unavailable_folder("restore_failed")
+    flash(translate(get_ui_lang(request))["restore_done"], "ok")
+    return redirect(url_for("index", issuer=None), code=303)
+
+
 @app.route("/data-dir/reconnect", methods=["POST"])
 def data_dir_reconnect():
     """Reopen an existing archive explicitly, without copying or deleting anything."""
     with DATA_LOCK:
-        if TEST_MODE or (_config_state.pending_move != CONFIG_FILE and not data_directory.needs_recovery(DATA_DIR)):
+        if not _needs_reconnection():
             return redirect(url_for("index", issuer=None), code=303)
         try:
             target = data_directory.selected_folder(request.form.get("data_dir", ""))
@@ -2992,8 +3134,16 @@ def data_dir_reconnect():
                     return _unavailable_folder("data_dir_reconnect_invalid")
                 if _config_state.pending_move == CONFIG_FILE and not data_move.may_reconnect(DATA_DIR, target, _load_app_config()):
                     return _unavailable_folder("data_dir_move_incomplete")
+                if _protection is not None:
+                    try:
+                        _protection.check(target)
+                    except (archive_guard.ArchiveMismatch, ValueError, OSError):
+                        return _unavailable_folder("archive_unrecognized")
                 if not _activate_data_dir(target):
                     return _unavailable_folder("data_dir_err_save")
+                if _protection is not None:
+                    _protection.fresh = None
+                    _protection.needs_review = True
         except (OSError, ValueError, RuntimeError, ArchiveError):
             return _unavailable_folder("data_dir_reconnect_invalid")
     return redirect(url_for("index", issuer=None), code=303)
