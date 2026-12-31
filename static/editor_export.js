@@ -41,7 +41,7 @@ window.EditorExport = (() => {
     notice.textContent = message;
   }
 
-  function connect({autosave, preview, navigationPending, customerPending, snapshot, flush,
+  function connect({autosave, preview, navigationPending, customerPending, snapshot, sellerSnapshot, flush,
                     stopLanguageRedirect, onSubmitted, onRecovered, onError}) {
     let state = "idle";
 
@@ -69,14 +69,21 @@ window.EditorExport = (() => {
       showRecovered(result.message);
     }
 
-    async function generate(form) {
+    async function generate(form, cancelled) {
       preview.cancel();
       stopLanguageRedirect();
       // Inputs remain editable while both save queues drain. A changed
       // invoice needs a new click, even if the form is still valid.
       const invoice = snapshot();
-      if (!await flush()) return;
-      if (autosave.seller.conflict || navigationPending() || customerPending() || invoice !== snapshot()) {
+      if (!await flush() || cancelled() || !form.reportValidity()) return;
+      // The local notice read and the critical warning dialog can outlive
+      // both the debounce and a complete seller write. Check both again.
+      const seller = sellerSnapshot();
+      const saved = autosave.seller.pending();
+      if (window.UpdateChecks && !await window.UpdateChecks.confirmExport()) return;
+      if (cancelled()) return;
+      if (autosave.seller.conflict || navigationPending() || customerPending() || invoice !== snapshot()
+          || seller !== sellerSnapshot() || saved !== autosave.seller.pending()) {
         window.EditorNotifications.error(window.MSG_EXPORT_CHANGED);
         return;
       }
@@ -112,15 +119,22 @@ window.EditorExport = (() => {
 
       state = "saving";
       if (button) button.disabled = true;
+      // Blurring a field can open a deferred warning during the first save.
+      // Escape must cancel the entire submission, even before confirmExport.
+      const notice = review ? null : document.getElementById("update-details");
+      let cancelled = false;
+      const cancelExport = () => { cancelled = true; };
+      notice?.addEventListener("cancel", cancelExport);
       try {
         if (review) await recover(form, review);
-        else await generate(form);
+        else await generate(form, () => cancelled);
       } catch (error) {
         // After the POST only the preview can fail. A generic retry prompt
         // here could lead to a duplicate export.
         if (state === "submitted") window.EditorNotifications.error(window.MSG_PREVIEW_STALE);
         else onError(error);
       } finally {
+        notice?.removeEventListener("cancel", cancelExport);
         if (state === "saving") {
           state = "idle";
           if (button) button.disabled = false;

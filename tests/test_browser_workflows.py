@@ -10,6 +10,7 @@ import json
 import mimetypes
 import os
 import threading
+from contextlib import contextmanager
 
 import pytest
 from helpers import export_invoice
@@ -49,6 +50,15 @@ def browser():
 
 @pytest.fixture
 def live_page(client, browser, monkeypatch):
+    # Keep unrelated workflows in manual mode. Update tests exercise first-run
+    # consent via the same isolated server without replacing the preference.
+    monkeypatch.setattr(m, '_update_settings', lambda: {'update_checks_enabled': False, 'consent_revision': '0'})
+    with browser_session(browser, monkeypatch) as session:
+        yield session
+
+
+@contextmanager
+def browser_session(browser, monkeypatch):
     monkeypatch.setattr(m, 'drafthorse_version_info', lambda: {})
     server = make_server('127.0.0.1', 0, m.app, threaded=True)
     # Aborted browser requests may still be rendering PDFs on the server.

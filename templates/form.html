@@ -7,8 +7,10 @@
   {% include "_theme_script.html" %}
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ asset_version('style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='invoice_designer.css') }}?v={{ asset_version('invoice_designer.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='updates.css') }}?v={{ asset_version('updates.css') }}">
 </head>
 <body>
+{% import "_updates.html" as updates with context %}
 <div id="a11y-live" class="sr-only" aria-live="polite" role="status"></div>
 <header>
   <div class="header-row">
@@ -21,6 +23,7 @@
       </div>
     </div>
     <div class="header-controls">
+      {{ updates.badge() }}
       <button type="button" id="theme-toggle" class="theme-toggle" aria-label="{{ t.theme_toggle }}" title="{{ t.theme_toggle }}">
         <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
         <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
@@ -674,7 +677,6 @@
   window.MSG_PREVIEW_MULTIPAGE = {{ t['preview_multipage']|tojson }};
   window.MSG_PREVIEW_LOADING = {{ t['preview_loading']|tojson }};
   window.SETTINGS_PANEL_URL = {{ url_for('settings_panel')|tojson }};
-  window.SETTINGS_DEPINFO_URL = {{ url_for('settings_depinfo')|tojson }};
   window.DATA_DIR_BROWSE_URL = {{ url_for('data_dir_browse')|tojson }};
   window.IS_DESKTOP = {{ is_desktop|tojson }};
   window.FLASHES = {{ get_flashed_messages(with_categories=true)|tojson }};
@@ -688,11 +690,6 @@
   window.MSG_SETTINGS_OPENED = {{ t['settings_opened']|tojson }};
   window.MSG_SETTINGS_CLOSED = {{ t['settings_closed']|tojson }};
   window.MSG_ACTION_FAILED = {{ t['action_failed']|tojson }};
-  window.MSG_UPDATE_CHECKING = {{ t['update_checking']|tojson }};
-  window.MSG_UPDATE_AVAILABLE = {{ t['update_available_msg']|tojson }};
-  window.MSG_UPDATE_UPTODATE = {{ t['update_uptodate']|tojson }};
-  window.MSG_UPDATE_OFFLINE = {{ t['update_offline']|tojson }};
-  window.MSG_UPDATE_OPEN = {{ t['update_open']|tojson }};
   window.MSG_ITEM_DELETED = {{ t['item_deleted']|tojson }};
   window.MSG_UNDO = {{ t['undo']|tojson }};
   window.USED_NUMBERS = {{ used_numbers|tojson }};
@@ -728,6 +725,7 @@
 <script src="{{ url_for('static', filename='preview_drawer.js') }}?v={{ asset_version('preview_drawer.js') }}"></script>
 <script src="{{ url_for('static', filename='invoice_preview.js') }}?v={{ asset_version('invoice_preview.js') }}"></script>
 <script src="{{ url_for('static', filename='editor_export.js') }}?v={{ asset_version('editor_export.js') }}"></script>
+<script defer src="{{ url_for('static', filename='dependencies.js') }}?v={{ asset_version('dependencies.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}?v={{ asset_version('app.js') }}"></script>
 <script>
   // The synchronous editor scripts unlock the form only after restoring the draft.
@@ -737,6 +735,7 @@
   }
 </script>
 {% include "_whats_new.html" %}
+{{ updates.dialogs(startup=not first_run) }}
 <script src="{{ url_for('static', filename='invoice_designer.js') }}?v={{ asset_version('invoice_designer.js') }}"></script>
 </body>
 </html>

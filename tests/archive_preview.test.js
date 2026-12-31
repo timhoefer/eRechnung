@@ -2,6 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {startEditor} = require("./editor_fixture.js");
 const vm = require("node:vm");
+const fs = require("node:fs");
+const path = require("node:path");
 
 function loadApp(navigation) {
   const elements = {};
@@ -164,26 +166,35 @@ for (const outcome of ["abort", "back", "superseded", "no navigation API"]) {
   });
 }
 
-test("archive refreshes reuse the dependency check and retry after HTTP errors", async () => {
+test("manual checks across archive refreshes share requests and retry after errors", async () => {
   const {app, elements} = loadApp();
-  app.window.SETTINGS_DEPINFO_URL = "/settings/depinfo";
+  let click;
+  app.document.addEventListener = (name, fn) => { if (name === "click") click = fn; };
   const requests = [];
-  app.fetch = () => new Promise(resolve => requests.push(resolve));
+  app.fetch = (url, options) => {
+    assert.equal(url, "/settings/depinfo");
+    assert.equal(options.method, "POST");
+    return new Promise(resolve => requests.push(resolve));
+  };
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/dependencies.js"), "utf8"), app);
+  const check = () => click({target: {closest: () => ({dataset: {url: "/settings/depinfo"}})}});
+  await click({target: {closest: () => null}});
+  assert.equal(requests.length, 0);
   const old = elements["deps-card"] = {isConnected: true};
-  const first = app.loadDepsAsync();
+  const first = check();
   old.isConnected = false;
-  const current = elements["deps-card"] = {isConnected: true};
-  const second = app.loadDepsAsync();
+  const current = elements["deps-card"] = {isConnected: true, querySelector: () => null};
+  const second = check();
   assert.equal(requests.length, 1);
   requests[0]({ok: false});
   await Promise.all([first, second]);
-  const retry = app.loadDepsAsync();
+  const retry = check();
   assert.equal(requests.length, 2);
   requests[1]({ok: true, text: async () => "Checked"});
   await retry;
   assert.equal(current.innerHTML, "Checked");
-  const refreshed = elements["deps-card"] = {isConnected: true};
-  await app.loadDepsAsync();
+  const refreshed = elements["deps-card"] = {isConnected: true, querySelector: () => null};
+  await check();
   assert.equal(requests.length, 2);
   assert.equal(refreshed.innerHTML, "Checked");
 });

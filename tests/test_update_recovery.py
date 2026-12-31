@@ -1,5 +1,4 @@
 """End-to-end update links and recovery on disposable installation directories."""
-import io
 import json
 
 import pytest
@@ -77,8 +76,7 @@ def test_failed_or_stale_restore_never_rebinds(installed, reason):
 @pytest.mark.parametrize("case", ["new", "current", "failed", "stale"])
 def test_update_check_protects_local_data_before_offering_link(installed, case, monkeypatch):
     latest = app.APP_VERSION if case == "current" else "9.9.9"
-    monkeypatch.setattr("urllib.request.urlopen",
-                        lambda *a, **k: io.BytesIO(json.dumps({"tag_name": latest}).encode()))
+    monkeypatch.setattr(app.app_updates, "fetch_release", lambda: {"tag_name": latest})
     if case == "failed":
         def fail(*args, **kwargs):
             raise upgrade_snapshot.SnapshotError()
@@ -97,3 +95,41 @@ def test_update_check_protects_local_data_before_offering_link(installed, case, 
             assert r.status_code == 409 and "url" not in r.json
         else:
             assert r.json["update_available"] is False
+
+
+@pytest.mark.parametrize("case", ["ok", "stale", "failed"])
+def test_startup_notice_only_backs_up_on_explicit_request(installed, monkeypatch, case):
+    calls = []
+
+    def fetch():
+        calls.append(True)
+        return {"tag_name": "v9.9.9"}
+
+    monkeypatch.setattr(app.app_updates, "fetch_release", fetch)
+    app._write_json(app.BASE / "update-check.json", {"enabled": True})
+    for path in ("/updates/startup", "/updates/startup?cached=1"):
+        assert installed.post(path).json["update_available"]
+    assert installed.get("/updates/notice").json["update_available"]
+    assert len(upgrade_snapshot.available_snapshots(app.BASE)) == 1
+    assert installed.get("/updates/backup").status_code == 405
+    if case == "stale":
+        installed.environ_base["HTTP_X_DATA_SCOPE"] = "previous-folder"
+    elif case == "failed":
+        def fail(*args, **kwargs):
+            raise upgrade_snapshot.SnapshotError("private backup detail")
+        monkeypatch.setattr(upgrade_snapshot, "create_snapshot", fail)
+    response = installed.post("/updates/backup")
+    assert calls == [True]
+    assert response.status_code == {"ok": 200, "stale": 409, "failed": 503}[case]
+    assert response.json["ok"] is (case == "ok")
+    assert "private backup detail" not in response.text
+    assert len(upgrade_snapshot.available_snapshots(app.BASE)) == (2 if case == "ok" else 1)
+
+
+def test_update_optout_works_even_if_the_archive_can_no_longer_be_opened(installed, monkeypatch):
+    app._write_json(app.BASE / "update-check.json", {"enabled": True})
+    monkeypatch.setattr(app, "_archive_initialized", False)
+    assert installed.post("/updates/preference", json={"enabled": False}).json["enabled"] is False
+    assert installed.get("/updates/state").json["enabled"] is False
+    assert installed.post("/updates/backup").status_code == 503
+    assert len(upgrade_snapshot.available_snapshots(app.BASE)) == 1

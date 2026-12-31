@@ -1,21 +1,21 @@
 """The blocked startup screen must work without the normal editor scripts."""
-import io
 
 import pytest
 from test_browser_workflows import browser as browser
 from test_browser_workflows import client as client
-from test_browser_workflows import live_page as live_page
 from test_issuer_profiles import SELLER, YEAR
+from test_updates_browser import update_page as update_page
 
 import app
 import upgrade_snapshot
 
 
 @pytest.mark.parametrize("language", ["de", "en"])
-def test_accept_update_and_restore_in_webview(live_page, monkeypatch, language, tmp_path):
+def test_accept_update_and_restore_in_webview(update_page, client, language, tmp_path):
     from playwright.sync_api import expect
 
-    page, url = live_page
+    page, url, fetch = update_page
+    assert client.post("/updates/preference", json={"enabled": False}).status_code == 200
     page.context.add_cookies([{"name": "lang", "value": language, "url": url}])
     original = app.DATA_DIR
     app._write_json(app.CONFIG_FILE, {"data_dir": str(original)})
@@ -29,11 +29,11 @@ def test_accept_update_and_restore_in_webview(live_page, monkeypatch, language, 
     page.keyboard.press("Escape")
     assert len(upgrade_snapshot.available_snapshots(app.CONFIG_FILE.parent)) == 1
 
-    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: io.BytesIO(b'{"tag_name":"v9.9.9"}'))
     page.locator("#settings-toggle").click()
     page.locator("#check-updates-btn").click()
     result = page.locator("#update-result")
-    expect(result.locator("a")).to_have_attribute("href", app.GITHUB_RELEASES_URL)
+    expect(result.locator("a")).to_have_attribute("href", "https://github.com/timhoefer/eRechnung/releases/tag/v9.9.9")
+    fetch.assert_called_once()
     expect(result).to_contain_text(app.translate(language)["backup_done"])
     assert len(upgrade_snapshot.available_snapshots(app.CONFIG_FILE.parent)) == 2
 

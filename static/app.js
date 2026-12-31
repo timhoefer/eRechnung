@@ -1338,6 +1338,7 @@ document.addEventListener("click", (e) => {
 const invoiceExport = window.EditorExport.connect({
   autosave,
   preview: invoicePreview,
+  sellerSnapshot,
   navigationPending,
   customerPending: customerActionPending,
   // A rename and a switch to an existing customer can look identical.
@@ -1645,31 +1646,13 @@ function browseDataDir(btn, input) {
     .finally(() => { btn.disabled = false; });
 }
 
-// Replacing the archive panel also replaces its dependency card. Reuse an
-// in-flight check or recent result, but allow retry after a failed request.
-let dependencyCheck;
-let dependencyExpires = 0;
-async function loadDepsAsync() {
-  const slot = document.getElementById("deps-card");
-  if (!slot || !window.SETTINGS_DEPINFO_URL) return;
-  if (!dependencyCheck || Date.now() >= dependencyExpires) {
-    dependencyExpires = Date.now() + 5 * 60 * 1000;
-    dependencyCheck = fetch(window.SETTINGS_DEPINFO_URL)
-      .then(response => response.ok ? response.text() : Promise.reject(response))
-      .catch(() => { dependencyCheck = null; });
-  }
-  const html = await dependencyCheck;
-  if (!slot.isConnected) return;
-  if (html) slot.innerHTML = html;
-  else slot.textContent = window.MSG_ACTION_FAILED;
-}
-
 let settingsPanelUrl;
 let settingsPanelLoadId = 0;
 async function loadSettingsPanel(url = settingsPanelUrl || window.SETTINGS_PANEL_URL, options, keepSelection = false, initialSelection = null) {
   const pane = document.getElementById("settings-pane");
   if (!pane || !url) return false;
   const loadId = ++settingsPanelLoadId;
+  const syncUpdates = window.UpdateChecks?.preparePanel();
   try {
     const response = await fetch(url, options);
     if (!response.ok) throw new Error("archive load failed");
@@ -1678,8 +1661,8 @@ async function loadSettingsPanel(url = settingsPanelUrl || window.SETTINGS_PANEL
     const selection = keepSelection ? window.ArchiveSelection?.capture(pane) : initialSelection;
     settingsPanelUrl = url;
     pane.innerHTML = html;
+    syncUpdates?.();
     window.ArchiveSelection?.init(pane, selection);
-    loadDepsAsync();
     return true;
   } catch (error) {
     if (loadId === settingsPanelLoadId) window.EditorNotifications.error();
@@ -1783,6 +1766,7 @@ async function saveDataDirectory(form) {
       }
       refreshArchiveReferences(data);
       window.ISSUER_SCOPE = data.issuer_scope;
+      window.UpdateChecks?.invalidateBackup();
       if (output) output.value = data.output_scope;
       document.querySelectorAll('input[name="data_scope"]').forEach(field => {
         field.value = data.issuer_scope;
@@ -1919,39 +1903,6 @@ async function revealArchiveFile(button) {
         editorNavigation.loadArchiveInvoice(link.href);
         return;
       }
-    }
-    // Nach Updates suchen (nur auf Klick -> einziger App-Netzwerk-Call).
-    const upd = e.target.closest("#check-updates-btn");
-    if (upd) {
-      e.preventDefault();
-      const out = pane.querySelector("#update-result");
-      upd.disabled = true;
-      if (out) { out.hidden = false; out.textContent = window.MSG_UPDATE_CHECKING || "…"; }
-      fetch("/check-updates", {
-        method: "POST", headers: { "X-Data-Scope": window.ISSUER_SCOPE, "X-Requested-With": "fetch" },
-      })
-        .then((r) => r.json())
-        .then((d) => {
-          if (!out) return;
-          if (d.error || d.ok === false) {
-            out.textContent = d.message || window.MSG_UPDATE_OFFLINE || "Offline.";
-          } else if (d.update_available) {
-            out.innerHTML = "";
-            const strong = document.createElement("strong");
-            strong.textContent = (window.MSG_UPDATE_AVAILABLE || "Update verfügbar:") + " " + d.latest + " ";
-            const a = document.createElement("a");
-            a.href = d.url; a.target = "_blank"; a.className = "link";
-            a.textContent = window.MSG_UPDATE_OPEN || "Releases öffnen";
-            out.appendChild(strong);
-            if (d.backup) out.append(d.backup + " ");
-            out.appendChild(a);
-          } else {
-            out.textContent = "✓ " + (window.MSG_UPDATE_UPTODATE || "Aktuell.");
-          }
-        })
-        .catch(() => { if (out) out.textContent = window.MSG_UPDATE_OFFLINE || "Offline."; })
-        .finally(() => { upd.disabled = false; });
-      return;
     }
     // Löschen (mit Bestätigung) -> danach Panel neu laden.
     const del = e.target.closest(".js-delete");

@@ -113,6 +113,7 @@ window.EditorNavigation = (() => {
       let navigating = false;
       try {
         preview.cancel();
+        if (window.UpdateChecks && !await window.UpdateChecks.waitForPreference()) return;
         if (!await flush({waitForCustomer: true}) || busy()) return;
         // A dialog opened during saving can hold edits outside the draft.
         if (document.querySelector("dialog[open]")) return;

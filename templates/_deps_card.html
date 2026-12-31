@@ -1,7 +1,6 @@
-<div class="card status {{ 'ok' if depinfo.current and not depinfo.update_available else '' }}">
-  <strong>{{ t.dep_title }}</strong>
+<div{% if depinfo.error %} data-dep-error{% endif %}>
   <table class="summary" style="margin-top:8px">
-    <tr><td>{{ t.dep_drafthorse }} — {{ t.dep_current }}</td><td>{{ depinfo.current or '—' }}</td></tr>
+    <tr><td>{{ t.dep_current }}</td><td>{{ depinfo.current or '—' }}</td></tr>
     {% if depinfo.latest %}<tr><td>{{ t.dep_latest }}</td><td>{{ depinfo.latest }}</td></tr>{% endif %}
   </table>
   {% if depinfo.error == 'offline' %}

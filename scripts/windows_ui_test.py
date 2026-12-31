@@ -62,6 +62,14 @@ def dismiss_news(page):
     if dialog.is_visible():
         dialog.locator('button[type="submit"]').click()
         dialog.wait_for(state="hidden")
+    # Present only after onboarding and before the first choice, including
+    # upgrades from an older installer. Keep these profiles fully offline.
+    consent = page.locator("#update-consent")
+    if consent.count():
+        with page.expect_response("**/updates/preference*") as saved:
+            consent.locator("#update-manual").click()
+        assert saved.value.ok and saved.value.json()["enabled"] is False
+        consent.wait_for(state="hidden")
 
 
 def snapshot(root):

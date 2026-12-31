@@ -821,8 +821,8 @@ input[type="file"] { border: 1px dashed var(--line); padding: 14px; width: 100%;
    Scrollbalken (der sonst die Breite schwanken ließ -> ResizeObserver-Zittern). */
 .preview-frame-wrap { flex: 0 1 auto; min-height: 0; overflow: hidden; background: var(--card); }
 .preview-actions {
-  flex: 0 0 auto; display: flex; flex-direction: column; gap: clamp(6px, var(--preview-gap), 10px);
-  padding: calc(var(--preview-gap) + 2px) 16px; border-top: 1px solid var(--line); background: var(--surface);
+  flex: 0 0 auto; display: flex; flex-direction: column; gap: 12px;
+  padding: 16px; border-top: 1px solid var(--line); background: var(--surface);
 }
 .preview-actions button {
   --pad: max(7px, calc(var(--preview-gap) - 2px));

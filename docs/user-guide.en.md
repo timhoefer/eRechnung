@@ -7,6 +7,7 @@ Downloads, prerequisites, installation and app builds are covered together in th
 
 ## Contents
 
+- [Updates](#updates)
 - [Languages](#languages-german--english)
 - [Invoice formats](#generated-files)
 - [Buyer reference and purchase order number](#buyer-reference-and-purchase-order-number)
@@ -20,6 +21,30 @@ Downloads, prerequisites, installation and app builds are covered together in th
 - [Invoice storage and validation status](#invoice-storage-and-validation-status)
 - [Tax settings](#tax-settings)
 - [Usage and retention notes](#usage-and-retention-notes)
+
+## Updates
+
+The first time you open a version with this feature, choose **Enable automatic checks**
+or **Check manually only**. You can change this under **Settings → App version** at
+any time. You can also select **Check for updates** there to check immediately.
+You decide when to download and install an update.
+
+If you opt in, eRechnung checks GitHub in the background when the app opens.
+Automatic checks run at most once every 24 hours, including failed attempts.
+You can keep working offline. Previously fetched notices remain available locally.
+
+Select **Update available** at the top of the window to open the release details.
+
+- **Normal** – A blue badge shows the new version.
+- **Important** – The badge is amber. The details explain what has changed.
+- **Critical** – The dialog opens once at startup. Select **Continue anyway** to
+  keep working. Only the red badge remains at the top of the window.
+
+GitHub sees your IP address and the app’s name. Your installed version, invoices,
+customer details and company data stay on your device. The app saves your choice
+in `update-check.json` next to `config.json`. While automatic checks are enabled,
+it also saves the time of the last attempt and any release notices there.
+The separate check for drafthorse on PyPI runs only when you request it.
 
 ## Languages (German / English)
 

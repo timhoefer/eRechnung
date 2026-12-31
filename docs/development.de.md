@@ -62,6 +62,39 @@ Die App speichert gelesene IDs in ihrer lokalen `config.json`, unabhängig vom
 Browser-Speicher und vom gewählten Rechnungsordner. Die erste Ordnerauswahl hat
 Vorrang; über „Neuigkeiten“ in den Einstellungen bleiben die Hinweise erreichbar.
 
+### Dringlichkeit eines Updates
+
+Die App liest nur das neueste stabile GitHub-Release. Für einen normalen Hinweis
+genügt der Tag `vX.Y.Z`. Für wichtige oder kritische Korrekturen am Ende der
+GitHub-Release-Notizen einen HTML-Kommentar mit einem JSON-Array ergänzen.
+Das folgende Beispiel gilt für die fiktiven Versionen 2.0.0 und 2.0.1.
+
+```text
+<!-- erechnung-updates-v1
+[
+  {
+    "from": "2.0.0",
+    "before": "2.0.2",
+    "severity": "critical",
+    "de": "Beispielhinweis für die betroffenen Versionen.",
+    "en": "Example notice for affected versions."
+  }
+]
+-->
+```
+
+- `from` ist die erste betroffene Version, `before` die erste korrigierte Version.
+  Beide als X.Y.Z angeben. Die korrigierte Version darf höchstens dem Release entsprechen.
+- `important` zeigt einen Hinweis, `critical` zusätzlich eine Warnung vor der
+  Weiterarbeit. Je Sprache maximal 600 Zeichen Klartext mit Problem und Handlungsempfehlung.
+- Beim nächsten Release die noch relevanten Einträge übernehmen, damit auch Nutzer
+  mit übersprungenen Updates gewarnt werden. Der erste passende Eintrag der höchsten
+  Dringlichkeit gewinnt. Bis zu 50 Einträge werden gelesen. Ungültige Einträge
+  entfallen, ein neueres Release wird trotzdem angezeigt.
+- Vor der Veröffentlichung den Kommentar im Entwurf prüfen. Die Hinweise gelten
+  nur für Versionen, die diese Prüfung bereits enthalten. Es gibt keine automatische
+  Installation oder Änderung an vorhandenen Rechnungen.
+
 ### Prüfungen
 
 Bei Pull Requests und Pushes auf `main` laufen Python-Tests einschließlich echter

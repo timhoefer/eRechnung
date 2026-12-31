@@ -249,6 +249,8 @@ Which format you send also depends on your recipient's requirements.
 No. The installed app creates and technically validates invoices locally and offline,
 without an account or subscription. Internet access is needed for downloads,
 installing missing dependencies and checking for updates.
+The optional [startup check](docs/user-guide.en.md#updates) contacts GitHub only
+if you opt in, at most once every 24 hours.
 
 </details>
 

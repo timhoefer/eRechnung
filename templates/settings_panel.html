@@ -2,7 +2,7 @@
    Wird (a) als Vollseite in validate.html eingebunden und (b) per AJAX als
    In-Place-Panel auf der Hauptseite geladen (/settings/panel).
    Variablen: archive, conflicts, data_dir, data_dir_custom, can_browse,
-   result (optional), depinfo (optional), lazy_deps (bool), inplace (bool). #}
+   result (optional), inplace (bool). #}
 
 {% if conflicts %}
 <div class="card status warn">
@@ -261,22 +261,48 @@
   <p class="hint" style="margin-top:10px">{{ t.datadir_current }} <code>{{ data_dir }}</code></p>
 </div>
 
-{% if lazy_deps %}
-<div id="deps-card"><div class="card"><p class="hint">{{ t.dep_checking }}</p></div></div>
-{% else %}
-{% include "_deps_card.html" %}
-{% endif %}
+<div class="card">
+  <h2>{{ t.dep_title }}</h2>
+  <p class="hint settings-description">{{ t.dep_drafthorse }}</p>
+  <div class="settings-actions">
+    <button type="button" class="secondary" id="check-deps-btn" data-url="{{ url_for('settings_depinfo') }}"
+            data-checking="{{ t.dep_checking }}" data-failed="{{ t.action_failed }}">{{ t.dep_check }}</button>
+  </div>
+  <div id="deps-card" role="status"></div>
+</div>
 
 <div class="card">
   <h2>{{ t.app_version_title }}</h2>
   <table class="summary" style="margin-top:8px">
     <tr><td>{{ t.app_version_current }}</td><td>{{ app_version }}</td></tr>
   </table>
+  <label class="check update-preference">
+    <input id="auto-update-checks" type="checkbox" aria-describedby="update-privacy" autocomplete="off"
+           data-consent-revision="{{ consent_revision }}"
+           {% if update_checks_enabled is none %}data-no-consent-state{% endif %}
+           {% if update_state_unreadable %}data-state-unreadable{% endif %}
+           {% if update_checks_enabled is true %}checked{% endif %}>
+    {{ t.update_automatic }}
+  </label>
+  <p class="hint" id="update-privacy">{{ t.update_frequency }} {{ t.update_privacy }}</p>
+  <p class="update-save-error" id="update-preference-error" role="alert" hidden
+     data-failed="{{ t.update_save_error }}" data-unknown="{{ t.update_state_unknown }}"></p>
   <div class="settings-actions">
     <button type="button" class="secondary" id="check-updates-btn">{{ t.app_check_updates }}</button>
     {% if whats_new %}<button type="button" class="secondary" data-open-whats-new>{{ t.whats_new_open }}</button>{% endif %}
   </div>
   {% if backup_dir %}<p class="hint">{{ t.backup_location }} <code>{{ backup_dir }}</code></p>{% endif %}
-  {# Ergebnis wird per JS hier eingefügt (nur auf Klick – kein Auto-Call). #}
-  <p class="hint" id="update-result" style="margin-top:10px" hidden></p>
+  {% import "_updates.html" as update_status with context %}
+  <div class="hint" id="update-result" role="status" hidden
+       data-checking="{{ t.update_checking }}" data-offline="{{ t.update_offline }}"
+       data-uptodate="{{ t.update_uptodate }}">
+    <span data-status></span>
+    <div data-available hidden>
+      <strong class="update-heading">{{ update_status.heading() }}</strong>
+      <span data-update-message hidden></span>
+      <span data-backup-status hidden></span>
+      {{ update_status.backup_action() }}
+      <a target="_blank" rel="noopener noreferrer">{{ t.update_open }}</a>
+    </div>
+  </div>
 </div>
