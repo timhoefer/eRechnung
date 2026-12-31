@@ -2,8 +2,8 @@
 
 from helpers import confirmed_post
 from test_browser_workflows import browser as browser
+from test_browser_workflows import hold_editor_script, open_editor
 from test_browser_workflows import live_page as live_page
-from test_browser_workflows import open_editor
 from test_editor_state_browser import saved_clients as saved_clients
 from test_issuer_profiles import SELLER, add_issuer
 from test_issuer_profiles import client as client
@@ -121,24 +121,25 @@ def test_customer_changed_during_confirmation_requires_new_review(client, saved_
     expect(contact).to_have_value(updated["contact"])
 
 
-def test_incomplete_editor_load_blocks_untracked_changes_until_reload(live_page):
+def test_incomplete_editor_load_blocks_untracked_changes_until_reload(live_page, monkeypatch):
     from playwright.sync_api import expect
 
     page, base = live_page
-    script = "**/static/app.js*"
-    held = []
-    page.route(script, lambda route: held.append(route))
-    with page.expect_request(script):
-        page.goto(base + "/", wait_until="commit")
     alert = page.locator("#editor-load-error")
     controls = page.locator("#master-data[inert], #invoice-form[inert], #generate-btn[inert]")
-    expect(controls).to_have_count(3)
-    expect(alert).to_be_hidden()
-    # A transport abort may be retried by WebKit. Serve a definite failed load.
-    held.pop().fulfill(status=404, content_type="application/javascript", body="")
-    expect(alert).to_be_visible()
-    expect(controls).to_have_count(3)
-    page.unroute(script)
+    # WebKit can request the script more than once. Fail every attempt
+    # for the first page, then restore the real handler before reload.
+    with monkeypatch.context() as patch:
+        requested, release = hold_editor_script(page, patch, missing=True)
+        try:
+            page.goto(base + "/", wait_until="commit")
+            expect(controls).to_have_count(3)
+            assert requested.wait(5)
+            expect(alert).to_be_hidden()
+        finally:
+            release.set()
+        expect(alert).to_be_visible()
+        expect(controls).to_have_count(3)
     page.reload()
     expect(alert).to_be_hidden()
     expect(controls).to_have_count(0)
