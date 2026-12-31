@@ -74,12 +74,21 @@ class Installation:
         self._file: BinaryIO | None = None
 
     def acquire(self) -> None:
-        self._file = self.owner.open("xb+")
         try:
-            _lock(self._file)
+            stream = self.owner.open("xb+")
+        except FileExistsError:
+            # A crash can leave a marker before install_claim is saved.
+            # The caller holds the preference lock. Only the OS lock matters.
+            if self.owner.is_symlink() or not self.owner.is_file():
+                raise
+            stream = self.owner.open("rb+")
+        try:
+            _lock(stream)
         except Exception:
-            self.close()
+            # Never unlink the marker of another live process.
+            stream.close()
             raise
+        self._file = stream
 
     def close(self) -> None:
         stream, self._file = self._file, None

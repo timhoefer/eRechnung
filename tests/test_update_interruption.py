@@ -213,3 +213,36 @@ def test_windows_setup_survives_download_consent_toggle(client, conn, key, monke
     stale = {"version": NEW, "job": app._downloads.job.identity}
     assert client.post(INSTALL, headers=LOCAL, json=stale).status_code == 409
     app.app.config["UPDATE_INSTALLER"].install.assert_not_called()
+
+
+def test_stale_owner_before_claim_allows_new_click(client, monkeypatch):
+    enable(client)
+    installation = update_installation.Installation(app.BASE, app._downloads.job.package.approval)
+    # A previous process created its marker and died before writing install_claim.
+    installation.owner.touch(exist_ok=False)
+    assert "install_claim" not in updates.read_state(app.BASE / "update-check.json")
+    restart(client, monkeypatch)
+    wait()
+    assert client.get(STATUS).json["download"] == "ready"
+    assert client.post(INSTALL, headers=LOCAL, json=confirmation(client)).status_code == 202
+    wait()
+    assert client.get(STATUS).json["download"] == "queued"
+    assert installation.outcome() == "active"
+    app._downloads.finish(app.app.config["UPDATE_INSTALLER"], app._current_package)
+    app.app.config["UPDATE_INSTALLER"].finish_install.assert_called_once()
+    assert not installation.owner.exists()
+
+
+def test_live_owner_is_never_replaced_or_unlinked(tmp_path):
+    (tmp_path / "update-cache").mkdir()
+    first = update_installation.Installation(tmp_path, "c" * 32)
+    second = update_installation.Installation(tmp_path, "c" * 32)
+    first.acquire()
+    try:
+        with pytest.raises(OSError):
+            second.acquire()
+        second.close()
+        assert second.outcome() == "active"
+    finally:
+        first.close()
+    assert not first.owner.exists()
