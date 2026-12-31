@@ -523,7 +523,12 @@ def publish_csv(directory: Path, name: str, data: bytes) -> Path:
                 _rename_exclusive(staged, target)
                 return target
             except FileExistsError:
-                target = directory / f"{Path(name).stem} ({count}).csv"
+                stem, suffix = Path(name).stem, f" ({count}).csv"
+                # The first CSV may already fill the filesystem's name limit.
+                # Keep a readable prefix and distinguish similar long numbers.
+                if len(os.fsencode(stem + suffix)) > 255:
+                    stem = f"{stem[:32]}-{digest(os.fsencode(stem))[:16]}"
+                target = directory / (stem + suffix)
                 count += 1
 
 
@@ -652,12 +657,12 @@ def _move_to_journal(target: Path, displaced: Path, checksum: str) -> None:
         raise ArchiveError("revision_conflict", f"Archive file changed: {target.name}.")
 
 
-def _restored_versions(output: Path, hashes: dict[str, str]) -> dict[str, tuple[int, ...]]:
-    """Track every restored member across the final hash pass and journal rename."""
+def _document_versions(output: Path, hashes: dict[str, str]) -> dict[str, tuple[int, ...]]:
+    """Detect changes to an earlier file while checking the rest of the bundle."""
     try:
         return {name: validation_status.document_stamp(output / name) for name in hashes}
     except OSError as exc:
-        raise ArchiveError("changed_archive", "Restored archive files unavailable.") from exc
+        raise ArchiveError("changed_archive", "Archive files unavailable.") from exc
 
 
 def _check_published_files(output: Path, checksums: dict[str, str]) -> None:
@@ -666,7 +671,8 @@ def _check_published_files(output: Path, checksums: dict[str, str]) -> None:
             raise ArchiveError("changed_archive", f"Archive publication conflict: {name}.")
 
 
-def _finish_journal(output: Path, manifest: dict, *, restored: dict[str, tuple[int, ...]] | None = None) -> None:
+def _finish_journal(output: Path, manifest: dict, *, restored: dict[str, tuple[int, ...]] | None = None,
+                    check_revision: Callable[[], None] | None = None) -> None:
     """Commit first, then remove only unchanged files owned by this transaction.
 
     All callers have already validated the names in their manifest. An earlier
@@ -682,11 +688,16 @@ def _finish_journal(output: Path, manifest: dict, *, restored: dict[str, tuple[i
     pending.rename(completed)
     _sync_dir(output)
 
-    # Ordinary publication is repeatable while all journal copies still exist.
-    # Restore the pending name exclusively so the next attempt can repair it.
-    if manifest.get("type") not in ("deletion", "revision"):
+    # Exports and revisions can both be resumed while the staged files exist.
+    # Check again after the rename, before discarding the only recovery copy.
+    if manifest.get("type") != "deletion":
         try:
+            published = _document_versions(output, manifest["sha256"])
             _check_published_files(output, manifest["sha256"])
+            if check_revision is not None:
+                check_revision()
+            if _document_versions(output, manifest["sha256"]) != published:
+                raise ArchiveError("changed_archive", "Archive files changed during commit.")
         except (ArchiveError, OSError):
             if os.path.samestat(original, completed.lstat()):
                 _rename_exclusive(completed, pending)
@@ -694,7 +705,7 @@ def _finish_journal(output: Path, manifest: dict, *, restored: dict[str, tuple[i
             raise
 
     # For rollback of a deletion, retain a changed completed journal for recovery.
-    if restored is not None and _restored_versions(output, manifest["sha256"]) != restored:
+    if restored is not None and _document_versions(output, manifest["sha256"]) != restored:
         raise ArchiveError("changed_archive", "Restored archive files changed during commit.")
 
     # A busy file or a nonempty directory after commit must not turn a
@@ -770,9 +781,9 @@ def _rollback_deletion(output: Path, manifest: dict, expected_issuer: str) -> No
     _sync_dir(output)
     # Sync may have changed another member while we restored this bundle.
     # Keep the journal until every original and its backup are verified.
-    restored = _restored_versions(output, hashes)
+    restored = _document_versions(output, hashes)
     check_files(restored=True)
-    if _restored_versions(output, hashes) != restored:
+    if _document_versions(output, hashes) != restored:
         raise ArchiveError("changed_archive", "Restored archive files changed during verification.")
     _finish_journal(output, manifest, restored=restored)
 

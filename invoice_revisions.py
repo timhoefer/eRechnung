@@ -491,9 +491,8 @@ def recover_revision(output: Path, manifest: dict, *, expected_issuer: str) -> N
             if target.exists() or target.is_symlink():
                 _fail()
     _verify_files(output, new)
-    recheck_owner(complete=True)
-    # The number is unchanged; never rewind or consume the next number.
-    _finish_journal(output, manifest)
+    # Check history and sibling files at commit, while recovery is still possible.
+    _finish_journal(output, manifest, check_revision=lambda: recheck_owner(complete=True))
 
 
 def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file: Path,
