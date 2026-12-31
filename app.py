@@ -3326,8 +3326,16 @@ class _UpdateBackup:
             raise EditorFolderChanged
         _protection.check(DATA_DIR)
 
+    def check_snapshot(self) -> None:
+        """Abort on external changes during the final approval or native checks."""
+        self.check_current()
+        if (_protection is None or self.path is None or not upgrade_snapshot.matches_snapshot(
+                self.path, _protection.local, DATA_DIR, APP_VERSION, archive_id=self.archive_id)):
+            raise upgrade_snapshot.SnapshotError("Backup no longer covers the current archive")
+        self.check_current()
+
     @contextmanager
-    def protect(self) -> Iterator[Callable[[], None]]:
+    def protect(self) -> Iterator[_UpdateBackup]:
         """Keep the folder locked through handoff, even during a final consent check."""
         with DATA_LOCK:
             if _protection is None or self.scope != issuer_store.issuer_scope(DATA_DIR):
@@ -3342,7 +3350,7 @@ class _UpdateBackup:
                     self.path = upgrade_snapshot.create_snapshot(
                         local, DATA_DIR, APP_VERSION, archive_id=self.archive_id)
                 self.check_current()
-                yield self.check_current
+                yield self
 
 
 def _backup_before_update() -> tuple[dict, _UpdateBackup | None]:

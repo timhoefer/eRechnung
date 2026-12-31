@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import logging
 import os
 import platform
 import plistlib
@@ -19,11 +20,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from zipfile import ZipFile
 
 from app_updates import _version
+from invoice_archive import _rename_exclusive
 from version import __version__
 
 _APP = "eRechnung.app"
@@ -39,12 +42,12 @@ class _Pending:
     requirement: str
     original: os.stat_result
     incoming: os.stat_result
-    backup: os.stat_result
+    staging_dir: os.stat_result
 
     def check_current(self) -> None:
         if (_installed() != self.target
                 or not os.path.samestat(self.target.lstat(), self.original)
-                or not os.path.samestat(self.staged.parent.lstat(), self.backup)
+                or not os.path.samestat(self.staged.parent.lstat(), self.staging_dir)
                 or not os.path.samestat(self.staged.lstat(), self.incoming)):
             raise ValueError("Bundle changed during installation")
 
@@ -179,18 +182,18 @@ def _prepare(archive: Path, version: str, expected_sha256: str) -> _Pending:
     requirement = _requirement()
     _run(_CODESIGN, "--verify", "-R", requirement, f"+{os.getpid()}")
     _verify(target, __version__, requirement)
-    backup = Path(tempfile.mkdtemp(prefix=f".eRechnung-backup-{__version__}-", dir=target.parent))
-    folder = backup.lstat()
+    staging = Path(tempfile.mkdtemp(prefix=".eRechnung-stage-", dir=target.parent))
+    folder = staging.lstat()
     try:
-        _extract(archive, backup, expected_sha256)
-        staged = backup / _APP
+        _extract(archive, staging, expected_sha256)
+        staged = staging / _APP
         pending = _Pending(target, staged, version, requirement, original, staged.lstat(), folder)
         _verify(staged, version, requirement)
         _run("/usr/sbin/spctl", "--assess", "--type", "execute", "--ignore-cache", str(staged))
         pending.check_current()
         return pending
     except Exception:
-        _discard(backup, folder)
+        _discard(staging, folder)
         raise
 
 
@@ -209,10 +212,20 @@ def cancel_install() -> None:
     with _lock:
         pending, _pending = _pending, None
         if pending is not None:
-            _discard(pending.staged.parent, pending.backup)
+            _discard(pending.staged.parent, pending.staging_dir)
 
 
-def finish_install() -> None:
+def _publish_backup(pending: _Pending) -> None:
+    """Only the old, verified bundle may be advertised as a rollback copy."""
+    folder = pending.staged.parent
+    if (not os.path.samestat(folder.lstat(), pending.staging_dir)
+            or not os.path.samestat(pending.staged.lstat(), pending.original)):
+        raise OSError("Backup directory changed after exchange")
+    suffix = folder.name.removeprefix(".eRechnung-stage-")
+    _rename_exclusive(folder, folder.with_name(f".eRechnung-backup-{__version__}-{suffix}"))
+
+
+def finish_install(*, before_commit: Callable[[], None] | None = None) -> None:
     """Called after normal shutdown. Never change resources under the running UI."""
     global _pending
     with _lock:
@@ -225,8 +238,17 @@ def finish_install() -> None:
             _verify(pending.staged, pending.version, pending.requirement)
             # Allow Gatekeeper to reuse its initial assessment of unchanged code.
             _run("/usr/sbin/spctl", "--assess", "--type", "execute", str(pending.staged))
+            if before_commit is not None:
+                before_commit()
             pending.check_current()
             _swap(pending.target, pending.staged)
         except Exception:
-            _discard(pending.staged.parent, pending.backup)
+            _discard(pending.staged.parent, pending.staging_dir)
             raise
+
+        # From here the stage contains the previous app. Never discard it,
+        # even if publishing its recovery name fails after a successful swap.
+        try:
+            _publish_backup(pending)
+        except OSError:
+            logging.getLogger(__name__).warning("Previous app retained under its staging name")

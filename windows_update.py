@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from version import __version__
@@ -176,7 +177,7 @@ def cancel_install() -> None:
             _discard(staged)
 
 
-def finish_install() -> None:
+def finish_install(*, before_commit: Callable[[], None] | None = None) -> None:
     """Called after the user closes the WebView, never on a forced shutdown."""
     global _pending
     with _lock:
@@ -188,6 +189,8 @@ def finish_install() -> None:
             if not supported():
                 raise OSError("Windows installation changed")
             _check_digest(staged, digest)
+            if before_commit is not None:
+                before_commit()
             command = _command(_ON_EXIT)
             env = dict(os.environ, ERECHNUNG_SETUP=str(staged), ERECHNUNG_SHA256=digest,
                        ERECHNUNG_TARGET=str(Path(sys.executable).parent), ERECHNUNG_PARENT=str(os.getpid()))

@@ -63,7 +63,14 @@ def local(tmp_path, monkeypatch):
     monkeypatch.setattr(update, "_installed", lambda: target)
     monkeypatch.setattr(update, "_pending", None)
     monkeypatch.setattr(update.platform, "mac_ver", lambda: ("14.0.1", (), "arm64"))
-    state.swap = Mock()
+    def exchange(old, new):
+        # Mimic the bundle exchange only inside the synthetic test install.
+        parked = root / "parked.app"
+        old.rename(parked)
+        new.rename(old)
+        parked.rename(new)
+
+    state.swap = Mock(side_effect=exchange)
     monkeypatch.setattr(update, "_swap", state.swap)
 
     def simulate(command, **opts):
@@ -77,7 +84,7 @@ def local(tmp_path, monkeypatch):
         if command[0] == "/usr/bin/ditto":
             package, folder = map(Path, command[-2:])
             assert package.parent == folder and package.read_bytes() == archive.read_bytes()
-            assert folder.parent == target.parent and folder.name.startswith(".eRechnung-backup-1.2.3-")
+            assert folder.parent == target.parent and folder.name.startswith(".eRechnung-stage-")
             bundle(folder, "1.2.4", **state.changes)
         return subprocess.CompletedProcess(command, 0, stderr=state.identity)
 
@@ -87,6 +94,33 @@ def local(tmp_path, monkeypatch):
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def version_of(bundle):
+    return plistlib.loads((bundle / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
+
+
+def test_interrupted_preparation_is_never_an_app_backup(local):
+    update.install(local.archive, "1.2.4", digest(local.archive))
+    update._pending = None  # Simulate interruption, with no inherited approval.
+    assert update.supported()
+    update.finish_install()
+    assert version_of(local.target) == "1.2.3"
+    assert not list(local.target.parent.glob(".eRechnung-backup-*"))
+    assert len(list(local.target.parent.glob(".eRechnung-stage-*"))) == 1
+    local.swap.assert_not_called()
+
+
+def test_preserve_old_app_if_backup_publication_fails(local):
+    update.install(local.archive, "1.2.4", digest(local.archive))
+    stage = update._pending.staged
+    suffix = stage.parent.name.removeprefix(".eRechnung-stage-")
+    existing = stage.parent.with_name(f".eRechnung-backup-1.2.3-{suffix}")
+    existing.mkdir()
+    update.finish_install()
+    assert existing.is_dir() and not list(existing.iterdir())
+    assert version_of(stage) == "1.2.3"
+    assert version_of(local.target) == "1.2.4"
 
 
 def test_verifies_process_original_and_candidate_then_swaps_only_on_exit(local):
@@ -102,7 +136,10 @@ def test_verifies_process_original_and_candidate_then_swaps_only_on_exit(local):
     local.swap.assert_called_once()
     old, staged = local.swap.call_args.args
     assert old == local.target and staged.name == old.name
-    assert list(staged.parent.iterdir()) == [staged]
+    assert not staged.parent.exists()
+    backup, = old.parent.glob(".eRechnung-backup-1.2.3-*/eRechnung.app")
+    assert version_of(backup) == "1.2.3"
+    assert version_of(old) == "1.2.4"
     assert local.calls[0][-1] == f"+{os.getpid()}"
     assert local.calls[prepared - 1] == ("/usr/sbin/spctl", "--assess", "--type", "execute",
                                          "--ignore-cache", str(staged))

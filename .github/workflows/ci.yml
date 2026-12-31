@@ -114,5 +114,11 @@ jobs:
           brew install pango
           python -m venv .venv
           .venv/bin/python -m pip install -r requirements.txt -r requirements-build.txt pypdf==6.12.2
+      - name: Check native quit and update cancellation on macOS
+        env:
+          DYLD_FALLBACK_LIBRARY_PATH: /opt/homebrew/lib
+          ERECHNUNG_TEST_MODE: "1"
+          ERECHNUNG_REQUIRE_NATIVE: "1"
+        run: .venv/bin/python -m unittest discover -s tests -p test_macos_quit.py
       - name: Build and test Apple Silicon DMG and ZIP
         run: ./build_macos.sh
