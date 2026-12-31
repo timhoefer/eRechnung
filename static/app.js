@@ -882,6 +882,11 @@ function restoreItemUnit(select, code) {
 // Sichtbares Label aus der aktuellen Auswahl des versteckten <select> übernehmen.
 function syncUnitDisplay(select) {
   if (!select) return;
+  if (select.id === "bank-account-select") {
+    const button = select.parentElement.querySelector(".unitsel-btn");
+    if (window.EditorAccounts.needsSelection(select)) button.setAttribute("aria-invalid", "true");
+    else button.removeAttribute("aria-invalid");
+  }
   const opt = select.options[select.selectedIndex];
   const span = select.parentElement.querySelector(".unitsel-label");
   if (!span || !opt) return;
@@ -974,7 +979,7 @@ let languageHandoff = false;
 // Inert leaves values available to FormData, unlike disabled controls. The
 // export button can still explicitly supersede a slow language redirect.
 const editorControls = "#form-content, #settings-pane, #design-open, #preview-expand, #format-trigger, " +
-  ".combo-menu, #settings-toggle, #undo-toast";
+  ".combo-menu, #settings-toggle, #preview-bank-notice button, #undo-toast";
 function setEditorBusy(busy, allowLanguage = false) {
   for (const el of document.querySelectorAll(editorControls + (allowLanguage ? "" : ", .langswitch a"))) {
     el.inert = busy;

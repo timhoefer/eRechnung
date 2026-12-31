@@ -76,7 +76,9 @@ def test_removing_selected_extra_account_requires_confirming_the_remaining_accou
     choose_bank(page, SECOND["bank_name"])
     page.locator(".acct-remove").click()
     select = page.locator("#bank-account-select")
+    picker = page.locator("#bank-select-wrap .unitsel-btn")
     expect(select).to_have_value("bank:v1:unresolved")
+    expect(picker).to_have_attribute("aria-invalid", "true")
     expect(page.locator("#bank-select-wrap")).to_be_visible()
     page.locator("#generate-btn").click()
     with page.expect_navigation() as rejected:
@@ -84,7 +86,9 @@ def test_removing_selected_extra_account_requires_confirming_the_remaining_accou
     assert rejected.value.status == 422
     assert not list(app.OUTPUT_DIR.glob("*.json"))
     expect(select).to_have_value("bank:v1:unresolved")
+    expect(picker).to_have_attribute("aria-invalid", "true")
     choose_bank(page, SELLER["bank_name"])
+    expect(picker).not_to_have_attribute("aria-invalid", "true")
     assert submit_invoice(page) == 200
     (archive,) = app.OUTPUT_DIR.glob("*.json")
     assert json.loads(archive.read_bytes())["invoice"]["bank_account"] == account_key(seller_accounts(seller)[0])

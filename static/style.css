@@ -10,6 +10,7 @@
   --bg: #ffffff;
   --font: "IBM Plex Sans", -apple-system, "Helvetica Neue", Arial, sans-serif;
   --button-label-offset: 1px;
+  --field-padding-y: 8px;
   --card: #fff;
   --line: #e2e4e8;
   --ink: #1c2024;
@@ -238,8 +239,14 @@ label.new-row { grid-column: 1; }  /* erzwingt Zeilenumbruch im Grid */
 }
 h3.form-section:first-child { margin-top: 4px; }
 input, select, textarea {
-  font: inherit; font-size: var(--text-base); color: var(--ink); padding: 8px 10px;
+  font: inherit; font-size: var(--text-base); color: var(--ink); padding: var(--field-padding-y) 10px;
   border: 1px solid var(--line); border-radius: 8px; background: var(--card); width: 100%;
+}
+/* Native date editors add browser-specific padding. Match a single text line
+   plus the field padding and border, leaving the inner editor room to center. */
+.grid > label > input[type="date"] {
+  height: calc(1.5em + 2 * (var(--field-padding-y) + 1px));
+  padding-block: 0;
 }
 textarea { resize: vertical; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
@@ -533,6 +540,9 @@ button.secondary:hover { background: var(--surface-2-h); }
 .acct-head[data-kind="iban"] .f-bank { grid-column: span 2; }
 .bank-select[hidden] { display: none; }
 .bank-select .unitsel { display: block; }
+.bank-select .unitsel-btn { display: block; padding-block: var(--field-padding-y); padding-left: 10px; }
+.bank-select .unitsel-btn[aria-invalid="true"] { border-color: var(--err); background: var(--field-err); }
+.bank-select .unitsel-btn[aria-invalid="true"]:focus { outline-color: var(--err); }
 .actions { display: flex; align-items: center; gap: 12px; margin: 20px auto; }
 .result-note { max-width: 1080px; margin: 0 auto 10px; padding: 0 23px; box-sizing: border-box; }
 .actions .spacer { flex: 1; }
@@ -787,6 +797,12 @@ input[type="file"] { border: 1px dashed var(--line); padding: 14px; width: 100%;
   border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow: hidden;
 }
 .preview-note { flex: 0 0 auto; margin: calc(var(--preview-gap) + 4px) 4px 0; font-size: var(--text-sm); color: var(--muted); line-height: 1.45; text-align: center; }
+.preview-bank-notice:not([hidden]) {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 2px 12px; flex-wrap: wrap;
+  flex: none; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--surface);
+  color: var(--ink); font-size: var(--text-sm); line-height: 1.4;
+}
+.preview-bank-notice button { white-space: nowrap; font-size: inherit; }
 .preview-pages-hint { font-weight: 400; color: var(--muted); opacity: .85; }
 .preview-head {
   padding: var(--preview-gap) 16px; font-size: var(--text-sm); font-weight: 600; color: var(--muted);

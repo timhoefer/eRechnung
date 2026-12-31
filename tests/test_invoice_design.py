@@ -6,7 +6,7 @@ from itertools import product
 from pathlib import Path
 
 import pytest
-from helpers import export_invoice
+from helpers import configure_test_store, export_invoice
 from PIL import Image
 from pypdf import PdfReader
 from weasyprint import HTML
@@ -24,13 +24,9 @@ FORM = {"number": "DESIGN-1", "issue_date": "2026-11-29", "due_date": "2026-12-1
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(m, "SELLER_FILE", tmp_path / "seller.json")
-    monkeypatch.setattr(m, "CUSTOMERS_FILE", tmp_path / "customers.json")
-    monkeypatch.setattr(m, "OUTPUT_DIR", tmp_path / "output")
-    monkeypatch.setattr(m, "DATA_DIR", tmp_path)
-    (tmp_path / "output").mkdir()
+    root = configure_test_store(monkeypatch, tmp_path / "data", config=tmp_path / "config.json")
     m._write_json(m.SELLER_FILE, SELLER)
-    other = tmp_path / "issuers" / OTHER
+    other = root / "issuers" / OTHER
     (other / "output").mkdir(parents=True)
     m._write_json(other / "seller.json", SELLER | {"name": "Other GmbH"})
     return m.app.test_client()

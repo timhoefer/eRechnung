@@ -75,6 +75,7 @@ from invoice_archive import (
 )
 from invoice_core import (
     UNITS,
+    UNRESOLVED_ACCOUNT_KEY,
     BankSelectionError,
     DuplicateBankAccount,
     account_key,
@@ -1827,7 +1828,7 @@ def _submitted_bank_key(form, seller: dict) -> str:
 
 
 def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=None, seller_override=None,
-              exporting: bool = False):
+              exporting: bool = False, visual_preview: bool = False):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
     # Both export and the embedded-XML preview use validated inputs. Only
     # export restores the form and highlights errors in individual fields.
@@ -1856,14 +1857,18 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
     if design != invoice_design.DEFAULT:
         inv["design"] = design
     buyer = buyer_from_form(form)
-    bank = select_account(seller, inv["bank_account"], strict=True)
+    # Only the visual editor may omit a pending payment choice. An empty
+    # key would silently use the first account. Keep the placeholder intact.
+    bank_pending = visual_preview and inv["bank_account"] == UNRESOLVED_ACCOUNT_KEY
+    bank = None if bank_pending else select_account(seller, inv["bank_account"], strict=True)
     if bank:
         inv["bank_account"] = account_key(bank)
     data = {"seller": seller, "buyer": buyer, "invoice": inv, "items": items, "bank": bank}
 
     try:
         html, (line_total, discount, tax_basis, tax_total, grand_total, treatment) = \
-            render_invoice_preview(seller, buyer, inv, items, mode=form.get("_full") or "")
+            render_invoice_preview(seller, buyer, inv, items, mode=form.get("_full") or "",
+                                   bank_pending=bank_pending)
         prepaid, due_amount = payment_amounts(grand_total, inv["prepaid"])
     except ArithmeticError:
         # Valid individual inputs may exceed the supported range in aggregate.
@@ -2165,8 +2170,11 @@ def _preview_revision(data: dict) -> str:
 @app.route("/preview-html", methods=["POST"])
 def preview_html():
     """Live-HTML-Vorschau (gleiches Layout wie das PDF), für das Panel rechts."""
-    data, html, _ = _assemble(request.form)
-    return Response(html, mimetype="text/html", headers={"X-Preview-Revision": _preview_revision(data)})
+    data, html, _ = _assemble(request.form, visual_preview=request.form.get("_full") == "mini")
+    headers = {"X-Preview-Revision": _preview_revision(data)}
+    if data["invoice"]["bank_account"] == UNRESOLVED_ACCOUNT_KEY:
+        headers["X-Preview-Bank-Pending"] = "1"
+    return Response(html, mimetype="text/html", headers=headers)
 
 
 def _design_issuer():
@@ -2308,7 +2316,7 @@ def design_preview():
         for key, value in {"quantity": "2", "unit": "HUR", "unit_price": "95", "item_start": "", "item_end": "", "item_discount": "0"}.items():
             form.setlist(key, [value] * count)
     form["_full"] = "designer"
-    _, html, _ = _assemble(form, design_override=settings, seller_override=seller)
+    _, html, _ = _assemble(form, design_override=settings, seller_override=seller, visual_preview=True)
     if request.form.get("design_pdf") == "1":
         return Response(render_html_pdf(html), mimetype="application/pdf")
     if request.form.get("design_pages") == "1":
@@ -2352,7 +2360,7 @@ def preview_pdf():
     Erzeugung (die Seitenumbrüche sind identisch; nur das XML fehlt). Rendert auch
     ohne Positionen das Template (wie die Mini-Vorschau)."""
     try:
-        data, html, _ = _assemble(request.form)
+        data, html, _ = _assemble(request.form, visual_preview=True)
         pdf, pages = render_html_pdf_with_pages(html)
     except Exception:
         logger.debug("preview_pdf render failed (meist unvollständige Eingabe)", exc_info=True)

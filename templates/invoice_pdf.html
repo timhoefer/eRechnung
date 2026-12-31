@@ -14,6 +14,10 @@
     src: url("static/fonts/{{ design.font_files[0 if weight == 400 else 1] }}"); }
   {% endfor %}
   @page { size: A4; margin: 22mm 18mm 24mm 18mm;
+    {% if bank_pending %}
+    @top-center { content: "{{ ti.preview_without_bank|css_string }}";
+      font-family: "{{ design.family }}"; font-size: 10pt; font-weight: 600; color: #885206; }
+    {% endif %}
     @bottom-center { content: "{{ ti.invoice }} {{ inv.number|css_string }} · {{ ti.pdf_page }} " counter(page) " {{ ti.pdf_of }} " counter(pages);
       font-family: "{{ design.family }}"; font-size: 7pt; color: #666;{% if '  ' in inv.number|string %} white-space: pre-wrap;{% endif %} } }
   * { box-sizing: border-box; }
