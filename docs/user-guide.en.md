@@ -56,12 +56,13 @@ version. The app caches the package under `update-cache` next to `config.json`.
 
 **Install now** appears once eRechnung has verified the signed package details
 and the downloaded file. Save your work in all windows and confirm installation.
-The app backs up your active data folder before installation. If the backup fails
-or the active folder has changed, installation stops. After a successful backup,
-the app checks the platform signature and prepares the update. Once prompted,
-quit the app yourself and reopen it when installation finishes. Turn off automatic
-downloads before quitting to cancel a pending installation. A forced exit
-requires fresh confirmation.
+The app backs up your active data folder, checks the platform signature and
+prepares the update. When prompted, quit the app yourself. On exit, the app
+backs up any changes since confirmation. If the backup fails or the active
+folder has changed, installation stops. Reopen the app when installation finishes.
+
+Turn off automatic downloads before quitting to cancel a pending installation.
+A forced exit requires fresh confirmation.
 
 If several instances of eRechnung are open, only one can queue the verified
 package for installation. If the handoff fails when you quit, the app shows

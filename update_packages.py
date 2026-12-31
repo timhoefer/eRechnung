@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from http.client import HTTPSConnection
 from pathlib import Path
@@ -159,6 +160,9 @@ def _fetch(job: _Job, destination: Path, approved: Callable[[], bool]) -> None:
             conn.close()
 
 
+_ArchiveGuard = Callable[[], AbstractContextManager[Callable[[], None] | None]]
+
+
 @dataclass
 class _Job:
     package: Package
@@ -169,6 +173,7 @@ class _Job:
     worker: threading.Thread | None = None
     cancel_install: Callable[[], None] | None = None
     record_failure: Callable[[], None] | None = None
+    protect_archive: _ArchiveGuard | None = None
 
     @property
     def cache(self) -> Path:
@@ -252,7 +257,8 @@ class Downloads:
             job.state = state
 
     def install(self, package: Package, identity: str, adapter: Any, approved: Callable[[], bool],
-                claim: Callable[[], None], record_failure: Callable[[], None]) -> bool:
+                claim: Callable[[], None], record_failure: Callable[[], None],
+                protect_archive: _ArchiveGuard) -> bool:
         with self.lock:
             job = self.job
             if not job or job.identity != identity or job.package != package or job.state != "ready" or not approved():
@@ -261,6 +267,7 @@ class Downloads:
                 return False
             claim()
             job.record_failure = record_failure
+            job.protect_archive = protect_archive
             job.state = "installing"
             job.worker = threading.Thread(target=self._install, args=(job, adapter, approved), daemon=False)
             job.worker.start()
@@ -323,9 +330,15 @@ class Downloads:
         try:
             if job.package != approved() or job.cancelled.is_set():
                 return
-            with _approval_lock(job.base):
+            if job.protect_archive is None:
+                raise RuntimeError("Missing update archive guard")
+            # Late writes have now drained. Protect them without holding the
+            # approval lock, then recheck consent while the folder stays locked.
+            with job.protect_archive() as check_archive, _approval_lock(job.base):
                 if job.package != approved() or job.cancelled.is_set():
                     return
+                if check_archive:
+                    check_archive()
                 handed_off = True
                 adapter.finish_install()
                 finished = True

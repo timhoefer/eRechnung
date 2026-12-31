@@ -3,8 +3,11 @@ import base64
 import hashlib
 import io
 import json
+import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
+from zipfile import ZipFile
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -15,6 +18,7 @@ from test_browser_workflows import browser_session
 import app
 import app_updates as updates
 import update_packages as packages
+import upgrade_snapshot
 
 PREF = "/updates/preference"
 START = "/updates/startup"
@@ -131,11 +135,9 @@ def test_explicit_download_then_explicit_install(client, conn):
     conn.assert_called_once()
 
 
-@pytest.mark.parametrize("case", ["ready", "stale", "failed", "uninitialized"])
-def test_install_requires_current_archive_backup(client, monkeypatch, case):
+@pytest.fixture
+def protected(client, monkeypatch):
     from test_issuer_profiles import SELLER
-
-    import upgrade_snapshot
 
     # Simulate the protected desktop installation exclusively in the test store.
     monkeypatch.setattr(app, "BASE", app.DATA_DIR)
@@ -144,6 +146,12 @@ def test_install_requires_current_archive_backup(client, monkeypatch, case):
     app._write_json(app.SELLER_FILE, SELLER)
     assert app._open_configured_archive()
     assert client.get("/").status_code == 200
+    return client
+
+
+@pytest.mark.parametrize("case", ["ready", "stale", "failed", "uninitialized"])
+def test_install_requires_current_archive_backup(protected, monkeypatch, case):
+    client = protected
     before = upgrade_snapshot.available_snapshots(app.BASE)
     assert len(before) == 1
     enable(client)
@@ -169,6 +177,120 @@ def test_install_requires_current_archive_backup(client, monkeypatch, case):
         assert upgrade_snapshot.available_snapshots(app.BASE) == before
         assert confirmation(client) == approved
         adapter.install.assert_not_called()
+
+
+@pytest.fixture
+def queued_update(protected):
+    enable(protected)
+    headers = LOCAL | {"X-Data-Scope": app.issuer_scope()}
+    assert protected.post(INSTALL, json=confirmation(protected), headers=headers).status_code == 202
+    wait()
+    assert protected.get(STATUS).json["download"] == "queued"
+    return app.app.config["UPDATE_INSTALLER"]
+
+
+@pytest.mark.parametrize("change", ["unchanged", "seller", "new_file", "deleted_backup"])
+def test_shutdown_uses_verified_backup_of_last_writes(queued_update, change):
+    before = set(upgrade_snapshot.available_snapshots(app.BASE))
+    assert len(before) == 2
+    if change == "seller":
+        # A sync client may preserve both size and modification time.
+        stamp = app.SELLER_FILE.stat()
+        seller = json.loads(app.SELLER_FILE.read_bytes())
+        seller["name"] = seller["name"].upper()
+        app._write_json(app.SELLER_FILE, seller)
+        os.utime(app.SELLER_FILE, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        assert app.SELLER_FILE.stat().st_size == stamp.st_size
+    elif change == "new_file":
+        (app.OUTPUT_DIR / "saved.pdf").write_bytes(b"synthetic late export")
+    elif change == "deleted_backup":
+        for path in before:
+            path.unlink()
+
+    app._downloads.finish(queued_update, app._current_package)
+    queued_update.finish_install.assert_called_once()
+    after = set(upgrade_snapshot.available_snapshots(app.BASE))
+    if change == "unchanged":
+        assert after == before
+    else:
+        latest, = after - before
+        assert upgrade_snapshot.verify_snapshot(latest)["archive_id"] == app._protection.active
+        with ZipFile(latest) as backup:
+            assert backup.read("data/seller.json") == app.SELLER_FILE.read_bytes()
+            if change == "new_file":
+                assert backup.read("data/output/saved.pdf") == b"synthetic late export"
+
+
+@pytest.mark.parametrize("case", [
+    "moved", "moved_offline", "external_move", "lost_guard", "pending", "failed", "after_verify", "before_handoff",
+])
+def test_shutdown_rejects_another_or_unprotected_archive(queued_update, client, tmp_path, monkeypatch, case):
+    scope = app.issuer_scope()
+    other = tmp_path / "new"
+    if case.startswith("moved"):
+        assert app.set_data_dir(str(other)) == (True, "data_dir_ok")
+        assert scope != app.issuer_scope()
+        assert client.post("/updates/backup", headers={"X-Data-Scope": scope}).status_code == 409
+        app._write_json(app.SELLER_FILE, {"name": "Other archive"})
+        if case == "moved_offline":
+            other.rename(tmp_path / "offline")
+    elif case == "external_move":
+        app._write_json(app.CONFIG_FILE, {"data_dir": str(other)})
+    elif case == "lost_guard":
+        monkeypatch.setattr(app, "_protection", None)
+    elif case == "pending":
+        monkeypatch.setattr(app._config_state, "pending_move", app.CONFIG_FILE)
+    elif case == "failed":
+        app._write_json(app.CUSTOMERS_FILE, [])
+    elif case in {"after_verify", "before_handoff"}:
+        # A mount can be replaced without respecting advisory locks.
+        lock = packages._approval_lock
+
+        def replace_output(*args, **kwargs):
+            app.OUTPUT_DIR.rename(tmp_path / "offline-output")
+            app.OUTPUT_DIR.mkdir()
+            return False if case == "after_verify" else lock(*args, **kwargs)
+
+        if case == "after_verify":
+            monkeypatch.setattr(upgrade_snapshot, "matches_snapshot", replace_output)
+        else:
+            monkeypatch.setattr(packages, "_approval_lock", replace_output)
+    create = Mock(side_effect=upgrade_snapshot.SnapshotError())
+    monkeypatch.setattr(upgrade_snapshot, "create_snapshot", create)
+    with pytest.raises((OSError, upgrade_snapshot.SnapshotError)):
+        app._downloads.finish(queued_update, app._current_package)
+    assert create.call_count == (1 if case == "failed" else 0)
+    queued_update.finish_install.assert_not_called()
+    queued_update.cancel_install.assert_called_once()
+    assert client.get(STATUS).json["download"] == "install_failed"
+
+
+def test_revoke_consent_while_waiting_for_final_snapshot(queued_update, client, monkeypatch):
+    app._write_json(app.CUSTOMERS_FILE, [])
+    started, resume = threading.Event(), threading.Event()
+    create = upgrade_snapshot.create_snapshot
+
+    def slow(*args, **kwargs):
+        started.set()
+        assert resume.wait(10)
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(upgrade_snapshot, "create_snapshot", slow)
+    downloads = app._downloads
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        finished = pool.submit(downloads.finish, queued_update, app._current_package)
+        try:
+            assert started.wait(5)
+            # The other instance shares the settings file but has its own queue.
+            monkeypatch.setattr(app, "_downloads", packages.Downloads())
+            opt_out = pool.submit(client.post, PREF, headers=LOCAL, json={"enabled": True, "download": False})
+            assert opt_out.result(timeout=3).status_code == 200
+        finally:
+            resume.set()
+        finished.result(timeout=5)
+    queued_update.finish_install.assert_not_called()
+    queued_update.cancel_install.assert_called_once()
+    assert client.get(STATUS).json["download"] == "off"
 
 
 def test_recheck_on_second_session_and_after_cache_change(client, conn, monkeypatch):

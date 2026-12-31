@@ -57,13 +57,15 @@ Ordner `update-cache` neben `config.json`.
 
 Die Schaltfläche **Jetzt installieren** erscheint erst nach Prüfung der signierten
 Paketangaben und der heruntergeladenen Datei. Speichere deine Arbeit in allen
-Fenstern und bestätige die Installation. Die App sichert den aktiven Datenordner
-vor der Installation. Wenn die Sicherung fehlschlägt oder der Datenordner
-inzwischen gewechselt hat, bricht sie ab. Anschließend prüft sie die
-Systemsignatur und bereitet das Update vor. Beende eRechnung nach dem Hinweis selbst und öffne die
-App nach der Installation erneut. Schalte automatische Downloads vor dem Beenden
-aus, um eine vorgemerkte Installation zu verwerfen. Nach einem erzwungenen Abbruch
-ist eine neue Bestätigung erforderlich.
+Fenstern und bestätige die Installation. Die App sichert den aktiven Datenordner,
+prüft die Systemsignatur und bereitet das Update vor. Beende eRechnung nach dem
+Hinweis selbst. Beim Beenden sichert die App zwischenzeitliche Änderungen erneut.
+Wenn die Sicherung fehlschlägt oder der Datenordner gewechselt wurde, bricht sie
+die Installation ab. Öffne eRechnung nach der Installation erneut.
+
+Um eine vorgemerkte Installation zu verwerfen, schalte automatische Downloads
+vor dem Beenden aus. Nach einem erzwungenen Abbruch ist eine neue Bestätigung
+erforderlich.
 
 Wenn mehrere Instanzen von eRechnung geöffnet sind, kann nur eine davon das
 geprüfte Paket zur Installation vormerken. Scheitert die Übergabe beim Beenden,

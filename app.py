@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import date, timedelta
 from http.client import HTTPException
@@ -3037,7 +3037,7 @@ def install_update():
     # A cached notice or an earlier manual download link is no substitute for
     # protecting the latest data. Do this before claiming the installation,
     # without blocking another window from revoking its download consent.
-    backup = _backup_before_update()
+    backup, confirmed = _backup_before_update()
     if not backup["ok"]:
         return backup, 409 if backup["error"] == "scope" else 503
     path = BASE / "update-check.json"
@@ -3061,7 +3061,8 @@ def install_update():
                 _write_json(path, dict(state, install_claim=package.approval))
 
             if not _downloads.install(package, data["job"], app.config["UPDATE_INSTALLER"],
-                                      lambda: _current_package() == package, claim, record_failure):
+                                      lambda: _current_package() == package, claim, record_failure,
+                                      protect_archive=confirmed.protect if confirmed else nullcontext):
                 abort(409)
     except (OSError, ArchiveError):
         return {"error": "storage"}, 503
@@ -3248,7 +3249,7 @@ def check_updates(automatic: bool = False):
     # A passive notice must never create a new archive copy on every launch.
     # Manual checks still protect the selected folder before exposing the link.
     if not automatic and info["update_available"] and _protection is not None:
-        result = _backup_before_update()
+        result, _ = _backup_before_update()
         if not result["ok"]:
             if result["error"] == "scope":
                 return result, 409
@@ -3259,32 +3260,65 @@ def check_updates(automatic: bool = False):
     return info
 
 
-def _backup_before_update() -> dict:
-    """Check the current archive again after any network activity has finished."""
+@dataclasses.dataclass
+class _UpdateBackup:
+    """The installation may only use the archive confirmed by the user."""
+    scope: str
+    archive_id: str
+    path: Path | None = None
+
+    def check_current(self) -> None:
+        if (not _archive_initialized or _protection is None or self.archive_id != _protection.active
+                or self.scope != issuer_store.issuer_scope(DATA_DIR)
+                or _selection_error() or _config_state.pending_move == CONFIG_FILE):
+            raise EditorFolderChanged
+        _protection.check(DATA_DIR)
+
+    @contextmanager
+    def protect(self) -> Iterator[Callable[[], None]]:
+        """Keep the folder locked through handoff, even during a final consent check."""
+        with DATA_LOCK:
+            if _protection is None or self.scope != issuer_store.issuer_scope(DATA_DIR):
+                raise EditorFolderChanged
+            with data_lock(DATA_DIR), config_lock(CONFIG_FILE):
+                self.check_current()
+                local = _protection.local
+                if self.path is None or not upgrade_snapshot.matches_snapshot(
+                        self.path, local, DATA_DIR, APP_VERSION, archive_id=self.archive_id):
+                    # A sync or remount can also change the folder during verification.
+                    self.check_current()
+                    self.path = upgrade_snapshot.create_snapshot(
+                        local, DATA_DIR, APP_VERSION, archive_id=self.archive_id)
+                self.check_current()
+                yield self.check_current
+
+
+def _backup_before_update() -> tuple[dict, _UpdateBackup | None]:
+    """Keep local paths and archive identities out of HTTP responses."""
     ui = translate(get_ui_lang(request))
     try:
         with DATA_LOCK:
             if not _archive_initialized:
-                return {"ok": False, "error": "scope", "message": ui["data_dir_changed"]}
+                raise EditorFolderChanged
             if _protection is None:
-                return {"ok": True, "backup": ""}
-            with data_lock(DATA_DIR), config_lock(CONFIG_FILE):
-                if (_selection_error() or _config_state.pending_move == CONFIG_FILE
-                        or request.headers.get("X-Data-Scope") != issuer_scope()):
-                    return {"ok": False, "error": "scope", "message": ui["data_dir_changed"]}
-                _protection.check(DATA_DIR)
-                upgrade_snapshot.create_snapshot(_protection.local, DATA_DIR, APP_VERSION,
-                                                 archive_id=_protection.active)
-                return {"ok": True, "backup": ui["backup_done"]}
+                return {"ok": True, "backup": ""}, None
+            scope = request.headers.get("X-Data-Scope")
+            if not scope or not _protection.active:
+                raise EditorFolderChanged
+            backup = _UpdateBackup(scope, _protection.active)
+            with backup.protect():
+                return {"ok": True, "backup": ui["backup_done"]}, backup
+    except EditorFolderChanged:
+        return {"ok": False, "error": "scope", "message": ui["data_dir_changed"]}, None
     except (archive_guard.ArchiveMismatch, upgrade_snapshot.SnapshotError, OSError,
             ValueError, ArchiveError, issuer_store.IssuerError):
-        return {"ok": False, "error": "backup", "message": ui["backup_failed"]}
+        return {"ok": False, "error": "backup", "message": ui["backup_failed"]}, None
 
 
 @app.post("/updates/backup")
 def update_backup():
     """Back up on demand before following a cached notice. No network request."""
-    result = _backup_before_update()
+    result, _ = _backup_before_update()
     if not result["ok"]:
         return result, 409 if result["error"] == "scope" else 503
     return result
