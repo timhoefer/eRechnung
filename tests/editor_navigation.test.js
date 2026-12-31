@@ -4,10 +4,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function setup() {
+function setup(UpdateChecks) {
   const events = [];
   const select = {value: "second"};
   const window = {
+    UpdateChecks,
     EditorNotifications: {error: message => events.push(message)},
     EditorDialogs: {confirm: async () => true},
     ISSUER_ID: "first", MSG_NAVIGATION_CHANGED: "changed",
@@ -33,6 +34,23 @@ function setup() {
   });
   return {events, state, navigation, select};
 }
+
+test("a failed pending preference keeps the current issuer selected", async () => {
+  let resolveSave;
+  const {events, state, navigation, select} = setup({
+    waitForPreference: () => new Promise(resolve => { resolveSave = resolve; }),
+  });
+  const switching = navigation.switchIssuer({id: "issuer-switch-form", submit: () => events.push("submit")});
+  assert.equal(navigation.pending, true);
+  assert.equal(select.disabled, true);
+  assert.equal(state.finish, undefined);
+  resolveSave(false);
+  await switching;
+  assert.equal(navigation.pending, false);
+  assert.equal(select.disabled, false);
+  assert.equal(select.value, "first");
+  assert.deepEqual(events, []);
+});
 
 for (const action of ["cancel", "reopen", "rename", "detach"]) {
   test("issuer creation checks the original dialog after saving: " + action, async () => {

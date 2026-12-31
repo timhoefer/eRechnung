@@ -129,6 +129,37 @@ def test_export_refreshes_pending_critical_notice(update_page, client, latest):
 
 
 @pytest.mark.parametrize("successful", [False, True])
+def test_load_archived_template_waits_for_optout(update_page, client, successful):
+    """Keep the editor on a failed opt-out, or open the template after saving."""
+    from playwright.sync_api import expect
+
+    page, base, fetch = update_page
+    client.post("/updates/preference", json={"enabled": True})
+    seed_archive(1)
+    with page.expect_response("**/updates/startup*"):
+        page.goto(base)
+    page.locator("#settings-toggle").click()
+    held = hold_first_request(page, "**/updates/preference")
+    box = page.locator("#auto-update-checks")
+    with page.expect_request("**/updates/preference"):
+        box.uncheck()
+    page.locator(".row-menu summary").first.click()
+    page.locator('a[data-load-invoice][href*="from="]').first.click()
+    expect(box).to_be_disabled()
+    if successful:
+        held.pop().continue_()
+        expect(page.locator('#invoice-form [name="buyer_name"]')).to_have_value("Client 0000")
+        assert app._update_preference() is False
+    else:
+        held.pop().fulfill(status=503, json={"error": "storage"})
+        expect(page.locator("#update-preference-error")).to_be_visible()
+        expect(box).to_be_checked()
+        assert app._update_preference() is True
+        assert "from=" not in page.url
+    fetch.assert_called_once()
+
+
+@pytest.mark.parametrize("successful", [False, True])
 def test_archive_recheck_waits_for_optout(update_page, client, monkeypatch, successful):
     """Standalone revalidation must preserve the choice or show a failed opt-out."""
     from playwright.sync_api import expect
