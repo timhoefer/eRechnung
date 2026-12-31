@@ -13,10 +13,14 @@ Du brauchst weder ein Konto noch ein Cloud-Abo.
 
 ## Download und Installation
 
+**Update von 1.6.3 oder älter** · Schließe die App und sichere den gesamten
+Datenordner auf einem zweiten Laufwerk. Die [lokale Sicherung](docs/user-guide.de.md#sicherungen-beim-update)
+entsteht erst beim ersten Start der neuen Version.
+
 | Dein Weg | Verfügbarkeit |
 | --- | --- |
 | [Fertige macOS-App installieren](#macos-download) | Signiertes und notarisiertes DMG für Apple Silicon |
-| [Windows-Installer](#windows-download) | Beta 1.6.3 für Windows 10/11 x64 (unsigniert) |
+| [Windows-Installer](#windows-download) | Beta 1.7.0 für Windows 10/11 x64 (unsigniert) |
 | [macOS-App selbst bauen](#macos-selbst-bauen) | Auf einem Mac mit Apple Silicon |
 | [Windows-App selbst bauen](#windows-selbst-bauen) | Experimentelle Beta aus dem Quellcode |
 | [Lokale Web-App starten](#lokale-web-app) | macOS, einschließlich Intel-Macs, und Linux |
@@ -45,9 +49,9 @@ Bis einschließlich **v1.2.1** gibt es nur das ZIP; seit **v1.3.0** zusätzlich 
 
 ### 1b. Windows: Beta herunterladen und installieren
 
-**[eRechnung für Windows herunterladen (Beta 1.6.3, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.6.3/eRechnung-1.6.3-windows-x64-beta.1-setup.exe)**
+**[eRechnung für Windows herunterladen (Beta 1.7.0, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.7.0/eRechnung-1.7.0-windows-x64-beta.1-setup.exe)**
 
-Im gemeinsamen Release **1.6.3** bleibt der Windows-Download ausdrücklich **Beta**.
+Im gemeinsamen Release **1.7.0** bleibt der Windows-Download ausdrücklich **Beta**.
 
 Für **Windows 10 und 11 (x64)**. Windows 11 auf ARM wird über die x64-Emulation
 unterstützt; es gibt noch keinen nativen ARM64-Build. Python, PDF-Erzeugung und
@@ -63,7 +67,7 @@ Fehlt Microsoft WebView2, lädt Setup die Microsoft-Runtime nach; dafür ist ein
 Internetverbindung erforderlich. Die Beta verwendet einen eigenen Standarddatenordner.
 Ein Update ersetzt die vorhandene Beta-Installation; die Deinstallation erhält deine Daten.
 
-[Release-Details und Prüfsumme](https://github.com/timhoefer/eRechnung/releases/tag/v1.6.3)
+[Release-Details und Prüfsumme](https://github.com/timhoefer/eRechnung/releases/tag/v1.7.0)
 · [Beta-Anleitung und getestete Systeme](docs/windows-beta.md).
 
 <a id="voraussetzungen"></a>
@@ -130,7 +134,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-pango
 Danach in **PowerShell** einen eigenen Checkout und die Build-Umgebung anlegen:
 
 ```powershell
-git clone --branch v1.6.3 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
+git clone --branch v1.7.0 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
 cd eRechnung-windows-beta
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-build-windows.txt
