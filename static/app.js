@@ -605,7 +605,7 @@ function fillCustomer(idx, sameCustomer = false) {
   const termEl = document.querySelector('[name="buyer_payment_term_days"]');
   const days = paymentTermDays(c.payment_term_days) ?? 14;
   if (termEl) termEl.value = days;
-  if (!sameCustomer) applyCustomerTerm(days);
+  applyCustomerTerm(days, sameCustomer);
   updateCustomerActions();
 }
 
@@ -617,13 +617,23 @@ function paymentTermDays(value) {
   return Number.isSafeInteger(days) && days >= 0 ? days : null;
 }
 
-function applyCustomerTerm(days) {
-  // Selecting, clearing or deleting a customer must not change an archived deadline.
-  if (!window.CORRECTION_SOURCE && !window.REVISION_TICKET) setDueDateFromTerm(days);
+function applyCustomerTerm(days, sameCustomer = false) {
+  // A new buyer normally sets a new deadline. Archive dates belong to the
+  // document, so undo the discarded term even on a switch to another buyer.
+  const archived = window.CORRECTION_SOURCE || window.REVISION_TICKET;
+  if (!archived && !sameCustomer) setDueDateFromTerm(days);
+  else if (dueBeforeTerm?.value) {
+    const [original, date] = dueBeforeTerm.value.split("/");
+    if (date !== undefined && (!sameCustomer || original === String(days))) {
+      setDateValue(document.querySelector('[name="due_date"]'), date);
+    } else setDueDateFromTerm(days);
+  }
+  if (dueBeforeTerm) dueBeforeTerm.value = "";
 }
 
 // "Fällig am" aus Rechnungsdatum + Zahlungsziel (Tage) berechnen.
-function setDueDateFromTerm(days) {
+const dueBeforeTerm = document.querySelector('[name="due_before_term"]');
+function setDueDateFromTerm(days, termEdited = false) {
   const issue = document.querySelector('[name="issue_date"]');
   const due = document.querySelector('[name="due_date"]');
   if (!issue || !due || !issue.value) return;
@@ -631,6 +641,14 @@ function setDueDateFromTerm(days) {
   // Sommerzeit-Differenzen einen Tag verrutschen (10.06.+30 -> 09.07. statt 10.07.).
   const d = new Date(issue.value + "T00:00:00Z");
   if (isNaN(d)) return;
+  // Keep the original deadline, including an explicit blank, until
+  // the change is saved, discarded or superseded by a manual deadline.
+  if (termEdited && dueBeforeTerm) {
+    const saved = selectedSavedCustomer();
+    if (saved || window.CORRECTION_SOURCE || window.REVISION_TICKET) {
+      dueBeforeTerm.value ||= (paymentTermDays(saved?.payment_term_days) ?? 14) + "/" + due.value;
+    }
+  }
   d.setUTCDate(d.getUTCDate() + days);
   const inRange = Number.isFinite(d.getTime()) && d.getUTCFullYear() <= 9999;
   setDateValue(due, inRange ? d.toISOString().slice(0, 10) : "");
@@ -733,6 +751,15 @@ function updateCustomerActions() {
   if (!form) return;
   const name = form.querySelector('[name="buyer_name"]')?.value.trim();
   const changed = customerHasUnsavedChanges(true);
+  if (dueBeforeTerm?.value && !customerActionPending()) {
+    const selected = selectedSavedCustomer();
+    const term = form.querySelector('[name="buyer_payment_term_days"]');
+    // While typing 140, the intermediate 14 can equal the saved term.
+    if (selected && document.activeElement !== term &&
+        paymentTermDays(term.value) === (paymentTermDays(selected.payment_term_days) ?? 14)) {
+      dueBeforeTerm.value = "";
+    }
+  }
   const busy = customerActionPending();
   const save = document.getElementById("cust-save-btn");
   const remove = document.getElementById("cust-delete-btn");
@@ -1116,8 +1143,13 @@ document.addEventListener("input", (e) => {
   if (e.target.name === "buyer_payment_term_days"
       || (e.target.name === "issue_date" && !window.CORRECTION_SOURCE && !window.REVISION_TICKET)) {
     const days = paymentTermDays(document.querySelector('[name="buyer_payment_term_days"]')?.value);
-    if (days !== null) setDueDateFromTerm(days);
+    // A changed issue date invalidates the old deadline even if the
+    // payment term is temporarily empty while the customer is edited.
+    const termEdited = e.target.name === "buyer_payment_term_days";
+    if (!termEdited && e.target.value && dueBeforeTerm && selectedSavedCustomer()) dueBeforeTerm.value = "auto";
+    if (days !== null) setDueDateFromTerm(days, termEdited);
   }
+  if (e.target.name === "due_date" && dueBeforeTerm) dueBeforeTerm.value = "";
   if (e.target.classList.contains("qty")) {
     const qu = e.target.closest(".qtyunit");
     if (qu) syncUnitDisplay(qu.querySelector(".unit")); // Plural/Singular nachziehen
