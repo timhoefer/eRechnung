@@ -78,12 +78,14 @@ from invoice_core import (
     BankSelectionError,
     DuplicateBankAccount,
     account_key,
+    archived_account_key,
     datefmt_filter,
     money_filter,
     price_filter,
     qtyfmt_filter,
     render_invoice_preview,
     select_account,
+    submitted_account_key,
     suggest_invoice_number,
 )
 from invoice_core import safe_name as safe_name
@@ -1819,6 +1821,11 @@ def _reviewed_design(form, *, exporting: bool) -> dict:
     raise invoice_design.DesignError("export_design_conflict" if exporting else "design_conflict", 409)
 
 
+def _submitted_bank_key(form, seller: dict) -> str:
+    original = g.get("revision_original") or g.get("correction_original")
+    return submitted_account_key(form.get("bank_account"), seller, original)
+
+
 def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=None, seller_override=None,
               exporting: bool = False):
     """Formulardaten -> (data-dict, gerendertes HTML, totals-bundle)."""
@@ -1841,7 +1848,7 @@ def _assemble(form, *, inputs: ValidatedInputs | None = None, design_override=No
         "language": inv_lang,
         "note": form.get("note", "").strip() or None,
         "order_reference": form.get("order_reference", "").strip() or None,
-        "bank_account": form.get("bank_account", ""),
+        "bank_account": _submitted_bank_key(form, seller),
     }
     # The designer supplies its validated draft, export its checked snapshot.
     # Ordinary previews read the current settings and compare the editor token.
@@ -1978,6 +1985,14 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         defaults["due_date"] = draft["invoice"].get("due_date") or ""
         if identity.is_revision:
             defaults["issue_date"] = draft["invoice"].get("issue_date") or ""
+    if draft is not None:
+        # Only the editor gets a resolved key. Receipts and correction snapshots
+        # must continue to refer to the unmodified archived invoice.
+        invoice = dict(draft.get("invoice", {}), bank_account=archived_account_key(draft, seller))
+        draft = dict(draft, invoice=invoice)
+    submitted = submitted_form.to_dict(flat=False) if submitted_form is not None else None
+    if submitted is not None and (g.get("correction_original") or g.get("revision_original")):
+        submitted["bank_account"] = [_submitted_bank_key(submitted_form, seller)]
     # Render saved references expanded immediately, including after a rejected
     # export. Submitted values take precedence so removing a reference stays removed.
     defaults["order_reference"] = (submitted_form.get("order_reference", "") if submitted_form is not None
@@ -2029,7 +2044,7 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         customers=_editor_customers(),
         units=UNITS,
         draft=draft,
-        submitted_form=submitted_form.to_dict(flat=False) if submitted_form is not None else None,
+        submitted_form=submitted,
         master_conflict=master_conflict,
         form_errors=form_errors or [],
         validation_errors=validation_errors,

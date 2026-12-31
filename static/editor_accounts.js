@@ -119,8 +119,12 @@ window.EditorAccounts = (() => {
 
   function create(syncDisplay) {
     function restore(select, stored) {
+      if (stored == null) return;
       const key = InvoiceCalc.trimNumericInput(stored);
-      if (!key || (!select.options.length && key === "0")) return;
+      if (!select.options.length && key === "0") return;
+      // FormData omits a select with no options. Preserve an explicit
+      // "No bank account" only while no payment account could replace it.
+      if (!key && !select.options.length) select.add(new Option(select.dataset.none, ""));
       const index = resolve(Array.from(select.options), key);
       if (index >= 0) select.selectedIndex = index;
       else {
@@ -144,11 +148,11 @@ window.EditorAccounts = (() => {
       const select = document.getElementById("bank-account-select");
       if (!wrap || !select) return;
       const accounts = collect(document.getElementById("settings-form"));
-      const previous = select.value;
-      const source = select.options[select.selectedIndex]?.accountSource;
+      const previous = select.options[select.selectedIndex];
+      const source = previous?.accountSource;
       const texts = labels(accounts);
       select.innerHTML = "";
-      wrap.hidden = accounts.length < 2;
+      wrap.hidden = accounts.length < 2 && previous?.value !== "";
       accounts.forEach((account, index) => {
         const option = document.createElement("option");
         option.value = account.key;
@@ -164,12 +168,18 @@ window.EditorAccounts = (() => {
         select.selectedIndex = current;
         syncDisplay(select);
       } else {
-        restore(select, source ? unresolved : previous || accounts[0]?.key);
+        restore(select, source ? unresolved : previous?.value ?? accounts[0]?.key);
       }
     }
 
     return {sync, restore, snapshot, validate};
   }
 
-  return {create};
+  function fromStoredDraft(key) {
+    // A browser handoff lacks the original account list for a legacy index
+    // or number. Only the server can resolve those references safely.
+    return typeof key === "string" && (key === "" || key.startsWith("bank:v1:")) ? key : unresolved;
+  }
+
+  return {create, fromStoredDraft};
 })();

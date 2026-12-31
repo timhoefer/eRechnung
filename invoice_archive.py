@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import validation_status
-from invoice_core import invoice_sequence, safe_name
+from invoice_core import UNRESOLVED_ACCOUNT_KEY, archived_account_key, invoice_sequence, safe_name
 from invoice_design import design_for_comparison
 from invoice_identity import REFERENCE_TYPES
 from issuer_store import issuer_scope, seller_revision, valid_seller
@@ -1080,10 +1080,18 @@ def _publish_invoice(output: Path, seller_file: Path, manifest: dict, *, expecte
     _finish_journal(output, manifest)
 
 
-def comparison_fingerprint(identity: dict, previous_invoice: object) -> str:
+def comparison_fingerprint(identity: dict, archived: dict) -> str:
     """Compare using the archived schema without ever changing the stored receipt."""
     invoice = dict(identity["invoice"])
+    previous_invoice = archived.get("invoice")
     if isinstance(previous_invoice, dict):
+        # An index or number only identifies a bank in the archived seller's
+        # account list. Keep the current seller in the fingerprint unchanged.
+        old_bank, bank = previous_invoice.get("bank_account"), invoice.get("bank_account")
+        if (old_bank != bank and type(old_bank) in (str, int) and str(old_bank).strip()
+                and bank != UNRESOLVED_ACCOUNT_KEY
+                and archived_account_key(archived, identity["seller"]) == bank):
+            invoice["bank_account"] = old_bank
         # 1.4.1 omitted an empty closing note.
         if "closing_note" not in previous_invoice and invoice.get("closing_note") is None:
             invoice.pop("closing_note", None)
@@ -1151,7 +1159,7 @@ def _verified_retry(output: Path, stem: str, identity: dict) -> dict | None:
     receipt = stored.get("_archive", {})
     if not isinstance(receipt, dict):
         raise ArchiveError("invalid_archive", "Invalid archive receipt.")
-    expected_fingerprint = comparison_fingerprint(identity, stored.get("invoice"))
+    expected_fingerprint = comparison_fingerprint(identity, stored)
     if receipt.get("fingerprint") != expected_fingerprint:
         return None
 

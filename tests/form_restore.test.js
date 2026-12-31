@@ -7,7 +7,8 @@ function bankSelect(values) {
   const label = { textContent: "" };
   return {
     options: values.map((value) => ({ value, text: value })),
-    dataset: { choose: "Please choose" },
+    dataset: { choose: "Please choose", none: "No bank account" },
+    add(option) { this.options.push(option); },
     prepend(option) { this.options.unshift(option); },
     selectedIndex: 0,
     get value() { return this.options[this.selectedIndex]?.value || ""; },
@@ -120,6 +121,7 @@ for (const [name, stored, accounts, expected] of [
   ["legacy string index", "1", ["DE123", "DE456"], "DE456"],
   ["legacy numeric index", 1, ["DE123", "DE456"], "DE456"],
   ["empty choice without a bank account", "", [], ""],
+  ["empty choice after a bank was added", "", ["DE123"], "bank:v1:unresolved"],
   ["legacy default without a bank account", "0", [], ""],
   ["removed account needs a choice", "DE999", ["DE123", "DE456"], "bank:v1:unresolved"],
   ["missing number with leading zeros is not an index", "0001", ["DE123", "DE456"], "bank:v1:unresolved"],
@@ -129,6 +131,9 @@ for (const [name, stored, accounts, expected] of [
     const select = bankSelect(accounts);
     const form = { querySelector: (s) => s === '[name="bank_account"]' ? select : null };
     const wrap = {hidden: true};
+    app.Option = class {
+      constructor(text, value) { this.text = text; this.value = value; }
+    };
     app.document.createElement = () => ({ get text() { return this.textContent; } });
     app.document.getElementById = (id) => ({ "invoice-form": form, "bank-select-wrap": wrap })[id];
     app.window.DRAFT = { invoice: { bank_account: stored } };
@@ -137,7 +142,7 @@ for (const [name, stored, accounts, expected] of [
     if (expected === "bank:v1:unresolved") {
       assert.equal(select.label.textContent, "Please choose");
       assert.equal(wrap.hidden, false);
-    } else assert.equal(select.label.textContent, expected);
+    } else assert.equal(select.label.textContent, stored === "" ? "No bank account" : expected);
   });
 }
 
@@ -372,6 +377,26 @@ test("stored correction and revision edits must match the selected original", ()
     storage.set(drafts.key(), JSON.stringify({[field]: ["current"], note: [""]}));
     assert.equal(drafts.take().fields.note, "");
     delete app.window[context];
+  }
+});
+
+test("stored edits keep the original bank when the selector was omitted and respect explicit choices", () => {
+  for (const context of ["CORRECTION_SOURCE", "REVISION_TICKET"]) {
+    const app = loadApp();
+    app.window[context] = "current";
+    app.window.DRAFT = {invoice: {bank_account: "bank:v1:original"}};
+    const drafts = app.window.EditorDrafts;
+    const storage = new Map();
+    app.sessionStorage = {getItem: key => storage.get(key), removeItem: key => storage.delete(key)};
+    for (const [stored, expected] of [[undefined, "bank:v1:original"], ["0", "bank:v1:unresolved"],
+      ["DE1234", "bank:v1:unresolved"], ["", ""], ["bank:v1:new", "bank:v1:new"]]) {
+      const local = {note: ["Retained"]};
+      if (stored !== undefined) local.bank_account = [stored];
+      storage.set(drafts.key(), JSON.stringify(local));
+      const draft = drafts.take();
+      assert.equal(draft.fields.note, "Retained");
+      assert.equal(draft.fields.bank_account, expected);
+    }
   }
 });
 

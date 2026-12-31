@@ -72,6 +72,15 @@ def write_receipted_sidecar(document, data):
     document.with_suffix(".json").write_text(json.dumps(data), encoding="utf-8")
 
 
+def set_archived_bank_reference(document, reference):
+    """Recreate a historical payment choice and its matching archive receipt."""
+    import json
+
+    record = json.loads(document.with_suffix(".json").read_bytes())
+    record["invoice"]["bank_account"] = reference
+    write_receipted_sidecar(document, record)
+
+
 def pdf_with_xml(xml):
     import io
 

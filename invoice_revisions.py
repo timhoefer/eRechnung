@@ -514,7 +514,7 @@ def revise_invoice(data: dict, pdf: bytes, xml: bytes, output: Path, seller_file
         document = output / (stem + ".pdf")
         revision = archive_row_revision(document, sidecar["issuer_id"])
         current = _read(output / (stem + ".json"))
-        expected_fingerprint = comparison_fingerprint(identity, current.get("invoice"))
+        expected_fingerprint = comparison_fingerprint(identity, current)
         retry = current.get("_archive", {}).get("revision_id") == grant["id"]
         # The document version must cover both the fingerprint and the verified files.
         verified, hashes = snapshot(output, document.name if retry else grant["source"], sidecar["issuer_id"])

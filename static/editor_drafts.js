@@ -81,6 +81,12 @@ window.EditorDrafts = (() => {
     // Metadata alone cannot supersede the selected archive. An explicitly
     // cleared field still counts as a value, including an empty string.
     if (local && !items.rows.length && !Object.keys(fields).length) return null;
+    if (local && (window.CORRECTION_SOURCE || window.REVISION_TICKET)) {
+      // Older forms omitted the selector when only one bank was available.
+      // Keep the original bank resolved by the server alongside the saved edits.
+      const bank = fields.bank_account ?? window.DRAFT?.invoice?.bank_account;
+      fields.bank_account = window.EditorAccounts.fromStoredDraft(bank);
+    }
     // A secondary archive may have changed within the same data directory.
     // Preserve the original output scope (even if missing) for the server check.
     fields.output_scope = data.output_scope?.[0] ?? "";
@@ -107,10 +113,10 @@ window.EditorDrafts = (() => {
       // Older archives used fixed discounts, older form submissions percentages.
       discount_type: InvoiceItems.discountMode(invoice.discount_type, InvoiceCalc.num(invoice.discount) ? "abs" : "pct"),
     };
-    for (const name of ["currency", "note", "language", "bank_account", "discount", "discount_reason", "prepaid", "prepaid_ref"]) {
+    for (const name of ["currency", "note", "language", "discount", "discount_reason", "prepaid", "prepaid_ref"]) {
       if (invoice[name] != null && invoice[name] !== "") fields[name] = invoice[name];
     }
-    for (const name of ["tax_treatment", "profile"]) {
+    for (const name of ["tax_treatment", "profile", "bank_account"]) {
       if (invoice[name] !== undefined) fields[name] = invoice[name] ?? "";
     }
     if (keepPeriods) {

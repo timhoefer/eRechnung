@@ -116,6 +116,39 @@ test("the re-selection prompt never counts as a legacy account index", () => {
   assert.equal(select.label, "…1111");
 });
 
+test("the re-selection prompt never matches a proprietary account number", () => {
+  const {api, select} = setup({bank_kind: "intl", account_number: "BANK:V1:UNRESOLVED"});
+  api.restore(select, "bank:v1:unresolved");
+  assert.equal(select.value, "bank:v1:unresolved");
+});
+
+test("an explicit no-account choice survives sync and requires review when a bank is added", () => {
+  const primary = {};
+  const {api, select, wrap} = setup(primary);
+  api.restore(select, "bank:v1:removed");
+  select.selectedIndex = 1;
+  api.sync();
+  api.sync();
+  assert.equal(select.options[select.selectedIndex].value, "");
+  assert.equal(select.label, "None");
+  assert.equal(wrap.hidden, false);
+  primary.iban = "DE1234";
+  api.sync();
+  assert.equal(select.value, "bank:v1:unresolved");
+  assert.equal(wrap.hidden, false);
+  assert.ok(!select.options.some(option => option.value === ""));
+});
+
+test("a fresh form with no choice yet still defaults to the first bank added", () => {
+  const primary = {};
+  const {api, select} = setup(primary);
+  api.sync();
+  assert.equal(select.selectedIndex, -1);
+  primary.iban = "DE1234";
+  api.sync();
+  assert.equal(select.label, "…1234");
+});
+
 test("legacy keys use Python whitespace and never clean a BOM as a pasted IBAN", () => {
   const {api, select} = setup({iban: "DE1111"}, {iban: " \ufeffDE 2222 "});
   const second = select.options[1].value;
