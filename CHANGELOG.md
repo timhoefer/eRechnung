@@ -6,6 +6,7 @@
 - Auf dem Mac installierst du das Update von 1.7.0 auf 1.7.1 manuell. Für spätere Versionen kannst du automatische Downloads einschalten. Die App prüft das Paket, sichert deine Daten und installiert das Update nach deiner Bestätigung beim Beenden.
 - Die Windows-Beta führt dich über **Zur Downloadseite** zur Website. Dort lädst du den Installer herunter und startest ihn selbst.
 - Über den Globus oben rechts wählst du die App-Sprache. Mit Sonne und Mond wechselst du zwischen Hell- und Dunkelmodus. Die Desktop-App merkt sich den gewählten Farbmodus auch nach einem Neustart.
+- Beim Laden des Formulars galoppiert das Pferd im App-Symbol. Wenn du Animationen im Betriebssystem deaktiviert hast, bleibt das Symbol statisch.
 - [Update-Hinweise und Downloads](release-notes/v1.7.1.md)
 
 ## 1.7.0

@@ -43,7 +43,7 @@ def test_app_changes_keep_regular_windows_checks_without_client_vms(paths):
     "scripts/check_windows_baseline.py", "desktop.py", "desktop_platform.py", "windows_startup.py",
     "eRechnung-windows.spec", "requirements-build-windows.txt", "requirements.txt",
     "windows_update.py", "update_packages.py", "scripts/prepare_update.py",
-    "requirements-test-windows.txt", "version.py", "assets/icon.icns",
+    "requirements-test-windows.txt", "version.py", "assets/icon.icns", "static/startup.gif",
     ".github/workflows/windows-beta.yml", "tests/test_windows_ci.py",
 ])
 def test_packaging_and_release_changes_require_both_client_vms(path):
