@@ -46,9 +46,9 @@ and verify its public downloads before deploying these links.
 Manual installation links point to the matching language's README.
 
 Check both security pages against the actual release files and network behaviour.
-Link to the “Code signing policy” from the release notes as well. Only credit
-SignPath as the signing service after verifying the first signed Windows release.
-Follow the [Foundation's policy](https://signpath.org/terms) for the attribution,
-project roles and privacy link. Keep unsigned historical downloads clearly labelled.
+Link to the “Code signing policy” from the release notes as well. For Windows
+installations and updates, direct users to `index.html#download` in their
+language to download and run the installer manually. Clearly label unsigned
+downloads.
 
 Do not commit production invoice data, credentials or local app settings to this branch.
