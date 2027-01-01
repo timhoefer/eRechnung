@@ -19,9 +19,9 @@ The [1.7.0 release](https://github.com/timhoefer/eRechnung/releases/tag/v1.7.0)
 includes a signed and notarized macOS app and disk image. The Windows beta
 installer for that release is **unsigned**.
 
-For future Windows releases, Tim Höfer plans to sign both the application and
-the installer with a [Certum Open Source Code Signing certificate](https://shop.certum.eu/open-source-code-signing-on-simplysign.html).
-He will review external contributions and approve signing manually.
+To update on Windows, download the installer from the
+[project website](https://timhoefer.github.io/eRechnung/en/#download),
+close eRechnung and run the installer manually. Windows may show a warning.
 
 ## Local processing and network requests
 
@@ -34,7 +34,7 @@ data. The services receiving the requests can see the caller's IP address.
   for the latest version of the drafthorse library.
 - In the **development version**, the PyPI check requires a click. Automatic
   GitHub checks require opt-in and run at most once every 24 hours. Manual
-  checks remain available. Where supported, automatic downloads require a
+  checks remain available. On supported macOS installations, automatic downloads require a
   separate opt-in. The requested file reveals the target platform and
   version to GitHub and its download servers. Installation requires confirmation.
 - On Windows, the installer may contact Microsoft to install the WebView2

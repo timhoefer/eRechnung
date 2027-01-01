@@ -27,7 +27,6 @@ Downloads, prerequisites, installation and app builds are covered together in th
 The first time you open a version with this feature, choose **Enable automatic checks**
 or **Check manually only**. You can change this under **Settings → App version** at
 any time. You can also select **Check for updates** there to check immediately.
-You decide whether to download updates automatically.
 
 If you opt in, eRechnung checks GitHub in the background when the app opens.
 Automatic checks run at most once every 24 hours, including failed attempts.
@@ -46,7 +45,14 @@ in `update-check.json` next to `config.json`. While automatic checks are enabled
 it also saves the time of the last attempt and any release notices there.
 The separate check for drafthorse on PyPI runs only when you request it.
 
-### Optional desktop downloads
+### Updating eRechnung on Windows
+
+Select **Go to downloads** and download the Windows installer for the version
+shown. Save your work, close eRechnung and run the installer. Select **Release
+notes** for that specific release on GitHub. The Windows app does not download
+or install updates itself.
+
+### Optional downloads on macOS
 
 On supported installations, open **Settings → App version** and select
 **Automatically download available updates**. This option is off by default

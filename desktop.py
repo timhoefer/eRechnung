@@ -115,20 +115,17 @@ def _show_startup(window) -> None:
 def _configure_updates() -> None:
     import update_packages
 
+    # Windows Beta uses the website even when a macOS update key is bundled.
+    if sys.platform != "darwin":
+        return
     if not getattr(sys, "frozen", False) or not update_packages.PUBLIC_KEY or os.environ.get("ERECHNUNG_TEST_MODE"):
         return
     try:
         update_packages.verifier()
-        if sys.platform == "darwin":
-            import macos_update
+        import macos_update
 
-            if macos_update.supported():
-                app.config.update(UPDATE_PLATFORM="macos", UPDATE_INSTALLER=macos_update)
-        elif sys.platform == "win32":
-            import windows_update
-
-            if windows_update.supported():
-                app.config.update(UPDATE_PLATFORM="windows", UPDATE_INSTALLER=windows_update)
+        if macos_update.supported():
+            app.config.update(UPDATE_PLATFORM="macos", UPDATE_INSTALLER=macos_update)
     except (ValueError, ImportError, OSError):
         # Keep manual updating available if the packaged trust configuration is invalid.
         app.logger.warning("Desktop update verification unavailable")

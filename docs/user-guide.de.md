@@ -46,7 +46,14 @@ deine Wahl in `update-check.json` neben `config.json`. Bei aktivierter Prüfung
 speichert sie dort auch den Zeitpunkt des letzten Versuchs und die Versionshinweise.
 Die separate Versionsabfrage für drafthorse bei PyPI startet nur auf Klick.
 
-### Optionaler Download in der Desktop-App
+### eRechnung unter Windows aktualisieren
+
+Wähle **Zur Downloadseite** und lade den Windows-Installer für die angezeigte
+Version herunter. Speichere deine Arbeit, beende eRechnung und starte den
+Installer. Unter **Versionshinweise** findest du das genaue Release auf GitHub.
+Die Windows-App lädt und installiert keine Updates selbst.
+
+### Optionaler Download auf dem Mac
 
 Unter **Einstellungen → App-Version** kannst du in unterstützten Installationen
 zusätzlich **Verfügbare Updates automatisch herunterladen** aktivieren. Diese
