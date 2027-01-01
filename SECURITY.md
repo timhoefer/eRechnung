@@ -19,11 +19,9 @@ The [1.7.0 release](https://github.com/timhoefer/eRechnung/releases/tag/v1.7.0)
 includes a signed and notarized macOS app and disk image. The Windows beta
 installer for that release is **unsigned**.
 
-The project plans to use [SignPath.io](https://about.signpath.io/) and a
-certificate from the [SignPath Foundation](https://signpath.org/) for future
-Windows releases. The proposed process covers the application and installer
-built from this repository by GitHub Actions. Tim Höfer would review external
-changes and manually approve each signing request.
+For future Windows releases, Tim Höfer plans to sign both the application and
+the installer with a [Certum Open Source Code Signing certificate](https://shop.certum.eu/open-source-code-signing-on-simplysign.html).
+He will review external contributions and approve signing manually.
 
 ## Local processing and network requests
 
