@@ -21,8 +21,9 @@ import sys
 import tempfile
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import BinaryIO
 from zipfile import ZipFile
 
 from app_updates import _version
@@ -32,6 +33,7 @@ from version import __version__
 _APP = "eRechnung.app"
 _BINARY = "Contents/MacOS/eRechnung"
 _CODESIGN = "/usr/bin/codesign"
+_MARKER = ".erechnung-pending-v1"
 
 
 @dataclass(frozen=True)
@@ -43,12 +45,15 @@ class _Pending:
     original: os.stat_result
     incoming: os.stat_result
     staging_dir: os.stat_result
+    lease: BinaryIO | None = None
 
     def check_current(self) -> None:
         if (_installed() != self.target
                 or not os.path.samestat(self.target.lstat(), self.original)
                 or not os.path.samestat(self.staged.parent.lstat(), self.staging_dir)
-                or not os.path.samestat(self.staged.lstat(), self.incoming)):
+                or not os.path.samestat(self.staged.lstat(), self.incoming)
+                or (self.lease is not None and not os.path.samestat(
+                    (self.staged.parent / _MARKER).lstat(), os.fstat(self.lease.fileno())))):
             raise ValueError("Bundle changed during installation")
 
 
@@ -195,6 +200,83 @@ def _discard(folder: Path, original: os.stat_result) -> None:
         pass
 
 
+def _discard_candidate(pending: _Pending) -> None:
+    """Once prepared, either path may have been reused, even for the old app."""
+    folder = pending.staged.parent
+    try:
+        contents = set(folder.iterdir())
+        marker = folder / _MARKER
+        if (marker in contents and pending.lease is not None
+                and os.path.samestat(marker.lstat(), os.fstat(pending.lease.fileno()))):
+            contents.remove(marker)
+        if contents == {pending.staged} and os.path.samestat(pending.staged.lstat(), pending.incoming):
+            _discard(folder, pending.staging_dir)
+    except (OSError, RuntimeError):
+        pass
+
+
+def _receipt(pending: _Pending) -> bytes:
+    identities = (pending.staging_dir, pending.original, pending.incoming)
+    ids = " ".join(f"{info.st_dev}:{info.st_ino}" for info in identities)
+    return f"{pending.version} {__version__} {pending.staged.parent.name} {ids}".encode()
+
+
+def _mark_prepared(pending: _Pending) -> _Pending:
+    """Keep the marker locked until cancellation, handoff or process death."""
+    if os.name != "posix":  # Windows CI exercises the simulated bundle swap.
+        return pending
+    import fcntl
+
+    lease = (pending.staged.parent / _MARKER).open("xb")
+    try:
+        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lease.write(_receipt(pending))
+        lease.flush()
+        return replace(pending, lease=lease)
+    except Exception:
+        lease.close()
+        raise
+
+
+def _recover_stage(target: Path, folder: Path) -> None:
+    import fcntl
+
+    info = folder.lstat()
+    marker = folder / _MARKER
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077
+            or not stat.S_ISREG(marker.lstat().st_mode)):
+        return
+    with os.fdopen(os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        receipt = stream.read(512)
+        version = receipt.partition(b" ")[0].decode("ascii")
+        if not _version(__version__) or _version(version) <= _version(__version__):
+            return
+        staged = folder / _APP
+        pending = _Pending(target, staged, version, _requirement(), target.lstat(), staged.lstat(), info, stream)
+        if receipt != _receipt(pending):
+            return
+        _verify(staged, version, pending.requirement)
+        pending.check_current()
+        _discard_candidate(pending)
+
+
+def recover_staging() -> None:
+    """Discard only known, verified, abandoned candidates. Never resume an install."""
+    if os.name != "posix":
+        return
+    try:
+        target = _installed()
+        for folder in target.parent.glob(".eRechnung-stage-*"):
+            try:
+                _recover_stage(target, folder)
+            except Exception:
+                # Even a partially written plist or a busy lease must not affect startup.
+                continue
+    except (OSError, ValueError, RuntimeError):
+        return
+
+
 def _prepare(archive: Path, version: str, expected_sha256: str) -> _Pending:
     target = _installed()
     if not _version(__version__) or _version(version) <= _version(__version__):
@@ -207,6 +289,7 @@ def _prepare(archive: Path, version: str, expected_sha256: str) -> _Pending:
     _verify(target, __version__, requirement)
     staging = Path(tempfile.mkdtemp(prefix=".eRechnung-stage-", dir=target.parent))
     folder = staging.lstat()
+    pending = None
     try:
         _extract(archive, staging, expected_sha256)
         staged = staging / _APP
@@ -214,9 +297,12 @@ def _prepare(archive: Path, version: str, expected_sha256: str) -> _Pending:
         _verify(staged, version, requirement)
         _run("/usr/sbin/spctl", "--assess", "--type", "execute", "--ignore-cache", str(staged))
         pending.check_current()
-        return pending
+        return _mark_prepared(pending)
     except Exception:
-        _discard(staging, folder)
+        if pending is None:
+            _discard(staging, folder)
+        else:
+            _discard_candidate(pending)
         raise
 
 
@@ -235,7 +321,11 @@ def cancel_install() -> None:
     with _lock:
         pending, _pending = _pending, None
         if pending is not None:
-            _discard(pending.staged.parent, pending.staging_dir)
+            try:
+                _discard_candidate(pending)
+            finally:
+                if pending.lease is not None:
+                    pending.lease.close()
 
 
 def _publish_backup(pending: _Pending) -> None:
@@ -264,10 +354,17 @@ def finish_install(*, before_commit: Callable[[], None] | None = None) -> None:
             if before_commit is not None:
                 before_commit()
             pending.check_current()
+            # Remove the cleanup permission *before* the stage can contain the
+            # old app, even if the process dies immediately after the swap.
+            if pending.lease is not None:
+                (pending.staged.parent / _MARKER).unlink()
             _swap(pending.target, pending.staged)
         except Exception:
-            _discard(pending.staged.parent, pending.staging_dir)
+            _discard_candidate(pending)
             raise
+        finally:
+            if pending.lease is not None:
+                pending.lease.close()
 
         # From here the stage contains the previous app. Never discard it,
         # even if publishing its recovery name fails after a successful swap.
