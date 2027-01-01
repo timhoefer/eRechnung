@@ -33,6 +33,7 @@
 #update-result { overflow-wrap: anywhere; margin-top: 10px; }
 #update-result .update-heading { margin-bottom: 4px; }
 #update-result a { display: inline-block; }
+#update-result .update-release-link { margin-inline-start: 10px; font-weight: 400; }
 [data-update-message] { white-space: pre-line; overflow-wrap: anywhere; }
 label.check.update-preference { margin-top: 16px; padding: 0; font-size: var(--text-base); }
 #update-privacy { margin-top: 4px; }

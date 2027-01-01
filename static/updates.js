@@ -110,6 +110,15 @@
     return {method: "POST", headers: {"X-Data-Scope": scope(), "X-Requested-With": "fetch"}};
   }
 
+  function setDownloadLinks(element, data) {
+    // Both the Windows site and the release page lead to installers.
+    for (const link of element.querySelectorAll("a")) {
+      link.hidden = !data;
+      if (data) link.href = link.dataset.downloadPage || releaseUrl(data);
+      else link.removeAttribute("href");
+    }
+  }
+
   // A local backup belongs to one folder and release. A cached notice is
   // never proof of a backup. Keep the link absent until the user can open
   // it normally, including in webviews that block asynchronous popups.
@@ -117,10 +126,7 @@
     const current = backup?.scope === scope() && backup.version === data.latest ? backup : null;
     const locked = (config.hasAttribute("data-backup-required") || data.error === "backup") &&
       (submitting || !current?.ok);
-    const link = element.querySelector("a");
-    link.hidden = locked;
-    if (locked) link.removeAttribute("href");
-    else link.href = releaseUrl(data);
+    setDownloadLinks(element, locked ? null : data);
     const button = element.querySelector("[data-prepare-backup]");
     button.hidden = !locked;
     button.disabled = !!backup?.pending || submitting;
@@ -170,7 +176,8 @@
     displayed = data;
     const urgent = data.severity === "critical";
     fillNotice(details, data);
-    details.querySelector("#update-normal").hidden = !!data.message;
+    // Keep the manual Windows instructions alongside important release notices.
+    details.querySelector("#update-normal").hidden = !!data.message && !details.querySelector("[data-download-page]");
     details.querySelector("#update-recommendation").hidden = !urgent;
     closeDetails.textContent = urgent ? closeDetails.dataset.continue : closeDetails.dataset.close;
     badge.dataset.severity = data.severity;
@@ -394,7 +401,7 @@
   function clearNotice() {
     badge.hidden = true;
     if (download) showDownload("off");
-    details.querySelector("a").removeAttribute("href");
+    setDownloadLinks(details, null);
     if (details.open) details.close();
   }
 
@@ -413,7 +420,7 @@
       text.textContent = current.cancelled ? result.dataset.cancelled : "";
       fillNotice(notice, current);
     } else {
-      notice.querySelector("a").removeAttribute("href");
+      setDownloadLinks(notice, null);
       text.textContent = manualPending ? result.dataset.checking :
         !current ? manualError || result.dataset.offline : current.cancelled ? result.dataset.cancelled : result.dataset.uptodate;
     }

@@ -1,5 +1,7 @@
 """The blocked startup screen must work without the normal editor scripts."""
 
+from types import SimpleNamespace
+
 import pytest
 from test_browser_workflows import browser as browser
 from test_browser_workflows import client as client
@@ -9,6 +11,46 @@ from test_updates_browser import update_page as update_page
 
 import app
 import upgrade_snapshot
+
+
+def windows_desktop(monkeypatch):
+    monkeypatch.setattr(app, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setitem(app.app.config, "DESKTOP", True)
+
+
+@pytest.mark.parametrize("language, path, label", [("de", "", "Zur Downloadseite"), ("en", "/validate", "Go to downloads")])
+def test_windows_manual_update_links(update_page, client, monkeypatch, language, path, label):
+    from playwright.sync_api import expect
+
+    page, url, fetch = update_page
+    windows_desktop(monkeypatch)
+    assert client.post("/updates/preference", json={"enabled": False}).status_code == 200
+    page.context.add_cookies([{"name": "lang", "value": language, "url": url}])
+    page.goto(url + path)
+    if not path:
+        page.locator("#settings-toggle").click()
+    page.locator("#check-updates-btn").click()
+    result = page.locator("#update-result")
+    details = page.locator("#update-details")
+    expect(page.locator("#auto-update-checks")).to_be_visible()
+    expect(page.locator("#auto-update-downloads, #update-install")).to_have_count(0)
+    page.locator("#update-badge").click()
+    expect(details).to_be_visible()
+    expect(details).to_contain_text(app.translate(language)["update_windows_manual"])
+    website = "https://timhoefer.github.io/eRechnung/" + ("en/" if language == "en" else "") + "#download"
+    for notice in (details, result):
+        primary = notice.locator("a[data-download-page]")
+        expect(primary).to_have_text(label)
+        expect(primary).to_have_attribute("href", website)
+        expect(primary).to_have_attribute("target", "_blank")
+        expect(primary).to_have_attribute("rel", "noopener noreferrer")
+        expect(notice.locator(".update-release-link")).to_have_attribute(
+            "href", "https://github.com/timhoefer/eRechnung/releases/tag/v9.9.9")
+    page.locator("#update-continue").click()
+    fetch.return_value = {"tag_name": "v" + app.APP_VERSION}
+    page.locator("#check-updates-btn").click()
+    expect(page.locator("#update-badge")).to_be_hidden()
+    expect(page.locator("#update-result a[href], #update-details a[href]")).to_have_count(0)
 
 
 @pytest.mark.parametrize("language", ["de", "en"])
@@ -53,12 +95,14 @@ def test_accept_update_and_restore_in_webview(update_page, client, language, tmp
     assert not (original / "output").exists()
 
 
-@pytest.mark.parametrize("tag", ["v9.9.9", "9.9.9"])
-def test_manual_critical_notice_survives_failed_backup(update_page, client, monkeypatch, tag):
+@pytest.mark.parametrize("tag, windows", [("v9.9.9", False), ("9.9.9", False), ("9.9.9", True)])
+def test_manual_critical_notice_survives_failed_backup(update_page, client, monkeypatch, tag, windows):
     """Keep the warning and retry the snapshot without repeating the release check."""
     from playwright.sync_api import expect
 
     page, url, fetch = update_page
+    if windows:
+        windows_desktop(monkeypatch)
     assert client.post("/updates/preference", json={"enabled": False}).status_code == 200
     app._write_json(app.CONFIG_FILE, {"data_dir": str(app.DATA_DIR)})
     assert app._open_configured_archive()
@@ -77,6 +121,10 @@ def test_manual_critical_notice_survives_failed_backup(update_page, client, monk
         page.locator("#check-updates-btn").click()
         expect(page.locator("#update-badge")).to_have_attribute("data-severity", "critical")
         expect(details).to_be_visible()
+        if windows:
+            expect(details).to_have_accessible_description(
+                " ".join((MESSAGES["de"], app.translate("de")["update_windows_manual"],
+                          app.translate("de")["update_recommendation"])))
         for notice in (details, result):
             expect(notice.locator("[data-update-message]")).to_have_text(MESSAGES["de"])
             expect(notice.locator("[data-backup-status]")).to_have_text(app.translate("de")["backup_failed"])
@@ -84,17 +132,23 @@ def test_manual_critical_notice_survives_failed_backup(update_page, client, monk
 
     details.locator("[data-prepare-backup]").click()
     for notice in (details, result):
-        expect(notice.locator("a")).to_have_attribute("href", f"https://github.com/timhoefer/eRechnung/releases/tag/{tag}")
+        if windows:
+            expect(notice.locator("[data-download-page]")).to_have_attribute(
+                "href", "https://timhoefer.github.io/eRechnung/#download")
+        expect(notice.locator("a:not([data-download-page])")).to_have_attribute(
+            "href", f"https://github.com/timhoefer/eRechnung/releases/tag/{tag}")
         expect(notice.locator("[data-backup-status]")).to_have_text(app.translate("de")["backup_done"])
     fetch.assert_called_once()
 
 
-@pytest.mark.parametrize("path", ["", "/validate"])
-def test_cached_release_requires_a_local_backup_before_opening(update_page, client, monkeypatch, path):
+@pytest.mark.parametrize("path, windows", [("", False), ("/validate", False), ("/validate", True)])
+def test_cached_release_requires_a_local_backup_before_opening(update_page, client, monkeypatch, path, windows):
     """The notice remains visible offline. Only the user's click starts a backup."""
     from playwright.sync_api import expect
 
     page, url, fetch = update_page
+    if windows:
+        windows_desktop(monkeypatch)
     assert client.post("/updates/preference", json={"enabled": True}).status_code == 200
     app._write_json(app.CONFIG_FILE, {"data_dir": str(app.DATA_DIR)})
     assert app._open_configured_archive()
@@ -124,7 +178,11 @@ def test_cached_release_requires_a_local_backup_before_opening(update_page, clie
         expect(button).to_be_enabled()
 
     button.click()
-    expect(link).to_have_attribute("href", "https://github.com/timhoefer/eRechnung/releases/tag/v9.9.9")
+    if windows:
+        expect(details.locator("[data-download-page]")).to_have_attribute(
+            "href", "https://timhoefer.github.io/eRechnung/#download")
+    expect(details.locator("a:not([data-download-page])")).to_have_attribute(
+        "href", "https://github.com/timhoefer/eRechnung/releases/tag/v9.9.9")
     expect(button).to_be_hidden()
     assert len(upgrade_snapshot.available_snapshots(app.CONFIG_FILE.parent)) == 2
     fetch.assert_called_once()

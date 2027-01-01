@@ -97,8 +97,10 @@ Das folgende Beispiel gilt für die fiktiven Versionen 2.0.0 und 2.0.1.
 
 ### Signierte Update-Pakete vorbereiten
 
-Die lokale Implementierung ist bis zur Einrichtung der Signaturen deaktiviert.
-Die Prüfung auf neue Versionen funktioniert unabhängig davon.
+Auf dem Mac bleiben Downloads in der App bis zur Einrichtung der Signaturen
+deaktiviert. Die Windows-Beta verweist auch bei hinterlegtem Schlüssel auf den
+manuellen Installer. Bei jedem Release beide Sprachseiten unter `#download`
+prüfen. Die Prüfung auf neue Versionen funktioniert unabhängig davon.
 
 1. Vor dem ersten unterstützten Build den öffentlichen Ed25519-Schlüssel (32 Bytes,
    Base64) in `update_packages.PUBLIC_KEY` hinterlegen und die Herkunft unabhängig prüfen.
@@ -109,13 +111,10 @@ Die Prüfung auf neue Versionen funktioniert unabhängig davon.
    prüfen. Im letzten veröffentlichten Release noch relevante kritische Hinweise
    beibehalten. Die betroffenen Versionen und die empfohlene Handlung fachlich prüfen.
 3. Die endgültige signierte, notarisierte macOS-App als `eRechnung.app.zip` prüfen.
-   Windows erst aufnehmen, wenn der getestete CI-Build App und Installer mit
-   Authenticode signiert. `scripts/build_windows.ps1` unterstützt dafür
-   `-SigningCertificateThumbprint` und `-TimestampServer`. Standard-Builds bleiben
-   unsigniert. Die Prüfung des exakten CI-Artefakts muss bestehen bleiben.
+   Den unsignierten Windows-Installer separat prüfen und als manuellen Download
+   bereitstellen. Die Prüfung des exakten CI-Artefakts muss bestehen bleiben.
 4. Metadaten lokal signieren. Die folgenden Beispiele setzen Umgebungsvariablen
-   für die Version und den Pfad zur externen PEM-Datei voraus. Bei einem signierten
-   Windows-Build in beiden Befehlen zusätzlich `--windows` mit dem Installer angeben.
+   für die Version und den Pfad zur externen PEM-Datei voraus.
 
 ```sh
 python -m scripts.prepare_update --version "$VERSION" --previous-notes previous.md \
@@ -130,8 +129,8 @@ python -m scripts.prepare_update --version "$VERSION" --previous-notes previous.
    führt diesen Schritt bisher nicht aus. Die Signatur umfasst Version, Plattformen,
    Dateinamen, Größen und SHA-256-Werte. Die Texte zur Dringlichkeit werden separat
    geprüft. Die Prüfung ersetzt weder die Freigabe noch die nativen Tests.
-6. Vor dem ersten Einsatz Updates mit signierten Testinstallationen auf beiden
-   Systemen erproben, einschließlich Abbruch, fehlender Rechte und Wiederanlauf.
+6. Vor dem ersten Einsatz Updates mit signierten Testinstallationen auf dem Mac
+   erproben, einschließlich Abbruch, fehlender Rechte und Wiederanlauf.
    Auf dem Mac bleiben bisherige App-Pakete neben der Installation unter
    `.eRechnung-backup-<Version>-<Zufall>/eRechnung.app` erhalten. Für die manuelle
    Wiederherstellung zuerst die App beenden und die gesicherte Version prüfen.

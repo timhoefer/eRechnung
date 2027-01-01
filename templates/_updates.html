@@ -19,6 +19,18 @@
   <button type="button" data-prepare-backup hidden>{{ t.update_prepare_backup }}</button>
 {% endmacro %}
 
+{% macro download_links(dialog=false) %}
+  {% if update_windows_manual %}
+    <a target="_blank" rel="noopener noreferrer" {% if dialog %}autofocus{% endif %}
+       data-download-page="https://timhoefer.github.io/eRechnung/{% if lang == 'en' %}en/{% endif %}#download">{{ t.update_website }}</a>
+    <a target="_blank" rel="noopener noreferrer" class="update-release-link">{{ t.update_notes }}</a>
+  {% elif dialog %}
+    <a target="_blank" rel="noopener noreferrer" data-open="{{ t.update_open }}" data-download="{{ t.update_download }}" autofocus>{{ t.update_download }}</a>
+  {% else %}
+    <a target="_blank" rel="noopener noreferrer">{{ t.update_open }}</a>
+  {% endif %}
+{% endmacro %}
+
 {% macro dialogs(startup=false) %}
 {% if startup and update_checks_enabled is none and not update_state_unreadable %}
 <dialog id="update-consent" class="modal update-dialog" aria-labelledby="update-consent-title"
@@ -42,7 +54,7 @@
 <dialog id="update-details" class="modal update-dialog" aria-labelledby="update-details-title">
   <h2 id="update-details-title" class="update-heading">{{ heading() }}</h2>
   <p id="update-details-message" data-update-message hidden></p>
-  <p id="update-normal">{{ t.update_normal }}</p>
+  <p id="update-normal">{{ t.update_windows_manual if update_windows_manual else t.update_normal }}</p>
   <p id="update-recommendation">{{ t.update_recommendation }}</p>
   <p data-backup-status role="status" hidden></p>
   {% if update_download_supported %}
@@ -67,7 +79,7 @@
   <div class="modal-actions" id="update-actions">
     {{ backup_action() }}
     <button id="update-continue" type="button" class="secondary" data-continue="{{ t.update_continue }}" data-close="{{ t.update_close }}"></button>
-    <a target="_blank" rel="noopener noreferrer" data-open="{{ t.update_open }}" data-download="{{ t.update_download }}" autofocus>{{ t.update_download }}</a>
+    {{ download_links(dialog=true) }}
     {% if update_download_supported %}
     <button id="update-install" type="button" hidden>{{ t.update_install }}</button>
     <button id="update-refresh" type="button" hidden>{{ t.update_refresh }}</button>

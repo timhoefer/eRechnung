@@ -32,6 +32,10 @@ def _selftest() -> int:
 
     if update_packages.PUBLIC_KEY:
         update_packages.verifier()  # Ensure the enabled build includes the verifier and the pinned key.
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        import macos_update
+
+        macos_update.selftest_identity(developer_id="--require-developer-id" in sys.argv)
     # Check the packaged trust store offline, without contacting GitHub.
     if sys.platform in {"darwin", "win32"} and not app_updates.tls_context().cert_store_stats()["x509_ca"]:
         print("[selftest] No trusted root certificates available")
@@ -111,20 +115,17 @@ def _show_startup(window) -> None:
 def _configure_updates() -> None:
     import update_packages
 
+    # Windows Beta uses the website even when a macOS update key is bundled.
+    if sys.platform != "darwin":
+        return
     if not getattr(sys, "frozen", False) or not update_packages.PUBLIC_KEY or os.environ.get("ERECHNUNG_TEST_MODE"):
         return
     try:
         update_packages.verifier()
-        if sys.platform == "darwin":
-            import macos_update
+        import macos_update
 
-            if macos_update.supported():
-                app.config.update(UPDATE_PLATFORM="macos", UPDATE_INSTALLER=macos_update)
-        elif sys.platform == "win32":
-            import windows_update
-
-            if windows_update.supported():
-                app.config.update(UPDATE_PLATFORM="windows", UPDATE_INSTALLER=windows_update)
+        if macos_update.supported():
+            app.config.update(UPDATE_PLATFORM="macos", UPDATE_INSTALLER=macos_update)
     except (ValueError, ImportError, OSError):
         # Keep manual updating available if the packaged trust configuration is invalid.
         app.logger.warning("Desktop update verification unavailable")
