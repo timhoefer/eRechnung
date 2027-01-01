@@ -1,6 +1,6 @@
 # Build on Windows x64 with Python 3.12; macOS tooling stays separate.
-pyinstaller==6.20.0
+pyinstaller==6.22.3
 pywebview==6.2.1
-pypdf==7.2.0
+pypdf==7.4.2
 pillow==13.0.0
 pywin32==312  # Native Explorer automation; Windows bundle only.
