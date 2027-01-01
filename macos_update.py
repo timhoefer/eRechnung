@@ -227,14 +227,23 @@ def _mark_prepared(pending: _Pending) -> _Pending:
         return pending
     import fcntl
 
-    lease = (pending.staged.parent / _MARKER).open("xb")
+    marker = pending.staged.parent / _MARKER
+    lease = marker.open("xb")
     try:
         fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         lease.write(_receipt(pending))
         lease.flush()
         return replace(pending, lease=lease)
     except Exception:
-        lease.close()
+        # A failed lock or write must not leave an empty marker blocking
+        # the caller's cleanup. Preserve any replacement at the same path.
+        try:
+            if os.path.samestat(marker.lstat(), os.fstat(lease.fileno())):
+                marker.unlink()
+        except OSError:
+            pass
+        finally:
+            lease.close()
         raise
 
 

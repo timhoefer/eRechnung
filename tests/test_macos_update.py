@@ -108,6 +108,34 @@ def version_of(bundle):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="macOS staging leases use flock")
+@pytest.mark.parametrize("failure", ["lock", "receipt", "replacement"])
+def test_failed_staging_marker_disposes_only_our_own_files(local, monkeypatch, failure):
+    import fcntl
+
+    def fail(*args):
+        if failure == "replacement":
+            marker = Path(args[0].name)
+            marker.unlink()
+            marker.write_text("unrelated")
+        raise OSError("Could not create receipt")
+
+    if failure == "receipt":
+        monkeypatch.setattr(update, "_receipt", fail)
+    else:
+        monkeypatch.setattr(fcntl, "flock", fail)
+    with pytest.raises(OSError, match="Could not create receipt"):
+        update.install(local.archive, "1.2.4", digest(local.archive))
+    assert update._pending is None
+    stages = list(local.target.parent.glob(".eRechnung-stage-*"))
+    if failure == "replacement":
+        assert len(stages) == 1 and (stages[0] / update._MARKER).read_text() == "unrelated"
+    else:
+        assert not stages
+    assert version_of(local.target) == "1.2.3"
+    local.swap.assert_not_called()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="macOS staging leases use flock")
 def test_interrupted_preparation_is_never_an_app_backup(local):
     update.install(local.archive, "1.2.4", digest(local.archive))
     stage = update._pending.staged.parent
