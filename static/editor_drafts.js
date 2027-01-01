@@ -113,10 +113,10 @@ window.EditorDrafts = (() => {
       // Older archives used fixed discounts, older form submissions percentages.
       discount_type: InvoiceItems.discountMode(invoice.discount_type, InvoiceCalc.num(invoice.discount) ? "abs" : "pct"),
     };
-    for (const name of ["currency", "note", "language", "discount", "discount_reason", "prepaid", "prepaid_ref"]) {
+    for (const name of ["note", "language", "discount", "discount_reason", "prepaid", "prepaid_ref"]) {
       if (invoice[name] != null && invoice[name] !== "") fields[name] = invoice[name];
     }
-    for (const name of ["tax_treatment", "profile", "bank_account"]) {
+    for (const name of ["currency", "tax_treatment", "profile", "bank_account"]) {
       if (invoice[name] !== undefined) fields[name] = invoice[name] ?? "";
     }
     if (keepPeriods) {

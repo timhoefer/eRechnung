@@ -1551,6 +1551,17 @@ test("reactivation from the archive or dialog respects draft cancellation and pe
   assert.equal(submissions, 1);
 });
 
+test("only an absent legacy currency defaults to EUR when restoring a template", () => {
+  const {window} = loadApp();
+  for (const currency of [null, "", "ZZZ", "USD"]) {
+    window.DRAFT = {invoice: {currency}};
+    const restored = window.EditorDrafts.take();
+    assert.equal(restored.fields.currency, currency ?? "");
+  }
+  window.DRAFT = {invoice: {}};
+  assert.equal(window.EditorDrafts.take().fields.currency, undefined);
+});
+
 for (const source of ["submitted form", "archive"]) {
   for (const currency of ["EUR", "USD"]) {
     test(source + " reveals and preserves imported discounts and prepayments in " + currency, () => {

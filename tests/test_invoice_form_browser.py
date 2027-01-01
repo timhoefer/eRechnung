@@ -10,7 +10,14 @@ import pytest
 from helpers import export_invoice
 from test_archive_action_revisions import archive_row
 from test_browser_workflows import browser as browser
-from test_browser_workflows import fill_invoice, open_editor, open_language_option, submit_invoice
+from test_browser_workflows import (
+    choose_currency,
+    fill_invoice,
+    inject_currency,
+    open_editor,
+    open_language_option,
+    submit_invoice,
+)
 from test_browser_workflows import live_page as live_page
 from test_export_consistency import exported_files
 from test_invoice_revisions import SOURCE
@@ -239,7 +246,7 @@ def test_rejected_export_preserves_inactive_dates_only_in_the_editor(live_page, 
     page.locator('[name=ref_number]').fill('EXTERNAL-FOO')
     page.locator('[name=ref_date]').fill(reference)
     doc_type.select_option(kind)
-    page.locator('[name=currency]').fill('1X2')
+    inject_currency(page, '1X2')
     assert submit_invoice(page) == 422
     inactive = {'due_date'} if kind == '381' else {'ref_number', 'ref_date', '_auto_ref_number'}
     assert not inactive.intersection(page.evaluate('Object.keys(window.SUBMITTED_FORM)'))
@@ -252,7 +259,7 @@ def test_rejected_export_preserves_inactive_dates_only_in_the_editor(live_page, 
     assert page.locator('[name=ref_number]').input_value() == 'EXTERNAL-FOO'
     assert page.locator('[name=ref_date]').input_value() == reference
     doc_type.select_option(kind)
-    page.locator('[name=currency]').fill('EUR')
+    choose_currency(page, 'EUR', confirm=True)
     assert submit_invoice(page) == 200
     archived = json.loads((m.OUTPUT_DIR / SOURCE).with_suffix('.json').read_bytes())['invoice']
     assert archived['due_date'] == (None if kind == '381' else due)
@@ -681,17 +688,19 @@ def test_currency_preview_and_discount_labels_recover_after_invalid_input(live_p
     hint = page.locator('#totals-invalid-currency')
     preview = page.frame_locator('#preview-frame').locator('.grand .amt')
     discounts = page.locator('.disc-type option[value=abs]')
-    for value in ('', 'uſd'):
-        currency.fill(value)
+    for value in ('', 'ZZZ', 'uſd'):
+        inject_currency(page, value)
         expect(discounts).to_have_text(['?', '?'])
         expect(hint).to_be_visible()
         expect(preview).to_have_text('? 119,00')
     assert submit_invoice(page) == 422
     expect(currency).to_have_value('uſd')
     expect(currency).to_have_attribute('aria-invalid', 'true')
+    expect(page.locator('#currency-trigger')).to_have_attribute('aria-invalid', 'true')
     assert not list(m.OUTPUT_DIR.iterdir())
 
-    currency.fill('usd')
+    choose_currency(page, 'usd', confirm=True)
+    expect(page.locator('#currency-trigger')).not_to_have_attribute('aria-invalid', 'true')
     expect(hint).to_be_hidden()
     expect(discounts).to_have_text(['$', '$'])
     expect(preview).to_have_text('USD 119,00')

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import NamedTuple, TypedDict
 
+from invoice_currencies import normalize_currency_code
 from invoice_dates import InvoiceDates, period_errors, read_invoice_dates
 from invoice_identity import InvoiceIdentity, read_invoice_identity
 from invoice_text import read_closing_note
@@ -242,7 +243,7 @@ def read_invoice_header(form, identity: InvoiceIdentity) -> tuple[InvoiceHeader 
     """Allow unfinished text in previews, but never substitute an invalid selection."""
     tax = form.get("tax_treatment", "de_19")
     profile = form.get("profile", "en16931")
-    currency = form.get("currency", "EUR").strip()
+    currency_code = normalize_currency_code(form.get("currency", "EUR"))
     note, valid_note = read_closing_note(form.get("closing_note", ""))
 
     selections = (
@@ -253,9 +254,7 @@ def read_invoice_header(form, identity: InvoiceIdentity) -> tuple[InvoiceHeader 
     selection_errors = [{"field": field, "index": 0, "key": "input_option_invalid"}
                         for field, valid in selections if not valid]
 
-    # Uppercasing Unicode text can turn invalid currency codes into ASCII.
     errors = []
-    currency_code = currency.upper() if re.fullmatch(r"[A-Za-z]{3}", currency) else None
     if currency_code is None:
         errors.append({"field": "currency", "index": 0, "key": "input_currency_invalid"})
     if not valid_note:
