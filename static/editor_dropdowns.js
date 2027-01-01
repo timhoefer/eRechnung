@@ -7,6 +7,25 @@ window.EditorDropdowns = (() => {
     return (index + delta + count) % count;
   }
 
+  function positionMenu(menu, trigger, minWidth, alignRight = false) {
+    const r = trigger.getBoundingClientRect();
+    const {clientWidth, clientHeight} = document.documentElement;
+    const gap = 3, margin = 4;
+    const width = Math.min(Math.max(r.width, minWidth), clientWidth - 2 * margin);
+    const style = menu.style;
+    style.width = width + "px";
+    const left = alignRight ? r.right - width : r.left;
+    style.left = Math.max(margin, Math.min(left, clientWidth - width - margin)) + "px";
+
+    // Measure at the final width. Prefer opening below when the menu fits.
+    const above = r.top - gap - margin;
+    const below = clientHeight - r.bottom - gap - margin;
+    style.setProperty("--menu-space", Math.max(0, above, below) + "px");
+    const height = menu.getBoundingClientRect().height;
+    const upwards = height > below && above > below;
+    style.top = (upwards ? r.top - gap - height : r.bottom + gap) + "px";
+  }
+
   class ComboDropdown {
     constructor(build, minWidth, menuClass = "") {
       this.build = build;
@@ -73,21 +92,7 @@ window.EditorDropdowns = (() => {
     }
     position(revealActive = false) {
       if (!this.isOpen || !this.trigger) return;
-      const r = this.trigger.getBoundingClientRect();
-      const {clientWidth, clientHeight} = document.documentElement;
-      const gap = 3, margin = 4;
-      const width = Math.min(Math.max(r.width, this.minWidth), clientWidth - 2 * margin);
-      const style = this.menu.style;
-      style.width = width + "px";
-      style.left = Math.max(margin, Math.min(r.left, clientWidth - width - margin)) + "px";
-
-      // Measure at the final width. Prefer opening below when the menu fits.
-      const above = r.top - gap - margin;
-      const below = clientHeight - r.bottom - gap - margin;
-      style.setProperty("--menu-space", Math.max(0, above, below) + "px");
-      const height = this.menu.getBoundingClientRect().height;
-      const upwards = height > below && above > below;
-      style.top = (upwards ? r.top - gap - height : r.bottom + gap) + "px";
+      positionMenu(this.menu, this.trigger, this.minWidth);
       // Resizing can reflow labels or shrink the list. Never fight manual scrolling.
       if (revealActive) this.menu.querySelector(".active")?.scrollIntoView({block: "nearest"});
     }
@@ -250,5 +255,5 @@ window.EditorDropdowns = (() => {
     };
   }
 
-  return {connect};
+  return {connect, positionMenu};
 })();

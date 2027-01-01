@@ -2,7 +2,7 @@
 // modules needed to restore and edit the invoice did not load.
 if (typeof InvoiceCalc === "undefined" || typeof InvoiceItems === "undefined"
     || !window.EditorAutosave || !window.EditorExport || !window.EditorNavigation
-    || !window.EditorCustomers || !window.EditorAccounts || !window.EditorFormat) {
+    || !window.EditorCustomers || !window.EditorAccounts || !window.EditorFormat || !window.EditorCurrency) {
   throw new Error("Missing invoice editor module");
 }
 
@@ -107,7 +107,7 @@ function updateTotalsHint(el, {incompleteItems, discountModeReady}) {
   if (!el.provisional) return;
   const invalidDiscount = invalidAdjustment(el.discount?.value);
   const invalidPrepaid = invalidAdjustment(el.prepaid?.value);
-  const invalidCurrency = InvoiceCalc.currencyCode(el.currency?.value) === null;
+  const invalidCurrency = window.EditorCurrency.code(el.currency?.value) === null;
   const invalidOption = !discountModeReady || el.taxSel?.value === "" || el.docType?.value === "";
   el.incompleteItems.hidden = !incompleteItems;
   el.invalidDiscount.hidden = !invalidDiscount;
@@ -346,6 +346,7 @@ function referenceIndex() {
 let referencesByNumber = referenceIndex();
 function refreshArchiveReferences(data) {
   window.REF_INVOICES = data.ref_invoices;
+  currencyPicker?.setHistory(data.customer_currencies);
   referencesByNumber = referenceIndex();
   editorMenus.closeReferences();
   window.USED_NUMBERS = data.used_numbers;
@@ -472,7 +473,7 @@ function currencySymbol(code) {
   return { EUR: "€", USD: "$", GBP: "£", CHF: "CHF", JPY: "¥" }[code] || code || "?";
 }
 function updateDiscTypeLabels(scope = document) {
-  const sym = currencySymbol(InvoiceCalc.currencyCode(recalcEls().currency?.value));
+  const sym = currencySymbol(window.EditorCurrency.code(recalcEls().currency?.value));
   // €-Option am Währungssymbol ausrichten und Button-Label neu setzen.
   scope.querySelectorAll('.disc-type option[value="abs"]').forEach((o) => {
     o.text = sym;
@@ -749,6 +750,7 @@ function customerActionPending() {
 function updateCustomerActions() {
   const form = document.getElementById("invoice-form");
   if (!form) return;
+  currencyPicker?.refreshSuggestion();
   const name = form.querySelector('[name="buyer_name"]')?.value.trim();
   const changed = customerHasUnsavedChanges(true);
   if (dueBeforeTerm?.value && !customerActionPending()) {
@@ -1343,7 +1345,7 @@ const invoiceExport = window.EditorExport.connect({
   autosave,
   preview: invoicePreview,
   sellerSnapshot,
-  navigationPending,
+  navigationPending: () => navigationPending() || document.getElementById("currency-change")?.open,
   customerPending: customerActionPending,
   // A rename and a switch to an existing customer can look identical.
   snapshot: () => JSON.stringify([
@@ -1501,7 +1503,7 @@ function invoiceFieldValues({forExport = false} = {}) {
   if (!form) return [];
   // Include repeating items and optional inputs. The hidden format selector is
   // user-editable, unlike issuer IDs and other bookkeeping.
-  return [...form.querySelectorAll('input[name]:not([type=hidden]), select[name], textarea[name], #profile')]
+  return [...form.querySelectorAll('input[name]:not([type=hidden]), select[name], textarea[name], #profile, [name="currency"]')]
     .map(el => {
       // Editing the default account alone doesn't create an invoice draft.
       // Export, however, must compare the exact payment details at click time.
@@ -1591,6 +1593,7 @@ const bankAccounts = window.EditorAccounts.create(syncUnitDisplay);
 bankAccounts.sync();
 const initialInvoiceFields = invoiceFieldValues();
 restoreForm(document.getElementById("invoice-form"), window.SUBMITTED_FORM);
+const currencyPicker = window.EditorCurrency.connect(selectedSavedCustomer);
 // Even a plain GET can restore a local draft via its URL fragment. Keep the
 // inputs in FormData but block editing and export until restoration finishes.
 
@@ -2122,6 +2125,7 @@ initOrderReference();
 
 // The picker button takes focus, while its hidden select keeps the form state.
 function invoiceErrorControls(input) {
+  if (input.name === "currency") return [document.getElementById("currency-trigger"), input];
   const picker = input.tagName === "SELECT" && input.closest(".unitsel")?.querySelector(".unitsel-btn");
   return picker ? [picker, input] : [input];
 }

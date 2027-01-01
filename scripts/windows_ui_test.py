@@ -449,6 +449,31 @@ def verify_saved_ui(page, root, next_number, numbers):
     page.locator("#settings-toggle").click()
 
 
+def verify_currency_picker(page):
+    """Exercise the packaged editor and the installed WebView2 currency data."""
+    from playwright.sync_api import expect
+
+    trigger = page.locator("#currency-trigger")
+    search = page.locator("#currency-search")
+    currency = page.locator('#invoice-form [name="currency"]')
+    expect(currency).to_have_value("EUR")
+    trigger.click()
+    search.fill("$")
+    expect(page.locator("#currency-CAD")).to_be_visible()
+    expect(page.locator("#currency-USD")).to_be_visible()
+    search.press("Enter")
+    expect(search).to_be_visible()
+    expect(currency).to_have_value("EUR")
+    search.fill("Canadian Dollar")
+    search.press("Enter")
+    expect(currency).to_have_value("CAD")
+    trigger.click()
+    search.fill("€")
+    search.press("Enter")
+    expect(currency).to_have_value("EUR")
+    print("PASS: WebView2 currency search, ambiguous symbols and keyboard selection", flush=True)
+
+
 def open_invoice_archive(page, number):
     from playwright.sync_api import expect
 
@@ -838,6 +863,7 @@ def main():
             with installed_app(args.exe, root, "upgrade") as (page, app):
                 backup = verify_upgrade_backup(root, manifest["files"], version)
                 verify_saved_ui(page, root, manifest["next"], manifest["numbers"])
+                verify_currency_picker(page)
                 verify_settings_loading(page)
                 verify_customer_actions(page, root)
                 verify_designer_keyboard(page)

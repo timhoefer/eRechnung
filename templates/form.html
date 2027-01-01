@@ -64,6 +64,25 @@
 </dialog>{% endif %}
 
 
+<div id="currency-menu" class="combo-menu" hidden>
+  <div class="currency-search">
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.8"/><path d="m13 13 4.5 4.5" stroke-linecap="round"/></svg>
+    <input id="currency-search" type="search" role="combobox" aria-controls="currency-options"
+           aria-autocomplete="list" aria-expanded="true" autocomplete="off" spellcheck="false"
+           aria-label="{{ t.currency_search }}" placeholder="{{ t.currency_search }}">
+  </div>
+  <div id="currency-options" role="listbox" aria-label="{{ t.currency }}"></div>
+  <div id="currency-empty" role="status" hidden>{{ t.currency_empty }}</div>
+</div>
+<dialog id="currency-change" class="modal" aria-labelledby="currency-title" aria-describedby="currency-warning">
+  <h3 id="currency-title" data-template="{{ t.currency_change }}"></h3>
+  <p id="currency-warning">{{ t.currency_warning }}</p>
+  <form method="dialog" class="modal-actions">
+    <button value="cancel" class="secondary" autofocus>{{ t.cancel }}</button>
+    <button value="apply" data-template="{{ t.currency_use }}"></button>
+  </form>
+</dialog>
+
 <dialog id="customer-switch-dialog" class="modal" aria-labelledby="customer-switch-title">
   <h3 id="customer-switch-title">{{ t.customer_switch_title }}</h3>
   <p>{{ t.customer_switch_warning }}</p>
@@ -373,7 +392,14 @@
           {% endfor %}
         </select>
       </label>
-      <label>{{ t.currency }}<input name="currency" value="EUR" maxlength="3"></label>
+      <label class="currency-field"><span id="currency-label">{{ t.currency }}</span>
+        <input type="hidden" name="currency" value="EUR">
+        <span class="combo">
+          <button type="button" id="currency-trigger" aria-labelledby="currency-label currency-trigger"
+                  aria-expanded="false" aria-controls="currency-menu" data-prompt="{{ t.currency_select }}">EUR</button>
+          <span class="combo-caret" aria-hidden="true"></span>
+        </span>
+      </label>
       <label class="bank-select" id="bank-select-wrap" hidden>{{ t.bank_account }}
         <span class="unitsel">
           <select name="bank_account" id="bank-account-select" data-choose="{{ t.bank_choose_again }}"
@@ -434,6 +460,10 @@
         </div>
       </label>
       <label>{{ t.vat_id }}<input name="buyer_vat_id" placeholder="ATU12345678"></label>
+      <div id="currency-suggestion" class="wide" hidden>
+        <span>{{ t.currency_last }}</span>
+        <button type="button" class="link" data-template="{{ t.currency_use }}"></button>
+      </div>
       <label>{{ t.street }}<input name="buyer_address_line"></label>
       <label>{{ t.postcode }}<input name="buyer_postcode"></label>
       <label>{{ t.city }}<input name="buyer_city"></label>
@@ -655,6 +685,9 @@
   window.MSG_EXPORT_INTERRUPTED = {{ t.export_interrupted|tojson }};
   window.MSG_NAVIGATION_CHANGED = {{ t.navigation_draft_changed|tojson }};
   window.CUSTOMERS = {{ customers|tojson }};
+  window.CURRENCY_CODES = {{ currency_codes|tojson }};
+  window.CUSTOMER_CURRENCY_FIELDS = {{ customer_currency_fields|tojson }};
+  window.CUSTOMER_CURRENCIES = {{ customer_currencies|tojson }};
   window.BUYER_STATES = {{ buyer_states|tojson }};
   window.DRAFT = {{ draft|tojson }};
   window.SUBMITTED_FORM = {{ submitted_form|tojson }};
@@ -710,6 +743,7 @@
 <script src="{{ url_for('static', filename='invoice_draft.js') }}?v={{ asset_version('invoice_draft.js') }}"></script>
 {% include "_change_confirmation.html" %}
 <script src="{{ url_for('static', filename='calc.js') }}?v={{ asset_version('calc.js') }}"></script>
+<script src="{{ url_for('static', filename='editor_currency.js') }}?v={{ asset_version('editor_currency.js') }}"></script>
 <script src="{{ url_for('static', filename='invoice_items.js') }}?v={{ asset_version('invoice_items.js') }}"></script>
 <script src="{{ url_for('static', filename='editor_drafts.js') }}?v={{ asset_version('editor_drafts.js') }}"></script>
 <script src="{{ url_for('static', filename='editor_navigation.js') }}?v={{ asset_version('editor_navigation.js') }}"></script>

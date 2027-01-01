@@ -49,6 +49,7 @@ import data_move
 import designer_preview
 import document_validation
 import invoice_archive
+import invoice_currencies
 import invoice_design
 import invoice_documents
 import invoice_generation
@@ -2013,6 +2014,18 @@ def archived_invoices() -> list[dict]:
                   key=lambda row: (row["date"], row["number"]), reverse=True)
 
 
+def _editor_archive_updates() -> dict:
+    """Refresh all archive-dependent choices together after an in-place change."""
+    references = archived_invoices()
+    try:
+        customers = load_customers()
+    except (MasterDataError, RecursionError):
+        # A committed deletion, recovery or move still succeeded.
+        customers = []
+    return {"ref_invoices": references, "used_numbers": used_invoice_numbers(),
+            "customer_currencies": archive_management.customer_currencies(customers, archive_records(), references)}
+
+
 DEFAULT_TERM_DAYS = 14  # Standard-Zahlungsziel für neue Kunden (pro Kunde änderbar)
 
 
@@ -2097,6 +2110,8 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         return _config_recovery()
     first_run = not TEST_MODE and "data_dir" not in config and not SELLER_FILE.exists()
     active_profiles = [p for p in profiles if not p["deleted"]]
+    customers = _editor_customers()
+    references = archived_invoices()
     page = render_template(
         "form.html",
         **_update_settings(),
@@ -2118,8 +2133,12 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         output_scope=profile_scope,
         treatments=TAX_TREATMENTS,
         buyer_states=BUYER_STATES,
+        currency_codes=invoice_currencies.CURRENCY_CODES,
         defaults=defaults,
-        customers=_editor_customers(),
+        customers=customers,
+        customer_currency_fields=archive_management.CUSTOMER_CURRENCY_FIELDS,
+        customer_currencies=(archive_management.customer_currencies(customers, archive_records(), references)
+                             if archive_ready and customers and references else []),
         units=UNITS,
         draft=draft,
         submitted_form=submitted,
@@ -2128,7 +2147,7 @@ def index(submitted_form=None, master_conflict=False, form_errors=None, correcti
         validation_errors=validation_errors,
         validation_intro=validation_intro,
         used_numbers=numbers,
-        ref_invoices=archived_invoices(),
+        ref_invoices=references,
         first_run=first_run,
         show_whats_new=not first_run,
         suggested_data_dir=str(Path.home() / "Documents" /
@@ -2584,7 +2603,7 @@ def generate():
         if request.headers.get("X-Requested-With") == "fetch":
             if completed:
                 return {"ok": True, "message": ui["recover_done"].format(number=g.recovered_number),
-                        "ref_invoices": archived_invoices(), "used_numbers": used_invoice_numbers()}
+                        **_editor_archive_updates()}
             return {"ok": False, "message": ui["recover_gone"]}, 409
         return index(submitted_form=request.form), 200 if completed else 409
     # Keep one snapshot from review through rendering. A retired issuer may
@@ -2819,7 +2838,7 @@ def archive_delete():
             return render_template("validate.html", result=None, depinfo={}, **_settings_context()), 409
         if request.form.get("refresh_references") == "1":
             return {"ok": True, "issuer": current_issuer(), "issuer_scope": issuer_scope(),
-                    "ref_invoices": archived_invoices(), "used_numbers": used_invoice_numbers()}
+                    **_editor_archive_updates()}
         flash(ui["invoice_deleted"], "ok")
     return redirect(url_for("validate"))
 
@@ -3844,7 +3863,7 @@ def _editor_scopes() -> tuple[str, str]:
 
 def _moved_editor(scope: str) -> dict:
     """Rebuild links from the copied files. Transfer only the original approval."""
-    updates: dict = {"ref_invoices": archived_invoices(), "used_numbers": used_invoice_numbers()}
+    updates = _editor_archive_updates()
     if g.get("revision_grant"):
         grant = dict(g.revision_grant, scope=scope)
         invoice_revisions.source_for_grant(output_dir(), grant)

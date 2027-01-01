@@ -5,8 +5,9 @@ import json
 import logging
 import stat
 import threading
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Iterable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ import invoice_archive
 import invoice_documents
 import invoice_revisions
 from invoice_archive import ArchiveError, archive_row_revision, is_sync_conflict, lower_suffix_alias
+from invoice_currencies import normalize_currency_code
 from invoice_journal import csv_source
 
 logger = logging.getLogger("erechnung")
@@ -31,6 +33,19 @@ _summary_lock = threading.Lock()
 _Summary = invoice_documents.DisplaySummary | None
 _SummaryEntry = tuple[tuple[int, ...], _Summary]
 _summary_cache: OrderedDict[Path, _SummaryEntry] = OrderedDict()
+
+CUSTOMER_CURRENCY_FIELDS = ("name", "country", "vat_id", "address_line", "postcode", "city")
+
+
+def _currency_customer_key(customer: dict | None) -> str | None:
+    """Keep addresses and VAT IDs out of the display cache. Names alone can be reused."""
+    if not isinstance(customer, dict):
+        return None
+    fields = [customer.get(field, "") for field in CUSTOMER_CURRENCY_FIELDS]
+    if not all(isinstance(value, str) for value in fields):
+        return None
+    key = [value.strip().lower() for value in fields]
+    return invoice_archive.digest(json.dumps(key).encode()) if key[0] and key[1] else None
 
 
 def _archive_summary(path: Path, key: tuple[int, ...]) -> _Summary:
@@ -58,6 +73,8 @@ def _archive_summary(path: Path, key: tuple[int, ...]) -> _Summary:
         "seller": fields(raw.get("seller"), ("name",)),
         "buyer": fields(raw.get("buyer"), ("name", "country")),
     }
+    if data["_document_hashes"]:
+        data["_currency_customer"] = _currency_customer_key(raw.get("buyer"))
     if "_archive" in raw:
         receipt = raw["_archive"]
         data["_archive"] = fields(receipt, ("created_at", "fingerprint", "revision_id", "revised_at"))
@@ -91,6 +108,44 @@ def clear_summary_cache() -> None:
 
 
 ArchiveRows = list[tuple[Path, _Summary]]
+
+
+def customer_currencies(customers: list[dict], rows: ArchiveRows, references: list[dict]) -> list[tuple[list[str], str]]:
+    """Return suggestions separately from the saved customer records and selection tokens.
+
+    The receipt covers the buyer and currency. Use publication order, never a
+    backdated issue date, filename, sync timestamp or correction of an older sale.
+    """
+    keys = [_currency_customer_key(customer) for customer in customers]
+    counts = Counter(keys)
+    numbers = {ref["number"] for ref in references}
+    latest: dict[str, tuple[datetime, str | None]] = {}
+    for document, summary in rows:
+        if not summary or not (key := summary.get("_currency_customer")) or counts[key] != 1:
+            continue
+        if invoice_documents.record_number(summary) not in numbers:
+            continue
+        invoice = summary["invoice"]
+        created = invoice_archive.archive_created_at(summary)
+        if created is None or invoice.get("doc_type", "380") not in ("380", "386"):
+            continue
+        # A PDF view alone cannot establish that the XRechnung is present.
+        source = csv_source(document, summary)
+        try:
+            if source is None or (source != document and not stat.S_ISREG(source.lstat().st_mode)):
+                continue
+        except OSError:
+            continue
+        currency = normalize_currency_code(invoice.get("currency"))
+        if key not in latest or created > latest[key][0]:
+            latest[key] = (created, currency)
+        elif created == latest[key][0] and currency != latest[key][1]:
+            latest[key] = (created, None)
+    suggestions = []
+    for key, customer in zip(keys, customers, strict=True):
+        if key and key in latest and (currency := latest[key][1]):
+            suggestions.append(([customer.get(field, "") for field in CUSTOMER_CURRENCY_FIELDS], currency))
+    return suggestions
 
 
 class ArchiveSnapshot:

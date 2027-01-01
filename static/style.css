@@ -362,14 +362,14 @@ select {
 /* Einheiten-Dropdown: optisch identisch zur Beschreibungs-Combobox */
 .unitsel { position: relative; }
 .unitsel select.unit { display: none; }
-.unitsel-btn {
+.unitsel-btn, #currency-trigger {
   font: inherit; font-size: var(--text-base); font-weight: 400; color: var(--ink);
   text-align: left; width: 100%; cursor: pointer;
   padding: calc(7px - var(--button-label-offset)) 30px calc(7px + var(--button-label-offset)) 8px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--card); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.unitsel-btn:hover { background: var(--card); }
-.unitsel-btn:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
+.unitsel-btn:hover, #currency-trigger:hover { background: var(--card); }
+.unitsel-btn:focus, #currency-trigger:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
 /* Abstand zwischen Wert und Spinner-Pfeilen im Mengenfeld */
 .qty { padding-right: 16px; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -389,6 +389,24 @@ select {
   border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.16); max-height: min(260px, var(--menu-space, 100vh));
   overflow-y: auto; padding: 4px; scroll-padding-block: 4px; }
 #format-menu { max-width: 420px; }
+.currency-field { min-width: 0; }
+.currency-field .combo-caret { pointer-events: none; }
+#currency-trigger[aria-expanded=true] { border-color: var(--accent); }
+#currency-trigger[aria-expanded=true] + .combo-caret { transform: rotate(180deg); }
+#currency-menu:not([hidden]) { display: flex; flex-direction: column; max-height: min(310px, var(--menu-space, 100vh)); }
+.currency-search { flex: none; display: flex; align-items: center; gap: 8px; padding: 0 9px;
+  color: var(--muted); border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+#currency-search { min-width: 0; padding-inline: 0; border: 0; box-shadow: none; }
+.currency-search:focus-within { border-color: var(--accent); }
+#currency-options { overflow-y: auto; overscroll-behavior: contain; }
+#currency-options .combo-opt { display: grid; grid-template-columns: 3em 1fr auto 1em;
+  gap: 8px; overflow-wrap: anywhere; font-size: var(--text-sm); }
+#currency-options .currency-symbol, #currency-empty { color: var(--muted); }
+#currency-options [aria-selected=true]::after { content: "✓"; color: var(--accent); font-weight: 600; }
+#currency-empty { padding: 8px 10px; font-size: var(--text-sm); }
+#currency-suggestion:not([hidden]) { display: flex; flex-wrap: wrap; align-items: baseline;
+  gap: 4px 10px; font-size: var(--text-sm); color: var(--muted); }
+#currency-suggestion button { text-align: left; }
 .disclaimer { margin: 10px 0 24px; }
 .disclaimer > summary { display: inline; list-style: none; cursor: pointer;
   font-size: var(--text-sm); color: var(--muted); text-decoration: underline; }
@@ -571,9 +589,9 @@ button.secondary:hover { background: var(--surface-2-h); }
 .acct-head[data-kind="iban"] .f-bank { grid-column: span 2; }
 .bank-select[hidden] { display: none; }
 .bank-select .unitsel { display: block; }
-.bank-select .unitsel-btn { display: block; padding-block: var(--field-padding-y); padding-left: 10px; }
-.bank-select .unitsel-btn[aria-invalid="true"] { border-color: var(--err); background: var(--field-err); }
-.bank-select .unitsel-btn[aria-invalid="true"]:focus { outline-color: var(--err); }
+.bank-select .unitsel-btn, #currency-trigger { display: block; padding-block: var(--field-padding-y); padding-left: 10px; }
+.bank-select .unitsel-btn[aria-invalid="true"], #currency-trigger[aria-invalid="true"] { border-color: var(--err); background: var(--field-err); }
+.bank-select .unitsel-btn[aria-invalid="true"]:focus, #currency-trigger[aria-invalid="true"]:focus { outline-color: var(--err); }
 .actions { display: flex; align-items: center; gap: 12px; margin: 20px auto; }
 .result-note { max-width: 1080px; margin: 0 auto 10px; padding: 0 23px; box-sizing: border-box; }
 .actions .spacer { flex: 1; }

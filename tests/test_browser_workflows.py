@@ -1370,6 +1370,22 @@ def test_designer_legacy_mono_template_can_navigate_and_switch_fonts(live_page, 
     assert json.loads(path.read_text(encoding='utf-8'))['templates'][identity]['settings']['font'] == 'serif'
 
 
+def inject_currency(page, value):
+    """Simulate an invalid old draft that the current picker cannot create."""
+    page.locator('[name=currency]').evaluate("""(input, value) => {
+        input.value = value;
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+    }""", value)
+
+
+def choose_currency(page, value, *, confirm=False):
+    page.locator('#currency-trigger').click()
+    page.locator('#currency-search').fill(value)
+    page.locator(f'#currency-options [data-code="{value.upper()}"]').click()
+    if confirm:
+        page.locator('#currency-change [value=apply]').click()
+
+
 def fill_invoice(page, **updates):
     for key, value in (FORM | updates).items():
         control = page.locator(f'#invoice-form [name="{key}"]')

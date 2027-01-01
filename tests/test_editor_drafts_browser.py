@@ -3,8 +3,8 @@ import json
 
 from helpers import export_invoice
 from test_browser_workflows import browser as browser
+from test_browser_workflows import choose_currency, inject_currency, open_editor, submit_invoice
 from test_browser_workflows import live_page as live_page
-from test_browser_workflows import open_editor, submit_invoice
 from test_invoice_item_recovery_browser import switch_language
 from test_invoice_revisions import SOURCE
 from test_issuer_profiles import FORM, YEAR
@@ -32,12 +32,11 @@ def test_template_keeps_state_and_manual_deadline_through_language_switch_and_re
     switch_language(page)
     assert due.input_value() == deadline
     assert page.locator("#buyer_state").input_value() == "CA"
-    currency = page.locator("[name=currency]")
-    currency.fill("1X2")
+    inject_currency(page, "1X2")
     assert submit_invoice(page) == 422
     assert due.input_value() == deadline
     assert page.locator("#buyer_state").input_value() == "CA"
-    currency.fill("USD")
+    choose_currency(page, "USD", confirm=True)
     assert submit_invoice(page) == 200
     source = (app.OUTPUT_DIR / SOURCE).with_suffix(".json")
     copy, = set(app.OUTPUT_DIR.glob("*.json")) - {source}
