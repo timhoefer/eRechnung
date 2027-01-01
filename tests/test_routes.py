@@ -311,7 +311,7 @@ def test_reveal_existing_file_opens_finder(client, monkeypatch):
 def test_settings_panel_desktop_uses_reveal(client, monkeypatch):
     _make_archive_entry(appmod.OUTPUT_DIR)
     monkeypatch.setitem(appmod.app.config, "DESKTOP", True)
-    body = client.get("/settings/panel").get_data(as_text=True)
+    body = client.get("/settings/panel?year=all").get_data(as_text=True)
     assert "reveal-btn" in body and "csv-export-btn" in body
     assert "/download/" not in body  # keine echten Download-Links im Desktop
 
@@ -811,15 +811,15 @@ def test_archive_sort_choices_use_numeric_numbers_and_customer_names(client, end
             'invoice': {'number': number}, 'buyer': {'name': customer},
         }))
 
-    def numbers(url):
-        page = html.fromstring(client.get(url).data)
+    def numbers(**params):
+        page = html.fromstring(client.get(endpoint, query_string={'year': 'all', **params}).data)
         return page.xpath('//span[@class="arch-id"]/text()')
 
-    assert numbers(endpoint + '?sort=number') == ['2026-011', '2026-008', '2026-07']
-    assert numbers(endpoint) == ['2026-011', '2026-008', '2026-07']  # remembered preference
-    assert numbers(endpoint + '?sort=customer') == ['2026-07', '2026-011', '2026-008']
-    assert numbers(endpoint + '?sort=created') == ['2026-07', '2026-008', '2026-011']
-    assert numbers(endpoint + '?sort=invalid') == ['2026-07', '2026-008', '2026-011']
+    assert numbers(sort='number') == ['2026-011', '2026-008', '2026-07']
+    assert numbers() == ['2026-011', '2026-008', '2026-07']  # remembered preference
+    assert numbers(sort='customer') == ['2026-07', '2026-011', '2026-008']
+    assert numbers(sort='created') == ['2026-07', '2026-008', '2026-011']
+    assert numbers(sort='invalid') == ['2026-07', '2026-008', '2026-011']
 
 
 @pytest.mark.parametrize('endpoint', ['/settings/panel', '/validate'])
