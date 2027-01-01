@@ -20,7 +20,7 @@ ob eine neue [lokale Sicherung](docs/user-guide.de.md#sicherungen-beim-update) n
 | Dein Weg | Verfügbarkeit |
 | --- | --- |
 | [Fertige macOS-App installieren](#macos-download) | Signiertes und notarisiertes DMG für Apple Silicon |
-| [Windows-Installer](#windows-download) | Beta 1.7.1 für Windows 10/11 x64 (unsigniert) |
+| [Windows-Installer](#windows-download) | Beta 1.7.2 für Windows 10/11 x64 (unsigniert) |
 | [macOS-App selbst bauen](#macos-selbst-bauen) | Auf einem Mac mit Apple Silicon |
 | [Windows-App selbst bauen](#windows-selbst-bauen) | Experimentelle Beta aus dem Quellcode |
 | [Lokale Web-App starten](#lokale-web-app) | macOS, einschließlich Intel-Macs, und Linux |
@@ -40,9 +40,10 @@ du musst keine Entwicklungswerkzeuge installieren.
 2. eRechnung auf den **Programme-Ordner** im Fenster ziehen.
 3. Das Image auswerfen und eRechnung aus **Programme** starten.
 
-Den Wechsel auf **1.7.1** führst du manuell durch. Für künftige Updates kannst du
-auf unterstützten Macs [automatische Downloads](docs/user-guide.de.md#updates) einschalten.
-Die Installation erfordert deine Bestätigung.
+Ab **1.7.1** kannst du auf unterstützten Macs [automatische Downloads](docs/user-guide.de.md#updates)
+einschalten. Sobald das Update geprüft ist, wählst du **Jetzt installieren** und
+anschließend **Installation bestätigen**. Beende die App nach Aufforderung.
+Von 1.7.0 oder älter wechselst du manuell.
 
 Alternativ: [App als ZIP](https://github.com/timhoefer/eRechnung/releases/latest/download/eRechnung.app.zip)
 herunterladen, entpacken und in den Programme-Ordner ziehen.
@@ -53,9 +54,9 @@ Bis einschließlich **v1.2.1** gibt es nur das ZIP; seit **v1.3.0** zusätzlich 
 
 ### 1b. Windows: Beta herunterladen und installieren
 
-**[eRechnung für Windows herunterladen (Beta 1.7.1, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.7.1/eRechnung-1.7.1-windows-x64-beta.1-setup.exe)**
+**[eRechnung für Windows herunterladen (Beta 1.7.2, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.7.2/eRechnung-1.7.2-windows-x64-beta.1-setup.exe)**
 
-Im gemeinsamen Release **1.7.1** bleibt der Windows-Download ausdrücklich **Beta**.
+Im gemeinsamen Release **1.7.2** bleibt der Windows-Download ausdrücklich **Beta**.
 
 Für **Windows 10 und 11 (x64)**. Windows 11 auf ARM wird über die x64-Emulation
 unterstützt; es gibt noch keinen nativen ARM64-Build. Python, PDF-Erzeugung und
@@ -71,7 +72,7 @@ Fehlt Microsoft WebView2, lädt Setup die Microsoft-Runtime nach; dafür ist ein
 Internetverbindung erforderlich. Die Beta verwendet einen eigenen Standarddatenordner.
 Ein Update ersetzt die vorhandene Beta-Installation; die Deinstallation erhält deine Daten.
 
-[Release-Details und Prüfsumme](https://github.com/timhoefer/eRechnung/releases/tag/v1.7.1)
+[Release-Details und Prüfsumme](https://github.com/timhoefer/eRechnung/releases/tag/v1.7.2)
 · [Beta-Anleitung und getestete Systeme](docs/windows-beta.md).
 
 <a id="voraussetzungen"></a>
@@ -138,7 +139,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-pango
 Danach in **PowerShell** einen eigenen Checkout und die Build-Umgebung anlegen:
 
 ```powershell
-git clone --branch v1.7.1 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
+git clone --branch v1.7.2 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
 cd eRechnung-windows-beta
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-build-windows.txt

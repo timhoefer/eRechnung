@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.7.2
+
+- Die Rechnungswährung lässt sich nach deutschem oder englischem Namen, Kürzel und Symbol suchen. Bei mehreren Treffern wie `$` wählst du die gewünschte Währung aus.
+- Für gespeicherte Kunden schlägt eRechnung die zuletzt verwendete Währung vor, wenn sie von deiner Auswahl abweicht. Die Zuordnung erfolgt pro Aussteller anhand des lokalen Archivs.
+- Bei bereits eingetragenen Preisen, festen Rabatten oder Anzahlungen fragt eRechnung vor dem Wechsel nach. Die Beträge bleiben unverändert.
+- [Update-Hinweise und Downloads](release-notes/v1.7.2.md)
+
 ## 1.7.1
 
 - Mit deiner Zustimmung sucht eRechnung beim Start auf GitHub nach Updates, höchstens einmal in 24 Stunden. Unter **Einstellungen → App-Version** kannst du deine Wahl ändern oder jederzeit selbst nach Updates suchen.

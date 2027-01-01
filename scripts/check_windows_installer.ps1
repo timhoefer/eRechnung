@@ -150,7 +150,9 @@ try {
     $CurrentVersion = Installed-Version
     $CurrentRelease = [version](($CurrentVersion -split '-')[0])
     if ($CurrentRelease -le [version](($PreviousVersion -split '-')[0])) { throw "Not a version upgrade: $PreviousVersion -> $CurrentVersion" }
-    if ($CurrentRelease -ge [version]'1.7.1') {
+    if ($CurrentRelease -ge [version]'1.7.2') {
+        if ($PreviousVersion -ne '1.7.1-beta.1') { throw "Expected an upgrade from 1.7.1-beta.1, got $PreviousVersion" }
+    } elseif ($CurrentRelease -ge [version]'1.7.1') {
         if ($PreviousVersion -ne '1.7.0-beta.1') { throw "Expected an upgrade from 1.7.0-beta.1, got $PreviousVersion" }
     } elseif ($CurrentRelease -eq [version]'1.7.0' -and $PreviousVersion -ne '1.6.3-beta.1') {
         throw "Expected an upgrade from 1.6.3-beta.1, got $PreviousVersion"

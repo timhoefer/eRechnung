@@ -8,31 +8,31 @@ manuell erreichbar. ANNOUNCEMENT = None deaktiviert auch den Menüeintrag.
 from typing import Any
 
 ANNOUNCEMENT: dict[str, Any] | None = {
-    "id": "optional-update-checks-and-appearance",
+    "id": "invoice-currency-search",
     "auto_open": False,
     "items": [
         {
-            "icon": "check",
-            "title": {"de": "Nach Updates suchen", "en": "Check for updates"},
+            "icon": "globe",
+            "title": {"de": "Währung suchen", "en": "Find a currency"},
             "text": {
-                "de": "Mit deiner Zustimmung sucht eRechnung beim Start auf GitHub nach Updates, höchstens einmal in 24 Stunden. Unter „Einstellungen → App-Version“ kannst du die Prüfung ausschalten oder selbst starten.",
-                "en": "With your permission, eRechnung checks GitHub for updates on startup at most once every 24 hours. Go to Settings → App version to turn off automatic checks or check manually.",
+                "de": "Suche nach Name, Kürzel oder Symbol, etwa „Euro“, „EUR“ oder „€“. Bei „$“ wählst du die gewünschte Dollarwährung aus.",
+                "en": "Search by name, code or symbol, such as Euro, EUR or €. Enter $ to choose among several dollar currencies.",
             },
         },
         {
             "icon": "archive",
-            "title": {"de": "Updates installieren", "en": "Install updates"},
+            "title": {"de": "Letzte Währung übernehmen", "en": "Use the last currency"},
             "text": {
-                "de": "Auf dem Mac kannst du künftige Updates automatisch laden lassen. Die Installation startet nach deiner Bestätigung beim Beenden der App. Für die Windows-Beta lädst du den Installer selbst von der Website.",
-                "en": "On Mac, you can turn on automatic downloads for future updates. Once you confirm, installation starts when you quit the app. For Windows Beta, download the installer from the website and run it yourself.",
+                "de": "Hast du für einen gespeicherten Kunden zuletzt eine andere Währung verwendet, kannst du sie im Kundenbereich übernehmen.",
+                "en": "If you last invoiced a saved customer in a different currency, you can apply it in the customer section.",
             },
         },
         {
-            "icon": "globe",
-            "title": {"de": "Sprache und Darstellung", "en": "Language and appearance"},
+            "icon": "check",
+            "title": {"de": "Währungswechsel bestätigen", "en": "Confirm a currency change"},
             "text": {
-                "de": "Über den Globus oben rechts wählst du die App-Sprache. Mit Sonne und Mond wechselst du zwischen Hell- und Dunkelmodus. Die App merkt sich den gewählten Farbmodus.",
-                "en": "Use the globe at the top right to choose the app language. Use the sun and moon to switch between light and dark mode. The app remembers your light or dark mode preference.",
+                "de": "Bei vorhandenen Preisen, festen Rabatten oder Anzahlungen fragt eRechnung vor dem Wechsel nach. Die App rechnet Beträge nicht um.",
+                "en": "If you have entered prices, fixed discounts or advance payments, eRechnung asks before changing the currency. It does not convert amounts.",
             },
         },
     ],
