@@ -59,6 +59,13 @@ def local(tmp_path, monkeypatch):
         stream.writestr("__MACOSX/eRechnung.app/Contents/._Info.plist", b"fixture")
     state = SimpleNamespace(archive=archive, target=target, calls=[], changes={}, fail=None,
                             identity=b"Identifier=eRechnung\nTeamIdentifier=ABC123DE45\n")
+    state.security = SimpleNamespace(
+        kSecCSDefaultFlags=0,
+        SecCodeCopySelf=Mock(return_value=(0, object())),
+        SecRequirementCreateWithString=Mock(return_value=(0, object())),
+        SecCodeCheckValidity=Mock(return_value=0),
+    )
+    monkeypatch.setitem(sys.modules, "Security", state.security)
     monkeypatch.setattr(update, "__version__", "1.2.3")
     monkeypatch.setattr(update, "_installed", lambda: target)
     monkeypatch.setattr(update, "_pending", None)
@@ -148,16 +155,66 @@ def test_verifies_process_original_and_candidate_then_swaps_only_on_exit(local):
         verify = ("/usr/bin/codesign", "--verify", "--strict", "--deep", target)
         assert verify in local.calls[:prepared] and verify in local.calls[prepared:]
     signed = [cmd for cmd in local.calls if "-R" in cmd]
-    assert [cmd[-1] for cmd in signed] == [f"+{os.getpid()}", str(old), str(staged), str(old), str(staged)]
+    assert [cmd[-1] for cmd in signed] == [str(old), str(staged), str(old), str(staged)]
     requirements = {cmd[cmd.index("-R") + 1] for cmd in signed}
     assert len(requirements) == 1
     requirement = requirements.pop()
-    assert 'identifier "eRechnung" and anchor apple generic' in requirement
-    assert 'certificate leaf[subject.OU] = "ABC123DE45"' in requirement
-    assert "1.2.840.113635.100.6.1.13" in requirement
+    assert requirement == (
+        '=identifier "eRechnung" and anchor apple generic'
+        ' and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
+        ' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+        ' and certificate leaf[subject.OU] = "ABC123DE45"'
+    )
+    security = local.security
+    security.SecCodeCopySelf.assert_called_once_with(0, None)
+    security.SecRequirementCreateWithString.assert_called_once_with(requirement[1:], 0, None)
+    security.SecCodeCheckValidity.assert_called_once_with(
+        security.SecCodeCopySelf.return_value[1], 0, security.SecRequirementCreateWithString.return_value[1])
 
 
-@pytest.mark.parametrize("stage", range(1, 14))
+@pytest.mark.parametrize(("function", "result"), [
+    ("SecCodeCopySelf", (-1, object())),
+    ("SecCodeCopySelf", (0, None)),
+    ("SecRequirementCreateWithString", (-1, object())),
+    ("SecRequirementCreateWithString", (0, None)),
+    ("SecCodeCheckValidity", -67050),
+    ("SecCodeCheckValidity", 22),
+])
+def test_process_validation_failure_prevents_staging(local, function, result):
+    getattr(local.security, function).return_value = result
+    with pytest.raises(ValueError):
+        update.install(local.archive, "1.2.4", digest(local.archive))
+    if function != "SecCodeCheckValidity":
+        local.security.SecCodeCheckValidity.assert_not_called()
+    assert len(local.calls) == 1 and "--display" in local.calls[0]
+    assert update._pending is None
+    assert list(local.target.parent.iterdir()) == [local.target]
+    local.swap.assert_not_called()
+
+
+@pytest.mark.parametrize("release", [False, True])
+def test_packaged_identity_selftest_requires_full_rule_for_signed_builds(local, monkeypatch, release):
+    import desktop
+    import update_packages
+
+    argv = ["eRechnung", "--selftest"]
+    if release:
+        argv.append("--require-developer-id")
+    monkeypatch.setattr(desktop, "sys", SimpleNamespace(platform="darwin", frozen=True, argv=argv))
+    monkeypatch.setattr(update_packages, "PUBLIC_KEY", "")
+    local.security.SecCodeCheckValidity.return_value = -67050
+    with pytest.raises(ValueError, match="signature verification"):
+        desktop._selftest()
+    compile_rule = local.security.SecRequirementCreateWithString
+    if release:
+        assert 'certificate leaf[subject.OU] = "ABC123DE45"' in compile_rule.call_args.args[0]
+    else:
+        compile_rule.assert_called_once_with('identifier "eRechnung"', 0, None)
+        assert not local.calls
+    local.security.SecCodeCheckValidity.assert_called_once()
+
+
+@pytest.mark.parametrize("stage", range(1, 13))
 def test_every_system_tool_failure_aborts_before_swap(local, stage):
     local.fail = stage
     with pytest.raises(subprocess.CalledProcessError):

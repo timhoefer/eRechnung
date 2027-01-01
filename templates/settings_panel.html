@@ -317,7 +317,7 @@
       <span data-update-message hidden></span>
       <span data-backup-status hidden></span>
       {{ update_status.backup_action() }}
-      <a target="_blank" rel="noopener noreferrer">{{ t.update_open }}</a>
+      {{ update_status.download_links() }}
     </div>
   </div>
 </div>

@@ -24,7 +24,10 @@ def check_app(app: Path, version: str, *, unsigned: bool = False) -> None:
             raise ValueError("Developer-ID-Signatur fehlt (Ad-hoc-Signatur genügt nicht)")
         subprocess.run(["xcrun", "stapler", "validate", str(app)], check=True)
         subprocess.run(["spctl", "--assess", "--type", "execute", str(app)], check=True)
-    subprocess.run([str(binary), "--selftest"], check=True, timeout=120)
+    args = [str(binary), "--selftest"]
+    if not unsigned:
+        args.append("--require-developer-id")
+    subprocess.run(args, check=True, timeout=120)
 
 
 def check_archive(archive: Path, version: str, *, unsigned: bool = False) -> None:

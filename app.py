@@ -2991,6 +2991,7 @@ def _update_settings() -> dict:
         "update_checks_enabled": state.get("enabled"),
         "consent_revision": state.get("consent_revision", "0"),
         "update_backup_required": _protection is not None,
+        "update_windows_manual": sys.platform == "win32" and bool(app.config.get("DESKTOP")),
         "update_download_supported": bool(app.config.get("UPDATE_INSTALLER")),
         "update_download_enabled": state.get("download") is True,
     }

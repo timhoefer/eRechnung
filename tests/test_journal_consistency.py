@@ -39,7 +39,7 @@ def export(client, document, method="selection"):
 @pytest.mark.parametrize("method", ["selection", "single"])
 def test_old_archive_cannot_export_same_named_invoice_from_changed_folder(invoice, tmp_path, monkeypatch, method):
     client, document, data = invoice
-    page = html.fromstring(client.get("/settings/panel").data)
+    page = html.fromstring(client.get("/settings/panel?year=all").data)
     url = (page.get_element_by_id("archive-selection").get("action") if method == "selection"
            else page.xpath('//a[@role="menuitem" and text()="CSV"]/@href')[0])
     target = tmp_path / "other-folder"

@@ -54,6 +54,24 @@ def test_release_rejects_missing_approval(bundle, monkeypatch, failure):
     assert not any("--selftest" in command for command in calls)
 
 
+@pytest.mark.parametrize("unsigned", [False, True])
+def test_packaged_selftest_checks_developer_id_for_releases(bundle, monkeypatch, unsigned):
+    calls = []
+    monkeypatch.setattr(checks.subprocess, "check_output", lambda *a, **k: "arm64\n")
+
+    def run(command, *, check, **kwargs):
+        assert check
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stderr="Authority=Developer ID Application: Test")
+
+    monkeypatch.setattr(checks.subprocess, "run", run)
+    checks.check_app(bundle, "1.1.1", unsigned=unsigned)
+    expected = [str(bundle / "Contents/MacOS/eRechnung"), "--selftest"]
+    if not unsigned:
+        expected.append("--require-developer-id")
+    assert calls[-1] == expected
+
+
 def test_selftest_import_uses_temporary_data_dir():
     import sys
     result = subprocess.run([sys.executable, "-c", """

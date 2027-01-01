@@ -7,7 +7,17 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
-from test_update_packages import INSTALL, LOCAL, PREF, START, STATUS, confirmation, enable, wait
+from test_update_packages import (
+    INSTALL,
+    LOCAL,
+    NEW,
+    PREF,
+    START,
+    STATUS,
+    confirmation,
+    enable,
+    wait,
+)
 from test_update_packages import client as client
 from test_update_packages import conn as conn
 from test_update_packages import key as key
@@ -34,6 +44,31 @@ def test_desktop_requires_configured_verifier(monkeypatch, platform, module, pub
     adapter.supported.assert_not_called()
     assert "UPDATE_INSTALLER" not in app.app.config
     assert "UPDATE_PLATFORM" not in app.app.config
+
+
+@pytest.mark.parametrize("platform, module", [("darwin", "macos_update"), ("win32", "windows_update")])
+def test_desktop_update_key_enables_only_macos(monkeypatch, client, conn, platform, module):
+    """A working key and adapter must not opt Windows into in-app downloads."""
+    adapter = Mock()
+    adapter.supported.return_value = True
+    monkeypatch.setitem(sys.modules, module, adapter)
+    monkeypatch.setattr(desktop, "sys", SimpleNamespace(platform=platform, frozen=True))
+    monkeypatch.setattr(desktop, "os", SimpleNamespace(environ={}))
+    monkeypatch.delitem(app.app.config, "UPDATE_INSTALLER")
+    monkeypatch.delitem(app.app.config, "UPDATE_PLATFORM")
+    desktop._configure_updates()
+    if platform == "darwin":
+        assert app.app.config["UPDATE_INSTALLER"] is adapter
+        assert app.app.config["UPDATE_PLATFORM"] == "macos"
+    else:
+        adapter.supported.assert_not_called()
+        assert "UPDATE_INSTALLER" not in app.app.config
+        assert "UPDATE_PLATFORM" not in app.app.config
+        assert client.post(PREF, json={"enabled": True, "download": True}, headers=LOCAL).status_code == 400
+        assert client.post(PREF, json={"enabled": True}).status_code == 200
+        assert client.post(START).json["update_available"]
+        assert client.post(INSTALL, headers=LOCAL, json={"version": NEW, "job": "old"}).status_code == 409
+        conn.assert_not_called()
 
 
 def signal_on_join(thread, event):
