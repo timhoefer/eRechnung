@@ -107,15 +107,88 @@ def version_of(bundle):
     return plistlib.loads((bundle / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
 
 
+@pytest.mark.skipif(os.name != "posix", reason="macOS staging leases use flock")
+@pytest.mark.parametrize("failure", ["lock", "receipt", "replacement"])
+def test_failed_staging_marker_disposes_only_our_own_files(local, monkeypatch, failure):
+    import fcntl
+
+    def fail(*args):
+        if failure == "replacement":
+            marker = Path(args[0].name)
+            marker.unlink()
+            marker.write_text("unrelated")
+        raise OSError("Could not create receipt")
+
+    if failure == "receipt":
+        monkeypatch.setattr(update, "_receipt", fail)
+    else:
+        monkeypatch.setattr(fcntl, "flock", fail)
+    with pytest.raises(OSError, match="Could not create receipt"):
+        update.install(local.archive, "1.2.4", digest(local.archive))
+    assert update._pending is None
+    stages = list(local.target.parent.glob(".eRechnung-stage-*"))
+    if failure == "replacement":
+        assert len(stages) == 1 and (stages[0] / update._MARKER).read_text() == "unrelated"
+    else:
+        assert not stages
+    assert version_of(local.target) == "1.2.3"
+    local.swap.assert_not_called()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="macOS staging leases use flock")
 def test_interrupted_preparation_is_never_an_app_backup(local):
     update.install(local.archive, "1.2.4", digest(local.archive))
-    update._pending = None  # Simulate interruption, with no inherited approval.
+    stage = update._pending.staged.parent
+    update.recover_staging()  # A second launch cannot disturb an active installer.
+    assert stage.exists()
+    update._pending.lease.close()  # A force quit releases the OS lock.
+    update._pending = None
     assert update.supported()
+    update.recover_staging()
+    update.recover_staging()
     update.finish_install()
     assert version_of(local.target) == "1.2.3"
     assert not list(local.target.parent.glob(".eRechnung-backup-*"))
-    assert len(list(local.target.parent.glob(".eRechnung-stage-*"))) == 1
+    assert not stage.exists()
     local.swap.assert_not_called()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="macOS staging leases use flock")
+@pytest.mark.parametrize("change", ["target", "incoming", "renamed", "unmarked", "malformed", "extra",
+                                   "link", "changed-plist", "partial-xml", "verify-failed", "exchanged"])
+def test_staging_recovery_preserves_uncertain_or_exchanged_bundles(local, change):
+    update.install(local.archive, "1.2.4", digest(local.archive))
+    pending, update._pending = update._pending, None
+    pending.lease.close()
+    folder = pending.staged.parent
+    marker = folder / update._MARKER
+    if change in {"target", "incoming"}:
+        path = pending.target if change == "target" else pending.staged
+        version = version_of(path)
+        path.rename(local.archive.parent / "moved.app")
+        bundle(path.parent, version)
+    elif change == "renamed":
+        folder = folder.rename(folder.with_name(".eRechnung-stage-different"))
+    elif change == "unmarked":
+        marker.unlink()
+    elif change == "malformed":
+        marker.write_bytes(b"\xff")
+    elif change == "extra":
+        (folder / "keep").touch()
+    elif change == "link":
+        moved = marker.rename(local.archive.parent / "moved")
+        marker.symlink_to(moved)
+    elif change == "changed-plist":
+        (pending.staged / "Contents/Info.plist").write_bytes(b"invalid")
+    elif change == "partial-xml":
+        (pending.staged / "Contents/Info.plist").write_bytes(b"<plist><dict>")
+    elif change == "verify-failed":
+        local.fail = len(local.calls) + 2
+    elif change == "exchanged":
+        local.swap(pending.target, pending.staged)
+    update.recover_staging()
+    assert (folder / "eRechnung.app").exists()
+    assert version_of(local.target) == ("1.2.4" if change == "exchanged" else "1.2.3")
 
 
 def test_preserve_old_app_if_backup_publication_fails(local):
@@ -125,6 +198,8 @@ def test_preserve_old_app_if_backup_publication_fails(local):
     existing = stage.parent.with_name(f".eRechnung-backup-1.2.3-{suffix}")
     existing.mkdir()
     update.finish_install()
+    assert not (stage.parent / update._MARKER).exists()
+    update.recover_staging()
     assert existing.is_dir() and not list(existing.iterdir())
     assert version_of(stage) == "1.2.3"
     assert version_of(local.target) == "1.2.4"
@@ -301,6 +376,37 @@ def test_replaced_bundle_before_shutdown_rejects_even_the_same_version(local, si
     bundle(app.parent, "1.2.3" if side == "target" else "1.2.4")
     with pytest.raises(ValueError, match="Bundle changed"):
         update.finish_install()
+    local.swap.assert_not_called()
+    assert app.is_dir()
+
+
+@pytest.mark.parametrize("change", ["incoming", "exchanged", "extra"])
+def test_cancel_does_not_remove_replacements_backups_or_other_files(local, change):
+    update.install(local.archive, "1.2.4", digest(local.archive))
+    stage = update._pending.staged
+    if change == "exchanged":
+        local.swap(local.target, stage)
+    elif change == "incoming":
+        stage.rename(local.target.parent / "moved.app")
+        bundle(stage.parent, "1.2.4")
+    else:
+        (stage.parent / "unrelated").touch()
+    update.cancel_install()
+    update.recover_staging()
+    assert version_of(stage) == ("1.2.3" if change == "exchanged" else "1.2.4")
+    if change == "extra":
+        assert (stage.parent / "unrelated").is_file()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="macOS staging leases use flock")
+def test_replaced_marker_is_not_unlinked_on_shutdown(local):
+    update.install(local.archive, "1.2.4", digest(local.archive))
+    marker = update._pending.staged.parent / update._MARKER
+    marker.unlink()
+    marker.write_text("unrelated")
+    with pytest.raises(ValueError, match="Bundle changed"):
+        update.finish_install()
+    assert marker.read_text() == "unrelated"
     local.swap.assert_not_called()
 
 

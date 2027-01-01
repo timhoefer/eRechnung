@@ -126,6 +126,8 @@ def _configure_updates() -> None:
 
         if macos_update.supported():
             app.config.update(UPDATE_PLATFORM="macos", UPDATE_INSTALLER=macos_update)
+            # Signature verification of an abandoned bundle must not delay the first window.
+            threading.Thread(target=macos_update.recover_staging, daemon=True).start()
     except (ValueError, ImportError, OSError):
         # Keep manual updating available if the packaged trust configuration is invalid.
         app.logger.warning("Desktop update verification unavailable")

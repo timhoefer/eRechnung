@@ -11,8 +11,13 @@ from scripts.check_windows_baseline import baseline_commit, verify_baseline
 from scripts.windows_ci_scope import changed_files, check_results, full_vm_reason
 
 
-@pytest.mark.parametrize("version", ["1.7.0-rc.1", "1.7.0", "1.10.0", "2.0.0"])
-def test_release_candidates_and_releases_upgrade_from_163(version):
+@pytest.mark.parametrize("version", ["1.7.1-rc.1", "1.7.1", "1.10.0", "2.0.0"])
+def test_release_candidates_and_releases_upgrade_from_170(version):
+    assert baseline_commit(version) == "e34fce1e2e7f2def129f004b13fe19ef3698f12b"
+
+
+@pytest.mark.parametrize("version", ["1.7.0-rc.1", "1.7.0"])
+def test_170_still_upgrades_from_163(version):
     assert baseline_commit(version) == "2b49d21a12417d67f54d5cde8cc1b184938373fe"
 
 
@@ -38,7 +43,7 @@ def test_app_changes_keep_regular_windows_checks_without_client_vms(paths):
     "scripts/check_windows_baseline.py", "desktop.py", "desktop_platform.py", "windows_startup.py",
     "eRechnung-windows.spec", "requirements-build-windows.txt", "requirements.txt",
     "windows_update.py", "update_packages.py", "scripts/prepare_update.py",
-    "requirements-test-windows.txt", "version.py", "assets/icon.icns",
+    "requirements-test-windows.txt", "version.py", "assets/icon.icns", "static/startup.gif",
     ".github/workflows/windows-beta.yml", "tests/test_windows_ci.py",
 ])
 def test_packaging_and_release_changes_require_both_client_vms(path):

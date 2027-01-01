@@ -4,7 +4,7 @@ import socketserver
 import sys
 import threading
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from test_update_packages import (
@@ -40,7 +40,9 @@ def test_desktop_requires_configured_verifier(monkeypatch, platform, module, pub
     monkeypatch.setattr(update_packages, "PUBLIC_KEY", public_key)
     monkeypatch.delitem(app.app.config, "UPDATE_INSTALLER", raising=False)
     monkeypatch.delitem(app.app.config, "UPDATE_PLATFORM", raising=False)
-    desktop._configure_updates()
+    with patch.object(desktop.threading, "Thread") as worker:
+        desktop._configure_updates()
+        worker.assert_not_called()
     adapter.supported.assert_not_called()
     assert "UPDATE_INSTALLER" not in app.app.config
     assert "UPDATE_PLATFORM" not in app.app.config
@@ -56,11 +58,15 @@ def test_desktop_update_key_enables_only_macos(monkeypatch, client, conn, platfo
     monkeypatch.setattr(desktop, "os", SimpleNamespace(environ={}))
     monkeypatch.delitem(app.app.config, "UPDATE_INSTALLER")
     monkeypatch.delitem(app.app.config, "UPDATE_PLATFORM")
-    desktop._configure_updates()
+    with patch.object(desktop.threading, "Thread") as worker:
+        desktop._configure_updates()
     if platform == "darwin":
+        worker.assert_called_once_with(target=adapter.recover_staging, daemon=True)
+        worker.return_value.start.assert_called_once_with()
         assert app.app.config["UPDATE_INSTALLER"] is adapter
         assert app.app.config["UPDATE_PLATFORM"] == "macos"
     else:
+        worker.assert_not_called()
         adapter.supported.assert_not_called()
         assert "UPDATE_INSTALLER" not in app.app.config
         assert "UPDATE_PLATFORM" not in app.app.config

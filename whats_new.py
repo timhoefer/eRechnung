@@ -8,31 +8,31 @@ manuell erreichbar. ANNOUNCEMENT = None deaktiviert auch den Menüeintrag.
 from typing import Any
 
 ANNOUNCEMENT: dict[str, Any] | None = {
-    "id": "invoice-checks-and-archive-backup",
+    "id": "optional-update-checks-and-appearance",
     "auto_open": False,
     "items": [
         {
             "icon": "check",
-            "title": {"de": "Einheitliche Prüfungen", "en": "Consistent checks"},
+            "title": {"de": "Nach Updates suchen", "en": "Check for updates"},
             "text": {
-                "de": "Formular, Vorschau und Export prüfen Preise, Rabatte und Anzahlungen einheitlich. Fehlt bei einer Position der Einzelpreis, bleibt die Summe vorläufig.",
-                "en": "The form, preview and export share checks for prices, discounts and prepayments. If a line item is missing its unit price, the draft marks the total as provisional.",
-            },
-        },
-        {
-            "icon": "invoice",
-            "title": {"de": "Sicherung beim Update", "en": "Backup on update"},
-            "text": {
-                "de": "Beim ersten Öffnen deiner bisherigen Daten legt eRechnung eine lokale Sicherung an. Wenn der Archivordner fehlt oder gewechselt hat, prüfe den Speicherort, bevor du weiterarbeitest.",
-                "en": "When you first open your existing data, eRechnung creates a local backup. If the archive is missing or has changed, check its location before continuing.",
+                "de": "Mit deiner Zustimmung sucht eRechnung beim Start auf GitHub nach Updates, höchstens einmal in 24 Stunden. Unter „Einstellungen → App-Version“ kannst du die Prüfung ausschalten oder selbst starten.",
+                "en": "With your permission, eRechnung checks GitHub for updates on startup at most once every 24 hours. Go to Settings → App version to turn off automatic checks or check manually.",
             },
         },
         {
             "icon": "archive",
-            "title": {"de": "Ältere Belege erneut prüfen", "en": "Recheck older invoices"},
+            "title": {"de": "Updates installieren", "en": "Install updates"},
             "text": {
-                "de": "„Prüfregeln geändert“ bedeutet, dass die letzte Prüfung nach älteren Regeln erfolgte. Du kannst im Archiv erneut prüfen. PDF und XML bleiben dabei unverändert.",
-                "en": "If the validation rules have changed since the last check, you can run the check again in the archive. Your PDF and XML files stay unchanged.",
+                "de": "Auf dem Mac kannst du künftige Updates automatisch laden lassen. Die Installation startet nach deiner Bestätigung beim Beenden der App. Für die Windows-Beta lädst du den Installer selbst von der Website.",
+                "en": "On Mac, you can turn on automatic downloads for future updates. Once you confirm, installation starts when you quit the app. For Windows Beta, download the installer from the website and run it yourself.",
+            },
+        },
+        {
+            "icon": "globe",
+            "title": {"de": "Sprache und Darstellung", "en": "Language and appearance"},
+            "text": {
+                "de": "Über den Globus oben rechts wählst du die App-Sprache. Mit Sonne und Mond wechselst du zwischen Hell- und Dunkelmodus. Die App merkt sich den gewählten Farbmodus.",
+                "en": "Use the globe at the top right to choose the app language. Use the sun and moon to switch between light and dark mode. The app remembers your light or dark mode preference.",
             },
         },
     ],
