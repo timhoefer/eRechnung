@@ -22,9 +22,9 @@ from urllib.parse import urlsplit
 import app_updates as updates
 from update_installation import Installation
 
-# Provision the release verification key *before* distributing the first enabled build.
+# Public Ed25519 verification key for macOS updates starting with 1.7.1.
 # Never accept a key from release notes, an environment variable or writable user data.
-PUBLIC_KEY = ""
+PUBLIC_KEY = "8FcmmDMspLrE6Q6TwTbwwXkbd4EQSdowNNQI7w3DQvE="
 MAX_PACKAGE = 512 * 1024 * 1024
 ASSET_HOSTS = {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 CHUNK = 256 * 1024
