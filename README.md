@@ -46,9 +46,9 @@ and verify its public downloads before deploying these links.
 Manual installation links point to the matching language's README.
 
 Check both security pages against the actual release files and network behaviour.
-Link to the “Code signing policy” from the release notes as well. Describe Windows
-signing with Certum as planned until both the application and the installer in
-the published release have verified signatures and timestamps. Keep unsigned
-historical downloads clearly labelled.
+Link to the “Code signing policy” from the release notes as well. For Windows
+installations and updates, direct users to `index.html#download` in their
+language to download and run the installer manually. Clearly label unsigned
+downloads.
 
 Do not commit production invoice data, credentials or local app settings to this branch.
