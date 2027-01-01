@@ -32,6 +32,10 @@ def _selftest() -> int:
 
     if update_packages.PUBLIC_KEY:
         update_packages.verifier()  # Ensure the enabled build includes the verifier and the pinned key.
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        import macos_update
+
+        macos_update.selftest_identity(developer_id="--require-developer-id" in sys.argv)
     # Check the packaged trust store offline, without contacting GitHub.
     if sys.platform in {"darwin", "win32"} and not app_updates.tls_context().cert_store_stats()["x509_ca"]:
         print("[selftest] No trusted root certificates available")

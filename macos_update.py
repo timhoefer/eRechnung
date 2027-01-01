@@ -89,11 +89,33 @@ def _requirement() -> str:
     if len(teams) != 1:
         raise ValueError("Missing or ambiguous signing team")
     return (
-        '=identifier "eRechnung" and anchor apple generic'
+        'identifier "eRechnung" and anchor apple generic'
         ' and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
         ' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
         f' and certificate leaf[subject.OU] = "{teams[0].decode("ascii")}"'
     )
+
+
+def _verify_process(requirement: str) -> None:
+    """Check the running code directly. codesign -R can return EINVAL for +pid."""
+    import Security
+
+    flags = Security.kSecCSDefaultFlags
+    status, code = Security.SecCodeCopySelf(flags, None)
+    if status != 0 or code is None:
+        raise ValueError(f"Cannot identify running app ({status})")
+    status, rule = Security.SecRequirementCreateWithString(requirement, flags, None)
+    # A null requirement would silently omit the identity check.
+    if status != 0 or rule is None:
+        raise ValueError(f"Cannot compile signing requirement ({status})")
+    status = Security.SecCodeCheckValidity(code, flags, rule)
+    if status != 0:
+        raise ValueError(f"Running app failed signature verification ({status})")
+
+
+def selftest_identity(*, developer_id: bool) -> None:
+    """Exercise the packaged bridge even in ad-hoc CI builds without a team."""
+    _verify_process(_requirement() if developer_id else 'identifier "eRechnung"')
 
 
 def supported() -> bool:
@@ -123,7 +145,8 @@ def _verify(bundle: Path, version: str, requirement: str) -> None:
         raise ValueError("A newer macOS version is required")
     # Check all nested code, then apply our identifier to the main app only.
     _run(_CODESIGN, "--verify", "--strict", "--deep", str(bundle))
-    _run(_CODESIGN, "--verify", "--architecture", "arm64", "-R", requirement, str(bundle))
+    # Only the codesign CLI needs '=' to distinguish a literal from a file path.
+    _run(_CODESIGN, "--verify", "--architecture", "arm64", "-R", "=" + requirement, str(bundle))
 
 
 def _extract(archive: Path, folder: Path, expected_sha256: str) -> None:
@@ -180,7 +203,7 @@ def _prepare(archive: Path, version: str, expected_sha256: str) -> _Pending:
         raise ValueError("Expected the official app archive")
     original = target.lstat()
     requirement = _requirement()
-    _run(_CODESIGN, "--verify", "-R", requirement, f"+{os.getpid()}")
+    _verify_process(requirement)
     _verify(target, __version__, requirement)
     staging = Path(tempfile.mkdtemp(prefix=".eRechnung-stage-", dir=target.parent))
     folder = staging.lstat()
