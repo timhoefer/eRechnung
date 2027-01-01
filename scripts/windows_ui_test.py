@@ -98,6 +98,9 @@ def verify_upgrade_backup(root, original, version):
         name = PureWindowsPath(relative)
         if name == PureWindowsPath("Profile/eRechnung Beta/config.json"):
             expected["config.json"] = sha
+        elif name == PureWindowsPath("Profile/eRechnung Beta/.erechnung-installation.json"):
+            # Since 1.7.0 this machine-local state is updated in place and checked above.
+            continue
         else:
             expected["data/" + name.relative_to("Rechnungen ä").as_posix()] = sha
     with ZipFile(backups[0]) as backup:

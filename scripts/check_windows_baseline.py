@@ -6,11 +6,14 @@ from pathlib import Path
 
 
 def baseline_commit(version: str) -> str:
-    """Keep regular pre-release PRs installable while version.py still says 1.6.3."""
+    """Select an older release even while development builds retain the last version."""
     match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-rc\.[1-9]\d*)?", version)
     if not match:
         raise ValueError("Invalid eRechnung version")
-    if tuple(map(int, match.groups())) >= (1, 7, 0):
+    release = tuple(map(int, match.groups()))
+    if release >= (1, 7, 1):
+        return "e34fce1e2e7f2def129f004b13fe19ef3698f12b"  # v1.7.0
+    if release >= (1, 7, 0):
         return "2b49d21a12417d67f54d5cde8cc1b184938373fe"  # v1.6.3
     return "a2b6a69612960564f3b270eead88501dca706a9a"  # v1.3.0
 

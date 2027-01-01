@@ -6,6 +6,7 @@ import cssselect2
 import pytest
 from lxml import html
 
+import archive_guard
 import upgrade_snapshot
 from scripts import windows_ui_test as ui
 
@@ -101,6 +102,28 @@ def test_installed_backup_checked_against_old_profile_and_preserved_on_uninstall
     archive.unlink()
     with pytest.raises(AssertionError, match="Lost user file"):
         ui.verify_snapshot(tmp_path, after)
+
+
+def test_upgrade_from_170_preserves_archive_identity_and_updates_local_state(tmp_path, upgrade_data):
+    base, data, _ = upgrade_data
+    identity = "a" * 32
+    (base / "config.json").write_text('{"seen_announcements": ["1.7.0"]}')
+    (base / ".erechnung-installation.json").write_text(json.dumps({
+        "id": identity, "version": "1.7.0", "required": ["seller.json", "customers.json"],
+    }))
+    (data / "output/.erechnung-archive-id").write_text(identity)
+    seed = {name.replace("/", "\\"): sha for name, sha in ui.snapshot(tmp_path).items()}
+    assert r"Profile\eRechnung Beta\.erechnung-installation.json" in seed
+    assert r"Rechnungen ä\output\.erechnung-archive-id" in seed
+
+    def write_json(path, state):
+        path.write_text(json.dumps(state))
+
+    guard = archive_guard.ArchiveGuard(base, "1.7.1")
+    assert guard.prepare(data, write_json) is None
+    assert guard.active == identity
+    (archive,) = (base / "Backups").glob("*.zip")
+    assert ui.verify_upgrade_backup(tmp_path, seed, "1.7.1") == (archive.name, ui.digest(archive))
 
 
 @pytest.mark.parametrize("change", ["different_contents", "missing_file", "second_copy", "wrong_version", "other_archive"])
