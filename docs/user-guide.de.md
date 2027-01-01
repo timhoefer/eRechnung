@@ -55,8 +55,12 @@ Die Windows-App lädt und installiert keine Updates selbst.
 
 ### Optionaler Download auf dem Mac
 
-Unter **Einstellungen → App-Version** kannst du in unterstützten Installationen
-zusätzlich **Verfügbare Updates automatisch herunterladen** aktivieren. Diese
+Installiere 1.7.1 zunächst manuell. Für spätere Updates muss die signierte
+App als `eRechnung.app` im Programme-Ordner des Macs oder deines Benutzerkontos
+liegen. Du brauchst Schreibrechte für die App und den Ordner.
+
+Unter **Einstellungen → App-Version** kannst du dann
+**Verfügbare Updates automatisch herunterladen** aktivieren. Diese
 Option ist zunächst aus. Sie setzt die automatische Prüfung voraus. Der Download
 braucht zusätzliche Verbindungen zu GitHub und dessen Dateiservern. Die angefragte
 Datei verrät die Zielplattform und die neue Version. Die Datei liegt lokal im
@@ -64,7 +68,7 @@ Ordner `update-cache` neben `config.json`.
 
 Die Schaltfläche **Jetzt installieren** erscheint erst nach Prüfung der signierten
 Paketangaben und der heruntergeladenen Datei. Speichere deine Arbeit in allen
-Fenstern und bestätige die Installation. Die App sichert den aktiven Datenordner,
+Fenstern und bestätige die Installation. Die App sichert deine eRechnung-Daten,
 prüft die Systemsignatur und bereitet das Update vor. Beende eRechnung nach dem
 Hinweis selbst. Beim Beenden sichert die App zwischenzeitliche Änderungen erneut.
 Wenn die Sicherung fehlschlägt oder der Datenordner gewechselt wurde, bricht sie

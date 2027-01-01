@@ -58,8 +58,8 @@ and English. The app displays the version from `version.py`. Update the `id` and
 the text together when adding new highlights. For bug-fix releases, keep the
 existing ID and set `auto_open` to `False`. The highlights then remain available
 only from Settings. Omitting the field has the same effect. Set `auto_open: True`
-only for selected major features. The 1.7.0 highlights on validation and
-backups are available from Settings. Checking the data folder takes priority
+only for selected major features. The 1.7.1 highlights on updates and
+appearance are available from Settings. Checking the data folder takes priority
 on startup. Setting
 `ANNOUNCEMENT = None` disables the dialog and menu entry entirely.
 
@@ -102,8 +102,8 @@ example covers the fictional versions 2.0.0 and 2.0.1.
 
 ### Preparing signed desktop updates
 
-In-app downloads on macOS stay disabled until signing is configured. Windows Beta
-links to the manual installer even when a key is configured. Check `#download`
+Starting with 1.7.1, the Mac app verifies future updates with its built-in public
+key. Windows Beta continues to link to the manual installer. Check `#download`
 in both website languages for every release. Update notices work independently.
 
 1. Before distributing an enabled build, independently verify and pin the Ed25519
@@ -133,8 +133,9 @@ python -m scripts.prepare_update --version "$VERSION" --previous-notes previous.
    cancellation, insufficient permissions and recovery. macOS retains the previous
    bundle in `.eRechnung-backup-<version>-<random>/eRechnung.app` next to the app.
    For manual recovery, quit the app and verify the backup before restoring it.
-   An interruption can leave either version in a `.eRechnung-stage-` directory.
-   Treat it as a backup only after the exchange and rename have succeeded.
+   After an interruption, the next launch removes only verified, identifiable
+   new bundles that are no longer in use. Any remaining `.eRechnung-stage-`
+   directory may contain the previous app. Check its version before manual cleanup.
 
 ### Checks
 
@@ -215,8 +216,8 @@ Before publishing, also:
    app version and installer SHA-256 checksum. Do not rename an older installer or
    upload the upgrade baseline or UI test tools.
 3. Add the tested installer, its `.exe.sha256` and `README-Beta.txt` to the shared
-   release draft. For 1.7.0 the installer is named
-   `eRechnung-1.7.0-windows-x64-beta.1-setup.exe`. Download labels and release notes
+   release draft. For 1.7.1 the installer is named
+   `eRechnung-1.7.1-windows-x64-beta.1-setup.exe`. Download labels and release notes
    must explicitly say **Windows Beta**.
 4. In **Release verification**, enter the numeric ID from the run URL
    `…/actions/runs/<ID>` in `windows_run_id`. The workflow checks the commit,

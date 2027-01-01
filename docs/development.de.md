@@ -54,7 +54,7 @@ die `id` und die Texte gemeinsam aktualisieren. Bei reinen Fehlerkorrekturen
 die bisherige ID beibehalten und `auto_open` auf `False` setzen. Die Hinweise
 bleiben dann nur über die Einstellungen erreichbar. Das gilt auch, wenn das
 Feld fehlt. Nur für ausgewählte größere Neuerungen `auto_open: True` setzen.
-Die Hinweise zu Prüfungen und Sicherungen in 1.7.0 sind über die Einstellungen
+Die Hinweise zu Updates und Darstellung in 1.7.1 sind über die Einstellungen
 abrufbar. Beim Start hat die Prüfung des Datenordners Vorrang.
 `ANNOUNCEMENT = None` deaktiviert den Dialog und den Menüeintrag vollständig.
 
@@ -97,8 +97,8 @@ Das folgende Beispiel gilt für die fiktiven Versionen 2.0.0 und 2.0.1.
 
 ### Signierte Update-Pakete vorbereiten
 
-Auf dem Mac bleiben Downloads in der App bis zur Einrichtung der Signaturen
-deaktiviert. Die Windows-Beta verweist auch bei hinterlegtem Schlüssel auf den
+Ab 1.7.1 prüft die Mac-App künftige Updates mit dem eingebauten öffentlichen
+Schlüssel. Die Windows-Beta verweist weiterhin auf den
 manuellen Installer. Bei jedem Release beide Sprachseiten unter `#download`
 prüfen. Die Prüfung auf neue Versionen funktioniert unabhängig davon.
 
@@ -134,9 +134,10 @@ python -m scripts.prepare_update --version "$VERSION" --previous-notes previous.
    Auf dem Mac bleiben bisherige App-Pakete neben der Installation unter
    `.eRechnung-backup-<Version>-<Zufall>/eRechnung.app` erhalten. Für die manuelle
    Wiederherstellung zuerst die App beenden und die gesicherte Version prüfen.
-   Ein Ordner mit dem Präfix `.eRechnung-stage-` kann bei einer Unterbrechung
-   die neue oder die bisherige App enthalten. Er gilt erst nach erfolgreichem
-   Austausch und Umbenennen als Sicherung.
+   Nach einem Abbruch entfernt die App beim nächsten Start nur eindeutig
+   zugeordnete, geprüfte und unbenutzte neue Pakete. Verbleibende Ordner mit
+   dem Präfix `.eRechnung-stage-` können die bisherige App enthalten.
+   Vor einer manuellen Bereinigung die enthaltene Version prüfen.
 
 ### Prüfungen
 
@@ -220,8 +221,8 @@ Vor der Veröffentlichung zusätzlich:
    Quell-Commit, App-Version und die SHA-256-Prüfsumme des Installers kontrollieren.
    Keinen älteren Installer umbenennen und keine Upgrade-Baseline oder UI-Testtools hochladen.
 3. Den getesteten Installer, seine `.exe.sha256` und `README-Beta.txt` dem gemeinsamen
-   Release-Entwurf hinzufügen. Für 1.7.0 heißt der Installer
-   `eRechnung-1.7.0-windows-x64-beta.1-setup.exe`. Die Download-Beschriftung und
+   Release-Entwurf hinzufügen. Für 1.7.1 heißt der Installer
+   `eRechnung-1.7.1-windows-x64-beta.1-setup.exe`. Die Download-Beschriftung und
    Release-Notizen müssen ausdrücklich **Windows Beta** nennen.
 4. Bei **Release verification** unter `windows_run_id` die numerische Lauf-ID aus
    der URL `…/actions/runs/<ID>` eintragen. Der Ablauf prüft den Commit, den Build

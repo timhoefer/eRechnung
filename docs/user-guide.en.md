@@ -54,7 +54,11 @@ or install updates itself.
 
 ### Optional downloads on macOS
 
-On supported installations, open **Settings → App version** and select
+Install 1.7.1 manually. For future updates, keep the signed `eRechnung.app` in
+the Applications folder on your Mac or in your home directory’s Applications
+folder. You need write access to the app and that folder.
+
+Open **Settings → App version** and select
 **Automatically download available updates**. This option is off by default
 and requires automatic checks. Downloads make additional connections to GitHub
 and its file servers. The requested file reveals the target platform and new
@@ -62,7 +66,7 @@ version. The app caches the package under `update-cache` next to `config.json`.
 
 **Install now** appears once eRechnung has verified the signed package details
 and the downloaded file. Save your work in all windows and confirm installation.
-The app backs up your active data folder, checks the platform signature and
+The app backs up your eRechnung data, checks the platform signature and
 prepares the update. When prompted, quit the app yourself. On exit, the app
 backs up any changes since confirmation. If the backup fails or the active
 folder has changed, installation stops. Reopen the app when installation finishes.
