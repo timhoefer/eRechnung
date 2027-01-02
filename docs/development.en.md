@@ -216,8 +216,8 @@ Before publishing, also:
    app version and installer SHA-256 checksum. Do not rename an older installer or
    upload the upgrade baseline or UI test tools.
 3. Add the tested installer, its `.exe.sha256` and `README-Beta.txt` to the shared
-   release draft. For 1.7.2 the installer is named
-   `eRechnung-1.7.2-windows-x64-beta.1-setup.exe`. Download labels and release notes
+   release draft. For 1.7.3 the installer is named
+   `eRechnung-1.7.3-windows-x64-beta.1-setup.exe`. Download labels and release notes
    must explicitly say **Windows Beta**.
 4. In **Release verification**, enter the numeric ID from the run URL
    `…/actions/runs/<ID>` in `windows_run_id`. The workflow checks the commit,

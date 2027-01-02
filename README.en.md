@@ -20,7 +20,7 @@ checks whether you need a new [local backup](docs/user-guide.en.md#update-backup
 | Your option | Availability |
 | --- | --- |
 | [Install the ready-made macOS app](#macos-download) | Signed and notarized DMG for Apple Silicon |
-| [Windows installer](#windows-download) | Beta 1.7.2 for Windows 10/11 x64 (unsigned) |
+| [Windows installer](#windows-download) | Beta 1.7.3 for Windows 10/11 x64 (unsigned) |
 | [Build the macOS app](#build-macos) | On a Mac with Apple Silicon |
 | [Build the Windows app](#build-windows) | Experimental beta from source |
 | [Run the local web app](#local-web-app) | macOS, including Intel Macs, and Linux |
@@ -52,9 +52,9 @@ Releases up to and including **v1.2.1** provide only the ZIP; **v1.3.0** adds th
 
 ### 1b. Windows: download and install the beta
 
-**[Download eRechnung for Windows (Beta 1.7.2, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.7.2/eRechnung-1.7.2-windows-x64-beta.1-setup.exe)**
+**[Download eRechnung for Windows (Beta 1.7.3, EXE)](https://github.com/timhoefer/eRechnung/releases/download/v1.7.3/eRechnung-1.7.3-windows-x64-beta.1-setup.exe)**
 
-The Windows download remains explicitly **beta** within the shared **1.7.2** release.
+The Windows download remains explicitly **beta** within the shared **1.7.3** release.
 
 For **Windows 10 and 11 (x64)**. Windows 11 on ARM is supported through x64 emulation;
 there is no native ARM64 build yet. Python, PDF generation and XML validation are included.
@@ -69,7 +69,7 @@ If Microsoft WebView2 is missing, Setup downloads Microsoft's runtime, which req
 an internet connection. The beta uses its own default data folder.
 An update replaces the existing beta installation; uninstalling preserves your data.
 
-[Release details and checksum](https://github.com/timhoefer/eRechnung/releases/tag/v1.7.2)
+[Release details and checksum](https://github.com/timhoefer/eRechnung/releases/tag/v1.7.3)
 · [Beta guide and tested systems (German)](docs/windows-beta.md).
 
 ### 2. Build or run from source
@@ -131,7 +131,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-pango
 Then create a separate checkout and build environment in **PowerShell**:
 
 ```powershell
-git clone --branch v1.7.2 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
+git clone --branch v1.7.3 https://github.com/timhoefer/eRechnung.git eRechnung-windows-beta
 cd eRechnung-windows-beta
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-build-windows.txt

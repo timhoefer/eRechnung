@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.7.3
+
+- Wenn sich beim Synchronisieren bestimmte Datei- oder Ordnerattribute ändern, wiederholt eRechnung die lokale Update-Sicherung automatisch bis zu zweimal.
+- Der Update-Dialog zeigt getrennt an, ob der Download geprüft und die Sicherung gelungen ist. Scheitert die Sicherung, kannst du sie erneut starten. Der geprüfte Download bleibt erhalten.
+- [Update-Hinweise und Downloads](release-notes/v1.7.3.md)
+
 ## 1.7.2
 
 - Die Rechnungswährung lässt sich nach deutschem oder englischem Namen, Kürzel und Symbol suchen. Bei mehreren Treffern wie `$` wählst du die gewünschte Währung aus.

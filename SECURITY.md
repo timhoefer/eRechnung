@@ -15,7 +15,7 @@ bank details and backup files.
 
 ## Code signing policy
 
-The [1.7.2 release](https://github.com/timhoefer/eRechnung/releases/tag/v1.7.2)
+The [1.7.3 release](https://github.com/timhoefer/eRechnung/releases/tag/v1.7.3)
 includes a signed and notarized macOS app and disk image. The Windows beta
 installer for that release is **unsigned**.
 

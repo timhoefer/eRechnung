@@ -11,8 +11,13 @@ from scripts.check_windows_baseline import baseline_commit, verify_baseline
 from scripts.windows_ci_scope import changed_files, check_results, full_vm_reason
 
 
-@pytest.mark.parametrize("version", ["1.7.2-rc.1", "1.7.2", "1.10.0", "2.0.0"])
-def test_release_candidates_and_releases_upgrade_from_171(version):
+@pytest.mark.parametrize("version", ["1.7.3-rc.1", "1.7.3", "1.10.0", "2.0.0"])
+def test_release_candidates_and_releases_upgrade_from_172(version):
+    assert baseline_commit(version) == "a218d8b09324338ee046bd835b8bd03b292b66ea"
+
+
+@pytest.mark.parametrize("version", ["1.7.2-rc.1", "1.7.2"])
+def test_172_still_upgrades_from_171(version):
     assert baseline_commit(version) == "adb2db9f02ef59b03ee887de630da0819d2cd871"
 
 

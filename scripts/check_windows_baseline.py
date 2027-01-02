@@ -11,6 +11,8 @@ def baseline_commit(version: str) -> str:
     if not match:
         raise ValueError("Invalid eRechnung version")
     release = tuple(map(int, match.groups()))
+    if release >= (1, 7, 3):
+        return "a218d8b09324338ee046bd835b8bd03b292b66ea"  # v1.7.2
     if release >= (1, 7, 2):
         return "adb2db9f02ef59b03ee887de630da0819d2cd871"  # v1.7.1
     if release >= (1, 7, 1):
