@@ -373,6 +373,11 @@ automatic notification, open the details and choose **Create backup** to reveal
 the link. The notification alone creates no additional copy. You can find the
 location under **Settings → App version**.
 
+If syncing changes certain file or folder attributes during a backup,
+eRechnung automatically makes up to two more attempts. If the error persists,
+wait for syncing to finish and choose **Create backup**. Installing an update
+directly in the Mac app also requires a verified backup.
+
 - On macOS, backups are stored in `~/Library/Application Support/eRechnung/Backups`.
 - On Windows, backups are stored in `%LOCALAPPDATA%\eRechnung Beta\Backups`.
 

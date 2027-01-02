@@ -19,6 +19,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
+from time import sleep
 from typing import IO
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
@@ -31,10 +32,15 @@ _VERSION = re.compile(r"[0-9][a-zA-Z0-9.+-]{0,62}")
 _MARKER = "data/output/.erechnung-archive-id"
 _ID = re.compile(r"[0-9a-f]{32}")
 _Stamp = tuple[int, int, int, int, int]
+_SYNC_DELAYS = (1, 4)
 
 
 class SnapshotError(Exception):
     """No personal details or filesystem paths in a user-facing error."""
+
+
+class SnapshotUnstable(SnapshotError):
+    """Source metadata changed during the copy or its verification."""
 
 
 def _require(ok: bool) -> None:
@@ -97,7 +103,9 @@ def _inventory(base: Path, source: Path) -> dict[str, _Stamp]:
 def _source_reader(base: Path, source: Path, name: str, stamp: _Stamp) -> Iterator[IO[bytes]]:
     file = base / name if name == "config.json" else source / name.removeprefix("data/")
     _directory(file.parent)
-    _require(_stat(file, False) == stamp)
+    # Check ctime in the final inventory, after all content hashes are pinned
+    # and compared. A metadata refresh must not mask a changed file.
+    _require(_stat(file, False)[:4] == stamp[:4])
     with file.open("rb") as src:
         _require(os.path.samestat(file.lstat(), os.fstat(src.fileno())))
         yield src
@@ -113,7 +121,8 @@ def _copy_digest(src: IO[bytes], dst: IO[bytes] | None = None) -> str:
 
 
 def _write_snapshot(path: Path, base: Path, source: Path, version: str,
-                    inventory: dict[str, _Stamp], archive_id: str | None) -> dict:
+                    inventory: dict[str, _Stamp], archive_id: str | None,
+                    digests: dict[str, str]) -> dict:
     files: dict[str, dict] = {}
     directories = []
     with path.open("xb") as stream:
@@ -126,6 +135,8 @@ def _write_snapshot(path: Path, base: Path, source: Path, version: str,
                 with (_source_reader(base, source, name, stamp) as src,
                       archive.open(name, "w", force_zip64=True) as dst):
                     checksum = _copy_digest(src, dst)
+                # A retry cannot silently adopt new bytes with the same size and mtime.
+                _require(digests.setdefault(name, checksum) == checksum)
                 files[name] = {"size": stamp[2], "mtime_ns": stamp[3], "sha256": checksum}
             manifest: dict = dict(format=1, version=version, directories=directories, files=files)
             if archive_id is not None:
@@ -233,6 +244,15 @@ def verify_snapshot(archive: Path) -> dict:
         return _read_snapshot(archive)
 
 
+def _require_same_source(previous: dict[str, _Stamp], current: dict[str, _Stamp]) -> None:
+    """Allow only file ctime or directory metadata to settle between attempts."""
+    _require(current.keys() == previous.keys())
+    for name, stamp in previous.items():
+        # Pin every device/inode and, for files, the size and modification time.
+        fields = 2 if name.endswith("/") else 4
+        _require(current[name][:fields] == stamp[:fields])
+
+
 def _verify_source(base: Path, source: Path, inventory: dict[str, _Stamp], manifest: dict) -> None:
     # Sync clients can preserve file sizes and modification times, and
     # Windows ctime can be the creation time. Recheck actual content.
@@ -240,7 +260,10 @@ def _verify_source(base: Path, source: Path, inventory: dict[str, _Stamp], manif
         _require(inventory[name][3] == info["mtime_ns"])
         with _source_reader(base, source, name, inventory[name]) as current:
             _require(_copy_digest(current) == info["sha256"])
-    _require(_inventory(base, source) == inventory)
+    final = _inventory(base, source)
+    if final != inventory:
+        _require_same_source(inventory, final)
+        raise SnapshotUnstable
 
 
 def matches_snapshot(archive: Path, base: Path, source: Path, version: str, *, archive_id: str) -> bool:
@@ -274,21 +297,44 @@ def create_snapshot(base: Path, source: Path, version: str, *, archive_id: str |
         backups = base / BACKUP_DIR
         backups.mkdir(mode=0o700, exist_ok=True)
         _directory(backups)
-        timestamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%SZ")
-        target = backups / f"eRechnung-{version}-{timestamp}-{uuid.uuid4().hex[:8]}.zip"
-        with tempfile.TemporaryDirectory(prefix=".staging-", dir=backups) as tmp:
-            archive = Path(tmp) / "backup.tmp"
-            inventory = _inventory(base, source)
-            manifest = _write_snapshot(archive, base, source, version, inventory, archive_id)
-            archive.chmod(0o600)
-            staged = _stat(archive, False)
-            _require(verify_snapshot(archive) == manifest)
-            _verify_source(base, source, inventory, manifest)
-            _directory(archive.parent)
-            _require(staged == _stat(archive, False))
-            _rename_exclusive(archive, target)
-            _sync_dir(backups)
-        return target
+        destination = _stat(backups, True)[:2]
+        inventory = _inventory(base, source)
+        digests: dict[str, str] = {}
+        delays = iter(_SYNC_DELAYS)
+        while True:
+            try:
+                return _create_once(backups, base, source, version, inventory, archive_id, digests)
+            except SnapshotUnstable:
+                # Discard the entire staging directory before waiting. Never retry
+                # storage errors, missing files, bad checksums or archive switches.
+                delay = next(delays, None)
+                if delay is None:
+                    raise
+                sleep(delay)
+                _directory(backups)
+                _require(_stat(backups, True)[:2] == destination)
+                _directory(source)
+                current = _inventory(base, source)
+                _require_same_source(inventory, current)
+                inventory = current
+
+
+def _create_once(backups: Path, base: Path, source: Path, version: str, inventory: dict[str, _Stamp],
+                 archive_id: str | None, digests: dict[str, str]) -> Path:
+    timestamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%SZ")
+    target = backups / f"eRechnung-{version}-{timestamp}-{uuid.uuid4().hex[:8]}.zip"
+    with tempfile.TemporaryDirectory(prefix=".staging-", dir=backups) as tmp:
+        archive = Path(tmp) / "backup.tmp"
+        manifest = _write_snapshot(archive, base, source, version, inventory, archive_id, digests)
+        archive.chmod(0o600)
+        staged = _stat(archive, False)
+        _require(verify_snapshot(archive) == manifest)
+        _verify_source(base, source, inventory, manifest)
+        _directory(archive.parent)
+        _require(staged == _stat(archive, False))
+        _rename_exclusive(archive, target)
+        _sync_dir(backups)
+    return target
 
 
 def restore_snapshot(archive: Path, destination: Path, *, expected_id: str | None = None) -> Path:

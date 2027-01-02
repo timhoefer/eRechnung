@@ -399,6 +399,12 @@ ZIP-Datei erstellt. Bei einem automatischen Hinweis öffnest du die Details und
 wählst **Sicherung erstellen**, um den Downloadlink anzuzeigen. Der Hinweis allein
 legt keine zusätzliche Kopie an. Den Speicherort siehst du unter **Einstellungen → App-Version**.
 
+Wenn die Synchronisierung bestimmte Datei- oder Ordnerattribute ändert,
+startet eRechnung automatisch bis zu zwei weitere Sicherungsversuche.
+Bleibt der Fehler bestehen, warte, bis die Synchronisierung abgeschlossen
+ist, und wähle **Sicherung erstellen**. Auch für die Installation direkt in
+der Mac-App brauchst du eine geprüfte Sicherung.
+
 - Unter macOS liegen die Kopien in `~/Library/Application Support/eRechnung/Backups`.
 - Unter Windows liegen sie in `%LOCALAPPDATA%\eRechnung Beta\Backups`.
 

@@ -1,5 +1,6 @@
 """Exercise the Windows harness selectors against actual DOM trees, without Win32."""
 import json
+import os
 from types import SimpleNamespace
 
 import cssselect2
@@ -104,7 +105,8 @@ def test_installed_backup_checked_against_old_profile_and_preserved_on_uninstall
         ui.verify_snapshot(tmp_path, after)
 
 
-def test_upgrade_from_170_preserves_archive_identity_and_updates_local_state(tmp_path, upgrade_data):
+@pytest.mark.parametrize("sync", [False, True])
+def test_upgrade_from_170_preserves_archive_identity_and_updates_local_state(tmp_path, upgrade_data, monkeypatch, sync):
     base, data, _ = upgrade_data
     identity = "a" * 32
     (base / "config.json").write_text('{"seen_announcements": ["1.7.0"]}')
@@ -119,9 +121,24 @@ def test_upgrade_from_170_preserves_archive_identity_and_updates_local_state(tmp
     def write_json(path, state):
         path.write_text(json.dumps(state))
 
+    # A sync client can refresh a directory timestamp on first access. The
+    # Windows installer must still find one complete backup of the old profile.
+    pauses = []
+    monkeypatch.setattr(upgrade_snapshot, "sleep", pauses.append)
+    if sync:
+        verify = upgrade_snapshot.verify_snapshot
+
+        def refresh(path):
+            if not pauses:
+                os.utime(data / "output", (1_700_000_000, 1_700_000_000))
+            return verify(path)
+
+        monkeypatch.setattr(upgrade_snapshot, "verify_snapshot", refresh)
+
     guard = archive_guard.ArchiveGuard(base, "1.7.1")
     assert guard.prepare(data, write_json) is None
     assert guard.active == identity
+    assert len(pauses) == int(sync)
     (archive,) = (base / "Backups").glob("*.zip")
     assert ui.verify_upgrade_backup(tmp_path, seed, "1.7.1") == (archive.name, ui.digest(archive))
 

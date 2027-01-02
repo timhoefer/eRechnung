@@ -119,31 +119,45 @@
     }
   }
 
-  // A local backup belongs to one folder and release. A cached notice is
-  // never proof of a backup. Keep the link absent until the user can open
-  // it normally, including in webviews that block asynchronous popups.
+  // A local backup belongs to one folder and release.
+  function backupFor(latest) {
+    return backup && backup.scope === scope() && backup.version === latest ? backup : null;
+  }
+
+  function installPending() {
+    return ["installing", "queued"].includes(download?.dataset.state);
+  }
+
+  // A cached notice is never proof of a backup. Keep the link absent until
+  // the user can open it normally, also in webviews blocking async popups.
   function renderDownload(element, data) {
-    const current = backup?.scope === scope() && backup.version === data.latest ? backup : null;
-    const locked = (config.hasAttribute("data-backup-required") || data.error === "backup") &&
-      (submitting || !current?.ok);
+    const current = backupFor(data.latest);
+    const locked = (config.hasAttribute("data-backup-required") || data.error === "backup" || !!current) &&
+      (manualPending || submitting || !current?.ok);
     setDownloadLinks(element, locked ? null : data);
     const button = element.querySelector("[data-prepare-backup]");
-    button.hidden = !locked;
-    button.disabled = !!backup?.pending || submitting;
-    if (install) install.disabled = !!backup?.pending || submitting;
+    const pending = installPending();
+    button.hidden = !locked || pending;
+    button.disabled = manualPending || !!backup?.pending || submitting;
     const status = element.querySelector("[data-backup-status]");
-    status.textContent = current?.message || "";
+    const checking = manualPending && document.getElementById("update-result")?.dataset.checking;
+    // Another window may already be installing. Keep any local failure for
+    // cancellation, but never show a retry hint without its action.
+    status.textContent = pending ? "" : checking || current?.message || "";
     status.hidden = !status.textContent;
+    const failed = !!current && !current.pending && !current.ok;
+    status.classList.toggle("update-save-error", !pending && !checking && failed);
   }
 
   let displayed;
   function refreshDownloads() {
     if (!badge.hidden && displayed) renderDownload(details, displayed);
+    if (download?.dataset.state) renderPackage();
     syncManualResult();
   }
 
   async function prepareBackup() {
-    if (badge.hidden || !displayed || backup?.pending || submitting) return;
+    if (badge.hidden || !displayed || manualPending || backup?.pending || submitting || installPending()) return;
     const request = {scope: scope(), version: displayed.latest, pending: true, message: config.dataset.backupPending};
     backup = request;
     refreshDownloads();
@@ -221,8 +235,28 @@
   function syncDownloadPanel() {
     const state = document.getElementById("update-download-state");
     if (!state) return;
-    state.hidden = download.hidden;
-    state.querySelector("span").textContent = download.textContent;
+    // A manual check already shows the retry action in the settings result.
+    // Otherwise keep the shortcut to the dialog beside the backup message.
+    const message = !manualPending && !manualResult()?.update_available && download.dataset.state === "ready" && download.hidden
+      ? backupFor(version())?.message : "";
+    state.hidden = download.hidden && !message;
+    state.querySelector("span").textContent = message || download.textContent;
+  }
+
+  // The download can be ready while a local backup is pending or has failed.
+  // Keep the job and its expiry intact so retrying the backup needs no new download.
+  function renderPackage() {
+    const state = download.dataset.state;
+    const current = backupFor(version());
+    const blocked = manualPending || submitting || !!backup?.pending || (!!current && !current.ok);
+    const ready = state === "ready";
+    if (ready && blocked) resetConfirmation();
+    download.hidden = state === "off" || (ready && blocked);
+    download.textContent = download.hidden ? "" : download.dataset[state];
+    install.hidden = !ready || blocked;
+    install.disabled = blocked;
+    syncDownloadPanel();
+    labelBadge();
   }
 
   function resetConfirmation() {
@@ -245,11 +279,8 @@
     if (!ready || confirmation?.version !== version() || confirmation.job !== job) resetConfirmation();
     downloadJob = job;
     download.dataset.state = state;
-    download.hidden = state === "off";
-    download.textContent = download.hidden ? "" : download.dataset[state];
-    install.hidden = !ready;
     document.getElementById("update-refresh").hidden = state !== "unknown";
-    details.querySelector("#update-normal").hidden = !download.hidden || !details.querySelector("[data-update-message]").hidden;
+    details.querySelector("#update-normal").hidden = state !== "off" || !details.querySelector("[data-update-message]").hidden;
     details.querySelector("#update-recommendation").hidden = !urgent;
     closeDetails.textContent = urgent ? closeDetails.dataset.continue : closeDetails.dataset.close;
     const link = details.querySelector("a");
@@ -262,8 +293,7 @@
     for (const element of [badge, details]) {
       element.querySelector("[data-update-title]").textContent = title;
     }
-    labelBadge();
-    syncDownloadPanel();
+    refreshDownloads();
     if (active && remaining && (!submitting || state === "downloading")) {
       pollTimer = setTimeout(() => refreshDownload(id, remaining - 1), 2000);
     } else if (expiresAt) {
@@ -325,7 +355,7 @@
   }
 
   function canInstall() {
-    if (saving || submitting || backup?.pending || !downloadEnabled || download.dataset.state !== "ready" || !validVersion(version())) return false;
+    if (saving || submitting || install.disabled || !downloadEnabled || download.dataset.state !== "ready" || !validVersion(version())) return false;
     if (expiresAt && Date.now() >= expiresAt) {
       recheckPackage();
       return false;
@@ -407,14 +437,19 @@
 
   // The settings pane may be replaced during a request. Render from the
   // current check state, including a newer automatic result, into the live pane.
+  function manualResult() {
+    return manualCheck && !manualPending && lastConfirmed >= manualCheck && lastResult;
+  }
+
   function syncManualResult() {
     const result = document.getElementById("update-result");
-    if (!result || !manualCheck) return;
-    document.getElementById("check-updates-btn").disabled = manualPending;
+    if (!result) return;
+    document.getElementById("check-updates-btn").disabled = manualPending || !!backup?.pending || submitting;
+    if (!manualCheck) return;
     result.hidden = false;
     const notice = result.querySelector("[data-available]");
     const text = result.querySelector("[data-status]");
-    const current = !manualPending && lastConfirmed >= manualCheck && lastResult;
+    const current = manualResult();
     notice.hidden = !current?.update_available;
     if (!notice.hidden) {
       text.textContent = current.cancelled ? result.dataset.cancelled : "";
@@ -433,7 +468,7 @@
   }
 
   function acceptResult(data, check, prompt, local = false) {
-    const pending = ["installing", "queued"].includes(download?.dataset.state);
+    const pending = installPending();
     const revoked = data.download === "unavailable" || data.download === "off";
     const cancelled = pending && (revoked || (validVersion(data.latest) && data.latest !== version()) ||
       (data.job && data.job !== downloadJob));
@@ -492,7 +527,7 @@
   }
 
   async function checkUpdates(manual, mode = "startup") {
-    if (manual && manualPending) return;
+    if (manual && (manualPending || backup?.pending || submitting)) return;
     let path = "/check-updates";
     const requestedScope = scope();
     if (manual) {
@@ -502,7 +537,7 @@
       manualCheck = lastSuccess + 1;
       manualPending = true;
       manualError = "";
-      syncManualResult();
+      refreshDownloads();
     } else {
       const cached = mode === "restore" || mode === "manual-cache" ||
         (mode === "startup" && remembered("update-startup"));
@@ -511,18 +546,18 @@
     try {
       const response = await fetch(path, manual ? scopedPost() : {method: "POST"});
       const data = await response.json();
-      if (manual && response.ok && data.error === "backup") {
-        backup = {scope: requestedScope, version: data.latest, message: config.dataset.backupFailed};
-        refreshDownloads();
-      } else if (manual && data.message && (data.error || !response.ok)) {
-        manualError = data.message;
-        backup = null;
-        refreshDownloads();
+      if (manual && requestedScope === scope()) {
+        if (response.ok && data.error === "backup") {
+          backup = {scope: requestedScope, version: data.latest, message: data.backup_error || config.dataset.backupFailed};
+        } else if (data.message && (data.error || !response.ok)) {
+          manualError = data.message;
+          // A failed version check cannot resolve an earlier backup failure.
+          if (backup?.ok) backup = null;
+        } else if (response.ok && data.backup && !data.error) {
+          backup = {scope: requestedScope, version: data.latest, ok: true, message: data.backup};
+        }
       }
       if (!response.ok) throw new Error();
-      if (manual && data.backup && !data.error && requestedScope === scope()) {
-        backup = {scope: requestedScope, version: data.latest, ok: true, message: data.backup};
-      }
       // A manual request may reach the local server after a later click.
       const check = checkOrder(data);
       if (manual) manualCheck = check;
@@ -537,8 +572,10 @@
       // the local read so an unloading page never starts a second request.
       retryNotice();
     } finally {
-      if (manual) manualPending = false;
-      syncManualResult();
+      if (manual) {
+        manualPending = false;
+        refreshDownloads();
+      } else syncManualResult();
     }
   }
 

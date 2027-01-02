@@ -190,6 +190,9 @@ def test_editor_retires_confirmed_install_after_moving_folder(queued_update, bro
         page = open_editor(live)
         status = page.locator("#update-download-status")
         expect(status).to_have_attribute("data-state", "queued")
+        # A queued job has already secured the folder. Do not offer a second
+        # backup next to the restart instruction.
+        expect(page.locator("#update-details [data-prepare-backup]")).to_have_attribute("hidden", "")
         assert _save_directory(page, tmp_path / "new", change_filter=False).json()["ok"]
         expect(status).to_have_attribute("data-state", "folder_changed")
         expect(status).to_contain_text(hint)

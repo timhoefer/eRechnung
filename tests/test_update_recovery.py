@@ -97,6 +97,33 @@ def test_update_check_protects_local_data_before_offering_link(installed, case, 
             assert r.json["update_available"] is False
 
 
+@pytest.mark.parametrize("lang", ["de", "en"])
+def test_unstable_folder_keeps_update_link_hidden_until_local_retry(installed, monkeypatch, lang):
+    installed.set_cookie("lang", lang)
+    calls = []
+
+    def fetch():
+        calls.append(True)
+        return {"tag_name": "v9.9.9"}
+
+    def unstable(path):
+        raise upgrade_snapshot.SnapshotUnstable("private sync detail")
+
+    monkeypatch.setattr(app.app_updates, "fetch_release", fetch)
+    with monkeypatch.context() as sync:
+        sync.setattr(upgrade_snapshot, "sleep", lambda delay: None)
+        sync.setattr(upgrade_snapshot, "verify_snapshot", unstable)
+        result = installed.post("/check-updates").json
+        backup = installed.post("/updates/backup")
+    assert result["error"] == "backup" and result["tag"] == "v9.9.9" and not result["url"]
+    assert backup.status_code == 503
+    assert result["backup_error"] == backup.json["message"] == app.translate(lang)["backup_sync_failed"]
+    assert len(upgrade_snapshot.available_snapshots(app.BASE)) == 1
+    assert installed.post("/updates/backup").json["ok"]
+    assert len(upgrade_snapshot.available_snapshots(app.BASE)) == 2
+    assert calls == [True]
+
+
 @pytest.mark.parametrize("case", ["ok", "stale", "failed"])
 def test_startup_notice_only_backs_up_on_explicit_request(installed, monkeypatch, case):
     calls = []
