@@ -179,6 +179,44 @@ def test_install_requires_current_archive_backup(protected, monkeypatch, case):
         adapter.install.assert_not_called()
 
 
+@pytest.mark.parametrize("settles", [True, False])
+def test_install_retries_only_snapshot_and_keeps_confirmation_scoped(protected, monkeypatch, conn, settles):
+    enable(protected)
+    approved = confirmation(protected)
+    headers = LOCAL | {"X-Data-Scope": app.issuer_scope()}
+    adapter = app.app.config["UPDATE_INSTALLER"]
+    before = upgrade_snapshot.available_snapshots(app.BASE)
+    verify = upgrade_snapshot.verify_snapshot
+    waits = []
+
+    def syncing(path):
+        if not waits or not settles:
+            raise upgrade_snapshot.SnapshotUnstable
+        return verify(path)
+
+    with monkeypatch.context() as sync:
+        sync.setattr(upgrade_snapshot, "sleep", waits.append)
+        sync.setattr(upgrade_snapshot, "verify_snapshot", syncing)
+        response = protected.post(INSTALL, json=approved, headers=headers)
+    if not settles:
+        assert len(waits) == 2 and response.status_code == 503
+        assert response.json["error"] == "backup"
+        assert response.json["message"] == app.translate("de")["backup_sync_failed"]
+        assert upgrade_snapshot.available_snapshots(app.BASE) == before
+        assert confirmation(protected) == approved
+        assert protected.post("/updates/backup", headers=headers).json["ok"]
+        adapter.install.assert_not_called()
+        assert protected.get(STATUS).json["download"] == "ready"
+        response = protected.post(INSTALL, json=approved, headers=headers)
+    else:
+        assert len(waits) == 1
+    assert response.status_code == 202
+    wait()
+    adapter.install.assert_called_once()
+    updates.fetch_release.assert_called_once()
+    conn.assert_called_once()
+
+
 @pytest.fixture
 def queued_update(protected):
     enable(protected)

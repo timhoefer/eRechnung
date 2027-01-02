@@ -3364,7 +3364,8 @@ def check_updates(automatic: bool = False):
             if result["error"] == "scope":
                 return result, 409
             # Keep the warning and exact tag for a local retry, never the link.
-            info.update(error="backup", tag=info["url"].rsplit("/", 1)[-1], url=None)
+            info.update(error="backup", backup_error=result["message"],
+                        tag=info["url"].rsplit("/", 1)[-1], url=None)
         else:
             info["backup"] = result["backup"]
     return info
@@ -3428,6 +3429,8 @@ def _backup_before_update() -> tuple[dict, _UpdateBackup | None]:
                 return {"ok": True, "backup": ui["backup_done"]}, backup
     except EditorFolderChanged:
         return {"ok": False, "error": "scope", "message": ui["data_dir_changed"]}, None
+    except upgrade_snapshot.SnapshotUnstable:
+        return {"ok": False, "error": "backup", "message": ui["backup_sync_failed"]}, None
     except (archive_guard.ArchiveMismatch, upgrade_snapshot.SnapshotError, OSError,
             ValueError, ArchiveError, issuer_store.IssuerError):
         return {"ok": False, "error": "backup", "message": ui["backup_failed"]}, None
