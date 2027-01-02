@@ -54,7 +54,7 @@ or install updates itself.
 
 ### Optional downloads on macOS
 
-Install 1.7.1 manually. For future updates, keep the signed `eRechnung.app` in
+Starting with 1.7.1, you can install updates in the app. Keep the signed `eRechnung.app` in
 the Applications folder on your Mac or in your home directory’s Applications
 folder. You need write access to the app and that folder.
 
@@ -65,7 +65,8 @@ and its file servers. The requested file reveals the target platform and new
 version. The app caches the package under `update-cache` next to `config.json`.
 
 **Install now** appears once eRechnung has verified the signed package details
-and the downloaded file. Save your work in all windows and confirm installation.
+and the downloaded file. Save your work in all windows.
+Select **Install now**, then **Confirm installation**.
 The app backs up your eRechnung data, checks the platform signature and
 prepares the update. When prompted, quit the app yourself. On exit, the app
 backs up any changes since confirmation. If the backup fails or the active
@@ -98,6 +99,20 @@ Choose the format at the top of the invoice form:
 
 Both formats are validated against the official XSD. You can also check the output
 with tools such as the [KoSIT validator](https://github.com/itplr-kosit/validator) or Mustang.
+
+## Choosing the invoice currency
+
+Open **Currency** and search by English or German name, code or symbol. For
+example, enter `$` to choose between US dollars (USD), Canadian dollars (CAD)
+and other dollar currencies.
+
+When you select a saved customer, you can apply the currency you last used
+for them. This suggestion appears only if the currency differs from your selection
+and the current issuer’s archive contains an unambiguous match. Drafts,
+cancellations and corrections do not change the suggestion.
+
+If you have entered prices, fixed discounts or advance payments, the app asks
+you to confirm the change. It does not convert amounts. Check them before export.
 
 ## Checking entries before export
 

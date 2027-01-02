@@ -55,7 +55,7 @@ Die Windows-App lädt und installiert keine Updates selbst.
 
 ### Optionaler Download auf dem Mac
 
-Installiere 1.7.1 zunächst manuell. Für spätere Updates muss die signierte
+Ab 1.7.1 kannst du Updates direkt in der App installieren. Dafür muss die signierte
 App als `eRechnung.app` im Programme-Ordner des Macs oder deines Benutzerkontos
 liegen. Du brauchst Schreibrechte für die App und den Ordner.
 
@@ -68,7 +68,7 @@ Ordner `update-cache` neben `config.json`.
 
 Die Schaltfläche **Jetzt installieren** erscheint erst nach Prüfung der signierten
 Paketangaben und der heruntergeladenen Datei. Speichere deine Arbeit in allen
-Fenstern und bestätige die Installation. Die App sichert deine eRechnung-Daten,
+Fenstern. Wähle **Jetzt installieren** und anschließend **Installation bestätigen**. Die App sichert deine eRechnung-Daten,
 prüft die Systemsignatur und bereitet das Update vor. Beende eRechnung nach dem
 Hinweis selbst. Beim Beenden sichert die App zwischenzeitliche Änderungen erneut.
 Wenn die Sicherung fehlschlägt oder der Datenordner gewechselt wurde, bricht sie
@@ -101,6 +101,20 @@ Das Format wählst du pro Rechnung oben im Kopf:
 - **XRechnung 3.0**: eine eigenständige, einreichbare **`.xml`** (XSD- und BR-DE-valide) plus ein **PDF als Sichtexemplar**. Hier ist die XML die eigentliche Rechnung; das PDF dient nur der menschlichen Ansicht.
 
 Beide werden gegen die offizielle XSD validiert; das Ergebnis lässt sich zusätzlich mit Validatoren wie dem [KoSIT-Validator] oder Mustang prüfen.
+
+## Rechnungswährung auswählen
+
+Öffne **Währung** und suche nach dem deutschen oder englischen Namen, dem Kürzel
+oder einem Symbol. Bei `$` kannst du zum Beispiel USD für US-Dollar oder CAD für
+kanadische Dollar wählen.
+
+Wählst du einen gespeicherten Kunden aus, kannst du seine zuletzt verwendete
+Währung per Klick übernehmen. Der Vorschlag erscheint nur bei einer abweichenden
+Währung und einer eindeutigen Zuordnung im Archiv des aktuellen Ausstellers.
+Entwürfe, Stornos und Korrekturen ändern den Vorschlag nicht.
+
+Bei vorhandenen Preisen, festen Rabatten oder Anzahlungen fragt die App vor dem
+Wechsel nach. Sie rechnet die Beträge nicht um. Prüfe sie vor dem Export.
 
 ## Eingaben vor dem Export prüfen
 

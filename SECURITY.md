@@ -15,7 +15,7 @@ bank details and backup files.
 
 ## Code signing policy
 
-The [1.7.1 release](https://github.com/timhoefer/eRechnung/releases/tag/v1.7.1)
+The [1.7.2 release](https://github.com/timhoefer/eRechnung/releases/tag/v1.7.2)
 includes a signed and notarized macOS app and disk image. The Windows beta
 installer for that release is **unsigned**.
 
@@ -37,7 +37,7 @@ data. The services receiving the requests can see the caller's IP address.
 - In **1.7.0**, checking for app updates contacts GitHub on request. Opening
   settings, the archive or the validation page may automatically query PyPI
   for the latest version of the drafthorse library.
-- In **1.7.1**, the PyPI check requires a click. Automatic
+- Starting with **1.7.1**, the PyPI check requires a click. Automatic
   GitHub checks require opt-in and run at most once every 24 hours. Manual
   checks remain available. On supported macOS installations, automatic downloads require a
   separate opt-in. The requested file reveals the target platform and
